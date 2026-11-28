@@ -413,3 +413,17 @@ def test_no_promises_kept_where_open_loops_are_off(owner: Any, monkeypatch: pyte
     result = asyncio.run(first_look.run_person(owner, gmail=_mailbox(), now=NOW))
     assert result.status == "ok" and result.owed == 0
     assert open_loops.list_open_loops(person_id=owner.id) == []
+
+
+def test_a_rate_limited_mailbox_does_not_use_a_try(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.delegation.gmail import GmailRateLimited
+
+    box = _mailbox()
+
+    async def busy(limit: int = 40) -> list[MailMessage]:
+        raise GmailRateLimited("slow down")
+
+    box.list_sent = busy  # type: ignore[method-assign]
+    seen = _model(monkeypatch, {"summary": ["x"]})
+    assert asyncio.run(first_look.run_person(owner, gmail=box, now=NOW)).status == "rate_limited"
+    assert first_look.get(owner.id) is None and seen == []

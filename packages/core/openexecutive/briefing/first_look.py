@@ -793,7 +793,13 @@ async def run_person(person: Any, *, gmail: Any = None, now: datetime | None = N
     run. Never raises; the status says how it went."""
     from openexecutive.audit import rows_for_person
     from openexecutive.config import get_settings
-    from openexecutive.delegation.gmail import GmailError, gmail_for, gmail_status, normalize_email
+    from openexecutive.delegation.gmail import (
+        GmailError,
+        GmailRateLimited,
+        gmail_for,
+        gmail_status,
+        normalize_email,
+    )
     from openexecutive.delegation.settings import can_delegate, is_enabled
 
     moment = now or _now()
@@ -838,6 +844,15 @@ async def run_person(person: Any, *, gmail: Any = None, now: datetime | None = N
             except Exception:
                 # DONE is recorded: never run the look again for a second copy.
                 logger.warning("first_look: couldn't keep promises or offers", exc_info=True)
+    except GmailRateLimited:
+        # Busy for now, nothing wrong: like a mailbox not connected yet, it
+        # doesn't use a try (nothing was sent to the model).
+        logger.info("first_look: the mailbox is rate limited; looking again later")
+        try:
+            await asyncio.to_thread(release, person.id)
+        except Exception:
+            logger.warning("first_look: couldn't release the claim", exc_info=True)
+        return RunResult("rate_limited")
     except GmailError as exc:
         logger.warning("first_look: the mailbox failed (%s)", type(exc).__name__)
         try:
