@@ -1825,7 +1825,7 @@ def test_a_booked_text_gets_its_looks_back_after_a_restart(ids: dict[str, int]) 
     owner = ids["principal"]
     _on(owner)
     send = _book(owner, 2)
-    gone = tx.queue_send(owner, "Now", to_number="555 201 3344")
+    tx.queue_send(owner, "Now", to_number="555 201 3344")  # not booked: no looks of its own
 
     async def restart() -> dict[int, int]:
         tx._booked_looks.clear()  # a new process holds none
@@ -1838,4 +1838,20 @@ def test_a_booked_text_gets_its_looks_back_after_a_restart(ids: dict[str, int]) 
         return looks
 
     assert asyncio.run(restart()) == {send.id: 2}
-    # A send not booked for later has no looks of its own.
+
+
+def test_a_booked_text_isnt_taken_as_the_reply_on_its_way(ids: dict[str, int]) -> None:
+    owner = ids["principal"]
+    _on(owner)
+    tx.record(owner, [_item("a")])
+    (conv,) = tx.conversations(owner)
+    send = tx.queue_send(
+        owner, "Happy birthday!", conversation_id=conv.id, send_at=datetime.now(UTC) + timedelta(days=4)
+    )
+    assert tx.on_its_way(conv.id) == []
+    with tx._connect() as conn:
+        conn.execute(
+            f"UPDATE {tx.TEXT_SENDS_TABLE} SET send_at=? WHERE id=?",
+            (tx._iso(datetime.now(UTC) - timedelta(seconds=1)), send.id),
+        )
+    assert tx.on_its_way(conv.id) == ["Happy birthday!"]

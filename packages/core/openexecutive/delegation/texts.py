@@ -964,11 +964,13 @@ def last_send_id(person_id: int, *, db_path: Path | None = None) -> int:
 
 
 def on_its_way(conversation_id: str, *, db_path: Path | None = None) -> list[str]:
-    """The words of sends in this conversation the browser hasn't sent yet."""
+    """The words of sends in this conversation the browser hasn't sent yet.
+    A text booked for later isn't one until its time: it isn't a reply."""
     with _connect(db_path) as conn:
         rows = conn.execute(
-            f"SELECT text FROM {TEXT_SENDS_TABLE} WHERE conversation_id=? AND status IN (?, ?) ORDER BY id",
-            (conversation_id, PENDING, HANDED),
+            f"SELECT text FROM {TEXT_SENDS_TABLE} WHERE conversation_id=? AND status IN (?, ?) "  # noqa: S608
+            "AND (send_at IS NULL OR send_at <= ?) ORDER BY id",
+            (conversation_id, PENDING, HANDED, _iso(_now())),
         ).fetchall()
     return [str(r["text"]) for r in rows]
 
