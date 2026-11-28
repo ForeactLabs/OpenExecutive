@@ -28,7 +28,8 @@ DANA = names_of("Dana Lee")
         ("Dana Lee's report", DANA, "Your report"),
         # A bare verb mid-sentence takes an object.
         # A command keeps the name; the sentence after it still changes.
-        ("Reply to Rufus. Sam emailed Rufus.", RUFUS, "Reply to Rufus. Sam emailed you."),
+        # A name kept anywhere (here in a command) keeps it everywhere.
+        ("Reply to Rufus. Sam emailed Rufus.", RUFUS, "Reply to Rufus. Sam emailed Rufus."),
         ("Email to Rufus", RUFUS, "Email to you"),
     ],
 )
@@ -88,6 +89,8 @@ def test_the_reader_reads_you(text: str, reader: tuple[str, ...], want: str) -> 
         ("Dana called. She wants the deck moved.", DANA),
         ("Invoice due by May 5", names_of("May Lee")),
         ("Question about Bill payment", names_of("Bill Ng")),
+        ("Sam emailed Dana and Dana replied", DANA),
+        ("Called Dana. Then ask Dana for the file.", DANA),
         ("Meeting at June", names_of("June Park")),
         ("Call to Dana 2", DANA),
         ("Sam and Dana's meeting", DANA),

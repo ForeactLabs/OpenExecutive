@@ -230,10 +230,15 @@ def to_reader(text: str, reader: Iterable[str]) -> str:
     if _THIRD.search(text):
         return text
     # Sentence by sentence, keeping what parts them.
-    return "".join(
+    out = "".join(
         part if i % 2 or _commands(part) or _YOU.search(part) else _sentence(part, names)
         for i, part in enumerate(_SENTENCES.split(text))
     )
+    # Half changed ("Sam emailed you and Dana replied") reads as two people:
+    # when any of the name is kept, all of it is.
+    if out != text and any(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", out) for n in names):
+        return text
+    return out
 
 
 def _sentence(text: str, names: tuple[str, ...]) -> str:
