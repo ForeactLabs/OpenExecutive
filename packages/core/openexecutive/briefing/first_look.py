@@ -532,7 +532,7 @@ def _squash(text: str) -> str:
 # A promise's quote is a real sentence of theirs that says when.
 QUOTE_MIN = 20
 _WHEN_RE = re.compile(
-    r"\b(mon|tues?|wed(nes)?|thu(rs)?|fri|sat(ur)?|sun)(day)?\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)"
+    r"\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\b(by|on|next|this|until|before) (mon|tues?|wed|thu(rs?)?|fri|sat|sun)\b\.?|\b(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)"
     r"[a-z]*\.?\s*\d|\b\d{1,2}(st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)|\d{1,2}/\d{1,2}|"
     r"\btomorrow\b|\btonight\b|\bnext (week|month)\b|\bend of (the )?(day|week|month)\b|\beo[dw]\b",
 )
@@ -547,7 +547,7 @@ class Owed:
 # A "Friday" or "tomorrow" is near the day the mail was sent: a quote that
 # says when only relative to then can't be due long after it.
 _RELATIVE_RE = re.compile(
-    r"\b(mon|tues?|wed(nes)?|thu(rs)?|fri|sat(ur)?|sun)(day)?\b|\btomorrow\b|\btonight\b|"
+    r"\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\b(by|on|next|this|until|before) (mon|tues?|wed|thu(rs?)?|fri|sat|sun)\b\.?|\btomorrow\b|\btonight\b|"
     r"\bnext week\b|\bend of (the )?(day|week)\b|\beo[dw]\b",
 )
 _RELATIVE_MONTH_RE = re.compile(r"\bnext month\b|\bend of (the )?month\b")
@@ -730,9 +730,9 @@ async def run_person(person: Any, *, gmail: Any = None, now: datetime | None = N
     if person is None or person.id is None or not person.email:
         return RunResult("off")
     try:
-        if not is_enabled(person.id) or not can_delegate(person):
+        if not await asyncio.to_thread(is_enabled, person.id) or not can_delegate(person):
             return RunResult("act_as_me_off")
-        if not claim(person.id, moment):
+        if not await asyncio.to_thread(claim, person.id, moment):
             return RunResult("already")
     except (OSError, sqlite3.Error):
         logger.warning("first_look: couldn't start", exc_info=True)
@@ -743,18 +743,18 @@ async def run_person(person: Any, *, gmail: Any = None, now: datetime | None = N
         with rows_for_person(person.id):
             status = await gmail_status(email, gmail=client)
             if status != "connected":
-                release(person.id)
+                await asyncio.to_thread(release, person.id)
                 return RunResult(str(status))
             own = {email, normalize_email(get_settings().exec_email_address)}
             own |= {normalize_email(a) for a in await client.send_as_addresses()}
             material = await gather(client, own=own, now=moment)
             if material.empty():
-                _finish(person.id, DONE, _now())
+                await asyncio.to_thread(_finish, person.id, DONE, _now())
                 return RunResult("empty")
             today = _local_today(moment)
             made = await _ask_model(material, today)
             if made is None:
-                _finish(person.id, FAILED, _now())
+                await asyncio.to_thread(_finish, person.id, FAILED, _now())
                 return RunResult("error")
             result = RunResult("ok")
             lines = clean_lines(made.get("summary"), CARD_LINES)
@@ -770,12 +770,15 @@ async def run_person(person: Any, *, gmail: Any = None, now: datetime | None = N
                 logger.warning("first_look: couldn't keep promises or offers", exc_info=True)
     except GmailError as exc:
         logger.warning("first_look: the mailbox failed (%s)", type(exc).__name__)
-        _finish(person.id, FAILED, _now())
+        try:
+            await asyncio.to_thread(_finish, person.id, FAILED, _now())
+        except Exception:
+            logger.warning("first_look: couldn't record the failure", exc_info=True)
         return RunResult("error")
     except Exception:
         logger.exception("first_look: run crashed")
         try:
-            _finish(person.id, FAILED, _now())
+            await asyncio.to_thread(_finish, person.id, FAILED, _now())
         except Exception:
             logger.warning("first_look: couldn't record the failure", exc_info=True)
         return RunResult("error")
@@ -843,7 +846,7 @@ async def _run_due(person_ids: list[int], now: datetime) -> None:
 
     for person_id in person_ids:
         try:
-            person = get_person(person_id)
+            person = await asyncio.to_thread(get_person, person_id)
         except Exception:
             logger.warning("first_look: couldn't read person %s", person_id, exc_info=True)
             continue
