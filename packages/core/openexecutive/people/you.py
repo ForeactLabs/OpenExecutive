@@ -108,6 +108,11 @@ _WORD_NAMES = frozenset({
 })
 
 
+# "... and is waiting": a second verb whose subject is the name, which
+# "you" would leave in the third person. Such a sentence keeps every name.
+_AND_VERB = re.compile(r"\b(?:and|but|then)" + _VERB_NEXT.pattern)
+
+
 def _clean(name: str) -> str:
     return " ".join((name or "").split())
 
@@ -232,7 +237,7 @@ def to_reader(text: str, reader: Iterable[str]) -> str:
         return text
     # Sentence by sentence, keeping what parts them.
     out = "".join(
-        part if i % 2 or _commands(part) or _YOU.search(part) else _sentence(part, names)
+        part if i % 2 or _commands(part) or _YOU.search(part) or _AND_VERB.search(part) else _sentence(part, names)
         for i, part in enumerate(_SENTENCES.split(text))
     )
     # Half changed ("Sam emailed you and Dana replied") reads as two people:
