@@ -1758,13 +1758,17 @@ def test_the_booked_routes_are_the_callers_own(client: TestClient, ids: dict[str
     assert client.get("/delegation/texts/booked", headers=TEAMMATE).json()["booked"] == []
     later = (datetime.now(UTC) + timedelta(days=1)).isoformat()
     assert client.put(f"/delegation/texts/booked/{send.id}", json={"at": later}, headers=TEAMMATE).status_code == 404
+    tx._booked_looks.pop(send.id, None)
     moved = client.put(f"/delegation/texts/booked/{send.id}", json={"at": later}, headers=OWNER)
     assert moved.status_code == 200 and moved.json()["at"] == tx._iso(datetime.fromisoformat(later))
+    # Its looks for being overdue are timed from the new time, on the loop.
+    assert len(tx._booked_looks.get(send.id, [])) == 2
     far = (datetime.now(UTC) + timedelta(days=40)).isoformat()
     assert client.put(f"/delegation/texts/booked/{send.id}", json={"at": far}, headers=OWNER).status_code == 422
     assert client.delete(f"/delegation/texts/booked/{send.id}", headers=TEAMMATE).status_code == 404
     assert client.delete(f"/delegation/texts/booked/{send.id}", headers=OWNER).status_code == 204
     assert client.get("/delegation/texts/booked", headers=OWNER).json()["booked"] == []
+    assert send.id not in tx._booked_looks
 
 
 def test_an_older_sends_table_gains_send_at(tmp_path: Path) -> None:
@@ -1806,7 +1810,9 @@ def test_moving_a_booked_text_again_keeps_only_its_own_looks(ids: dict[str, int]
 
     async def move_a_lot() -> int:
         for hours in range(3, 13):
-            tx.move_send(owner, send.id, datetime.now(UTC) + timedelta(hours=hours))
+            moved = tx.move_send(owner, send.id, datetime.now(UTC) + timedelta(hours=hours))
+            assert moved is not None
+            tx.moved(owner, moved)
         looks = len(tx._booked_looks.get(send.id, []))
         for handle in tx._booked_looks.pop(send.id, []):
             handle.cancel()

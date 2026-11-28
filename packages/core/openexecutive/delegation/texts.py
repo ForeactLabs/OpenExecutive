@@ -999,10 +999,25 @@ def move_send(person_id: int, send_id: int, at: datetime, *, db_path: Path | Non
         if cur.rowcount != 1:
             return None
         row = conn.execute(f"SELECT * FROM {TEXT_SENDS_TABLE} WHERE id=?", (send_id,)).fetchone()  # noqa: S608
-    if at <= now:
-        wake(person_id)
-    expire_later(at if at > now else None, send_id=send_id)
     return _send(row)
+
+
+def moved(person_id: int, send: Send) -> None:
+    """After ``move_send``, on the event loop (not in a worker thread, where
+    there is no loop to time its looks on): its looks for being overdue count
+    from its new time, and one moved to now goes now."""
+    due = datetime.fromisoformat(send.send_at) if send.send_at else None
+    if due is None or due <= _now():
+        wake(person_id)
+        due = None
+    expire_later(due, send_id=send.id)
+
+
+def forget_looks(send_id: int) -> None:
+    """A booked text cancelled: its looks for being overdue aren't needed.
+    On the event loop."""
+    for handle in _booked_looks.pop(send_id, []):
+        handle.cancel()
 
 
 # A booked text cancelled from the Texts page: why it didn't go.
@@ -1131,7 +1146,8 @@ def threads(person_id: int, *, limit: int = 50, per: int = 20, db_path: Path | N
                 (person_id, c["id"], per),
             ).fetchall()
             note, note_at = str(c["note"] or ""), str(c["note_at"] or "")
-            at = max(str(c["updated_at"] or ""), str(last["created_at"]) if last else "", note_at)
+            # A booked one is dated when it went, not when it was booked.
+            at = max(str(c["updated_at"] or ""), str(last["send_at"] or last["created_at"]) if last else "", note_at)
             who = _conversation(c).who
             if last is not None and note and str(last["created_at"]) > note_at:
                 # Its line was written before this send (it waited on a card):
@@ -1148,9 +1164,9 @@ def threads(person_id: int, *, limit: int = 50, per: int = 20, db_path: Path | N
     for r in alone:
         out.append(Thread(
             id=f"send-{r['id']}", who=str(r["to_number"] or "someone"), number=str(r["to_number"] or ""),
-            is_group=False, at=str(r["created_at"]), note="", status=_status(str(r["status"])),
+            is_group=False, at=str(r["send_at"] or r["created_at"]), note="", status=_status(str(r["status"])),
             texts=[Text(id=0, conversation_id="", sender="", text=str(r["text"]), outgoing=True,
-                        at=str(r["created_at"]))],
+                        at=str(r["send_at"] or r["created_at"]))],
         ))
     out.sort(key=lambda t: t.at, reverse=True)
     return out[:limit]

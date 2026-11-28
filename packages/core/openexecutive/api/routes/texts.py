@@ -296,6 +296,8 @@ async def move_booked(request: Request, send_id: int, body: MoveIn) -> BookedOut
     moved = await asyncio.to_thread(tx.move_send, person_id, send_id, at)
     if moved is None:
         raise HTTPException(status_code=404, detail="That text has already gone, or isn't there.")  # input-safety
+    # On the loop: its looks for being overdue are timed there.
+    tx.moved(person_id, moved)
     return await asyncio.to_thread(_booked_out, moved)
 
 
@@ -305,3 +307,4 @@ async def cancel_booked(request: Request, send_id: int) -> None:
     person_id = _person_id(_caller(request))
     if not await asyncio.to_thread(tx.cancel_send, person_id, send_id):
         raise HTTPException(status_code=404, detail="That text has already gone, or isn't there.")  # input-safety
+    tx.forget_looks(send_id)
