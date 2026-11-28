@@ -394,3 +394,13 @@ def test_a_cards_quoted_subject_stays_as_sent() -> None:
     card = item(headline="Approve meeting: Lunch with Rufus")
     for_reader([card], ("Rufus",))
     assert card.headline == "Approve meeting: Lunch with Rufus"
+
+
+def test_a_one_line_signal_keeps_its_title_as_its_body() -> None:
+    from openexecutive.briefing.card_view import for_reader
+
+    # The body is never changed (Approve with edits starts from it), so a
+    # title that is also the body stays as the body is.
+    card = item(headline="Dana Lee pushed to main", body="Dana Lee pushed to main")
+    for_reader([card], ("Dana Lee", "Dana"))
+    assert card.headline == card.body == "Dana Lee pushed to main"

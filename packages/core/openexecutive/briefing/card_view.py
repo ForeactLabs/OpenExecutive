@@ -607,8 +607,11 @@ def for_reader(items: list[Any], reader: tuple[str, ...]) -> None:
 
     for item in items:
         # What a title quotes after ": " (a meeting's or email's subject)
-        # stays word for word.
-        item.headline = title_to_reader(item.headline, reader)
+        # stays word for word. A title that is also the card's body (a
+        # one-line signal) stays as the body is: the body is what Approve
+        # with edits starts from, so it is never changed.
+        if item.headline != getattr(item, "body", None):
+            item.headline = title_to_reader(item.headline, reader)
         view = getattr(item, "view", None)
         if view is not None:
             view.description = to_reader(view.description, reader)
