@@ -122,7 +122,7 @@ def names_of(full_name: str) -> tuple[str, ...]:
     # A first name that is also a month, a day or an everyday word ("May",
     # "Bill") is read as that word: only the full name counts.
     if first.casefold() in _WORD_NAMES:
-        return (full,)
+        return (full,) if first != full else ()
     return (full, first) if first != full and len(first) >= 2 else (full,)
 
 
