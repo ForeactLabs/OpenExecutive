@@ -1013,6 +1013,23 @@ def moved(person_id: int, send: Send) -> None:
     expire_later(due, send_id=send.id)
 
 
+def look_after_start(*, db_path: Path | None = None) -> None:
+    """At start, on the event loop: time the overdue looks of each booked
+    text still to go, which the last process held and this one doesn't
+    (``tidy`` only looks at what is overdue already). Never raises."""
+    try:
+        with _connect(db_path) as conn:
+            rows = conn.execute(
+                f"SELECT id, send_at FROM {TEXT_SENDS_TABLE} WHERE status=? AND send_at > ?",  # noqa: S608
+                (PENDING, _iso(_now())),
+            ).fetchall()
+    except Exception:
+        logging.getLogger(__name__).exception("texts: looking at booked sends failed")
+        return
+    for r in rows:
+        expire_later(datetime.fromisoformat(str(r["send_at"])), send_id=int(r["id"]))
+
+
 def forget_looks(send_id: int) -> None:
     """A booked text cancelled: its looks for being overdue aren't needed.
     On the event loop."""

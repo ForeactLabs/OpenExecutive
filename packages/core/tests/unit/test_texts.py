@@ -1819,3 +1819,23 @@ def test_moving_a_booked_text_again_keeps_only_its_own_looks(ids: dict[str, int]
         return looks
 
     assert asyncio.run(move_a_lot()) == 2
+
+
+def test_a_booked_text_gets_its_looks_back_after_a_restart(ids: dict[str, int]) -> None:
+    owner = ids["principal"]
+    _on(owner)
+    send = _book(owner, 2)
+    gone = tx.queue_send(owner, "Now", to_number="555 201 3344")
+
+    async def restart() -> dict[int, int]:
+        tx._booked_looks.clear()  # a new process holds none
+        tx.look_after_start()
+        looks = {k: len(v) for k, v in tx._booked_looks.items()}
+        for handles in tx._booked_looks.values():
+            for handle in handles:
+                handle.cancel()
+        tx._booked_looks.clear()
+        return looks
+
+    assert asyncio.run(restart()) == {send.id: 2}
+    # A send not booked for later has no looks of its own.
