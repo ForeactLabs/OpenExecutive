@@ -2532,6 +2532,16 @@ def done_lately_block(session: Any, *, now: datetime | None = None, db_path: Pat
             for i, card in (get_decision_instances(held, db_path=db_path) if held else {}).items()
         }
         zone = get_user_timezone()
+        # A text booked for later is on its way only once its time comes.
+        sending = [s.id for s in steps if s.status == SENDING]
+        booked: dict[int, datetime] = {}
+        if sending:
+            from openexecutive.delegation import texts
+
+            try:
+                booked = texts.booked_for(sending, db_path=db_path)
+            except Exception:
+                logger.warning("take_the_lead: couldn't look up booked texts", exc_info=True)
         lines = []
         for step in steps:
             try:
@@ -2555,6 +2565,9 @@ def done_lately_block(session: Any, *, now: datetime | None = None, db_path: Pat
                 )
                 card = f" (card {step.decision_id})" if step.decision_id else ""
                 state = f"waiting on {whose} OK{card}"
+            elif step.status == SENDING and step.id in booked:
+                due = booked[step.id].astimezone(zone).strftime("%a %d %b %H:%M")
+                state = f"booked for {due} from their phone, not sent yet"
             elif step.status == SENDING:
                 state = "on its way from their phone"
             elif step.status == UNSURE:

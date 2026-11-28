@@ -574,6 +574,21 @@ def link_log(send_id: int, log_id: int, *, db_path: Path | None = None) -> None:
         _settle_log(row, db_path)
 
 
+def booked_for(log_ids: list[int], *, db_path: Path | None = None) -> dict[int, datetime]:
+    """Of these log rows, the ones whose text is booked for later and hasn't
+    gone: its log row's id → when it goes."""
+    if not log_ids:
+        return {}
+    marks = ",".join("?" * len(log_ids))
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            f"SELECT log_id, send_at FROM {TEXT_SENDS_TABLE} "  # noqa: S608
+            f"WHERE log_id IN ({marks}) AND status=? AND send_at > ?",
+            (*log_ids, PENDING, _iso(_now())),
+        ).fetchall()
+    return {int(r["log_id"]): datetime.fromisoformat(str(r["send_at"])) for r in rows}
+
+
 def _settle_log(row: sqlite3.Row, db_path: Path | None = None) -> None:
     """Tell a settled send's log row how it went. Never raises."""
     try:
@@ -806,11 +821,14 @@ def expire_later(due: datetime | None = None, *, send_id: int | None = None) -> 
         for handle in _booked_looks.pop(send_id, []):
             handle.cancel()
     handles: list[asyncio.TimerHandle] = []
+
+    def look(last: bool) -> None:
+        if last and send_id is not None and _booked_looks.get(send_id) is handles:
+            del _booked_looks[send_id]  # its looks are spent: nothing left to hold
+        loop.run_in_executor(None, lambda: expire_all())
+
     for after in (SEND_WITHIN, 2 * SEND_WITHIN):
-        handles.append(loop.call_later(
-            wait + after.total_seconds() + 60,
-            lambda: loop.run_in_executor(None, lambda: expire_all()),
-        ))
+        handles.append(loop.call_later(wait + after.total_seconds() + 60, look, after == 2 * SEND_WITHIN))
     if send_id is not None:
         _booked_looks[send_id] = handles
 

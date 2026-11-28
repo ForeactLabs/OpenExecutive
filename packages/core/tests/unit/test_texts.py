@@ -1890,3 +1890,17 @@ def test_a_cancelled_booked_text_shows_when_it_was_cancelled(ids: dict[str, int]
     assert tx.threads(owner) == []
     assert tx.cancel_send(owner, send.id)
     assert tx.threads(owner) != []  # on the list now, not on the day it was booked for
+
+
+def test_a_booked_texts_spent_looks_arent_held(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tx, "expire_all", lambda: None)
+
+    async def run() -> bool:
+        tx.expire_later(datetime.now(UTC), send_id=987654)
+        handles = tx._booked_looks[987654]
+        for handle in handles:
+            handle._callback(*handle._args)  # as each fires
+            handle.cancel()
+        return 987654 in tx._booked_looks
+
+    assert asyncio.run(run()) is False
