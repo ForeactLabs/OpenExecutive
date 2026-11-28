@@ -1033,23 +1033,24 @@ def moved(person_id: int, send: Send) -> None:
     expire_later(due, send_id=send.id)
 
 
-def look_after_start(*, db_path: Path | None = None) -> None:
+def booked_to_look_at(*, db_path: Path | None = None) -> list[tuple[int, datetime]]:
+    """Each booked text still to go whose overdue looks a new process must
+    time (``look_after_start``): its id and time. That includes one whose time
+    came while it was down but whose looks haven't all run out. Off the loop."""
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            f"SELECT id, send_at FROM {TEXT_SENDS_TABLE} WHERE status IN (?, ?) AND send_at > ?",  # noqa: S608
+            (PENDING, HANDED, _iso(_now() - 2 * SEND_WITHIN)),
+        ).fetchall()
+    return [(int(r["id"]), datetime.fromisoformat(str(r["send_at"]))) for r in rows]
+
+
+def look_after_start(booked_sends: list[tuple[int, datetime]]) -> None:
     """At start, on the event loop: time the overdue looks of each booked
-    text still to go, which the last process held and this one doesn't
-    (``tidy`` only looks at what is overdue already). That includes one
-    whose time came while it was down but whose looks haven't all run out.
-    Never raises."""
-    try:
-        with _connect(db_path) as conn:
-            rows = conn.execute(
-                f"SELECT id, send_at FROM {TEXT_SENDS_TABLE} WHERE status IN (?, ?) AND send_at > ?",  # noqa: S608
-                (PENDING, HANDED, _iso(_now() - 2 * SEND_WITHIN)),
-            ).fetchall()
-    except Exception:
-        logging.getLogger(__name__).exception("texts: looking at booked sends failed")
-        return
-    for r in rows:
-        expire_later(datetime.fromisoformat(str(r["send_at"])), send_id=int(r["id"]))
+    text still to go (``booked_to_look_at``), which the last process held and
+    this one doesn't (``tidy`` only looks at what is overdue already)."""
+    for send_id, at in booked_sends:
+        expire_later(at, send_id=send_id)
 
 
 def forget_looks(send_id: int) -> None:

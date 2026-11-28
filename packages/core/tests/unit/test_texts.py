@@ -1855,7 +1855,7 @@ def test_a_booked_text_gets_its_looks_back_after_a_restart(ids: dict[str, int]) 
 
     async def restart() -> dict[int, int]:
         tx._booked_looks.clear()  # a new process holds none
-        tx.look_after_start()
+        tx.look_after_start(tx.booked_to_look_at())
         looks = {k: len(v) for k, v in tx._booked_looks.items()}
         for handles in tx._booked_looks.values():
             for handle in handles:
