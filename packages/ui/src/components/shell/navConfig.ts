@@ -286,7 +286,7 @@ export type NavSectionKey = "top" | "talk" | "do" | "company";
 
 export const NAV_SECTIONS: { key: NavSectionKey; label: string }[] = [
   { key: "top", label: "" },
-  { key: "talk", label: "Talk" },
+  { key: "talk", label: "Conversations" },
   { key: "do", label: "Get things done" },
   { key: "company", label: "Your company" },
 ];

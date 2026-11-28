@@ -49,12 +49,12 @@ test("Texts shows under Chats only while it is on for this person", () => {
   assert.ok(!links(buildDestinations()).includes("Texts → /texts"));
 });
 
-test("the sidebar puts Home on top, then Talk, Get things done and Your company", () => {
+test("the sidebar puts Home on top, then Conversations, Get things done and Your company", () => {
   const groups = (opts) =>
     groupBySection(buildDestinations(opts)).map((g) => [g.label, g.items.map((d) => d.label)]);
   assert.deepEqual(groups({ textsEnabled: true }), [
     ["", ["Home"]],
-    ["Talk", ["Chats", "Texts"]],
+    ["Conversations", ["Chats", "Texts"]],
     ["Get things done", ["Work", "Delegate"]],
     ["Your company", ["Company", "Knowledge", "Memory"]],
   ]);
