@@ -527,8 +527,12 @@ def clean_lines(raw: Any, limit: int, *, besides: list[str] | None = None) -> li
     return kept
 
 
+# Smart quotes and dashes, folded the way the other verbatim-quote checks do.
+_FOLD = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-"})
+
+
 def _squash(text: str) -> str:
-    return _SPACE_RE.sub(" ", text.replace("’", "'")).strip().lower()
+    return _SPACE_RE.sub(" ", text.translate(_FOLD)).strip().lower()
 
 
 # A promise's quote is a real sentence of theirs that says when.
@@ -675,7 +679,8 @@ def _keep(person: Any, made: dict[str, Any], material: Material, today: date, re
         for item in owed:
             # 17:00 on that day in the workspace's zone, like every other loop.
             due_at = open_loops._resolve_due(item.due.isoformat(), today=today, default_days=0)
-            what = item.what[:1].lower() + item.what[1:]
+            # "Send" reads "send" after "committed to:"; "QBR deck" stays.
+            what = item.what[:1].lower() + item.what[1:] if item.what[1:2].islower() else item.what
             try:
                 # The same per-person limit and wording every other way in uses,
                 # so the brief reads it alike and the same promise met later
