@@ -1855,3 +1855,12 @@ def test_a_booked_text_isnt_taken_as_the_reply_on_its_way(ids: dict[str, int]) -
             (tx._iso(datetime.now(UTC) - timedelta(seconds=1)), send.id),
         )
     assert tx.on_its_way(conv.id) == ["Happy birthday!"]
+
+
+def test_a_cancelled_booked_text_shows_when_it_was_cancelled(ids: dict[str, int]) -> None:
+    owner = ids["principal"]
+    _on(owner)
+    send = _book(owner, 24 * 9)
+    assert tx.threads(owner) == []
+    assert tx.cancel_send(owner, send.id)
+    assert tx.threads(owner) != []  # on the list now, not on the day it was booked for

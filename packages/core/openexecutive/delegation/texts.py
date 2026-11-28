@@ -1046,12 +1046,14 @@ CANCELLED = "You cancelled it before it went."
 def cancel_send(person_id: int, send_id: int, *, db_path: Path | None = None) -> bool:
     """Cancel one of the person's booked texts that hasn't gone: it never
     goes, and its log row says it didn't. Nobody is told; they did it.
+    Its time becomes now, so the list shows the cancel when it happened.
     False when it isn't theirs, wasn't booked or has gone."""
+    now = _iso(_now())
     with _connect(db_path) as conn:
         cur = conn.execute(
-            f"UPDATE {TEXT_SENDS_TABLE} SET status=?, error=?, done_at=? "  # noqa: S608
+            f"UPDATE {TEXT_SENDS_TABLE} SET status=?, error=?, done_at=?, send_at=? "  # noqa: S608
             "WHERE id=? AND person_id=? AND status=? AND send_at IS NOT NULL",
-            (FAILED, CANCELLED, _iso(_now()), send_id, person_id, PENDING),
+            (FAILED, CANCELLED, now, now, send_id, person_id, PENDING),
         )
         if cur.rowcount != 1:
             return False
