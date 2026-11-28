@@ -386,3 +386,11 @@ def test_a_card_that_names_its_reader_says_you() -> None:
     for_reader([theirs], ("Dana Lee", "Dana"))
     assert theirs.headline == "Call to Rufus"
     assert theirs.view is not None and theirs.view.happened == "The call to Rufus ended."
+
+
+def test_a_cards_quoted_subject_stays_as_sent() -> None:
+    from openexecutive.briefing.card_view import for_reader
+
+    card = item(headline="Approve meeting: Lunch with Rufus")
+    for_reader([card], ("Rufus",))
+    assert card.headline == "Approve meeting: Lunch with Rufus"

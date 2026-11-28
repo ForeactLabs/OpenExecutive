@@ -200,3 +200,11 @@ def _sentence(text: str, names: tuple[str, ...]) -> str:
     out = subject_be.sub(lambda m: f"You {_SUBJECT_VERBS[m.group('v')]}", out)
     out = subject_past.sub("You", out)
     return obj.sub(lambda m: f"{m.group('w')} you", out)
+
+
+def title_to_reader(title: str, reader: Iterable[str]) -> str:
+    """:func:`to_reader` for a row's title, up to its first ": ". What
+    follows is quoted as it was sent (an email's subject: "Emailed Sam:
+    Rufus is out Friday") and stays word for word."""
+    head, sep, quoted = title.partition(": ")
+    return to_reader(head, reader) + sep + quoted

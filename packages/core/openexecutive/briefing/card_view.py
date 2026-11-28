@@ -603,10 +603,12 @@ def for_reader(items: list[Any], reader: tuple[str, ...]) -> None:
     them back."""
     if not reader:
         return
-    from openexecutive.people.you import to_reader
+    from openexecutive.people.you import title_to_reader, to_reader
 
     for item in items:
-        item.headline = to_reader(item.headline, reader)
+        # What a title quotes after ": " (a meeting's or email's subject)
+        # stays word for word.
+        item.headline = title_to_reader(item.headline, reader)
         view = getattr(item, "view", None)
         if view is not None:
             view.description = to_reader(view.description, reader)

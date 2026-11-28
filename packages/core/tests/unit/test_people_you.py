@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from openexecutive.people.you import is_reader, names_of, to_reader
+from openexecutive.people.you import is_reader, names_of, title_to_reader, to_reader
 
 RUFUS = names_of("Rufus")
 DANA = names_of("Dana Lee")
@@ -122,3 +122,8 @@ def test_a_shared_first_name_counts_only_in_full(tmp_path, monkeypatch: pytest.M
     people_store.upsert_person(full_name="Rufus Smith", email="rs@example.com", kind="contact")
     rufus = people_store.upsert_person(full_name="Rufus", email="rufus@example.com")
     assert names_for(rufus) == ()
+
+
+def test_a_title_keeps_what_it_quotes() -> None:
+    assert title_to_reader("Replied to Rufus: Rufus is out Friday", RUFUS) == "Replied to you: Rufus is out Friday"
+    assert title_to_reader("Called Rufus", RUFUS) == "Called you"
