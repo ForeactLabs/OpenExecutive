@@ -3171,12 +3171,14 @@ memory:
       check_note runs on their words, their name and a few retelling words
       (history_heard._RETOLD). Same switch and exclusions; no daily
       pass count (it runs only for an answer to an errand they asked for).
-    - Chat and heard notes pass skip_repeats to history.add_notes: against
+    - Chat notes pass skip_repeats to history.add_notes: against
       notes from the same source and counterpart only, one with the same
       kind and the same quote, or the same kind, the same figures, date words, names
       and negations (history._specifics) and the same summary content words,
       as a note from the last day (and the same due date) is not stored.
       A changed answer (8 not 6, Thursday not Tuesday, "won't", late not home) is new.
+      Heard notes don't: one per errand is texts.errand_sent's (heard_since),
+      so the same answer to tomorrow's errand is tomorrow's note.
     - Who someone is to the person ("JR is my son") or a standing preference
       is not a note but a fact of their own: remember_fact with about_me
       true (kept for them alone), from the chat or from the review after it

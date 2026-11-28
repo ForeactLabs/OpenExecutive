@@ -28,9 +28,11 @@ any other channel that carries a reply, such as a call, can pass it to
 home for dinner at 6"), kind ``heard``, ``trust`` ``medium``, with who said
 it as the counterpart (``memory.history_heard``).
 
-A note from chat or from what someone said back that repeats one the person
-already has from the last day (the same kind and the same words said another way, or
-the same quote) is not stored again (``_repeats``).
+A chat note that repeats one the person already has from the last day
+(the same kind and the same words said another way, or the same quote) is
+not stored again (``_repeats``). What someone said back is kept once per
+errand instead (``delegation.texts.errand_sent``), so the same answer to a
+new errand is a new note.
 
 **Who reads them.** A note's ``visibility`` is ``private``: its own person
 alone, never the principal, and only in a conversation nobody else can read

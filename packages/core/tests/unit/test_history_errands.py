@@ -257,6 +257,15 @@ def test_the_answer_is_kept_as_a_heard_note(roster: SimpleNamespace, model: dict
     assert model["systems"] == [hh.HEARD_PROMPT]
 
 
+def test_the_same_answer_to_a_new_errand_is_kept_again(roster: SimpleNamespace, model: dict[str, Any]) -> None:
+    # One note per errand is texts.errand_sent's job: the same "yes, home at
+    # 6" to tonight's errand is tonight's answer, not a repeat of last night's.
+    model["notes"] = [{"kind": "heard", "summary": "Heard from JR he'll be home by 6.", "quote": "Home by 6, save me"}]
+    assert len(_heard(roster.principal)) == 1
+    assert len(_heard(roster.principal, said_at=WHEN + timedelta(hours=23))) == 1
+    assert len(h.list_notes(roster.principal)) == 2
+
+
 @pytest.mark.parametrize(
     "raw",
     [

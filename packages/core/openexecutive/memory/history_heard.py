@@ -131,7 +131,7 @@ async def note_heard(
             return []
         ids = history.add_notes(
             person_id, notes, source=SOURCE_ERRAND_REPLY, channel=channel, conversation_ref=conversation_ref,
-            counterpart=who, subject="", trust="medium", occurred_at=when, skip_repeats=True,
+            counterpart=who, subject="", trust="medium", occurred_at=when,
         )
     except Exception:
         logger.warning("history: noting a reply failed", exc_info=True)
