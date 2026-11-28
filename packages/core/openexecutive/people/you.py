@@ -92,6 +92,11 @@ _IRREGULAR_PAST = (
 )
 
 
+_VERB_NEXT = re.compile(
+    rf"\s+(?:is|was|has|are|were|have|had|does|did|will|would|can|could|should|[a-z]+(?:ed|s)|{'|'.join(_IRREGULAR_PAST)})\b"
+)
+
+
 def _clean(name: str) -> str:
     return " ".join((name or "").split())
 
@@ -221,7 +226,14 @@ def _sentence(text: str, names: tuple[str, ...]) -> str:
     out = possessive.sub(own, text)
     out = subject_be.sub(lambda m: f"You {_SUBJECT_VERBS[m.group('v')]}", out)
     out = subject_past.sub("You", out)
-    return obj.sub(lambda m: f"{m.group('w')} you", out)
+    def obj_you(m: re.Match[str]) -> str:
+        # After "and"/"or" a name before a verb is the subject of its own
+        # clause ("Sam and Dana has signed"), whose verb would stay wrong.
+        if m.group("w").casefold() in ("and", "or") and _VERB_NEXT.match(m.string, m.end()):
+            return m.group(0)
+        return f"{m.group('w')} you"
+
+    return obj.sub(obj_you, out)
 
 
 def title_to_reader(title: str, reader: Iterable[str]) -> str:
