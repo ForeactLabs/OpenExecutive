@@ -934,6 +934,16 @@ async def _keep_shot(shot: Any, file_name: str, out: dict[str, Any]) -> None:
         )
         return
     session_id = getattr(current_session.get(), "session_id", None)
+    # A name the conversation already has gets " (2)", " (3)": each look
+    # saved is a picture of its own, never one put over an earlier file.
+    taken = set(await asyncio.to_thread(
+        conversation_files.names, session_id if isinstance(session_id, str) else None,
+    ))
+    stem = file_name.removesuffix(".jpg")
+    n = 2
+    while file_name in taken:
+        file_name = f"{stem} ({n}).jpg"
+        n += 1
     try:
         data = base64.b64decode(str(shot["data"]), validate=True)
     except (binascii.Error, ValueError):
