@@ -72,7 +72,7 @@ MEETINGS_TO_LIST = 12
 # What it keeps.
 CARD_LINES = 5
 MORE_LINES = 6
-LINE_MAX = 160
+LINE_MAX = 240  # 25 words of prose naming three or four people
 OWED_MAX = 5
 REPEATS_MAX = 3
 # How far ahead a promise's date may be to become an open loop.

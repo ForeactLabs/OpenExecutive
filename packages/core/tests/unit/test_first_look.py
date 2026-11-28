@@ -117,7 +117,7 @@ def test_a_line_is_one_short_plain_sentence() -> None:
     assert first_look.clean_line("Mail priya@x.example often") == ""
     assert first_look.clean_line("See https://x.example") == ""
     assert first_look.clean_line("<b>bold</b>") == ""
-    assert first_look.clean_line("x" * 200) == ""
+    assert first_look.clean_line("x" * 300) == ""
     assert first_look.clean_lines(["A.", "a.", "B.", "", 3], 5) == ["A.", "B."]
     assert first_look.clean_lines(["A.", "B."], 5, besides=["A."]) == ["B."]
 
