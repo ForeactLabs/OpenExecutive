@@ -1125,7 +1125,7 @@ def threads(person_id: int, *, limit: int = 50, per: int = 20, db_path: Path | N
         convs = conn.execute(
             f"SELECT c.* FROM {TEXT_CONVERSATIONS_TABLE} c WHERE c.person_id=? ORDER BY MAX("
             "c.updated_at, COALESCE(c.note_at, ''), "
-            f"COALESCE((SELECT MAX(s.created_at) FROM {TEXT_SENDS_TABLE} s WHERE s.conversation_id=c.id "
+            f"COALESCE((SELECT MAX(COALESCE(s.send_at, s.created_at)) FROM {TEXT_SENDS_TABLE} s WHERE s.conversation_id=c.id "
             "AND (s.send_at IS NULL OR s.send_at <= ?)), '')"
             ") DESC LIMIT ?",
             (person_id, now, limit),
