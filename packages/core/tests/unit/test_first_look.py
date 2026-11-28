@@ -149,6 +149,15 @@ def test_a_relative_promise_from_an_old_mail_is_not_dated_ahead() -> None:
     named = [("2026-11-20", "Thanks all. I will send the deck on Friday, December 18 after the board.")]
     dec18 = {"what": "Send the deck", "due_date": "2026-12-18", "quote": "I will send the deck on Friday, December 18"}
     assert [o.what for o in first_look.clean_owed([dec18], named, today=today)] == ["Send the deck"]
+    # Words that only start like a month ("marketing 2025", "decided 3") or a
+    # fraction are no date, so an old "by Friday" stays bound to its mail.
+    for text in ("I'll send the marketing 2025 plan by Friday", "We decided 3 things, I will send notes by Friday",
+                 "I will get you the remaining 2/3 of the deck by Friday"):
+        stale = [("2026-09-01", text + ".")]
+        assert first_look.clean_owed([{"what": "Send it", "due_date": "2026-11-27", "quote": text}], stale, today=today) == []
+    # A named date must be the due date.
+    wrong = {**dec18, "due_date": "2026-12-11"}
+    assert first_look.clean_owed([wrong], named, today=today) == []
     # Smart quotes in the mail match the model's plain ones.
     smart = [("2026-11-18", "I’ll send the “Q4 plan” by Friday — promise.")]
     q4 = {"what": "Send the Q4 plan", "due_date": "2026-11-20", "quote": 'I\'ll send the "Q4 plan" by Friday'}

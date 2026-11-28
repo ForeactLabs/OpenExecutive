@@ -535,11 +535,36 @@ def _squash(text: str) -> str:
     return _SPACE_RE.sub(" ", text.translate(_FOLD)).strip().lower()
 
 
+# A calendar date in a quote: "Dec 18", "18 December", "by 12/18". The month
+# ends at a word boundary, so "marketing 2025" or "decided 3" is no date, and
+# a bare fraction ("2/3 of the deck") counts only after by/on/until/due.
+_MONTH = r"\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)\b\.?"
+_ABSOLUTE = (
+    _MONTH + r"\s+(?P<d1>\d{1,2})(st|nd|rd|th)?\b|\b(?P<d2>\d{1,2})(st|nd|rd|th)?\s+(of\s+)?(?P<m2>" + _MONTH[2:]
+    + r")|\b(by|on|until|before|due)\s+(?P<nm>\d{1,2})/(?P<nd>\d{1,2})\b"
+)
+_ABSOLUTE_RE = re.compile(_ABSOLUTE)
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+
+
+def _named_day(quote: str) -> tuple[int, int] | None:
+    """(month, day) a quote names, when it names one."""
+    m = _ABSOLUTE_RE.search(quote)
+    if m is None:
+        return None
+    try:
+        if m.group("nm"):
+            return int(m.group("nm")), int(m.group("nd"))
+        word = (m.group(1) if m.group("d1") else m.group("m2")).rstrip(".")
+        return _MONTHS.index(word[:3]) + 1, int(m.group("d1") or m.group("d2"))
+    except (ValueError, TypeError):
+        return None
+
+
 # A promise's quote is a real sentence of theirs that says when.
 QUOTE_MIN = 20
 _WHEN_RE = re.compile(
-    r"\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\b(by|on|next|this|until|before) (mon|tues?|wed|thu(rs?)?|fri|sat|sun)\b\.?|\b(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)"
-    r"[a-z]*\.?\s*\d|\b\d{1,2}(st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)|\d{1,2}/\d{1,2}|"
+    r"\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\b(by|on|next|this|until|before) (mon|tues?|wed|thu(rs?)?|fri|sat|sun)\b\.?|" + _ABSOLUTE + r"|"
     r"\btomorrow\b|\btonight\b|\bnext (week|month)\b|\bend of (the )?(day|week|month)\b|\beo[dw]\b",
 )
 
@@ -555,10 +580,6 @@ class Owed:
 _RELATIVE_RE = re.compile(
     r"\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\b(by|on|next|this|until|before) (mon|tues?|wed|thu(rs?)?|fri|sat|sun)\b\.?|\btomorrow\b|\btonight\b|"
     r"\bnext week\b|\bend of (the )?(day|week)\b|\beo[dw]\b",
-)
-_ABSOLUTE_RE = re.compile(
-    r"\b(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?\s*\d|"
-    r"\b\d{1,2}(st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)|\b\d{1,2}/\d{1,2}\b",
 )
 _RELATIVE_MONTH_RE = re.compile(r"\bnext month\b|\bend of (the )?month\b")
 RELATIVE_AHEAD = timedelta(days=14)
@@ -600,8 +621,12 @@ def clean_owed(raw: Any, sent: list[tuple[str, str]], *, today: date) -> list[Ow
             continue
         if due < today or due > today + OWED_AHEAD:
             continue
-        if _ABSOLUTE_RE.search(quote):
-            ahead: timedelta | None = None  # "Friday, Dec 18" names its own day
+        named = _named_day(quote)
+        if named is not None:
+            # "Friday, Dec 18" names its own day: the due date must be it.
+            if (due.month, due.day) != named:
+                continue
+            ahead: timedelta | None = None
         elif _RELATIVE_RE.search(quote):
             ahead = RELATIVE_AHEAD
         elif _RELATIVE_MONTH_RE.search(quote):
