@@ -3235,6 +3235,19 @@ memory:
       never a teammate's notes. A run that used any is private_to_principal
       (the run history keeps PRIVATE_RUN_ARTIFACT) and the note ids with
       their state enter the fingerprint.
+    - First look (briefing.first_look) learns from a person's own mail once,
+      the first time they turn Act as me on with their mailbox connected (and,
+      once, for anyone who already had it on when it shipped): their
+      own sent words from 90 days and their calendar (30 back, 30 ahead), one
+      background-model call, up to 5 card lines and 6 more. A dated promise
+      quoted word for word from their sent words becomes a private open loop;
+      repeated work becomes a take-on workflow offer. Home shows the caller's
+      own card (GET /today first_look; POST /today/first-look/dismiss keeps the
+      lines, /forget drops them; GET /today/first-look feeds Memory's From
+      your email). Order-like lines are dropped. The lines reach only the person's own
+      conversation as a <first_look> user-turn block. Reading is not a step:
+      nothing holds or asks. Once per person; not connected yet retries hourly,
+      a failure after 6h, 3 tries at most.
     - The first week (briefing.first_week, seven days from the principal's
       People row) gives the briefs a GETTING STARTED block so a new install
       is never "quiet": goal rows or, while there are none (setup saves
@@ -12991,7 +13004,12 @@ delegation:
     OK gives them nothing they lack, and their texts stay off other lists.
     A send waits for the browser (long-poll
     GET /delegation/texts/next, at most 20 s); untaken in an hour it fails
-    with a reason and the chat is told. Never claims sent before Google
+    with a reason and the chat is told. A text booked for later (send_text
+    at, ISO 8601 with offset, up to 30 days ahead; Rufus 2026-11-28 wanted
+    Texts to schedule like Calls) keeps send_at: not handed out before then,
+    its hour counts from then, hidden from the Texts list until it goes, and
+    listed, moved or cancelled under Coming up (GET/PUT/DELETE
+    /delegation/texts/booked); its Take the lead row is "sending" until it goes. Never claims sent before Google
     Messages shows it. A turn no chat shows (new texts, an approved card)
     tells a text that didn't go on a card of the person's own (source texts,
     a personal source). A turn that read mail never reads texts
