@@ -1111,3 +1111,4 @@ def test_a_cards_line_names_people() -> None:
     # model writes names people and never says "you" about one of them.
     assert "never as \"you\"" in card_talk.SYSTEM
     assert "only what the card says" in " ".join(card_talk.SYSTEM.split())
+    assert "keep its \"you\"" in card_talk.SYSTEM
