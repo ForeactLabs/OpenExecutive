@@ -894,6 +894,9 @@ _checked: dict[int, datetime] = {}
 # People whose first look is over (done, forgotten or out of tries): never
 # looked at again in this process.
 _settled: set[int] = set()
+# When _due was last read (in this process).
+_last_look: datetime | None = None
+LOOK_EVERY = timedelta(minutes=5)
 
 
 def _due(now: datetime) -> list[int]:
@@ -955,7 +958,7 @@ def maybe_run(now: datetime) -> bool:
     """Start the due first looks as one task when none is running and the
     Executive may work in the background. True when it started one. Never
     raises."""
-    global _task
+    global _task, _last_look
     try:
         if _task is not None and not _task.done():
             return False
@@ -966,6 +969,11 @@ def maybe_run(now: datetime) -> bool:
 
         if _client_slot_active() or not take_on.hooks.background_on():
             return False
+        # Who is due is read at most every LOOK_EVERY, not every tick: most
+        # ticks find nobody and needn't touch the company DB.
+        if _last_look is not None and now - _last_look < LOOK_EVERY:
+            return False
+        _last_look = now
         due = _due(now)
         if not due:
             return False

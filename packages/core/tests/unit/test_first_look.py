@@ -42,6 +42,7 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     monkeypatch.setattr(gmail_mod, "gmail_status", connected)
     first_look._checked.clear()
     first_look._settled.clear()
+    first_look._last_look = None
     people_registry.invalidate()
     yield path
     people_registry.invalidate()
