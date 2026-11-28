@@ -586,10 +586,25 @@ RELATIVE_AHEAD = timedelta(days=14)
 RELATIVE_MONTH_AHEAD = timedelta(days=45)
 
 
-def _fits(due: date, sent_on: date | None, ahead: timedelta | None) -> bool:
+_WEEKDAY_RE = re.compile(
+    r"\b(?P<next>next )?(?P<full>monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|"
+    r"\b(?P<prep>by|on|next|this|until|before) (?P<short>mon|tues?|wed|thu(rs?)?|fri|sat|sun)\b"
+)
+_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def _fits(due: date, sent_on: date | None, ahead: timedelta | None, weekday: tuple[int, bool] | None = None) -> bool:
     if sent_on is None:
-        return ahead is None
-    return due >= sent_on and (ahead is None or due <= sent_on + ahead)
+        return ahead is None and weekday is None
+    if due < sent_on or (ahead is not None and due > sent_on + ahead):
+        return False
+    if weekday is not None:
+        # "by Friday" is the first Friday after the mail; "next Friday" may be
+        # the one after.
+        day, later = weekday
+        if due.weekday() != day or due > sent_on + timedelta(days=14 if later else 7):
+            return False
+    return True
 
 
 def clean_owed(raw: Any, sent: list[tuple[str, str]], *, today: date) -> list[Owed]:
@@ -633,7 +648,11 @@ def clean_owed(raw: Any, sent: list[tuple[str, str]], *, today: date) -> list[Ow
             ahead = RELATIVE_MONTH_AHEAD
         else:
             ahead = None
-        if not any(quote in words and _fits(due, day, ahead) for day, words in mails):
+        weekday: tuple[int, bool] | None = None
+        if named is None and (wd := _WEEKDAY_RE.search(quote)):
+            name = wd.group("full") or wd.group("short")
+            weekday = (_WEEKDAYS.index(name[:3]), bool(wd.group("next")) or wd.group("prep") == "next")
+        if not any(quote in words and _fits(due, day, ahead, weekday) for day, words in mails):
             continue
         kept.append(Owed(what, due))
         if len(kept) >= OWED_MAX:

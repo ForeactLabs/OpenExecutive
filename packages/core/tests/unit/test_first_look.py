@@ -145,6 +145,12 @@ def test_a_relative_promise_from_an_old_mail_is_not_dated_ahead() -> None:
     recent = [("2026-11-18", "Thanks Priya. I'll send you the deck by Friday, after the review.")]
     promise = {**promise, "due_date": "2026-11-20"}
     assert [o.what for o in first_look.clean_owed([promise], recent, today=today)] == ["Send Priya the deck"]
+    # "by Friday" is the Friday after the mail: a passed one, or another weekday, is dropped.
+    wed = [("2026-11-25", "Hi all, I will send the deck over by Friday with the numbers.")]
+    late = {"what": "Send the deck", "due_date": "2026-12-03", "quote": "I will send the deck over by Friday"}
+    assert first_look.clean_owed([late], wed, today=date(2026, 11, 28)) == []
+    fri = {**late, "due_date": "2026-11-27"}
+    assert [o.what for o in first_look.clean_owed([fri], wed, today=date(2026, 11, 26))] == ["Send the deck"]
     # A weekday beside a full date is not relative: "Friday, December 18" is kept.
     named = [("2026-11-20", "Thanks all. I will send the deck on Friday, December 18 after the board.")]
     dec18 = {"what": "Send the deck", "due_date": "2026-12-18", "quote": "I will send the deck on Friday, December 18"}
