@@ -78,3 +78,19 @@ def test_is_reader() -> None:
     assert is_reader("dana", DANA)
     assert is_reader(" Dana  Lee ", DANA)
     assert not is_reader("Sam", DANA)
+
+
+def test_a_shared_first_name_counts_only_in_full(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.people import store as people_store
+    from openexecutive.people.you import names_for
+
+    monkeypatch.setattr(people_store, "DB_PATH", tmp_path / "people.db")
+    people_store.initialize_db()
+    lee = people_store.upsert_person(full_name="Dana Lee", email="lee@example.com")
+    sam = people_store.upsert_person(full_name="Sam Reyes", email="sam@example.com")
+    assert names_for(lee) == ("Dana Lee", "Dana")
+    people_store.upsert_person(full_name="Dana Kim", email="kim@example.com")
+    assert names_for(lee) == ("Dana Lee",)
+    assert to_reader("Call to Dana", names_for(lee)) == "Call to Dana"
+    assert names_for(sam) == ("Sam Reyes", "Sam")
+    assert names_for(None) == ()

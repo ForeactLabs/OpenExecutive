@@ -3588,3 +3588,25 @@ def test_a_teammates_broken_mailbox_is_on_their_home(tmp_path: Path, monkeypatch
     assert [r["key"] for r in sams] == ["reconnect:mailbox"]
     owners = client.get("/today", headers={"x-caller-email": "jordan@example.com"}).json()["waiting_elsewhere"]
     assert [r["key"] for r in owners][:1] == ["reconnect:google_workspace"]
+
+
+def test_a_card_that_names_the_reader_says_you_only_to_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """people.you on Home: the card is stored with the name; the person it
+    names reads "you", anyone else reads the name."""
+    db = tmp_path / "you.db"
+    _setup_isolated_db(db, monkeypatch)
+    people_store.upsert_person(full_name="Jordan", is_principal=True, email="jordan@example.com", db_path=db)
+    people_store.upsert_person(full_name="Sam Reyes", email="sam@example.com", db_path=db)
+    alert_store.insert_alert(
+        source="system", external_id="you-1", severity="low",
+        headline="Sam Reyes called Jordan", body="Sam Reyes called Jordan about the lease.", db_path=db,
+    )
+
+    def headline(email: str) -> str:
+        proposals = _make_client().get("/today", headers={"x-caller-email": email}).json()["proposals"]
+        return str(next(p["headline"] for p in proposals if "called" in p["headline"]))
+
+    assert headline("jordan@example.com") == "Sam Reyes called you"
+    assert alert_store.list_alerts(db_path=db)[0].headline == "Sam Reyes called Jordan"

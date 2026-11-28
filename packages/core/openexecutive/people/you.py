@@ -83,12 +83,25 @@ def names_for(person_id: int | None) -> tuple[str, ...]:
     if person_id is None:
         return ()
     try:
-        from openexecutive.people.store import get_person
+        from openexecutive.people.store import get_person, list_people
 
         person = get_person(person_id)
+        if person is None:
+            return ()
+        names = names_of(person.full_name)
+        if len(names) < 2:
+            return names
+        # A first name someone else on People shares could be either of
+        # them ("Calling Dana" for Dana Kim, read by Dana Lee): then only
+        # the full name counts.
+        first = names[1].casefold()
+        shared = any(
+            p.id != person_id and _clean(p.full_name).split(" ")[0].casefold() == first
+            for p in list_people()
+        )
     except Exception:  # noqa: BLE001 - words only: the name stays
         return ()
-    return names_of(person.full_name) if person is not None else ()
+    return names[:1] if shared else names
 
 
 def is_reader(name: str, reader: Iterable[str]) -> bool:
