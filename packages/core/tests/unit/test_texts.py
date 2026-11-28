@@ -570,6 +570,26 @@ def test_an_approved_card_sends_only_from_its_own_persons_phone(ids: dict[str, i
         current_session.reset(token)
 
 
+def test_a_booked_text_approved_after_its_time_doesnt_go_late(ids: dict[str, int]) -> None:
+    # A text tied to a time may no longer fit once the time has passed, so a
+    # late yes doesn't send it: the card's outcome says it lapsed.
+    from openexecutive.orchestrator import levels
+
+    _on(ids["principal"])
+    tx.record(ids["principal"], [_item("a")])
+    (theirs,) = tx.conversations(ids["principal"])
+    past = (datetime.now(UTC) - timedelta(minutes=20)).isoformat()
+    token = current_session.set(Session(unattended=True))
+    try:
+        with levels.approved(ids["principal"]):
+            out = json.loads(asyncio.run(
+                text_tools.handle_send_text({"conversation_id": theirs.id, "text": "See you at 9", "at": past})
+            ))
+        assert "that time has passed" in out["error"] and tx.take_send(ids["principal"]) is None
+    finally:
+        current_session.reset(token)
+
+
 def test_a_card_from_the_turn_on_new_texts_sends_when_its_person_taps_it(
     ids: dict[str, int], as_turn_for: Any,
 ) -> None:
