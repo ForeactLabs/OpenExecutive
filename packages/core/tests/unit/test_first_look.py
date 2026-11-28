@@ -145,6 +145,10 @@ def test_a_relative_promise_from_an_old_mail_is_not_dated_ahead() -> None:
     recent = [("2026-11-18", "Thanks Priya. I'll send you the deck by Friday, after the review.")]
     promise = {**promise, "due_date": "2026-11-20"}
     assert [o.what for o in first_look.clean_owed([promise], recent, today=today)] == ["Send Priya the deck"]
+    # A weekday beside a full date is not relative: "Friday, December 18" is kept.
+    named = [("2026-11-20", "Thanks all. I will send the deck on Friday, December 18 after the board.")]
+    dec18 = {"what": "Send the deck", "due_date": "2026-12-18", "quote": "I will send the deck on Friday, December 18"}
+    assert [o.what for o in first_look.clean_owed([dec18], named, today=today)] == ["Send the deck"]
     # Smart quotes in the mail match the model's plain ones.
     smart = [("2026-11-18", "I’ll send the “Q4 plan” by Friday — promise.")]
     q4 = {"what": "Send the Q4 plan", "due_date": "2026-11-20", "quote": 'I\'ll send the "Q4 plan" by Friday'}

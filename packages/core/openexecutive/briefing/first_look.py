@@ -556,6 +556,10 @@ _RELATIVE_RE = re.compile(
     r"\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\b(by|on|next|this|until|before) (mon|tues?|wed|thu(rs?)?|fri|sat|sun)\b\.?|\btomorrow\b|\btonight\b|"
     r"\bnext week\b|\bend of (the )?(day|week)\b|\beo[dw]\b",
 )
+_ABSOLUTE_RE = re.compile(
+    r"\b(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?\s*\d|"
+    r"\b\d{1,2}(st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)|\b\d{1,2}/\d{1,2}\b",
+)
 _RELATIVE_MONTH_RE = re.compile(r"\bnext month\b|\bend of (the )?month\b")
 RELATIVE_AHEAD = timedelta(days=14)
 RELATIVE_MONTH_AHEAD = timedelta(days=45)
@@ -596,8 +600,10 @@ def clean_owed(raw: Any, sent: list[tuple[str, str]], *, today: date) -> list[Ow
             continue
         if due < today or due > today + OWED_AHEAD:
             continue
-        if _RELATIVE_RE.search(quote):
-            ahead: timedelta | None = RELATIVE_AHEAD
+        if _ABSOLUTE_RE.search(quote):
+            ahead: timedelta | None = None  # "Friday, Dec 18" names its own day
+        elif _RELATIVE_RE.search(quote):
+            ahead = RELATIVE_AHEAD
         elif _RELATIVE_MONTH_RE.search(quote):
             ahead = RELATIVE_MONTH_AHEAD
         else:
