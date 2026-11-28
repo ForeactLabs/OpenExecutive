@@ -812,22 +812,24 @@ async def run_person(person: Any, *, gmail: Any = None, now: datetime | None = N
     moment = now or _now()
     if person is None or person.id is None or not person.email:
         return RunResult("off")
-    try:
-        if not await asyncio.to_thread(is_enabled, person.id) or not can_delegate(person):
-            return RunResult("act_as_me_off")
-        if not await asyncio.to_thread(claim, person.id, moment):
-            return RunResult("already")
-    except (OSError, sqlite3.Error):
-        logger.warning("first_look: couldn't start", exc_info=True)
-        return RunResult("error")
     email = normalize_email(person.email)
     client = gmail if gmail is not None else gmail_for(email)
     try:
+        if not await asyncio.to_thread(is_enabled, person.id) or not can_delegate(person):
+            return RunResult("act_as_me_off")
+        # Is the mailbox usable, before claiming: a claim shows "getting to
+        # know your email" on Home, so only a run that reads mail makes one.
         with rows_for_person(person.id):
             status = await gmail_status(email, gmail=client)
-            if status != "connected":
-                await asyncio.to_thread(release, person.id)
-                return RunResult(str(status))
+        if status != "connected":
+            return RunResult(str(status))
+        if not await asyncio.to_thread(claim, person.id, moment):
+            return RunResult("already")
+    except (OSError, sqlite3.Error, GmailError):
+        logger.warning("first_look: couldn't start", exc_info=True)
+        return RunResult("error")
+    try:
+        with rows_for_person(person.id):
             own = {email, normalize_email(get_settings().exec_email_address)}
             own |= {normalize_email(a) for a in await client.send_as_addresses()}
             material = await gather(client, own=own, now=moment)
