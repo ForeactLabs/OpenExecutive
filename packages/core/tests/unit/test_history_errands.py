@@ -198,6 +198,7 @@ def test_a_different_note_or_an_old_one_is_kept(roster: SimpleNamespace) -> None
         ("agreed", "Decided the promotion is 20% off.", "Decided the promotion is 30% off."),
         ("promised", "Said they will send the deck to Dana Lee.", "Said they will send the deck to Marcus Lee."),
         ("heard", "Heard from JR he will be home for dinner.", "Heard from JR he will be late for dinner."),
+        ("agreed", "Agreed Dana sends Lee the deck on Friday.", "Agreed Lee sends Dana the deck on Friday."),
         ("heard", "Heard from JR he will be home for dinner.", "Heard from JR he will skip dinner."),
         ("shared", "Said the deck goes out today.", "Said the deck goes out tomorrow."),
         ("promised", "Agreed to send Dana the contract.", "Agreed to send Dana the invoice."),

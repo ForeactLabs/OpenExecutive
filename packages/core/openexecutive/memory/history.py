@@ -737,25 +737,28 @@ _NEGATIONS = frozenset({
 })
 
 
-def _specifics(text: str) -> tuple[frozenset[float], frozenset[str]]:
+def _specifics(text: str) -> tuple[frozenset[float], frozenset[str], tuple[str, ...]]:
     """What must be the same for two notes to be one: every figure, and every
     date word, negation and name (a capitalised word after the first), in
-    full. "home at 6" and "home at 8", "Tuesday" and "Thursday", "will be
-    home" and "will not be home" are different notes."""
+    full, with the names in the same order. "home at 6" and "home at 8",
+    "Tuesday" and "Thursday", "will be home" and "will not be home", "Dana
+    sends Lee" and "Lee sends Dana" are different notes."""
     from openexecutive.memory.episodic import _normalize_for_quote_match
     from openexecutive.orchestrator.fact_tools import _DATE_WORDS, _WORD, _bare, _numbers_in
 
     folded = _normalize_for_quote_match(text)
     words: set[str] = set()
+    names: list[str] = []
     for i, m in enumerate(_WORD.finditer(text)):
         bare = _bare(m.group(0))
         if i > 0 and bare[:1].isupper():
             words.add(bare.lower())
+            names.append(bare.lower())
     for w in folded.split():
         w = w.strip(".,;:!?\"()")
         if w in _DATE_WORDS or w in _NEGATIONS or w.endswith("n't"):
             words.add(w)
-    return frozenset(_numbers_in(text)), frozenset(words)
+    return frozenset(_numbers_in(text)), frozenset(words), tuple(names)
 
 
 def _repeats(note: NewNote, recent: list[_Recent]) -> bool:
