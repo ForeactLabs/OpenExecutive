@@ -97,6 +97,12 @@ _VERB_NEXT = re.compile(
 )
 
 
+_DATE_WORDS = frozenset({
+    "january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+    "november", "december", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+})
+
+
 def _clean(name: str) -> str:
     return " ".join((name or "").split())
 
@@ -108,6 +114,10 @@ def names_of(full_name: str) -> tuple[str, ...]:
     if len(full) < 2:
         return ()
     first = full.split(" ")[0]
+    # A first name that is also a month or a day ("May", "June") is read as
+    # the date it more often is: only the full name counts.
+    if first.casefold() in _DATE_WORDS:
+        return (full,)
     return (full, first) if first != full and len(first) >= 2 else (full,)
 
 
@@ -157,7 +167,7 @@ def _patterns(names: tuple[str, ...]) -> tuple[re.Pattern[str], ...]:
     # Lee, not in "Dana Kim"; "Rufus" not in "Rufus Smith").
     # A capital in any script, or a lowercase particle ("van der Berg", "de
     # la Cruz"), carries a surname on.
-    alts = [rf"{re.escape(n)}(?!\s+(?:[A-Z]|[^\W\d_a-zA-Z]|(?:{_PARTICLES})\s+[^\W\d_]))" for n in names]
+    alts = [rf"{re.escape(n)}(?!\s+(?:\d|[A-Z]|[^\W\d_a-zA-Z]|(?:{_PARTICLES})\s+[^\W\d_]))" for n in names]
     # A name after a title ("Dr. Dana Lee") is someone's formal name: kept.
     titled = "".join(rf"(?<!\b{t}\.\s)(?<!\b{t}\s)" for t in _TITLES)
     name = rf"(?<![\w@.'’-]){titled}(?:{'|'.join(alts)})(?![\w@-]|\.\w)"
@@ -167,7 +177,8 @@ def _patterns(names: tuple[str, ...]) -> tuple[re.Pattern[str], ...]:
     start = r"(?:^|(?<=[.!?]\s)|(?<=\n))"
     return (
         # 0: possessive
-        re.compile(rf"(?P<n>{name})(?:'s|’s)(?=\s+(?:{owned})\b)"),
+        # (not "Sam and Dana's meeting": a meeting both of them share)
+        re.compile(rf"(?<!\band\s)(?<!\bor\s)(?P<n>{name})(?:'s|’s)(?=\s+(?:{owned})\b)"),
         # 1: subject + is/was/has
         re.compile(rf"{start}{name}\s+(?P<v>is|was|has)\b"),
         # 2: subject + past tense
