@@ -160,7 +160,7 @@ def _patterns(names: tuple[str, ...]) -> tuple[re.Pattern[str], ...]:
     alts = [rf"{re.escape(n)}(?!\s+(?:[A-Z]|[^\W\d_a-zA-Z]|(?:{_PARTICLES})\s+[^\W\d_]))" for n in names]
     # A name after a title ("Dr. Dana Lee") is someone's formal name: kept.
     titled = "".join(rf"(?<!\b{t}\.\s)(?<!\b{t}\s)" for t in _TITLES)
-    name = rf"(?<![\w@.'’-]){titled}(?:{'|'.join(alts)})(?![\w@-])"
+    name = rf"(?<![\w@.'’-]){titled}(?:{'|'.join(alts)})(?![\w@-]|\.\w)"
     objects = "|".join(_BEFORE_OBJECT)
     owned = "|".join(_OWNED)
     past = "|".join(_IRREGULAR_PAST)
