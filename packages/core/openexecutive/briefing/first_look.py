@@ -662,12 +662,16 @@ def _keep(person: Any, made: dict[str, Any], material: Material, today: date, re
     """Keep the promises and repeated work where they belong. Runs after the
     look is recorded done, so a failure here never runs the look again (a
     retry would word the promises differently and keep them twice)."""
-    owed = clean_owed(made.get("owed"), [(m[0], m[3]) for m in material.mails], today=today)
-    if owed:
-        from openexecutive.attunement import open_loops
-        from openexecutive.config import get_settings
+    from openexecutive.config import get_settings
 
-        cap = get_settings().attunement_max_open_loops_per_person
+    settings = get_settings()
+    owed = clean_owed(made.get("owed"), [(m[0], m[3]) for m in material.mails], today=today)
+    # Open loops exist only where the deployment has them on, as for every
+    # other way a loop is opened.
+    if owed and settings.attunement_enabled and settings.attunement_open_loops_enabled:
+        from openexecutive.attunement import open_loops
+
+        cap = settings.attunement_max_open_loops_per_person
         for item in owed:
             # 17:00 on that day in the workspace's zone, like every other loop.
             due_at = open_loops._resolve_due(item.due.isoformat(), today=today, default_days=0)

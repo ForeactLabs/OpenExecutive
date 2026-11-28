@@ -370,3 +370,13 @@ def test_promises_stop_at_the_per_person_limit(owner: Any, monkeypatch: pytest.M
     result = asyncio.run(first_look.run_person(owner, gmail=_mailbox(), now=NOW))
     assert result.status == "ok" and result.owed == 0
     assert open_loops.list_open_loops(person_id=owner.id) == []
+
+
+def test_no_promises_kept_where_open_loops_are_off(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ATTUNEMENT_OPEN_LOOPS_ENABLED", "false")
+    _model(monkeypatch, {"summary": ["You work most with Priya."],
+                         "owed": [{"what": "Send Priya the proposal", "due_date": "2026-11-02",
+                                   "quote": "I'll send the proposal by Nov 2"}]})
+    result = asyncio.run(first_look.run_person(owner, gmail=_mailbox(), now=NOW))
+    assert result.status == "ok" and result.owed == 0
+    assert open_loops.list_open_loops(person_id=owner.id) == []
