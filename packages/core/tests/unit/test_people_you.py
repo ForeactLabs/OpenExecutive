@@ -68,6 +68,11 @@ def test_the_reader_reads_you(text: str, reader: tuple[str, ...], want: str) -> 
         ("Dana Lee booked a room for herself.", DANA),
         ("Rufus has his deck.", RUFUS),
         ("Call to Rufus about their lease", RUFUS),
+        # "'s" for is/has, or a possessive with nothing after it.
+        ("Rufus's waiting on the contract", RUFUS),
+        ("Rufus's been asked twice", RUFUS),
+        ("Dinner at Rufus's", RUFUS),
+        ("The deck is Rufus's.", RUFUS),
         # A bare verb mid-sentence is left alone.
         ("I'll call Rufus at 9.", RUFUS),
         # A longer name, or the name inside an address.

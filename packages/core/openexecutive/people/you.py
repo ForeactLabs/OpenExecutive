@@ -65,6 +65,14 @@ _YOU = re.compile(r"\b(?:you|your|yours|yourself)\b", re.IGNORECASE)
 # name too.
 _THIRD = re.compile(r"\b(?:he|she|him|her|his|hers|himself|herself|they|them|their|theirs|themselves)\b", re.IGNORECASE)
 _SENTENCES = re.compile(r"((?<=[.!?:])\s+|\n)")
+# "Dana's" is "Dana is" or "Dana has" before these (and before an -ing or
+# -ed word), not "your": "Dana's been asked", "Dana's waiting".
+_NOT_OWNED = (
+    "been", "got", "gone", "not", "a", "an", "the", "just", "also", "still", "already", "done", "out",
+    "here", "there", "back", "away", "now", "always", "never", "in", "on", "at", "off", "up", "over",
+    "about", "with", "to", "for", "made", "said", "sent", "left", "taken", "seen", "told", "set",
+    "and", "or", "but", "so", "too", "very", "really", "going", "free", "busy", "late", "ready",
+)
 # A name opening a sentence, then one of these: "Dana asked" -> "You asked".
 _SUBJECT_VERBS = {"is": "are", "was": "were", "has": "have"}
 _IRREGULAR_PAST = (
@@ -132,17 +140,18 @@ def _patterns(names: tuple[str, ...]) -> tuple[re.Pattern[str], ...]:
     alts = [rf"{re.escape(n)}(?!\s+[A-Z][\w'-])" for n in names]
     name = rf"(?<![\w@.'’-])(?:{'|'.join(alts)})(?![\w@-])"
     objects = "|".join(_BEFORE_OBJECT)
+    not_owned = "|".join(_NOT_OWNED)
     past = "|".join(_IRREGULAR_PAST)
     start = r"(?:^|(?<=[.!?:]\s)|(?<=\n))"
     return (
         # 0: possessive
-        re.compile(rf"(?P<n>{name})(?:'s|’s)(?!\w)"),
+        re.compile(rf"(?P<n>{name})(?:'s|’s)(?=\s+(?!(?:{not_owned})\b)(?![a-z]+(?:ing|ed)\b)[a-z])"),
         # 1: subject + is/was/has
         re.compile(rf"{start}{name}\s+(?P<v>is|was|has)\b"),
         # 2: subject + past tense
         re.compile(rf"{start}{name}(?=\s+(?:[a-z]+ed|{past})\b)"),
         # 3: object
-        re.compile(rf"\b(?P<w>(?i:{objects}))\s+{name}"),
+        re.compile(rf"\b(?P<w>(?i:{objects}))\s+{name}(?!['’]s\b)"),
     )
 
 
