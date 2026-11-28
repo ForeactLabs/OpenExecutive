@@ -76,6 +76,11 @@ _OWNED = (
     "draft", "drafts", "file", "files", "doc", "docs", "document", "notes", "list", "account", "order",
     "trip", "flight", "booking", "lease", "budget", "review", "approval", "answer", "voicemail",
 )
+# Lowercase words that start a surname.
+_PARTICLES = "|".join((
+    "van", "von", "de", "del", "della", "der", "den", "di", "da", "du", "dos", "das", "la", "le", "ter",
+    "ten", "bin", "ibn", "al", "el", "st", "mc", "mac", "o",
+))
 # A name opening a sentence, then one of these: "Dana asked" -> "You asked".
 _SUBJECT_VERBS = {"is": "are", "was": "were", "has": "have"}
 _IRREGULAR_PAST = (
@@ -143,7 +148,9 @@ def is_reader(name: str, reader: Iterable[str]) -> bool:
 def _patterns(names: tuple[str, ...]) -> tuple[re.Pattern[str], ...]:
     # A name never the start of someone else's longer one ("Dana" for Dana
     # Lee, not in "Dana Kim"; "Rufus" not in "Rufus Smith").
-    alts = [rf"{re.escape(n)}(?!\s+[A-Z][\w'-])" for n in names]
+    # A capital in any script, or a lowercase particle ("van der Berg", "de
+    # la Cruz"), carries a surname on.
+    alts = [rf"{re.escape(n)}(?!\s+(?:[A-Z]|[^\W\d_a-zA-Z]|(?:{_PARTICLES})\s+[^\W\d_]))" for n in names]
     name = rf"(?<![\w@.'’-])(?:{'|'.join(alts)})(?![\w@-])"
     objects = "|".join(_BEFORE_OBJECT)
     owned = "|".join(_OWNED)
