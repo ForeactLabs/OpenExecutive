@@ -53,7 +53,7 @@ import re
 import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
 
@@ -423,6 +423,8 @@ async def gather(client: Any, *, own: set[str], now: datetime) -> Material:
             names[address] = cleaned
 
     since = now - LOOKBACK
+    # Each mail is dated in the workspace's zone, like today and the due day.
+    zone = _local_zone()
     for message in await client.list_sent(limit=SENT_MAX):
         when = _sent_at(message)
         if (
@@ -443,7 +445,7 @@ async def gather(client: Any, *, own: set[str], now: datetime) -> Material:
             shown.append(names.get(address) or name_from_address(address) or address.split("@")[0])
         if len(material.mails) < MAILS_TO_READ:
             material.mails.append((
-                when.date().isoformat(), ", ".join(shown[:5]), str(message.subject or ""),
+                when.astimezone(zone).date().isoformat(), ", ".join(shown[:5]), str(message.subject or ""),
                 sender_new_text(str(message.text or "")),
             ))
     try:
@@ -708,14 +710,18 @@ def _keep(person: Any, made: dict[str, Any], material: Material, today: date, re
             logger.warning("first_look: couldn't keep the offers", exc_info=True)
 
 
-def _local_today(moment: datetime) -> date:
-    """Today in the workspace's zone, so "by Friday" means its Friday."""
+def _local_zone() -> tzinfo:
     try:
         from openexecutive.memory.workspace_settings import get_user_timezone
 
-        return moment.astimezone(get_user_timezone()).date()
+        return get_user_timezone()
     except Exception:
-        return moment.date()
+        return UTC
+
+
+def _local_today(moment: datetime) -> date:
+    """Today in the workspace's zone, so "by Friday" means its Friday."""
+    return moment.astimezone(_local_zone()).date()
 
 
 async def run_person(person: Any, *, gmail: Any = None, now: datetime | None = None) -> RunResult:
