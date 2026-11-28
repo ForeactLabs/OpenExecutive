@@ -15,7 +15,9 @@ person may read names people, and this does the rest.
 Only what can safely change is changed: the name after a word that takes an
 object ("to", "with", "Called"...), the name with "'s", the name opening a
 sentence before a past-tense verb or is/was/has, and a line that is only the
-name. Anything else keeps the name: a wrong "you" is worse than a name.
+name. A sentence that is a command ("Follow up with Dana", "Send the deck to
+Dana") is left whole: said to Dana it would tell them to follow up with
+themselves. Anything else keeps the name: a wrong "you" is worse than a name.
 """
 
 from __future__ import annotations
@@ -38,6 +40,20 @@ _BARE_VERBS = (
     "call", "text", "email", "message", "remind", "ask", "tell", "invite", "meet", "ping", "nudge",
     "notify", "thank", "reach", "update", "brief", "phone", "ring", "answer",
 )
+# A sentence opening with one of these is a command ("Reply to Dana"), and
+# keeps every name. "please" too.
+_COMMANDS = frozenset({
+    "accept", "add", "answer", "approve", "arrange", "ask", "book", "brief", "call", "cancel", "cc",
+    "chase", "check", "confirm", "connect", "contact", "decline", "draft", "email", "find", "follow",
+    "forward", "get", "give", "help", "introduce", "invite", "let", "loop", "make", "meet", "message",
+    "move", "notify", "nudge", "pay", "phone", "ping", "plan", "please", "prepare", "reach", "read",
+    "remind", "reply", "respond", "review", "ring", "schedule", "see", "send", "set", "share", "sign",
+    "speak", "talk", "tell", "text", "thank", "update", "write",
+})
+# ... unless it is one of these nouns before "to", "from" or "with": a title
+# ("Call to Dana", "Text from Dana").
+_TITLE_NOUNS = frozenset({"call", "text", "email", "message", "meeting", "chat", "note"})
+_SENTENCES = re.compile(r"((?<=[.!?:])\s+|\n)")
 # A name opening a sentence, then one of these: "Dana asked" -> "You asked".
 _SUBJECT_VERBS = {"is": "are", "was": "were", "has": "have"}
 _IRREGULAR_PAST = (
@@ -113,6 +129,13 @@ def _at_start(text: str, i: int) -> bool:
     return not before or before[-1] in ".!?:\n"
 
 
+def _commands(sentence: str) -> bool:
+    words = re.findall(r"[A-Za-z']+", sentence.casefold())
+    if not words or words[0] not in _COMMANDS:
+        return False
+    return not (words[0] in _TITLE_NOUNS and len(words) > 1 and words[1] in ("to", "from", "with"))
+
+
 def to_reader(text: str, reader: Iterable[str]) -> str:
     """``text`` as its reader should read it: their own name made "you"
     where that is safe. ``reader`` is :func:`names_of` the reader (empty:
@@ -122,6 +145,14 @@ def to_reader(text: str, reader: Iterable[str]) -> str:
         return text
     if any(_clean(text) == n for n in names):
         return "You"
+    # Sentence by sentence, keeping what parts them.
+    return "".join(
+        part if i % 2 or _commands(part) else _sentence(part, names)
+        for i, part in enumerate(_SENTENCES.split(text))
+    )
+
+
+def _sentence(text: str, names: tuple[str, ...]) -> str:
     possessive, subject_be, subject_past, obj, bare_obj, doubled = _patterns(names)
 
     def own(m: re.Match[str]) -> str:
