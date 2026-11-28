@@ -64,7 +64,6 @@ _YOU = re.compile(r"\b(?:you|your|yours|yourself)\b", re.IGNORECASE)
 # he would"), which "you" would leave in the third person: it keeps every
 # name too.
 _THIRD = re.compile(r"\b(?:he|she|him|her|his|hers|himself|herself|they|them|their|theirs|themselves)\b", re.IGNORECASE)
-_SENTENCES = re.compile(r"((?<=[.!?])\s+|\n)")
 # "Dana's" reads "your" only before one of these: "Dana's" is often "Dana
 # is" or "Dana has" ("Dana's sick", "Dana's been asked"), so any other word
 # keeps the name.
@@ -76,6 +75,9 @@ _OWNED = (
     "draft", "drafts", "file", "files", "doc", "docs", "document", "notes", "list", "account", "order",
     "trip", "flight", "booking", "lease", "budget", "review", "approval", "answer", "voicemail",
 )
+_TITLES = ("Dr", "Mr", "Mrs", "Ms", "Mx", "Prof", "St", "Sir", "Dame", "Rev", "Hon")
+# Sentences end at . ! ? or a new line, but not at a title's "." ("Dr.").
+_SENTENCES = re.compile(r"((?<=[.!?])" + "".join(rf"(?<!\b{t}\.)" for t in _TITLES) + r"\s+|\n)")
 # Lowercase words that start a surname.
 _PARTICLES = "|".join((
     "van", "von", "de", "del", "della", "der", "den", "di", "da", "du", "dos", "das", "la", "le", "ter",
@@ -151,7 +153,9 @@ def _patterns(names: tuple[str, ...]) -> tuple[re.Pattern[str], ...]:
     # A capital in any script, or a lowercase particle ("van der Berg", "de
     # la Cruz"), carries a surname on.
     alts = [rf"{re.escape(n)}(?!\s+(?:[A-Z]|[^\W\d_a-zA-Z]|(?:{_PARTICLES})\s+[^\W\d_]))" for n in names]
-    name = rf"(?<![\w@.'’-])(?:{'|'.join(alts)})(?![\w@-])"
+    # A name after a title ("Dr. Dana Lee") is someone's formal name: kept.
+    titled = "".join(rf"(?<!\b{t}\.\s)(?<!\b{t}\s)" for t in _TITLES)
+    name = rf"(?<![\w@.'’-]){titled}(?:{'|'.join(alts)})(?![\w@-])"
     objects = "|".join(_BEFORE_OBJECT)
     owned = "|".join(_OWNED)
     past = "|".join(_IRREGULAR_PAST)
