@@ -114,11 +114,14 @@ def names_for(person_id: int | None) -> tuple[str, ...]:
         # either of them ("Calling Dana" for the contact Dana Kim, read by
         # Dana Lee): then only a full name counts, and a reader known by
         # that one name alone isn't matched at all.
+        # Someone else with the same full name could be either of them too:
+        # then no name counts.
+        full = names[0].casefold()
         first = names[-1].casefold()
-        shared = any(
-            p.id != person_id and _clean(p.full_name).split(" ")[0].casefold() == first
-            for p in list_people(include_contacts=True)
-        )
+        others = [_clean(p.full_name) for p in list_people(include_contacts=True) if p.id != person_id]
+        if any(o.casefold() == full for o in others):
+            return ()
+        shared = any(o.split(" ")[0].casefold() == first for o in others)
     except Exception:  # noqa: BLE001 - words only: the name stays
         return ()
     if not shared:

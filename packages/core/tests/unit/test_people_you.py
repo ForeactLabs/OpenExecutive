@@ -122,6 +122,9 @@ def test_a_shared_first_name_counts_only_in_full(tmp_path, monkeypatch: pytest.M
     people_store.upsert_person(full_name="Rufus Smith", email="rs@example.com", kind="contact")
     rufus = people_store.upsert_person(full_name="Rufus", email="rufus@example.com")
     assert names_for(rufus) == ()
+    # Someone else with the same full name: no name counts.
+    people_store.upsert_person(full_name="dana lee", email="lee2@example.com", kind="contact")
+    assert names_for(lee) == ()
 
 
 def test_a_title_keeps_what_it_quotes() -> None:
