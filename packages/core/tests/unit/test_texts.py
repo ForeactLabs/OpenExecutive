@@ -1721,16 +1721,20 @@ def test_send_text_books_a_text_for_later(ids: dict[str, int], as_turn_for: Any)
     assert ttl.device_status("send_text", json.dumps(out)) == (ttl.SENDING, booked.id)
 
 
+# Times relative to now are worked out inside the test: a parameter id that
+# changes from one collection to the next splits pytest-xdist's workers.
 @pytest.mark.parametrize(
     ("at", "words"),
     [
         ("tomorrow at 9", "ISO 8601"),
         ("2026-12-01T09:00:00", "ISO 8601"),
-        ((NOW - timedelta(hours=2)).isoformat(), "has passed"),
-        ((NOW + timedelta(days=40)).isoformat(), "30 days"),
+        ("past", "has passed"),
+        ("too-far", "30 days"),
     ],
 )
 def test_send_text_refuses_a_time_it_cant_book(ids: dict[str, int], as_turn_for: Any, at: str, words: str) -> None:
+    now = datetime.now(UTC)
+    at = {"past": (now - timedelta(hours=2)).isoformat(), "too-far": (now + timedelta(days=40)).isoformat()}.get(at, at)
     owner = ids["principal"]
     _on(owner)
     as_turn_for(owner)
