@@ -13,10 +13,10 @@ and their name to everyone else. A model writing something more than one
 person may read names people, and this does the rest.
 
 Only what can safely change is changed: the name after a word that takes an
-object ("to", "with", "Called"...), the name with "'s", the name opening a
+object ("to", "with", "Called", "Calling"...), the name with "'s", the name opening a
 sentence before a past-tense verb or is/was/has, and a line that is only the
-name. A sentence that is a command ("Follow up with Dana", "Send the deck to
-Dana") is left whole: said to Dana it would tell them to follow up with
+name. A sentence that is or holds a command ("Follow up with Dana", "Then ask
+Dana", "Remember to email Dana") is left whole: said to Dana it would tell them to follow up with
 themselves. So is one that already says "you" about someone else ("Dana
 wrote to you"). Anything else keeps the name: a wrong "you" is worse than a name.
 """
@@ -34,13 +34,6 @@ _BEFORE_OBJECT = (
     "reminded", "reminding", "asked", "asking", "told", "telling", "invited", "inviting", "met", "meeting",
     "pinged", "nudged", "notified", "thanked", "reached", "updated", "briefed", "phoned", "rang", "answered",
 )
-# The same as a bare verb: an object only mid-sentence ("I'll call Dana").
-# Opening a line it is a command ("Ask Dana"), which "Ask you" would turn on
-# the reader, so there the name stays.
-_BARE_VERBS = (
-    "call", "text", "email", "message", "remind", "ask", "tell", "invite", "meet", "ping", "nudge",
-    "notify", "thank", "reach", "update", "brief", "phone", "ring", "answer",
-)
 # A sentence opening with one of these is a command ("Reply to Dana"), and
 # keeps every name. "please" too.
 _COMMANDS = frozenset({
@@ -54,6 +47,15 @@ _COMMANDS = frozenset({
 # ... unless it is one of these nouns before "to", "from" or "with": a title
 # ("Call to Dana", "Text from Dana").
 _TITLE_NOUNS = frozenset({"call", "text", "email", "message", "meeting", "chat", "note"})
+# Other ways a sentence tells someone to do something: opening with one of
+# these ("Remember to...", "Decide whether..."), a command after one of the
+# short openers ("Then ask Dana"), or "to" before a command anywhere ("time
+# to call Dana").
+_COMMAND_OPENERS = frozenset({
+    "remember", "decide", "consider", "try", "don't", "dont", "do", "be", "keep", "make", "forget",
+    "avoid", "wait", "go", "find", "think", "choose", "pick", "use", "start", "stop", "hold", "push",
+})
+_SOFT_OPENERS = frozenset({"then", "also", "next", "first", "now", "just", "and", "so", "maybe", "perhaps"})
 # A sentence that already says "you" means someone else by it ("Dana wrote
 # to you", on a card for the owner): it keeps every name.
 _YOU = re.compile(r"\b(?:you|your|yours|yourself)\b", re.IGNORECASE)
@@ -125,7 +127,6 @@ def _patterns(names: tuple[str, ...]) -> tuple[re.Pattern[str], ...]:
     alts = [rf"{re.escape(n)}(?!\s+[A-Z][\w'-])" for n in names]
     name = rf"(?<![\w@.'’-])(?:{'|'.join(alts)})(?![\w@-])"
     objects = "|".join(_BEFORE_OBJECT)
-    bare = "|".join(_BARE_VERBS)
     past = "|".join(_IRREGULAR_PAST)
     start = r"(?:^|(?<=[.!?:]\s)|(?<=\n))"
     return (
@@ -137,8 +138,6 @@ def _patterns(names: tuple[str, ...]) -> tuple[re.Pattern[str], ...]:
         re.compile(rf"{start}{name}(?=\s+(?:[a-z]+ed|{past})\b)"),
         # 3: object
         re.compile(rf"\b(?P<w>(?i:{objects}))\s+{name}"),
-        # 4: object of a bare verb, not opening a sentence (a command)
-        re.compile(rf"\b(?P<w>(?i:{bare}))\s+{name}"),
     )
 
 
@@ -148,10 +147,17 @@ def _at_start(text: str, i: int) -> bool:
 
 
 def _commands(sentence: str) -> bool:
-    words = re.findall(r"[A-Za-z']+", sentence.casefold())
-    if not words or words[0] not in _COMMANDS:
+    words = re.findall(r"[a-z']+", sentence.casefold())
+    if not words:
         return False
-    return not (words[0] in _TITLE_NOUNS and len(words) > 1 and words[1] in ("to", "from", "with"))
+    head = words[0]
+    if head in _TITLE_NOUNS and len(words) > 1 and words[1] in ("to", "from", "with"):
+        return False
+    if head in _COMMANDS or head in _COMMAND_OPENERS:
+        return True
+    if head in _SOFT_OPENERS and len(words) > 1 and (words[1] in _COMMANDS or words[1] in _COMMAND_OPENERS):
+        return True
+    return any(a == "to" and b in _COMMANDS for a, b in zip(words, words[1:], strict=False))
 
 
 def to_reader(text: str, reader: Iterable[str]) -> str:
@@ -171,7 +177,7 @@ def to_reader(text: str, reader: Iterable[str]) -> str:
 
 
 def _sentence(text: str, names: tuple[str, ...]) -> str:
-    possessive, subject_be, subject_past, obj, bare_obj = _patterns(names)
+    possessive, subject_be, subject_past, obj = _patterns(names)
 
     def own(m: re.Match[str]) -> str:
         return "Your" if _at_start(m.string, m.start("n")) else "your"
@@ -179,5 +185,4 @@ def _sentence(text: str, names: tuple[str, ...]) -> str:
     out = possessive.sub(own, text)
     out = subject_be.sub(lambda m: f"You {_SUBJECT_VERBS[m.group('v')]}", out)
     out = subject_past.sub("You", out)
-    out = obj.sub(lambda m: f"{m.group('w')} you", out)
-    return bare_obj.sub(lambda m: m.group(0) if _at_start(m.string, m.start()) else f"{m.group('w')} you", out)
+    return obj.sub(lambda m: f"{m.group('w')} you", out)
