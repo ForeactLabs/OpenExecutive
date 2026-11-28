@@ -18,7 +18,8 @@ sentence before a past-tense verb or is/was/has, and a line that is only the
 name. A sentence that is or holds a command ("Follow up with Dana", "Then ask
 Dana", "Remember to email Dana") is left whole: said to Dana it would tell them to follow up with
 themselves. So is one that already says "you" about someone else ("Dana
-wrote to you"). Anything else keeps the name: a wrong "you" is worse than a name.
+wrote to you"), or "he", "her" or "their" that may mean them ("Dana said
+she would"). Anything else keeps the name: a wrong "you" is worse than a name.
 """
 
 from __future__ import annotations
@@ -59,6 +60,10 @@ _SOFT_OPENERS = frozenset({"then", "also", "next", "first", "now", "just", "and"
 # A sentence that already says "you" means someone else by it ("Dana wrote
 # to you", on a card for the owner): it keeps every name.
 _YOU = re.compile(r"\b(?:you|your|yours|yourself)\b", re.IGNORECASE)
+# One with "he", "her", "their"... may point back at the name ("Rufus said
+# he would"), which "you" would leave in the third person: it keeps every
+# name too.
+_THIRD = re.compile(r"\b(?:he|she|him|her|his|hers|himself|herself|they|them|their|theirs|themselves)\b", re.IGNORECASE)
 _SENTENCES = re.compile(r"((?<=[.!?:])\s+|\n)")
 # A name opening a sentence, then one of these: "Dana asked" -> "You asked".
 _SUBJECT_VERBS = {"is": "are", "was": "were", "has": "have"}
@@ -171,7 +176,7 @@ def to_reader(text: str, reader: Iterable[str]) -> str:
         return "You"
     # Sentence by sentence, keeping what parts them.
     return "".join(
-        part if i % 2 or _commands(part) or _YOU.search(part) else _sentence(part, names)
+        part if i % 2 or _commands(part) or _YOU.search(part) or _THIRD.search(part) else _sentence(part, names)
         for i, part in enumerate(_SENTENCES.split(text))
     )
 

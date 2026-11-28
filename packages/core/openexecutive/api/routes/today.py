@@ -3300,7 +3300,9 @@ def _done_for_you(request: Request, caller: int | None, now: datetime) -> list[D
 
     names = you.names_for(caller)
     for row in rows if names else ():
-        row.title = you.to_reader(row.title, names)
+        # An email's subject after "Emailed X: " is quoted as it was sent.
+        head, sep, quoted = row.title.partition(": ")
+        row.title = you.to_reader(head, names) + sep + quoted
         row.detail = you.to_reader(row.detail, names)
     return rows
 

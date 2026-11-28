@@ -62,6 +62,12 @@ def test_the_reader_reads_you(text: str, reader: tuple[str, ...], want: str) -> 
         ("Decide whether to call Dana back", DANA),
         ("Remember to follow up with Dana", DANA),
         ("It's time to call Dana about the lease", DANA),
+        # A pronoun that may point back at the name.
+        ("Rufus said he would send it.", RUFUS),
+        ("Dana Lee asked about her invoice.", DANA),
+        ("Dana Lee booked a room for herself.", DANA),
+        ("Rufus has his deck.", RUFUS),
+        ("Call to Rufus about their lease", RUFUS),
         # A bare verb mid-sentence is left alone.
         ("I'll call Rufus at 9.", RUFUS),
         # A longer name, or the name inside an address.
