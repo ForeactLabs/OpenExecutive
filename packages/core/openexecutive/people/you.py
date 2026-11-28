@@ -97,9 +97,13 @@ _VERB_NEXT = re.compile(
 )
 
 
-_DATE_WORDS = frozenset({
+_WORD_NAMES = frozenset({
     "january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
     "november", "december", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    # First names that are also everyday words ("about Bill payment").
+    "bill", "will", "mark", "grace", "hope", "faith", "joy", "rose", "art", "sky", "summer", "autumn",
+    "dawn", "ray", "pat", "rob", "sue", "chase", "hunter", "frank", "earl", "page", "brook", "drew",
+    "gene", "jack", "lane", "miles", "penny", "sandy", "victor", "amber", "ivy", "jade", "ruby", "river",
 })
 
 
@@ -114,9 +118,9 @@ def names_of(full_name: str) -> tuple[str, ...]:
     if len(full) < 2:
         return ()
     first = full.split(" ")[0]
-    # A first name that is also a month or a day ("May", "June") is read as
-    # the date it more often is: only the full name counts.
-    if first.casefold() in _DATE_WORDS:
+    # A first name that is also a month, a day or an everyday word ("May",
+    # "Bill") is read as that word: only the full name counts.
+    if first.casefold() in _WORD_NAMES:
         return (full,)
     return (full, first) if first != full and len(first) >= 2 else (full,)
 

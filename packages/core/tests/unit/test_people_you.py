@@ -87,6 +87,7 @@ def test_the_reader_reads_you(text: str, reader: tuple[str, ...], want: str) -> 
         ("Sam emailed Dana.Lee@acme.com", DANA),
         ("Dana called. She wants the deck moved.", DANA),
         ("Invoice due by May 5", names_of("May Lee")),
+        ("Question about Bill payment", names_of("Bill Ng")),
         ("Meeting at June", names_of("June Park")),
         ("Call to Dana 2", DANA),
         ("Sam and Dana's meeting", DANA),
