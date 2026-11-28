@@ -1134,6 +1134,11 @@ def _status(send_status: str | None) -> str:
     return "sending" if send_status in (PENDING, HANDED) else send_status
 
 
+def _due(row: sqlite3.Row) -> str:
+    """When a send went or goes: a booked one's time, else when it was made."""
+    return str(row["send_at"] or row["created_at"])
+
+
 def threads(person_id: int, *, limit: int = 50, per: int = 20, db_path: Path | None = None) -> list[Thread]:
     """The person's own conversations for the Texts page, latest first. Each
     one's status comes from its latest send, and once that send is newer
@@ -1156,7 +1161,7 @@ def threads(person_id: int, *, limit: int = 50, per: int = 20, db_path: Path | N
         ).fetchall()
         loose = conn.execute(
             f"SELECT * FROM {TEXT_SENDS_TABLE} WHERE person_id=? AND conversation_id IS NULL "
-            "AND (send_at IS NULL OR send_at <= ?) ORDER BY id DESC LIMIT ?",
+            "AND (send_at IS NULL OR send_at <= ?) ORDER BY COALESCE(send_at, created_at) DESC, id DESC LIMIT ?",
             (person_id, now, limit),
         ).fetchall()
         # A send to a number with a conversation here belongs to it.
@@ -1176,11 +1181,12 @@ def threads(person_id: int, *, limit: int = 50, per: int = 20, db_path: Path | N
         for c in convs:
             last = conn.execute(
                 f"SELECT * FROM {TEXT_SENDS_TABLE} WHERE person_id=? AND conversation_id=? "
-                "AND (send_at IS NULL OR send_at <= ?) ORDER BY id DESC LIMIT 1",
+                # The latest to go: a booked one goes after sends made later.
+                "AND (send_at IS NULL OR send_at <= ?) ORDER BY COALESCE(send_at, created_at) DESC, id DESC LIMIT 1",
                 (person_id, c["id"], now),
             ).fetchone()
             for r in folded.get(str(c["id"]), []):
-                if last is None or int(r["id"]) > int(last["id"]):
+                if last is None or (_due(r), int(r["id"])) > (_due(last), int(last["id"])):
                     last = r
             rows = conn.execute(
                 f"SELECT * FROM {TEXTS_TABLE} WHERE person_id=? AND conversation_id=? ORDER BY at DESC, id DESC LIMIT ?",
@@ -1188,9 +1194,9 @@ def threads(person_id: int, *, limit: int = 50, per: int = 20, db_path: Path | N
             ).fetchall()
             note, note_at = str(c["note"] or ""), str(c["note_at"] or "")
             # A booked one is dated when it went, not when it was booked.
-            at = max(str(c["updated_at"] or ""), str(last["send_at"] or last["created_at"]) if last else "", note_at)
+            at = max(str(c["updated_at"] or ""), _due(last) if last else "", note_at)
             who = _conversation(c).who
-            if last is not None and note and str(last["created_at"]) > note_at:
+            if last is not None and note and _due(last) > note_at:
                 # Its line was written before this send (it waited on a card):
                 # say how the send went instead, once it has.
                 send = _send(last)

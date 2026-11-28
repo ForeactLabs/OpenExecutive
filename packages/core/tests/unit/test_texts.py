@@ -1904,3 +1904,21 @@ def test_a_booked_texts_spent_looks_arent_held(monkeypatch: pytest.MonkeyPatch) 
         return 987654 in tx._booked_looks
 
     assert asyncio.run(run()) is False
+
+
+def test_a_booked_text_that_went_after_a_later_send_is_the_conversations_last(ids: dict[str, int]) -> None:
+    owner = ids["principal"]
+    _on(owner)
+    tx.record(owner, [_item("a")])
+    (conv,) = tx.conversations(owner)
+    booked = tx.queue_send(
+        owner, "Happy birthday!", conversation_id=conv.id, send_at=datetime.now(UTC) + timedelta(days=3),
+    )
+    soon = tx.queue_send(owner, "See you soon", conversation_id=conv.id)
+    went = tx._iso(datetime.now(UTC) - timedelta(minutes=5))
+    with tx._connect() as conn:
+        conn.execute(f"UPDATE {tx.TEXT_SENDS_TABLE} SET status=?, created_at=? WHERE id=?",
+                     (tx.SENT, tx._iso(datetime.now(UTC) - timedelta(days=3)), soon.id))
+        conn.execute(f"UPDATE {tx.TEXT_SENDS_TABLE} SET status=?, send_at=? WHERE id=?", (tx.FAILED, went, booked.id))
+    (row,) = tx.threads(owner)
+    assert row.status == tx.FAILED and row.at >= went
