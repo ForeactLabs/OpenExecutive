@@ -848,10 +848,12 @@ def take_send(person_id: int, *, db_path: Path | None = None) -> tuple[Send, str
         ).fetchall()
         for r in rows:
             # Claimed on its own: two of the person's browsers asking at once
-            # never both get the same send.
+            # never both get the same send. Still due: one moved later just
+            # now stays put.
             cur = conn.execute(
-                f"UPDATE {TEXT_SENDS_TABLE} SET status=?, done_at=? WHERE id=? AND status=?",
-                (HANDED, _iso(datetime.now(UTC)), r["id"], PENDING),
+                f"UPDATE {TEXT_SENDS_TABLE} SET status=?, done_at=? WHERE id=? AND status=? "  # noqa: S608
+                "AND (send_at IS NULL OR send_at <= ?)",
+                (HANDED, _iso(datetime.now(UTC)), r["id"], PENDING, _iso(_now())),
             )
             if cur.rowcount == 1:
                 return _send(r), str(r["conv_key"] or "")
