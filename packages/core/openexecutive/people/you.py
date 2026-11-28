@@ -104,6 +104,7 @@ _WORD_NAMES = frozenset({
     "bill", "will", "mark", "grace", "hope", "faith", "joy", "rose", "art", "sky", "summer", "autumn",
     "dawn", "ray", "pat", "rob", "sue", "chase", "hunter", "frank", "earl", "page", "brook", "drew",
     "gene", "jack", "lane", "miles", "penny", "sandy", "victor", "amber", "ivy", "jade", "ruby", "river",
+    "grant", "max", "rich", "sterling", "major", "cash", "bud", "stone", "glen", "norm", "guy", "price",
 })
 
 
