@@ -114,10 +114,15 @@ def test_a_shared_first_name_counts_only_in_full(tmp_path, monkeypatch: pytest.M
     assert names_for(lee) == ("Dana Lee",)
     assert to_reader("Call to Dana", names_for(lee)) == "Call to Dana"
     assert names_for(sam) == ("Sam Reyes", "Sam")
+    # Someone archived still shows in older rows, so they count too.
+    old_sam = people_store.upsert_person(full_name="Sam Ito", email="ito@example.com")
+    people_store.archive_person(old_sam)
+    assert names_for(sam) == ("Sam Reyes",)
     assert names_for(None) == ()
     # A contact counts, and a reader with one name that someone else's
     # first name matches isn't matched at all.
-    solo = people_store.upsert_person(full_name="Sam", email="sam2@example.com")
+    solo = people_store.upsert_person(full_name="Sammy", email="sam2@example.com")
+    people_store.upsert_person(full_name="Sammy Ko", email="ko@example.com", kind="contact")
     assert names_for(solo) == ()
     people_store.upsert_person(full_name="Rufus Smith", email="rs@example.com", kind="contact")
     rufus = people_store.upsert_person(full_name="Rufus", email="rufus@example.com")

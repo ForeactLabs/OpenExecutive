@@ -118,7 +118,7 @@ def names_for(person_id: int | None) -> tuple[str, ...]:
         # then no name counts.
         full = names[0].casefold()
         first = names[-1].casefold()
-        others = [_clean(p.full_name) for p in list_people(include_contacts=True) if p.id != person_id]
+        others = [_clean(p.full_name) for p in list_people(include_archived=True, include_contacts=True) if p.id != person_id]
         if any(o.casefold() == full for o in others):
             return ()
         shared = any(o.split(" ")[0].casefold() == first for o in others)
