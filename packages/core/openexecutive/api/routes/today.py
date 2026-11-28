@@ -549,6 +549,10 @@ def one_card(alert: Alert, viewer: Any = None) -> ProposalItem:
             if person is not None:
                 names[pid] = person.full_name
     attach_views([item], names, talk=card_talks([alert], viewer), viewer_id=getattr(viewer, "person_id", None))
+    from openexecutive.briefing.card_view import for_reader
+    from openexecutive.people.you import names_for
+
+    for_reader([item], names_for(getattr(viewer, "person_id", None)))
     return item
 
 
@@ -3123,6 +3127,12 @@ async def get_today(request: Request, background_tasks: BackgroundTasks) -> Toda
     response.watching = _watching(request, caller)
     response.to_act_on = await asyncio.to_thread(_to_act_on, response, caller)
     response.tidied_today, response.tidied_week = await asyncio.to_thread(_tidied_counts, caller, principal)
+    # Cards that name the reader say "you" to them: last, so the header was
+    # worked out (and cached) from the cards as written.
+    from openexecutive.briefing.card_view import for_reader
+    from openexecutive.people.you import names_for
+
+    for_reader(response.proposals, await asyncio.to_thread(names_for, caller))
     return response
 
 

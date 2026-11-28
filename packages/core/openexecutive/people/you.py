@@ -7,10 +7,10 @@ someone their own things passes its words through :func:`to_reader` with the
 reader's names (:func:`names_of`), so "Call to Dana" reads "Call to you" for
 Dana and stays "Call to Dana" for everyone else.
 
-Text a model writes for one person gets :func:`reader_block` in its user
-turn (and :data:`READER_RULE` in its constant system prompt), so it writes
-"you" to begin with; :func:`to_reader` still catches what slips through, and
-rows written before.
+Words are kept with names and turned for each reader when shown, never
+when written: the same card, row or step reads "you" to the person it names
+and their name to everyone else. A model writing something more than one
+person may read names people, and this does the rest.
 
 Only what can safely change is changed: the name after a word that takes an
 object ("to", "with", "Called"...), the name with "'s", the name opening a
@@ -24,21 +24,19 @@ import re
 from collections.abc import Iterable
 from functools import lru_cache
 
-# For a model's system prompt (constant): how to read ``reader_block``.
-READER_RULE = (
-    "When a <reader> is given, that is the person who will read what you write: speak to them as "
-    "\"you\" and never by their own name (\"Your call ended\", not \"Rufus's call ended\" or "
-    "\"Your call with Rufus ended\")."
-)
-
 # Words after which a name is the object: "to Dana" -> "to you".
 _BEFORE_OBJECT = (
     "to", "with", "from", "for", "by", "about", "at", "and", "or", "cc", "between",
-    "call", "called", "calling", "text", "texted", "texting", "email", "emailed", "emailing",
-    "message", "messaged", "messaging", "remind", "reminded", "reminding", "ask", "asked", "asking",
-    "tell", "told", "telling", "invite", "invited", "inviting", "meet", "met", "meeting",
-    "ping", "pinged", "nudge", "nudged", "notify", "notified", "thank", "thanked", "reach", "reached",
-    "update", "updated", "brief", "briefed", "phone", "phoned", "ring", "rang", "answer", "answered",
+    "called", "calling", "texted", "texting", "emailed", "emailing", "messaged", "messaging",
+    "reminded", "reminding", "asked", "asking", "told", "telling", "invited", "inviting", "met", "meeting",
+    "pinged", "nudged", "notified", "thanked", "reached", "updated", "briefed", "phoned", "rang", "answered",
+)
+# The same as a bare verb: an object only mid-sentence ("I'll call Dana").
+# Opening a line it is a command ("Ask Dana"), which "Ask you" would turn on
+# the reader, so there the name stays.
+_BARE_VERBS = (
+    "call", "text", "email", "message", "remind", "ask", "tell", "invite", "meet", "ping", "nudge",
+    "notify", "thank", "reach", "update", "brief", "phone", "ring", "answer",
 )
 # A name opening a sentence, then one of these: "Dana asked" -> "You asked".
 _SUBJECT_VERBS = {"is": "are", "was": "were", "has": "have"}
@@ -86,13 +84,12 @@ def is_reader(name: str, reader: Iterable[str]) -> bool:
 
 @lru_cache(maxsize=256)
 def _patterns(names: tuple[str, ...]) -> tuple[re.Pattern[str], ...]:
-    full, *rest = names
-    alts = [re.escape(full)]
-    # A first name alone, never the start of someone else's full name
-    # ("Dana" for Dana Lee, not in "Dana Kim").
-    alts += [rf"{re.escape(n)}(?!\s+[A-Z][\w'-])" for n in rest]
+    # A name never the start of someone else's longer one ("Dana" for Dana
+    # Lee, not in "Dana Kim"; "Rufus" not in "Rufus Smith").
+    alts = [rf"{re.escape(n)}(?!\s+[A-Z][\w'-])" for n in names]
     name = rf"(?<![\w@.'’-])(?:{'|'.join(alts)})(?![\w@-])"
     objects = "|".join(_BEFORE_OBJECT)
+    bare = "|".join(_BARE_VERBS)
     past = "|".join(_IRREGULAR_PAST)
     start = r"(?:^|(?<=[.!?:]\s)|(?<=\n))"
     return (
@@ -104,8 +101,10 @@ def _patterns(names: tuple[str, ...]) -> tuple[re.Pattern[str], ...]:
         re.compile(rf"{start}{name}(?=\s+(?:[a-z]+ed|{past})\b)"),
         # 3: object
         re.compile(rf"\b(?P<w>(?i:{objects}))\s+{name}"),
-        # 4: "Your call with you" (a name made "you" after "your")
-        re.compile(r"\b(?P<own>[Yy]our \w+) (?:with|to|from) you\b"),
+        # 4: object of a bare verb, not opening a sentence (a command)
+        re.compile(rf"\b(?P<w>(?i:{bare}))\s+{name}"),
+        # 5: "Your call with you" (a name made "you" after "your")
+        re.compile(r"\b(?P<own>[Yy]our (?:call|meeting|chat|talk)) with you\b"),
     )
 
 
@@ -123,7 +122,7 @@ def to_reader(text: str, reader: Iterable[str]) -> str:
         return text
     if any(_clean(text) == n for n in names):
         return "You"
-    possessive, subject_be, subject_past, obj, doubled = _patterns(names)
+    possessive, subject_be, subject_past, obj, bare_obj, doubled = _patterns(names)
 
     def own(m: re.Match[str]) -> str:
         return "Your" if _at_start(m.string, m.start("n")) else "your"
@@ -132,12 +131,5 @@ def to_reader(text: str, reader: Iterable[str]) -> str:
     out = subject_be.sub(lambda m: f"You {_SUBJECT_VERBS[m.group('v')]}", out)
     out = subject_past.sub("You", out)
     out = obj.sub(lambda m: f"{m.group('w')} you", out)
+    out = bare_obj.sub(lambda m: m.group(0) if _at_start(m.string, m.start()) else f"{m.group('w')} you", out)
     return doubled.sub(lambda m: m.group("own"), out) if out != text else out
-
-
-def reader_block(names: Iterable[str]) -> str:
-    """The reader, for a model's user turn (see :data:`READER_RULE`), or ""
-    when there is none."""
-    full = next((n for n in names if n), "")
-    full = re.sub(r"[<>]", "", full)[:80]
-    return f"<reader>{full}</reader>" if full else ""

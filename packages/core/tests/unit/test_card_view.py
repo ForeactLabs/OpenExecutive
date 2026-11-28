@@ -365,7 +365,7 @@ def test_a_card_without_approve_has_no_plan_box() -> None:
 
 def test_a_card_that_names_its_reader_says_you() -> None:
     from openexecutive.alerts.card_talk import CardTalk
-    from openexecutive.briefing.card_view import attach_views
+    from openexecutive.briefing.card_view import attach_views, for_reader
 
     def one() -> ProposalItem:
         return item(
@@ -376,10 +376,13 @@ def test_a_card_that_names_its_reader_says_you() -> None:
     talk = {7: CardTalk(happened="Your call with Rufus ended.", written=True)}
     mine = one()
     attach_views([mine], {1: "Rufus", 2: "Dana Lee"}, talk=talk, now=NOW, viewer_id=1)
+    assert mine.headline == "Call to Rufus"
+    for_reader([mine], ("Rufus",))
     assert mine.headline == "Call to you"
     assert mine.view is not None and mine.view.happened == "Your call ended."
     # Anyone else reading the same card still sees the name.
     theirs = one()
     attach_views([theirs], {1: "Rufus", 2: "Dana Lee"}, talk=talk, now=NOW, viewer_id=2)
+    for_reader([theirs], ("Dana Lee", "Dana"))
     assert theirs.headline == "Call to Rufus"
     assert theirs.view is not None and theirs.view.happened == "Your call with Rufus ended."

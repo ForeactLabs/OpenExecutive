@@ -298,12 +298,7 @@ class Step:
 class TurnTimeline:
     """The steps of one turn, from the events it streams."""
 
-    def __init__(
-        self, clock: Callable[[], float] = time.monotonic, *, reader: tuple[str, ...] = (),
-    ) -> None:
-        # Who asked (``people.you.names_of``): a step that names them says
-        # "you" ("Calling you", not "Calling Rufus" to Rufus).
-        self._reader = reader
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
         self._t0 = clock()
         self.task = ""
@@ -592,12 +587,6 @@ class TurnTimeline:
             "done": self.finished,
             "steps": [s.as_dict(current=not self.finished and i == last) for i, s in enumerate(self.steps)],
         }
-        if self._reader:
-            from openexecutive.people.you import to_reader
-
-            out["task"] = to_reader(out["task"], self._reader)
-            for step in out["steps"]:
-                step["label"] = to_reader(step["label"], self._reader)
         chips = read_chips(self.reads)
         if chips:
             out["reads"] = chips
@@ -605,6 +594,27 @@ class TurnTimeline:
 
     def event(self) -> dict[str, Any]:
         return {"type": "timeline", **self.payload()}
+
+
+def for_reader(timeline: dict[str, Any], reader: tuple[str, ...]) -> dict[str, Any]:
+    """A timeline (event or saved) as one person reads it: a step that names
+    them says "you" ("Calling you", not "Calling Rufus" to Rufus;
+    ``people.you``). Saved with names, so each reader of a shared chat gets
+    their own wording. A copy; the same one when there is no reader."""
+    if not reader:
+        return timeline
+    from openexecutive.people.you import to_reader
+
+    out = dict(timeline)
+    if isinstance(out.get("task"), str):
+        out["task"] = to_reader(out["task"], reader)
+    if isinstance(out.get("steps"), list):
+        out["steps"] = [
+            {**step, "label": to_reader(step["label"], reader)}
+            if isinstance(step, dict) and isinstance(step.get("label"), str) else step
+            for step in out["steps"]
+        ]
+    return out
 
 
 _STEP_KEYS = {"label", "kind", "at", "state", "detail", "found", "card_id", "icon", "site"}

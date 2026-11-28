@@ -583,25 +583,32 @@ def attach_views(
 ) -> None:
     """Set ``view`` on every card. ``names`` maps person id to full name;
     ``talk`` card id to its ``alerts.card_talk.CardTalk``; ``viewer_id`` is
-    who reads them: a card that names them says "you" instead
-    (``people.you``)."""
-    from openexecutive.people import you
-
-    reader: tuple[str, ...] = ()
-    if viewer_id is not None:
-        reader = you.names_of(names[viewer_id]) if viewer_id in names else you.names_for(viewer_id)
+    who reads them."""
     for item in items:
         routed = item.routed_to_person_id
-        view = card_view(
+        item.view = card_view(
             item,
             assignee_name=names.get(routed, "") if routed is not None else "",
             talk=(talk or {}).get(item.alert_id),
             now=now,
             viewer_id=viewer_id,
         )
-        if reader:
-            item.headline = you.to_reader(item.headline, reader)
-            view.description = you.to_reader(view.description, reader)
-            view.happened = you.to_reader(view.happened, reader)
-            view.need = you.to_reader(view.need, reader)
-        item.view = view
+
+
+def for_reader(items: list[Any], reader: tuple[str, ...]) -> None:
+    """Cards as one person reads them: a card that names them says "you"
+    (``people.you``): its title, line, description and need. Done last, on
+    what goes to that reader only: the Home header is worked out from the
+    cards as written. Plans and options are left alone, since Approve sends
+    them back."""
+    if not reader:
+        return
+    from openexecutive.people.you import to_reader
+
+    for item in items:
+        item.headline = to_reader(item.headline, reader)
+        view = getattr(item, "view", None)
+        if view is not None:
+            view.description = to_reader(view.description, reader)
+            view.happened = to_reader(view.happened, reader)
+            view.need = to_reader(view.need, reader)

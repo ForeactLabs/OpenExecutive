@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from openexecutive.people.you import is_reader, names_of, reader_block, to_reader
+from openexecutive.people.you import is_reader, names_of, to_reader
 
 RUFUS = names_of("Rufus")
 DANA = names_of("Dana Lee")
@@ -27,6 +27,8 @@ DANA = names_of("Dana Lee")
         ("Texted Dana from your phone.", DANA, "Texted you from your phone."),
         ("Meeting with Dana Lee and Sam", DANA, "Meeting with you and Sam"),
         ("Dana Lee's report", DANA, "Your report"),
+        # A bare verb mid-sentence takes an object.
+        ("I'll call Rufus at 9.", RUFUS, "I'll call you at 9."),
     ],
 )
 def test_the_reader_reads_you(text: str, reader: tuple[str, ...], want: str) -> None:
@@ -36,8 +38,14 @@ def test_the_reader_reads_you(text: str, reader: tuple[str, ...], want: str) -> 
 @pytest.mark.parametrize(
     ("text", "reader"),
     [
-        # Someone else with the same first name.
+        # Someone else with the same first name, or a longer full name.
         ("Call to Dana Kim", DANA),
+        ("Call to Rufus Smith", RUFUS),
+        ("Email Dana Lee Park", DANA),
+        # A command opening a line stays a command about them.
+        ("Ask Rufus", RUFUS),
+        ("Email Rufus the deck", RUFUS),
+        ("Done. Ask Dana for the file", DANA),
         # A longer name, or the name inside an address.
         ("Rufusson called", RUFUS),
         ("Email to rufus@example.com", RUFUS),
@@ -58,10 +66,7 @@ def test_no_reader_changes_nothing() -> None:
     assert names_of("Dana Lee") == ("Dana Lee", "Dana")
 
 
-def test_is_reader_and_block() -> None:
+def test_is_reader() -> None:
     assert is_reader("dana", DANA)
     assert is_reader(" Dana  Lee ", DANA)
     assert not is_reader("Sam", DANA)
-    assert reader_block(DANA) == "<reader>Dana Lee</reader>"
-    assert reader_block(names_of("<b>Eve</b>")) == "<reader>bEve/b</reader>"
-    assert reader_block(()) == ""
