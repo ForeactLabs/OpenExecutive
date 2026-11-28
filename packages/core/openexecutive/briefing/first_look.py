@@ -763,7 +763,11 @@ async def run_person(person: Any, *, gmail: Any = None, now: datetime | None = N
             # Store work off the event loop, as take_on_maker does: a slow
             # company DB mustn't stall chats while a batch runs.
             await asyncio.to_thread(_finish, person.id, DONE, _now(), lines, more)
-            await asyncio.to_thread(_keep, person, made, material, today, result)
+            try:
+                await asyncio.to_thread(_keep, person, made, material, today, result)
+            except Exception:
+                # DONE is recorded: never run the look again for a second copy.
+                logger.warning("first_look: couldn't keep promises or offers", exc_info=True)
     except GmailError as exc:
         logger.warning("first_look: the mailbox failed (%s)", type(exc).__name__)
         _finish(person.id, FAILED, _now())
