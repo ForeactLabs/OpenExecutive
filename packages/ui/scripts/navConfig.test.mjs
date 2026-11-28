@@ -35,6 +35,14 @@ test("the main menu is seven places, team is the default", () => {
   assert.deepEqual(buildDestinations({ mode: "team" }), buildDestinations());
 });
 
+test("Texts carries the Beta tag; the settled places do not", () => {
+  const on = buildDestinations({ textsEnabled: true });
+  assert.deepEqual(
+    on.filter((d) => d.beta).map((d) => d.key),
+    ["texts"],
+  );
+});
+
 test("Texts shows under Chats only while it is on for this person", () => {
   const on = links(buildDestinations({ textsEnabled: true }));
   assert.deepEqual(on.slice(1, 3), ["Chats → /chats", "Texts → /texts"]);
