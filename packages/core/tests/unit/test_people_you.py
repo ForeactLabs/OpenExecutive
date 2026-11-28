@@ -16,7 +16,6 @@ DANA = names_of("Dana Lee")
         ("Call to Rufus", RUFUS, "Call to you"),
         ("My call to Rufus ended, but I didn't hear how it went.", RUFUS,
          "My call to you ended, but I didn't hear how it went."),
-        ("Your call with Rufus ended.", RUFUS, "Your call ended."),
         ("Rufus", RUFUS, "You"),
         ("Rufus's words", RUFUS, "Your words"),
         ("Notes on Rufus's plan", RUFUS, "Notes on your plan"),
@@ -24,7 +23,7 @@ DANA = names_of("Dana Lee")
         ("Rufus is out today", RUFUS, "You are out today"),
         ("Calling Rufus", RUFUS, "Calling you"),
         ("Text from Rufus", RUFUS, "Text from you"),
-        ("Texted Dana from your phone.", DANA, "Texted you from your phone."),
+        ("Texted Dana from the office line.", DANA, "Texted you from the office line."),
         ("Meeting with Dana Lee and Sam", DANA, "Meeting with you and Sam"),
         ("Dana Lee's report", DANA, "Your report"),
         # A bare verb mid-sentence takes an object.
@@ -54,6 +53,10 @@ def test_the_reader_reads_you(text: str, reader: tuple[str, ...], want: str) -> 
         ("Reply to Rufus about the invoice", RUFUS),
         ("Send the deck to Rufus", RUFUS),
         ("Please send Rufus's deck to Sam.", RUFUS),
+        # A sentence that already means someone else by "you".
+        ("Dana Lee wrote to you.", DANA),
+        ("Rufus emailed you.", RUFUS),
+        ("Dana asked you to review the deck", DANA),
         # A longer name, or the name inside an address.
         ("Rufusson called", RUFUS),
         ("Email to rufus@example.com", RUFUS),
@@ -94,3 +97,10 @@ def test_a_shared_first_name_counts_only_in_full(tmp_path, monkeypatch: pytest.M
     assert to_reader("Call to Dana", names_for(lee)) == "Call to Dana"
     assert names_for(sam) == ("Sam Reyes", "Sam")
     assert names_for(None) == ()
+    # A contact counts, and a reader with one name that someone else's
+    # first name matches isn't matched at all.
+    solo = people_store.upsert_person(full_name="Sam", email="sam2@example.com")
+    assert names_for(solo) == ()
+    people_store.upsert_person(full_name="Rufus Smith", email="rs@example.com", kind="contact")
+    rufus = people_store.upsert_person(full_name="Rufus", email="rufus@example.com")
+    assert names_for(rufus) == ()

@@ -17,7 +17,8 @@ object ("to", "with", "Called"...), the name with "'s", the name opening a
 sentence before a past-tense verb or is/was/has, and a line that is only the
 name. A sentence that is a command ("Follow up with Dana", "Send the deck to
 Dana") is left whole: said to Dana it would tell them to follow up with
-themselves. Anything else keeps the name: a wrong "you" is worse than a name.
+themselves. So is one that already says "you" about someone else ("Dana
+wrote to you"). Anything else keeps the name: a wrong "you" is worse than a name.
 """
 
 from __future__ import annotations
@@ -53,6 +54,9 @@ _COMMANDS = frozenset({
 # ... unless it is one of these nouns before "to", "from" or "with": a title
 # ("Call to Dana", "Text from Dana").
 _TITLE_NOUNS = frozenset({"call", "text", "email", "message", "meeting", "chat", "note"})
+# A sentence that already says "you" means someone else by it ("Dana wrote
+# to you", on a card for the owner): it keeps every name.
+_YOU = re.compile(r"\b(?:you|your|yours|yourself)\b", re.IGNORECASE)
 _SENTENCES = re.compile(r"((?<=[.!?:])\s+|\n)")
 # A name opening a sentence, then one of these: "Dana asked" -> "You asked".
 _SUBJECT_VERBS = {"is": "are", "was": "were", "has": "have"}
@@ -89,19 +93,22 @@ def names_for(person_id: int | None) -> tuple[str, ...]:
         if person is None:
             return ()
         names = names_of(person.full_name)
-        if len(names) < 2:
-            return names
-        # A first name someone else on People shares could be either of
-        # them ("Calling Dana" for Dana Kim, read by Dana Lee): then only
-        # the full name counts.
-        first = names[1].casefold()
+        if not names:
+            return ()
+        # A first name someone else on People (contacts too) shares could be
+        # either of them ("Calling Dana" for the contact Dana Kim, read by
+        # Dana Lee): then only a full name counts, and a reader known by
+        # that one name alone isn't matched at all.
+        first = names[-1].casefold()
         shared = any(
             p.id != person_id and _clean(p.full_name).split(" ")[0].casefold() == first
-            for p in list_people()
+            for p in list_people(include_contacts=True)
         )
     except Exception:  # noqa: BLE001 - words only: the name stays
         return ()
-    return names[:1] if shared else names
+    if not shared:
+        return names
+    return names[:1] if len(names) > 1 else ()
 
 
 def is_reader(name: str, reader: Iterable[str]) -> bool:
@@ -132,8 +139,6 @@ def _patterns(names: tuple[str, ...]) -> tuple[re.Pattern[str], ...]:
         re.compile(rf"\b(?P<w>(?i:{objects}))\s+{name}"),
         # 4: object of a bare verb, not opening a sentence (a command)
         re.compile(rf"\b(?P<w>(?i:{bare}))\s+{name}"),
-        # 5: "Your call with you" (a name made "you" after "your")
-        re.compile(r"\b(?P<own>[Yy]our (?:call|meeting|chat|talk)) with you\b"),
     )
 
 
@@ -160,13 +165,13 @@ def to_reader(text: str, reader: Iterable[str]) -> str:
         return "You"
     # Sentence by sentence, keeping what parts them.
     return "".join(
-        part if i % 2 or _commands(part) else _sentence(part, names)
+        part if i % 2 or _commands(part) or _YOU.search(part) else _sentence(part, names)
         for i, part in enumerate(_SENTENCES.split(text))
     )
 
 
 def _sentence(text: str, names: tuple[str, ...]) -> str:
-    possessive, subject_be, subject_past, obj, bare_obj, doubled = _patterns(names)
+    possessive, subject_be, subject_past, obj, bare_obj = _patterns(names)
 
     def own(m: re.Match[str]) -> str:
         return "Your" if _at_start(m.string, m.start("n")) else "your"
@@ -175,5 +180,4 @@ def _sentence(text: str, names: tuple[str, ...]) -> str:
     out = subject_be.sub(lambda m: f"You {_SUBJECT_VERBS[m.group('v')]}", out)
     out = subject_past.sub("You", out)
     out = obj.sub(lambda m: f"{m.group('w')} you", out)
-    out = bare_obj.sub(lambda m: m.group(0) if _at_start(m.string, m.start()) else f"{m.group('w')} you", out)
-    return doubled.sub(lambda m: m.group("own"), out) if out != text else out
+    return bare_obj.sub(lambda m: m.group(0) if _at_start(m.string, m.start()) else f"{m.group('w')} you", out)
