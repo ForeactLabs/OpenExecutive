@@ -6381,12 +6381,11 @@ export async function getFirstLook(): Promise<FirstLookCard | null> {
 }
 
 // Got it on the First look card (it leaves Home), or Forget this (the summary
-// lines are dropped too). True when it changed something.
+// lines are dropped too). True when it is settled.
 export async function settleFirstLook(how: "dismiss" | "forget"): Promise<boolean> {
+  // Any OK answer settles it: "false" only means another tab or page already did.
   const res = await fetch(`${API_BASE}/today/first-look/${how}`, { method: "POST" });
-  if (!res.ok) return false;
-  const body = (await res.json()) as { dismissed?: boolean; forgotten?: boolean };
-  return body.dismissed === true || body.forgotten === true;
+  return res.ok;
 }
 
 // The owner cleared a Right now row: gone until something newer lands on it.
