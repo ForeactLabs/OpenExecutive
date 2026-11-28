@@ -465,7 +465,9 @@ async def gather(client: Any, *, own: set[str], now: datetime) -> Material:
         title = _SPACE_RE.sub(" ", str(event.title or "")).strip()
         if title:
             titles[title] += 1
-            latest[title] = max(latest.get(title, ""), str(event.start)[:10])
+            day = str(event.start)[:10]
+            if day <= now.date().isoformat():  # the last one held, not the next one ahead
+                latest[title] = max(latest.get(title, ""), day)
         guests = [_guest(g) for g in event.attendees]
         # The mail clients cut a guest list at 25, so a big all-hands arrives
         # as 25: count only meetings well under that.
@@ -480,7 +482,7 @@ async def gather(client: Any, *, own: set[str], now: datetime) -> Material:
     for address in ranked[:PEOPLE_TO_LIST]:
         material.people.append((names.get(address) or name_from_address(address) or "", emailed[address], met[address]))
     material.people = [p for p in material.people if p[0]]
-    material.meetings = [(t, n, latest[t]) for t, n in titles.most_common(MEETINGS_TO_LIST)]
+    material.meetings = [(t, n, latest.get(t, "")) for t, n in titles.most_common(MEETINGS_TO_LIST)]
     return material
 
 
@@ -491,7 +493,8 @@ def render(material: Material, *, today: date) -> str:
     for name, emailed, met in material.people:
         parts.append(f"<person emailed=\"{emailed}\" met=\"{met}\">{no_tags(name)[:80]}</person>")
     for title, times, when in material.meetings:
-        parts.append(f"<meeting times=\"{times}\" latest=\"{when}\">{no_tags(title)[:150]}</meeting>")
+        held = f" last_held=\"{when}\"" if when else " not_held_yet=\"true\""
+        parts.append(f"<meeting times=\"{times}\"{held}>{no_tags(title)[:150]}</meeting>")
     for when, to, subject, text in material.mails:
         parts.append(
             f"<sent_email date=\"{when}\" to=\"{no_tags(to)[:200].replace(chr(34), '')}\">\n"
