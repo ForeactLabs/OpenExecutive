@@ -210,9 +210,13 @@ def to_reader(text: str, reader: Iterable[str]) -> str:
     head, sep, quoted = text.partition(": ")
     if sep:
         return to_reader(head, names) + sep + quoted
+    # "he", "her" or "their" anywhere may point back at the name, even
+    # from the next sentence ("Dana called. She wants..."): every name stays.
+    if _THIRD.search(text):
+        return text
     # Sentence by sentence, keeping what parts them.
     return "".join(
-        part if i % 2 or _commands(part) or _YOU.search(part) or _THIRD.search(part) else _sentence(part, names)
+        part if i % 2 or _commands(part) or _YOU.search(part) else _sentence(part, names)
         for i, part in enumerate(_SENTENCES.split(text))
     )
 
