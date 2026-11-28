@@ -64,7 +64,7 @@ _YOU = re.compile(r"\b(?:you|your|yours|yourself)\b", re.IGNORECASE)
 # he would"), which "you" would leave in the third person: it keeps every
 # name too.
 _THIRD = re.compile(r"\b(?:he|she|him|her|his|hers|himself|herself|they|them|their|theirs|themselves)\b", re.IGNORECASE)
-_SENTENCES = re.compile(r"((?<=[.!?:])\s+|\n)")
+_SENTENCES = re.compile(r"((?<=[.!?])\s+|\n)")
 # "Dana's" is "Dana is" or "Dana has" before these (and before an -ing or
 # -ed word), not "your": "Dana's been asked", "Dana's waiting".
 _NOT_OWNED = (
@@ -145,7 +145,7 @@ def _patterns(names: tuple[str, ...]) -> tuple[re.Pattern[str], ...]:
     objects = "|".join(_BEFORE_OBJECT)
     not_owned = "|".join(_NOT_OWNED)
     past = "|".join(_IRREGULAR_PAST)
-    start = r"(?:^|(?<=[.!?:]\s)|(?<=\n))"
+    start = r"(?:^|(?<=[.!?]\s)|(?<=\n))"
     return (
         # 0: possessive
         re.compile(rf"(?P<n>{name})(?:'s|’s)(?=\s+(?!(?:{not_owned})\b)(?![a-z]+(?:ing|ed)\b)[a-z])"),
@@ -160,7 +160,7 @@ def _patterns(names: tuple[str, ...]) -> tuple[re.Pattern[str], ...]:
 
 def _at_start(text: str, i: int) -> bool:
     before = text[:i].rstrip()
-    return not before or before[-1] in ".!?:\n"
+    return not before or before[-1] in ".!?\n"
 
 
 def _commands(sentence: str) -> bool:
@@ -186,6 +186,11 @@ def to_reader(text: str, reader: Iterable[str]) -> str:
         return text
     if any(_clean(text) == n for n in names):
         return "You"
+    # What follows a ": " is quoted ("Re: Dana is out", "Sam forwarded:
+    # ...") and stays word for word.
+    head, sep, quoted = text.partition(": ")
+    if sep:
+        return to_reader(head, names) + sep + quoted
     # Sentence by sentence, keeping what parts them.
     return "".join(
         part if i % 2 or _commands(part) or _YOU.search(part) or _THIRD.search(part) else _sentence(part, names)
@@ -206,8 +211,7 @@ def _sentence(text: str, names: tuple[str, ...]) -> str:
 
 
 def title_to_reader(title: str, reader: Iterable[str]) -> str:
-    """:func:`to_reader` for a row's title, up to its first ": ". What
-    follows is quoted as it was sent (an email's subject: "Emailed Sam:
-    Rufus is out Friday") and stays word for word."""
-    head, sep, quoted = title.partition(": ")
-    return to_reader(head, reader) + sep + quoted
+    """:func:`to_reader` for a row's title. What follows its first ": " is
+    quoted as it was sent (an email's subject: "Emailed Sam: Rufus is out
+    Friday") and stays word for word, as in any text."""
+    return to_reader(title, reader)

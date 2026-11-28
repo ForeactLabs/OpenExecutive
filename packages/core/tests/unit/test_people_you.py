@@ -132,6 +132,12 @@ def test_a_shared_first_name_counts_only_in_full(tmp_path, monkeypatch: pytest.M
     assert names_for(lee) == ()
 
 
+def test_any_text_keeps_what_it_quotes() -> None:
+    assert to_reader("Re: Rufus is out", RUFUS) == "Re: Rufus is out"
+    assert to_reader("Call to Rufus: Rufus asked", RUFUS) == "Call to you: Rufus asked"
+    assert to_reader("Sam forwarded: Rufus is out Friday", RUFUS) == "Sam forwarded: Rufus is out Friday"
+
+
 def test_a_title_keeps_what_it_quotes() -> None:
     assert title_to_reader("Replied to Rufus: Rufus is out Friday", RUFUS) == "Replied to you: Rufus is out Friday"
     assert title_to_reader("Called Rufus", RUFUS) == "Called you"
