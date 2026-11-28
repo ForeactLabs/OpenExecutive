@@ -583,13 +583,25 @@ def attach_views(
 ) -> None:
     """Set ``view`` on every card. ``names`` maps person id to full name;
     ``talk`` card id to its ``alerts.card_talk.CardTalk``; ``viewer_id`` is
-    who reads them."""
+    who reads them: a card that names them says "you" instead
+    (``people.you``)."""
+    from openexecutive.people import you
+
+    reader: tuple[str, ...] = ()
+    if viewer_id is not None:
+        reader = you.names_of(names[viewer_id]) if viewer_id in names else you.names_for(viewer_id)
     for item in items:
         routed = item.routed_to_person_id
-        item.view = card_view(
+        view = card_view(
             item,
             assignee_name=names.get(routed, "") if routed is not None else "",
             talk=(talk or {}).get(item.alert_id),
             now=now,
             viewer_id=viewer_id,
         )
+        if reader:
+            item.headline = you.to_reader(item.headline, reader)
+            view.description = you.to_reader(view.description, reader)
+            view.happened = you.to_reader(view.happened, reader)
+            view.need = you.to_reader(view.need, reader)
+        item.view = view

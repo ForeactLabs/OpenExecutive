@@ -1693,7 +1693,11 @@ async def _run_chat_turn(
         # What the turn did, step by step: sent as it changes and saved with
         # the reply for its "What I did" timeline. Timed from the turn's start,
         # an approved card's step included.
-        timeline = TurnTimeline()
+        from openexecutive.people.you import names_for
+
+        # A shared chat's others see the same steps, so "you" would be wrong
+        # for them: there the name stays.
+        timeline = TurnTimeline(reader=() if session.shared_chat else names_for(caller_person_id))
         timed_out = False
         client_disconnected = False
         stopped = False

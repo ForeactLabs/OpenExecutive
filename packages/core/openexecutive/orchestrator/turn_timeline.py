@@ -298,7 +298,12 @@ class Step:
 class TurnTimeline:
     """The steps of one turn, from the events it streams."""
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self, clock: Callable[[], float] = time.monotonic, *, reader: tuple[str, ...] = (),
+    ) -> None:
+        # Who asked (``people.you.names_of``): a step that names them says
+        # "you" ("Calling you", not "Calling Rufus" to Rufus).
+        self._reader = reader
         self._clock = clock
         self._t0 = clock()
         self.task = ""
@@ -587,6 +592,12 @@ class TurnTimeline:
             "done": self.finished,
             "steps": [s.as_dict(current=not self.finished and i == last) for i, s in enumerate(self.steps)],
         }
+        if self._reader:
+            from openexecutive.people.you import to_reader
+
+            out["task"] = to_reader(out["task"], self._reader)
+            for step in out["steps"]:
+                step["label"] = to_reader(step["label"], self._reader)
         chips = read_chips(self.reads)
         if chips:
             out["reads"] = chips

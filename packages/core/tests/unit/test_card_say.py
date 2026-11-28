@@ -1104,3 +1104,19 @@ def test_a_rewrite_cut_off_by_its_length_is_not_used(monkeypatch: pytest.MonkeyP
     with pytest.raises(replan.ReplanError) as err:
         asyncio.run(replan._call_tool("s", {"name": "t"}, "turn", actor="card_fields"))
     assert err.value.code == "too_long"
+
+
+def test_a_cards_line_is_written_to_its_reader(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.alerts.models import Alert
+    from openexecutive.people import you
+
+    monkeypatch.setattr(you, "names_for", lambda pid: ("Rufus",) if pid == 1 else ())
+    card = Alert(
+        source="phone", external_id="c1", severity="low", headline="Call to Rufus",
+        body="My call to Rufus ended.", routed_to_person_id=1, created_at="2026-11-28T22:10:00+00:00",
+    )
+    turn = card_talk.build_turn(card)
+    assert turn.endswith("<reader>Rufus</reader>")
+    assert "<reader>" in card_talk.SYSTEM and "never by their own name" in card_talk.SYSTEM
+    card.routed_to_person_id = None
+    assert "<reader>" not in card_talk.build_turn(card)

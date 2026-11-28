@@ -562,3 +562,12 @@ def test_looks_in_a_row_across_a_page_move_are_two_steps() -> None:
         ("Looked at a.com", "a.com"),
         ("Looked at login.b-idp.com", "login.b-idp.com"),
     ]
+
+
+def test_a_step_that_names_the_asker_says_you() -> None:
+    tl = TurnTimeline(Clock(), reader=("Rufus",))
+    evt = tl.observe({"type": "activity", "label": "Calling Rufus", "tool": "call_for_me"})
+    assert evt is not None and evt["steps"][0]["label"] == "Calling you"
+    other = TurnTimeline(Clock())
+    evt = other.observe({"type": "activity", "label": "Calling Rufus", "tool": "call_for_me"})
+    assert evt is not None and evt["steps"][0]["label"] == "Calling Rufus"

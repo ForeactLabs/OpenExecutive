@@ -361,3 +361,25 @@ def test_a_card_without_approve_has_no_plan_box() -> None:
     # A card that asks shows its question there instead.
     v = view(needs="answer", question="Which one?")
     assert (v.plan_title, v.plan) == ("What I need to know", "Which one?")
+
+
+def test_a_card_that_names_its_reader_says_you() -> None:
+    from openexecutive.alerts.card_talk import CardTalk
+    from openexecutive.briefing.card_view import attach_views
+
+    def one() -> ProposalItem:
+        return item(
+            headline="Call to Rufus", body="My call to Rufus ended, but I didn't hear how it went.",
+            routed_to_person_id=1, suggested_action="", category="action",
+        )
+
+    talk = {7: CardTalk(happened="Your call with Rufus ended.", written=True)}
+    mine = one()
+    attach_views([mine], {1: "Rufus", 2: "Dana Lee"}, talk=talk, now=NOW, viewer_id=1)
+    assert mine.headline == "Call to you"
+    assert mine.view is not None and mine.view.happened == "Your call ended."
+    # Anyone else reading the same card still sees the name.
+    theirs = one()
+    attach_views([theirs], {1: "Rufus", 2: "Dana Lee"}, talk=talk, now=NOW, viewer_id=2)
+    assert theirs.headline == "Call to Rufus"
+    assert theirs.view is not None and theirs.view.happened == "Your call with Rufus ended."

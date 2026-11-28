@@ -3283,7 +3283,16 @@ def _done_for_you(request: Request, caller: int | None, now: datetime) -> list[D
         ))
     rows.sort(key=lambda r: _parse_aware(r.at) or datetime.min.replace(tzinfo=UTC), reverse=True)
     rows.sort(key=lambda r: 0 if r.status == "working" else 1)
-    return rows[:_DONE_MAX]
+    rows = rows[:_DONE_MAX]
+    # A row that names the reader says "you" ("Calling you", not "Calling
+    # Rufus" to Rufus).
+    from openexecutive.people import you
+
+    names = you.names_for(caller)
+    for row in rows if names else ():
+        row.title = you.to_reader(row.title, names)
+        row.detail = you.to_reader(row.detail, names)
+    return rows
 
 
 def _executive_name() -> str:
@@ -3956,10 +3965,24 @@ def get_today_activity(
         reader = None
     built = _build_activity(limit, viewer=reader)
     mine = [*_sent_as_caller(request), *_contacts_kept_for_caller(request)]
-    if not mine:
-        return built
-    merged = sorted([*built.items, *mine], key=lambda i: i.at, reverse=True)
-    return ActivityResponse(items=merged[:limit])
+    if mine:
+        merged = sorted([*built.items, *mine], key=lambda i: i.at, reverse=True)
+        built = ActivityResponse(items=merged[:limit])
+    _to_reader(built.items, reader)
+    return built
+
+
+def _to_reader(items: list[ActivityItem], reader: int | None) -> None:
+    """Rows that name the reader say "you" to them (``people.you``)."""
+    from openexecutive.people import you
+
+    names = you.names_for(reader)
+    if not names:
+        return
+    for item in items:
+        item.summary = you.to_reader(item.summary, names)
+        if item.detail:
+            item.detail = you.to_reader(item.detail, names)
 
 
 @router.get("/today/done", response_model=list[DoneRow], tags=["today"])

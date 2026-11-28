@@ -3190,7 +3190,8 @@ def test_a_teammate_sees_the_teams_work_in_done_for_you_as_activity_shows_it(
         r for r in client.get("/today", headers={"x-caller-email": "sam@example.com"}).json()["done_for_you"]
         if "Launch notes" in r["title"]
     ]
-    assert [r["title"] for r in mailed] == ["Emailed Riley Park and Sam Reyes: Launch notes"]
+    # Sam reads "you" for themselves (people.you).
+    assert [r["title"] for r in mailed] == ["Emailed Riley Park and you: Launch notes"]
     jordan = client.get("/today", headers={"x-caller-email": "jordan@example.com"}).json()["done_for_you"]
     titles = {r["title"] for r in jordan}
     assert "Emailed Riley Park: Pricing for Q3" in titles
@@ -3235,7 +3236,8 @@ def test_an_email_it_sent_on_its_own_names_who_and_what_in_done_for_you(
     led = sorted(i["summary"] for i in feed if i["kind"] == "took_the_lead")
     # The team's feed names teammates only: a contact or an outside address
     # is "Sent an email", and the subject is never in it.
-    assert led == ["Emailed Jordan", "Sent an email", "Sent an email"]
+    # A row naming the reader says "you" to them (people.you).
+    assert led == ["Emailed you", "Sent an email", "Sent an email"]
     assert all("mail_subject" not in i and "mail_to" not in i for i in feed)
     assert all(i["target"] is None for i in feed if i["summary"] == "Sent an email")
 
