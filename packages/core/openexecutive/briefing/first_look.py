@@ -69,6 +69,8 @@ MAILS_TO_READ = 60
 _MAIL_CHARS = 400
 PEOPLE_TO_LIST = 15
 MEETINGS_TO_LIST = 12
+# A meeting this size or bigger says little about who someone works with.
+_MEETING_GUESTS_MAX = 15
 # What it keeps.
 CARD_LINES = 5
 MORE_LINES = 6
@@ -465,7 +467,9 @@ async def gather(client: Any, *, own: set[str], now: datetime) -> Material:
             titles[title] += 1
             latest[title] = max(latest.get(title, ""), str(event.start)[:10])
         guests = [_guest(g) for g in event.attendees]
-        if len(guests) > _MAX_RECIPIENTS:
+        # The mail clients cut a guest list at 25, so a big all-hands arrives
+        # as 25: count only meetings well under that.
+        if len(guests) >= _MEETING_GUESTS_MAX:
             continue
         for name, address in guests:
             if not address or address in own or _role_address(address):
