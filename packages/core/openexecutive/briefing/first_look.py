@@ -714,6 +714,11 @@ def _keep(person: Any, made: dict[str, Any], material: Material, today: date, re
                     key=take_on.made_key(title), origin="made", kind="workflow", title=title,
                     source="Your sent email", source_detail=often, preview=preview,
                 ))
+            # And the same mix: at most take_on_maker.PER_KIND of one kind on
+            # the list, counting what is there now.
+            from openexecutive.briefing.take_on_maker import mixed
+
+            offers = mixed(offers, [kind for kind, _ in take_on.on_list(person.email)])
             result.repeats = take_on.put_made(person.email, offers)
         except Exception:
             logger.warning("first_look: couldn't keep the offers", exc_info=True)

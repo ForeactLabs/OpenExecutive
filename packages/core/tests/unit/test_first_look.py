@@ -366,6 +366,16 @@ def test_a_repeat_already_offered_is_not_offered_twice(owner: Any, monkeypatch: 
     assert [o.title for o in take_on._made(take_on.who(OWNER), take_on._now(), None)] == [title]
 
 
+def test_repeats_keep_the_list_mixed(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    listed = ["Book the quarterly offsite venue", "File the monthly expense claims"]
+    take_on.put_made(OWNER, [take_on.Offer(key=take_on.made_key(t), origin="made", kind="workflow", title=t,
+                                           source="Your chats") for t in listed])
+    _model(monkeypatch, {"summary": ["You work most with Priya."],
+                         "repeats": [{"title": "Send the Friday report", "how_often": "every Friday"}]})
+    result = asyncio.run(first_look.run_person(owner, gmail=_mailbox(), now=NOW))
+    assert result.repeats == 0  # two workflow offers already listed
+
+
 def test_promises_stop_at_the_per_person_limit(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ATTUNEMENT_MAX_OPEN_LOOPS_PER_PERSON", "0")
     _model(monkeypatch, {"summary": ["You work most with Priya."],
