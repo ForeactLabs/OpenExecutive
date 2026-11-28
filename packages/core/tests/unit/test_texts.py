@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -1598,7 +1598,6 @@ def test_a_text_a_chat_asked_for_is_an_errand_however_fast_it_went(
 
 def test_the_line_saying_how_a_send_went_carries_its_chip(ids: dict[str, int]) -> None:
     from openexecutive.memory import session_store
-
     owner = ids["principal"]
     _on(owner)
     tx.record(owner, [_item("a")])
@@ -1624,3 +1623,189 @@ def test_the_line_saying_how_a_send_went_carries_its_chip(ids: dict[str, int]) -
     assert chips[1][0]["send_id"] == unsure.id
     # One that didn't go is marked failed, for the page following it.
     assert chips[2][0]["failed"] is True and chips[2][0]["send_id"] == failed.id
+
+
+
+
+# --- texts booked for later ---------------------------------------------------
+
+
+def _book(owner: int, hours: float, *, to: str = "555 201 3344", text: str = "See you at 3") -> tx.Send:
+    return tx.queue_send(owner, text, to_number=to, send_at=datetime.now(UTC) + timedelta(hours=hours))
+
+
+def test_a_booked_text_isnt_handed_to_the_browser_before_its_time(ids: dict[str, int]) -> None:
+    owner = ids["principal"]
+    _on(owner)
+    send = _book(owner, 2)
+    assert send.send_at is not None
+    assert tx.take_send(owner) is None
+    assert [b.id for b in tx.booked(owner)] == [send.id]
+    # Not on the list of conversations until it goes.
+    assert tx.threads(owner) == []
+    with tx._connect() as conn:
+        conn.execute(
+            f"UPDATE {tx.TEXT_SENDS_TABLE} SET send_at=? WHERE id=?",
+            (tx._iso(datetime.now(UTC) - timedelta(seconds=1)), send.id),
+        )
+    taken = tx.take_send(owner)
+    assert taken is not None and taken[0].id == send.id
+    assert tx.booked(owner) == []
+
+
+def test_a_booked_texts_hour_counts_from_its_time(ids: dict[str, int]) -> None:
+    owner = ids["principal"]
+    _on(owner)
+    send = _book(owner, 3)
+    # Queued long ago, but due in three hours: not expired.
+    _age(send.id, 5)
+    tx.expire_all()
+    got = tx.get_send(send.id)
+    assert got is not None and got.status == tx.PENDING
+    assert len(tx.booked(owner)) == 1
+
+
+def test_a_text_booked_for_now_or_earlier_goes_now(ids: dict[str, int]) -> None:
+    owner = ids["principal"]
+    _on(owner)
+    send = tx.queue_send(owner, "Hi", to_number="555 201 3344", send_at=datetime.now(UTC) - timedelta(minutes=5))
+    assert send.send_at is None
+    assert tx.take_send(owner) is not None
+
+
+def test_a_booked_text_moves_and_cancels_only_for_its_person(ids: dict[str, int]) -> None:
+    owner, teammate = ids["principal"], ids["teammate"]
+    _on(owner)
+    send = _book(owner, 2)
+    later = datetime.now(UTC) + timedelta(days=1)
+    assert tx.move_send(teammate, send.id, later) is None
+    moved = tx.move_send(owner, send.id, later)
+    assert moved is not None and moved.send_at == tx._iso(later)
+    assert tx.cancel_send(teammate, send.id) is False
+    assert tx.cancel_send(owner, send.id) is True
+    got = tx.get_send(send.id)
+    assert got is not None and got.status == tx.FAILED and got.error == tx.CANCELLED
+    assert tx.booked(owner) == []
+    # Gone: neither moves nor cancels again.
+    assert tx.move_send(owner, send.id, later) is None
+    assert tx.cancel_send(owner, send.id) is False
+
+
+def test_a_text_sent_now_cant_be_moved_or_cancelled_as_booked(ids: dict[str, int]) -> None:
+    owner = ids["principal"]
+    _on(owner)
+    send = tx.queue_send(owner, "Hi", to_number="555 201 3344")
+    assert tx.move_send(owner, send.id, datetime.now(UTC) + timedelta(hours=1)) is None
+    assert tx.cancel_send(owner, send.id) is False
+
+
+def test_moving_a_booked_text_to_now_sends_it(ids: dict[str, int]) -> None:
+    owner = ids["principal"]
+    _on(owner)
+    send = _book(owner, 2)
+    assert tx.move_send(owner, send.id, datetime.now(UTC) - timedelta(minutes=1)) is not None
+    taken = tx.take_send(owner)
+    assert taken is not None and taken[0].id == send.id
+
+
+def test_send_text_books_a_text_for_later(ids: dict[str, int], as_turn_for: Any) -> None:
+    owner = ids["principal"]
+    _on(owner)
+    as_turn_for(owner, "chat-1")
+    at = (datetime.now(UTC) + timedelta(hours=4)).astimezone(timezone(timedelta(hours=-5)))
+    out = json.loads(asyncio.run(text_tools.handle_send_text({"to": "555 201 3344", "text": "Ok", "at": at.isoformat()})))
+    assert out["status"] == "booked"
+    (booked,) = tx.booked(owner)
+    assert booked.id == out["send_id"] and booked.tell_session == tx.TELL_ON_CARD
+    # Its Take the lead row reads as on its way until it goes.
+    assert ttl.device_status("send_text", json.dumps(out)) == (ttl.SENDING, booked.id)
+
+
+@pytest.mark.parametrize(
+    ("at", "words"),
+    [
+        ("tomorrow at 9", "ISO 8601"),
+        ("2026-12-01T09:00:00", "ISO 8601"),
+        ((NOW - timedelta(hours=2)).isoformat(), "has passed"),
+        ((NOW + timedelta(days=40)).isoformat(), "30 days"),
+    ],
+)
+def test_send_text_refuses_a_time_it_cant_book(ids: dict[str, int], as_turn_for: Any, at: str, words: str) -> None:
+    owner = ids["principal"]
+    _on(owner)
+    as_turn_for(owner)
+    out = json.loads(asyncio.run(text_tools.handle_send_text({"to": "555 201 3344", "text": "Ok", "at": at})))
+    assert words in out["error"]
+    assert tx.booked(owner) == [] and tx.take_send(owner) is None
+
+
+def test_when_words_read_the_time_as_given() -> None:
+    assert text_tools.when_words({"at": "2026-12-01T09:05:00-05:00"}) == "on Tue Dec 1 at 9:05 AM"
+    assert text_tools.when_words({}) == ""
+    assert text_tools.when_words({"at": "2026-12-01T09:05:00"}) == ""
+
+
+def test_the_booked_routes_are_the_callers_own(client: TestClient, ids: dict[str, int]) -> None:
+    owner = ids["principal"]
+    _on(owner)
+    send = _book(owner, 2)
+    listed = client.get("/delegation/texts/booked", headers=OWNER).json()["booked"]
+    assert [b["id"] for b in listed] == [send.id] and listed[0]["text"] == "See you at 3"
+    assert client.get("/delegation/texts/booked", headers=TEAMMATE).json()["booked"] == []
+    later = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+    assert client.put(f"/delegation/texts/booked/{send.id}", json={"at": later}, headers=TEAMMATE).status_code == 404
+    moved = client.put(f"/delegation/texts/booked/{send.id}", json={"at": later}, headers=OWNER)
+    assert moved.status_code == 200 and moved.json()["at"] == tx._iso(datetime.fromisoformat(later))
+    far = (datetime.now(UTC) + timedelta(days=40)).isoformat()
+    assert client.put(f"/delegation/texts/booked/{send.id}", json={"at": far}, headers=OWNER).status_code == 422
+    assert client.delete(f"/delegation/texts/booked/{send.id}", headers=TEAMMATE).status_code == 404
+    assert client.delete(f"/delegation/texts/booked/{send.id}", headers=OWNER).status_code == 204
+    assert client.get("/delegation/texts/booked", headers=OWNER).json()["booked"] == []
+
+
+def test_an_older_sends_table_gains_send_at(tmp_path: Path) -> None:
+    import sqlite3
+
+    from openexecutive.delegation.schema import TEXT_SENDS_TABLE, ensure_schema
+
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(path)
+    conn.execute(
+        f"CREATE TABLE {TEXT_SENDS_TABLE} (id INTEGER PRIMARY KEY, person_id INTEGER NOT NULL, conversation_id TEXT, "
+        "to_number TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', "
+        "error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, done_at TEXT, tell_session TEXT, "
+        "echoed INTEGER NOT NULL DEFAULT 0)"
+    )
+    ensure_schema(conn)
+    assert "send_at" in {r[1] for r in conn.execute(f"PRAGMA table_info({TEXT_SENDS_TABLE})")}
+    conn.close()
+
+
+def test_a_booked_texts_words_from_someone_else_are_their_reply(ids: dict[str, int]) -> None:
+    owner = ids["principal"]
+    _on(owner)
+    tx.record(owner, [_item("a")])
+    (conv,) = tx.conversations(owner)
+    send = tx.queue_send(owner, "Thanks!", conversation_id=conv.id, send_at=datetime.now(UTC) + timedelta(hours=2))
+    tx.record(owner, [_item("b", text="Thanks!")])
+    # Kept as Dana's own words, and the booked text still goes.
+    assert tx.texts(conv.id)[-1].outgoing is False
+    with tx._connect() as conn:
+        row = conn.execute(f"SELECT echoed FROM {tx.TEXT_SENDS_TABLE} WHERE id=?", (send.id,)).fetchone()
+    assert row["echoed"] == 0
+
+
+def test_moving_a_booked_text_again_keeps_only_its_own_looks(ids: dict[str, int]) -> None:
+    owner = ids["principal"]
+    _on(owner)
+    send = _book(owner, 2)
+
+    async def move_a_lot() -> int:
+        for hours in range(3, 13):
+            tx.move_send(owner, send.id, datetime.now(UTC) + timedelta(hours=hours))
+        looks = len(tx._booked_looks.get(send.id, []))
+        for handle in tx._booked_looks.pop(send.id, []):
+            handle.cancel()
+        return looks
+
+    assert asyncio.run(move_a_lot()) == 2
