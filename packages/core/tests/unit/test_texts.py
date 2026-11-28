@@ -1845,6 +1845,12 @@ def test_a_booked_text_gets_its_looks_back_after_a_restart(ids: dict[str, int]) 
     owner = ids["principal"]
     _on(owner)
     send = _book(owner, 2)
+    came = _book(owner, 1)
+    with tx._connect() as conn:  # its time came while the process was down
+        conn.execute(
+            f"UPDATE {tx.TEXT_SENDS_TABLE} SET send_at=? WHERE id=?",
+            (tx._iso(datetime.now(UTC) - timedelta(minutes=30)), came.id),
+        )
     tx.queue_send(owner, "Now", to_number="555 201 3344")  # not booked: no looks of its own
 
     async def restart() -> dict[int, int]:
@@ -1857,7 +1863,7 @@ def test_a_booked_text_gets_its_looks_back_after_a_restart(ids: dict[str, int]) 
         tx._booked_looks.clear()
         return looks
 
-    assert asyncio.run(restart()) == {send.id: 2}
+    assert asyncio.run(restart()) == {send.id: 2, came.id: 2}
 
 
 def test_a_booked_text_isnt_taken_as_the_reply_on_its_way(ids: dict[str, int]) -> None:

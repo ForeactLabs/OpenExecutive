@@ -1018,12 +1018,14 @@ def moved(person_id: int, send: Send) -> None:
 def look_after_start(*, db_path: Path | None = None) -> None:
     """At start, on the event loop: time the overdue looks of each booked
     text still to go, which the last process held and this one doesn't
-    (``tidy`` only looks at what is overdue already). Never raises."""
+    (``tidy`` only looks at what is overdue already). That includes one
+    whose time came while it was down but whose looks haven't all run out.
+    Never raises."""
     try:
         with _connect(db_path) as conn:
             rows = conn.execute(
-                f"SELECT id, send_at FROM {TEXT_SENDS_TABLE} WHERE status=? AND send_at > ?",  # noqa: S608
-                (PENDING, _iso(_now())),
+                f"SELECT id, send_at FROM {TEXT_SENDS_TABLE} WHERE status IN (?, ?) AND send_at > ?",  # noqa: S608
+                (PENDING, HANDED, _iso(_now() - 2 * SEND_WITHIN)),
             ).fetchall()
     except Exception:
         logging.getLogger(__name__).exception("texts: looking at booked sends failed")
