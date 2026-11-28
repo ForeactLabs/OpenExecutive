@@ -73,6 +73,10 @@ def test_the_reader_reads_you(text: str, reader: tuple[str, ...], want: str) -> 
         ("Rufus's been asked twice", RUFUS),
         ("Dinner at Rufus's", RUFUS),
         ("The deck is Rufus's.", RUFUS),
+        ("Dana's sick today", DANA),
+        ("Dana's happy with it", DANA),
+        ("Dana's sure", DANA),
+        ("Dana's unavailable Friday", DANA),
         # A bare verb mid-sentence is left alone.
         ("I'll call Rufus at 9.", RUFUS),
         # A longer name, or the name inside an address.
