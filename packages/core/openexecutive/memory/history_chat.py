@@ -58,7 +58,11 @@ _ACK_WORDS = frozenset({
     "ok", "okay", "k", "thanks", "thank", "thx", "ty", "great", "yes", "yeah", "yep", "yup", "no", "nope",
     "sure", "cool", "nice", "perfect", "sounds", "got", "good", "awesome", "lol", "haha", "hi", "hello", "hey",
     "done", "please", "try", "go", "do", "omg", "wow", "right", "fine", "agreed", "love",
+    # Filler that comes with them: "thanks so much", "yes, do that".
+    "so", "much", "you", "that", "this", "it", "all", "very", "for", "now", "again", "then", "me", "a",
+    "lot", "too", "just", "well", "will", "works", "with", "ahead", "the", "one",
 })
+_WORD = re.compile(r"[a-z']+")
 _DIGIT = re.compile(r"\d")
 # What the web chat's own buttons send in the person's place (the browser
 # card's go-ahead, ui BrowserExtensionCard.BROWSER_GO_AHEAD): the app's
@@ -236,8 +240,8 @@ def worth_a_pass(words: str) -> bool:
     """Whether a message may hold a note, so is worth one of the day's
     passes: at least ``MIN_CHARS``, never text the app's own button sent
     (``APP_SAYS``), and a short one (under ``SHORT_CHARS``) neither a
-    question ("what's the EIN?") nor, without a figure, thanks or a yes
-    ("Thanks so much!", "ok sounds good")."""
+    question ("what's the EIN?") nor, without a figure, only thanks, a yes
+    and filler ("Thanks so much!", "ok sounds good")."""
     text = words.strip()
     if len(text) < MIN_CHARS or " ".join(text.casefold().split()) in APP_SAYS:
         return False
@@ -245,8 +249,10 @@ def worth_a_pass(words: str) -> bool:
         return True
     if text.endswith("?"):
         return False
-    first = text.split(None, 1)[0].strip(".,;:!").casefold()
-    return bool(_DIGIT.search(text)) or first not in _ACK_WORDS
+    # Only when every word is thanks, a yes or filler: "No, we're dropping
+    # Acme." is a decision and is read.
+    words = _WORD.findall(text.casefold())
+    return bool(_DIGIT.search(text)) or not all(w in _ACK_WORDS for w in words)
 
 
 async def _call_model(model: str, turn: str) -> dict[str, Any]:
