@@ -103,7 +103,20 @@ def test_a_relation_told_before_relationship_existed_moves_out_of_the_role(
         action="update", field="role", reason="signature", status="applied", person_id=3, new_value="CFO",
         db_path=path,
     )
+    # A told relation still suggested, and one turned down (undone) for Lee.
+    waiting = contact_changes.record(
+        action="update", field="role", reason="told", status="suggested", person_id=3, new_value="Brother",
+        email="lee@x.example", db_path=path,
+    )
+    contact_changes.record(
+        action="update", field="role", reason="told", status="undone", person_id=3, new_value="Cousin",
+        email="lee@x.example", db_path=path,
+    )
+    contact_changes.block("lee@x.example", "role", "Cousin", db_path=path)
     people_store.initialize_db()
+    suggested = contact_changes.get_change(waiting, db_path=path)
+    assert suggested is not None and suggested.field == "relationship"
+    assert contact_changes.is_blocked("lee@x.example", "relationship", "cousin", db_path=path)
     jr, dana, lee = (people_store.get_person(i) for i in (1, 2, 3))
     assert jr is not None and (jr.role, jr.relationship) == ("", "Son")
     assert dana is not None and (dana.role, dana.relationship) == ("Accountant", "")

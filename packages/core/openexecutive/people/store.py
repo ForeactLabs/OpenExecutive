@@ -91,7 +91,8 @@ def _move_told_roles(conn: sqlite3.Connection) -> None:
     """Once, as the relationship column is added: a relation the principal
     told before it existed ("JR is my son") was kept as the role. Where the
     role still says what was told, it moves to the relationship and the role
-    is cleared, and that change is relabelled so Undo and history follow it."""
+    is cleared, and that change is relabelled so Undo and history follow it.
+    Told relations still suggested, and the ones turned down, follow too."""
     has_changes = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'contact_changes'"
     ).fetchone()
@@ -112,6 +113,24 @@ def _move_told_roles(conn: sqlite3.Connection) -> None:
         ).rowcount
         if moved:
             conn.execute("UPDATE contact_changes SET field = 'relationship' WHERE id = ?", (change_id,))
+    # A told relation still waiting as a suggestion is one, so accepting it
+    # sets the relationship; and one the principal undid or dismissed stays
+    # turned down as a relationship.
+    conn.execute(
+        "UPDATE contact_changes SET field = 'relationship'"
+        " WHERE field = 'role' AND reason = 'told' AND status = 'suggested'"
+    )
+    has_blocks = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'contact_keeper_blocks'"
+    ).fetchone()
+    if has_blocks:
+        conn.execute(
+            "INSERT OR IGNORE INTO contact_keeper_blocks (email, field, value, created_at)"
+            " SELECT b.email, 'relationship', b.value, b.created_at FROM contact_keeper_blocks b"
+            " WHERE b.field = 'role' AND EXISTS ("
+            "   SELECT 1 FROM contact_changes c WHERE c.reason = 'told' AND c.email = b.email"
+            "   AND c.field IN ('role', 'relationship') AND lower(trim(c.new_value)) = b.value)"
+        )
 
 
 def initialize_db(db_path: Path | None = None) -> None:
