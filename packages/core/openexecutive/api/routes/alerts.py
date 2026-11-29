@@ -5,7 +5,7 @@ import logging
 import re
 import unicodedata
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -20,6 +20,9 @@ from openexecutive.alerts.models import (
     visible_alert,
 )
 from openexecutive.api.routes.today import ProposalItem
+
+if TYPE_CHECKING:
+    from openexecutive.monitoring.models import WatchlistItem
 
 # The standalone alerts UI (panel, live toast stream, mute/severity settings,
 # feedback) was removed — those items now surface only through the briefing
@@ -997,25 +1000,7 @@ async def _steer(alert_id: int, text: str, request: Request) -> SteerResponse:
         if store.set_status_if_open(card_id, "dismissed"):
             closed.append(card_id)
 
-    from openexecutive.audit import log_event as audit_log
-    from openexecutive.monitoring import mailbox
-
-    audit_log(
-        "watch_steered",
-        f"Steered watch {slug} from alert {alert_id}; closed {len(closed)} card(s)",
-        actor="user",
-        details={
-            "alert_id": alert_id,
-            "watchlist_id": item.id,
-            "watchlist_slug": slug,
-            "closed_alert_ids": closed,
-            "stopped": stopped,
-            "by": api_caller.actor(request),
-        },
-        # An email watch's rows are its owner's alone, like every other row
-        # about it.
-        **mailbox.audit_privacy(item),
-    )
+    _audit_steered(request, item, alert_id, closed, stopped)
     # Said in our own words, whatever the model wrote, so turning a watch
     # off is never silent.
     reply = f"{plan.reply} {STOPPED_WORDS}".strip() if stopped else plan.reply
@@ -1028,6 +1013,60 @@ async def _steer(alert_id: int, text: str, request: Request) -> SteerResponse:
         closed_alert_ids=closed,
         stopped=stopped,
     )
+
+
+def _audit_steered(
+    request: Request, item: WatchlistItem, alert_id: int, closed: list[int], stopped: bool
+) -> None:
+    """The audit row for a line that changed a watch from its card."""
+    from openexecutive.api import caller as api_caller
+    from openexecutive.audit import log_event as audit_log
+    from openexecutive.monitoring import mailbox
+
+    audit_log(
+        "watch_steered",
+        f"Steered watch {item.slug} from alert {alert_id}; closed {len(closed)} card(s)",
+        actor="user",
+        details={
+            "alert_id": alert_id,
+            "watchlist_id": item.id,
+            "watchlist_slug": item.slug,
+            "closed_alert_ids": closed,
+            "stopped": stopped,
+            "by": api_caller.actor(request),
+        },
+        # An email watch's rows are its owner's alone, like every other row
+        # about it.
+        **mailbox.audit_privacy(item),
+    )
+
+
+async def _talk_after_steer(
+    alert: Alert, line: str, request: Request, person: int | None, steered: SteerResponse
+) -> None:
+    """A talk line on a watch's card. A note the same line took was saved by
+    ``_steer``: it is audited once the talk turn starts, and put back when
+    the turn can't start, so trying again doesn't fold it in twice."""
+    from openexecutive.monitoring import store as monitoring_store
+
+    changed = steered.notes != steered.previous_notes
+    try:
+        await _talk(
+            store.get_alert(int(alert.id or 0)) or alert, line, request, person,
+            noted=steered.reply,
+        )
+    except HTTPException:
+        if changed:
+            item = monitoring_store.get_watchlist_item_by_slug(steered.watch_slug)
+            if item is not None and item.id is not None:
+                monitoring_store.set_watchlist_notes_if(
+                    item.id, steered.notes, steered.previous_notes
+                )
+        raise
+    if changed:
+        item = monitoring_store.get_watchlist_item_by_slug(steered.watch_slug)
+        if item is not None:
+            _audit_steered(request, item, int(alert.id or 0), [], False)
 
 
 class SayBody(BaseModel):
@@ -1217,7 +1256,7 @@ async def say_on_card(alert_id: int, body: SayBody, request: Request) -> SayResp
             return SayResponse(reply=reply, card=await _card(), approval=approval)
         steered = await _steer(alert_id, line, request)
         if steered.talk:
-            await _talk(store.get_alert(alert_id) or existing, line, request, person, noted=steered.reply)
+            await _talk_after_steer(existing, line, request, person, steered)
             return SayResponse(reply="", card=await _card(), talking=True)
         card_talk.add_turn(alert_id, "you", line, person_id=person)
         card_talk.add_turn(alert_id, "me", steered.reply, person_id=person)
