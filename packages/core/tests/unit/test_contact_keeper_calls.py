@@ -46,6 +46,7 @@ def _named(name: str) -> list[people_store.Person]:
 def test_the_name_is_what_they_were_called() -> None:
     assert keeper.clean_call_name("JR (Olivia's son)") == "JR"
     assert keeper.clean_call_name("Alex Cohen, Fabrikam") == "Alex Cohen"
+    assert keeper.clean_call_name("Shah, Priya") == "Priya Shah"
     assert keeper.clean_call_name("quinton") == "Quinton"
     assert keeper.clean_call_name("Quinton - Christmas plans") == "Quinton"
     assert keeper.clean_call_name("+1 407 555 0114") == ""
@@ -138,3 +139,11 @@ def test_a_removed_person_of_that_name_stays_removed(owner: int) -> None:
     people_store.archive_person(gone)
     keeper.note_call(owner, "Quinton", NUMBER)
     assert changes.list_changes() == []
+
+
+def test_a_teammates_name_changes_no_one(owner: int) -> None:
+    tom = people_store.upsert_person(full_name="Tom Teammate", email="tom@co.example")
+    keeper.note_call(owner, "Tom", "617-555-0199")
+    assert changes.list_changes() == []
+    person = people_store.get_person(tom)
+    assert person is not None and person.details == []

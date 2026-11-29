@@ -22,8 +22,8 @@ nothing a message says can steer a turn into adding someone.
   (``note_call``), once the call connected. Only for a call the principal
   asked for in their own chat: the name is the one they called them by
   (``clean_call_name``), the number becomes their mobile. When exactly one
-  person on People already goes by that name and has no phone yet, the
-  number goes on them instead. A number someone on People has (archived
+  contact already goes by that name and has no phone yet, the number goes
+  on them instead; a name a teammate goes by changes no one. A number someone on People has (archived
   included) adds no one.
 
 **What suggests one.** Someone the principal never wrote to who sent them
@@ -537,14 +537,17 @@ def _number_holder(number: str, *, include_archived: bool = False) -> Any | None
 # ForeAct Labs", "Quinton - Christmas".
 _CALL_ASIDE = re.compile(r"\([^)]*\)|\[[^\]]*\]")
 _CALL_TAIL = re.compile(r"\s(?:-|–|—|/)\s.*$|,.*$")
+# "Shah, Priya": a last name and a first, as some apps write a name.
+_LAST_FIRST = re.compile(r"^[^\W\d_][\w'’.\-]*,\s*[A-Z][\w'’.\-]*$", re.UNICODE)
 
 
 def clean_call_name(who: str | None) -> str:
     """The name a call was made to, as it may be stored: what the person
     called them, without what was said about them ("JR (Rufus's son)" gives
     "JR"); "" when it is not a name (a number, a business's long title)."""
-    text = _CALL_ASIDE.sub(" ", who or "")
-    text = _CALL_TAIL.sub("", " ".join(text.split()))
+    text = " ".join(_CALL_ASIDE.sub(" ", who or "").split())
+    if not _LAST_FIRST.match(text):
+        text = _CALL_TAIL.sub("", text)
     name = clean_name(text)
     return name if name and len(name.split()) <= 4 and not mailbox_name(name) else ""
 
@@ -562,7 +565,7 @@ def _named(name: str, people: list[Any]) -> list[Any]:
 def note_call(asker_id: int | None, who: str, number: str) -> None:
     """A call the principal asked for in their own chat connected: keep the
     number. A new contact under the name they called them by, or the number
-    on the one person of that name with no phone yet. Follows the switch
+    on the one contact of that name with no phone yet (never a teammate). Follows the switch
     (``on`` makes it, ``ask`` suggests it, ``off`` does nothing) and lists it
     under Changes I made with Undo. Never raises."""
     from openexecutive.people import store as people_store
@@ -595,7 +598,9 @@ def note_call(asker_id: int | None, who: str, number: str) -> None:
                 new=value,
             )
             return
-        if len(named) != 1:
+        # A teammate's record is theirs (their own signature at most): a
+        # call to someone who shares a teammate's name changes no one.
+        if len(named) != 1 or any(p.kind != "contact" for p in named):
             return
         person = named[0]
         if person.is_principal or any(d.kind in ("phone", "mobile") for d in person.details):
