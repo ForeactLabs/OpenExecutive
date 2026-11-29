@@ -113,10 +113,17 @@ def _parse_cadence_spec(
         # On a fixed grid counted from the epoch on the company's clock, so a
         # run that finishes late doesn't push the next one along and every@1h
         # lands on the hour there (+05:30 zones too).
+        # Counted on the wall clock and turned back into an instant there,
+        # as ``_at_local`` does, so summer time doesn't shift the grid.
         seconds = step * 60
-        offset = int((after_local.utcoffset() or timedelta(0)).total_seconds())
-        local_ts = int(after_utc.timestamp()) + offset
-        return datetime.fromtimestamp((local_ts // seconds + 1) * seconds - offset, UTC)
+        wall = int(after_local.replace(tzinfo=UTC).timestamp())
+        slot = (wall // seconds + 1) * seconds
+        while True:
+            naive = datetime.fromtimestamp(slot, UTC).replace(tzinfo=None)
+            candidate = naive.replace(tzinfo=tz).astimezone(UTC)
+            if candidate > after_utc:
+                return candidate
+            slot += seconds
 
     daily_m = _DAILY_RE.match(spec)
     if daily_m:

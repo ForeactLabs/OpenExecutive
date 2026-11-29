@@ -490,3 +490,26 @@ def test_every_hour_is_on_the_hour_in_a_half_hour_zone() -> None:
     assert nxt is not None
     assert nxt.astimezone(kolkata).minute == 0
     assert nxt == datetime(2026, 11, 29, 17, 30, tzinfo=UTC)
+
+
+def test_every_interval_keeps_to_the_wall_clock_across_summer_time() -> None:
+    from zoneinfo import ZoneInfo
+
+    ny = ZoneInfo("America/New_York")
+    after = datetime(2026, 11, 1, 2, 0, tzinfo=UTC)  # Oct 31 22:00 EDT
+    runs = []
+    for _ in range(4):
+        nxt = _parse_cadence_spec("every@24h", after, ny)
+        assert nxt is not None
+        runs.append(nxt.astimezone(ny))
+        after = nxt
+    assert [(r.day, r.hour) for r in runs] == [(1, 0), (2, 0), (3, 0), (4, 0)]
+    after = datetime(2026, 11, 1, 2, 0, tzinfo=UTC)
+    two_hourly = []
+    for _ in range(4):
+        nxt = _parse_cadence_spec("every@2h", after, ny)
+        assert nxt is not None
+        two_hourly.append(nxt)
+        after = nxt
+    gaps = [(b - a).total_seconds() / 3600 for a, b in zip(two_hourly, two_hourly[1:], strict=False)]
+    assert all(g >= 2 for g in gaps)
