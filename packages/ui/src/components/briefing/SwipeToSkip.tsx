@@ -122,6 +122,9 @@ export default function SwipeToSkip({
         return;
       }
       if (s.axis === "x") {
+        // A flick is timed from when the finger starts moving, not from
+        // when it landed.
+        s.t = e.timeStamp;
         e.currentTarget.setPointerCapture(e.pointerId);
         setDragging(true);
       }
