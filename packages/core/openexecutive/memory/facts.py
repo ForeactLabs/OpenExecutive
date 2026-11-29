@@ -880,12 +880,12 @@ _DRAFT_FACTS_HEADER = (
 )
 
 
-# Where a fact comes from when a background pass wrote it for someone
-# rather than them saying it in a turn (remember_fact keeps unattended
-# turns out already): a memory consolidation ("dream") run that files what
-# they said, or a workflow step. Such a fact is matched like any other,
-# never put on every email as part of how they write.
-BACKGROUND_SOURCES = frozenset({"system", "dream"})
+# The source a memory consolidation ("dream") pass gives a fact it files
+# from what someone said. Nothing here writes one (remember_fact keeps
+# unattended turns out); a deployment that runs such a pass records its
+# facts with this source. Such a fact is matched like any other, never put
+# on every email as part of how they write.
+BACKGROUND_SOURCES = frozenset({"dream"})
 
 
 def render_facts_for_draft(
