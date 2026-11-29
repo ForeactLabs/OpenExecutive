@@ -16,8 +16,10 @@ import {
   getAlertApproval,
   getDelegation,
   getToday,
+  heldCardTop,
   rejectDecision,
   rerunWorkflowRun,
+  sendReplyCard,
   snoozeAlert,
   type DoneRow,
   type ProposalItem,
@@ -26,6 +28,8 @@ import {
 } from "@/lib/api";
 import { greeting, homeHeadline, teamOffTrack, waitingNote, waitingOnTeam, watchingRow } from "@/lib/briefingSummary";
 import { ForYouRows } from "./briefing/ForYouRows";
+import { ForYouStack, type StackRow } from "./briefing/ForYouStack";
+import { saysLine, stackByKind, type StackKind } from "@/lib/forYouStacks";
 import { OnMyOwn } from "./briefing/TakeOnOffer";
 import { cardFromSearch } from "@/lib/cardMentions";
 import { FIRST_RUN_LINKS } from "@/lib/firstRun";
@@ -517,6 +521,10 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
     // Closes it the way its own Skip would, and drops it from the page.
     clear: () => Promise<void>;
     render: (emphasized: boolean) => React.ReactNode;
+    // A text or an email: after the first card it sits in its kind's stack
+    // as one row (lib/forYouStacks.ts, briefing/ForYouStack.tsx).
+    stack?: StackKind;
+    row?: StackRow;
   };
   const hideAlerts = (ids: number[]) =>
     setActedAlertIds((prev) => {
@@ -531,6 +539,52 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
     else await ackAlert(p.alert_id, "dismissed");
     hideAlerts([p.alert_id]);
   };
+  // A reply's row in the Email stack: Send from the row sends the draft as
+  // the card's Send does; a second yes (new people, a newer message) or a
+  // draft with questions left opens the card.
+  const replyStackRow = (card: (typeof replies.cards)[number]): Pick<QueueItem, "stack" | "row"> => {
+    if (card.status === "executing") return {};
+    const asks = card.open_questions.length > 0;
+    return {
+      stack: "email",
+      row: {
+        title: `Reply to ${card.from_name || card.from_email}`,
+        line: saysLine(card.draft_body.split("\n").find((l) => l.trim()) ?? "") || card.subject,
+        doLabel: "Send",
+        onDo: asks
+          ? undefined
+          : async () => {
+              const out = await sendReplyCard(card.decision_id);
+              if (out.status !== "sent") return "open";
+              replies.gone(card.decision_id);
+              return "done";
+            },
+      },
+    };
+  };
+  // A held text or email (its top's `stack`): Do it from the row approves
+  // the step as shown, as the card's Do it does. Once something was said
+  // on the card, Do it sends that too, so the row opens the card.
+  const heldStackRow = (p: ProposalItem): Pick<QueueItem, "stack" | "row"> => {
+    const top = heldCardTop(p.view?.top);
+    const id = p.decision_instance_id;
+    if (p.view?.panel !== "held" || !top?.stack || id == null) return {};
+    const said = (p.view?.turns.length ?? 0) > 0;
+    return {
+      stack: top.stack,
+      row: {
+        title: top.title || p.headline,
+        line: saysLine(top.says),
+        onDo: said
+          ? undefined
+          : async () => {
+              await approveDecision(id);
+              hideAlerts([p.alert_id]);
+              return "done";
+            },
+      },
+    };
+  };
   const queue: QueueItem[] = waitedOnFirst<QueueItem>([
     // What's waiting that has no card (mail it couldn't draft, unsent
     // drafts, chat asks): one row each, first, since it came in first.
@@ -544,6 +598,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
       key: `reply-${card.decision_id}`,
       at: card.created_at,
       keep: card.status === "executing",
+      ...replyStackRow(card),
       clear: async () => {
         await dismissReplyCard(card.decision_id);
         replies.gone(card.decision_id);
@@ -610,6 +665,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
         keep: Boolean(p.roster_request),
         waited: Boolean(p.waiting_on),
         clear: () => clearProposal(p),
+        ...heldStackRow(p),
         render: (emphasized: boolean) => (
           <ProposalCard
             proposal={p}
@@ -644,8 +700,12 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
     new Date(),
     (item) => Boolean(item.keep),
   );
-  const visibleQueue = showAllNeedsYou ? currentQueue : currentQueue.slice(0, NEEDS_YOU_VISIBLE);
-  const hiddenCount = currentQueue.length - visibleQueue.length;
+  // The first card stays full; texts and emails after it stack by kind. The
+  // first few entries show (a stack counts as one), the rest behind a toggle.
+  const stacked = stackByKind(currentQueue);
+  const visibleEntries = showAllNeedsYou ? stacked : stacked.slice(0, NEEDS_YOU_VISIBLE);
+  const entrySize = (e: (typeof stacked)[number]) => (e.type === "item" ? 1 : e.items.length);
+  const hiddenCount = stacked.slice(visibleEntries.length).reduce((n, e) => n + entrySize(e), 0);
   const handleClearOlder = async () => {
     setClearingOlder(true);
     setOlderNotice(null);
@@ -838,10 +898,24 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
                 )}
                 {queue.length > 0 ? (
                   <div className="space-y-4">
-                    {visibleQueue.map((item, i) => (
-                      <div key={item.key}>{item.render(i === 0)}</div>
-                    ))}
-                    {(hiddenCount > 0 || (showAllNeedsYou && currentQueue.length > NEEDS_YOU_VISIBLE)) && (
+                    {visibleEntries.map((entry, i) =>
+                      entry.type === "item" ? (
+                        <div key={entry.item.key}>{entry.item.render(i === 0)}</div>
+                      ) : (
+                        <ForYouStack
+                          key={`stack-${entry.kind}`}
+                          kind={entry.kind}
+                          items={entry.items.map((item) => ({
+                            key: item.key,
+                            row: item.row ?? { title: "", line: "" },
+                            clear: item.clear,
+                            render: item.render,
+                          }))}
+                          onChanged={refreshToday}
+                        />
+                      ),
+                    )}
+                    {(hiddenCount > 0 || (showAllNeedsYou && stacked.length > NEEDS_YOU_VISIBLE)) && (
                       <div className="flex justify-center">
                         <button
                           type="button"

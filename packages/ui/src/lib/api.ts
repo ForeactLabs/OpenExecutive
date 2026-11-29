@@ -7660,6 +7660,10 @@ export interface HeldCardTop {
   waits: string;
   // The title, naming the file it works on; "" when not known.
   title: string;
+  // The stack it sits in on Home's For you ("text", "email"; "" for none),
+  // and the words it would send, in one line, for that stack's row.
+  stack: "" | "text" | "email";
+  says: string;
 }
 
 export function heldCardTop(raw: unknown): HeldCardTop | null {
@@ -7670,6 +7674,8 @@ export function heldCardTop(raw: unknown): HeldCardTop | null {
     started: String(t.started ?? ""),
     waits: String(t.waits ?? ""),
     title: String(t.title ?? ""),
+    stack: t.stack === "text" || t.stack === "email" ? t.stack : "",
+    says: String(t.says ?? ""),
   };
 }
 

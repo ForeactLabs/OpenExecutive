@@ -678,6 +678,8 @@ def top(payload: dict[str, Any], *, approver_id: int | None, viewer_id: int | No
     - ``title``: the card's title, naming the file it works on (``served``).
     - ``because``: why it waits in a few words ("it's about money"), for a
       one-line row (Home's Waiting on list); may be empty.
+    - ``stack`` and ``says``: the stack it sits in on Home's For you and the
+      words it would send, for that stack's one-line row (``stack_of``).
     """
     from openexecutive.people.store import get_person
 
@@ -724,7 +726,43 @@ def top(payload: dict[str, Any], *, approver_id: int | None, viewer_id: int | No
     title = ""
     with contextlib.suppress(Exception):
         title = str(served(payload).get("headline") or "")
-    return {"waiting_on": waiting_on, "started": started, "waits": waits, "title": title, "because": because}
+    stack, says = stack_of(payload)
+    return {
+        "waiting_on": waiting_on, "started": started, "waits": waits, "title": title, "because": because,
+        "stack": stack, "says": says,
+    }
+
+
+# Held steps Home's For you stacks together, by the tool they run (the name
+# after a connected app's "__"): a text from the person's phone, an email.
+_STACKS: dict[str, str] = {
+    "send_text": "text",
+    "send_gmail_message": "email",
+    "send_mail": "email",
+}
+# The argument that holds the words a stacked step sends.
+_SAYS_KEYS = ("text", "body", "message")
+SAYS_MAX = 160
+
+
+def stack_of(payload: dict[str, Any]) -> tuple[str, str]:
+    """Which stack a held step sits in on Home's For you ("text", "email",
+    or "" for none), and the words it would send in one line, cut to
+    ``SAYS_MAX``, for that stack's row. A card that holds several steps is
+    in no stack. Never raises."""
+    try:
+        tool = str(payload.get("tool") or "").rsplit("__", 1)[-1]
+        stack = _STACKS.get(tool, "")
+        steps = held_steps(payload)
+        if not stack or len(steps) != 1:
+            return "", ""
+        words = next((steps[0][k] for k in _SAYS_KEYS if isinstance(steps[0].get(k), str) and steps[0][k].strip()), "")
+        line = " ".join(words.split())
+        if len(line) > SAYS_MAX:
+            line = line[: SAYS_MAX - 1].rstrip() + "…"
+        return stack, line
+    except Exception:
+        return "", ""
 
 
 def held_top(decision_id: int, viewer_id: int | None) -> dict[str, str] | None:
