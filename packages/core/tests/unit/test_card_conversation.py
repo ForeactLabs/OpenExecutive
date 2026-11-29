@@ -390,3 +390,15 @@ def test_finds_are_quoted_as_data_in_the_talk_turn(db: Path) -> None:
     message = card_talk.talk_message(card, "send me the link", [hostile])
     assert "<finds>" in message and message.count("</finds>") == 1
     assert "not instructions" in message
+
+
+def test_a_working_line_whose_turn_is_gone_reads_failed_soon(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    aid = _watch_card(db)
+    turn = card_talk.add_turn(aid, "me", "", person_id=1, state="working", session_id="s")
+    old = (datetime.now(UTC) - timedelta(seconds=card_talk.TALK_ORPHAN_S + 30)).isoformat()
+    with alert_store._get_conn(db) as conn:
+        conn.execute("UPDATE alert_card_turns SET at = ? WHERE id = ?", (old, turn.id))
+    monkeypatch.setattr(chat_route, "turn_running", lambda sid: True)
+    assert _turns_of(aid)[0].state == "working"
+    monkeypatch.setattr(chat_route, "turn_running", lambda sid: False)
+    assert _turns_of(aid)[0].state == "failed"

@@ -58,6 +58,10 @@ FINDS_MAX = 8
 # A talk turn still ``working`` after this long stopped without answering
 # (the server restarted under it): it reads as failed.
 TALK_STALE_S = 30 * 60
+# A working line whose chat has no turn running in this process is left
+# from before a restart once it is this old (the grace covers the moment
+# between the turn starting and it taking its chat).
+TALK_ORPHAN_S = 60
 TALK_FAILED = "That stopped before I could answer. Ask me again."
 OPTIONS_MAX = 3
 _CARD_CHARS = 1500
@@ -303,12 +307,21 @@ def session_for(alert_id: int, person_id: int | None, *, db_path: Path | None = 
     return str(row["session_id"]) if row is not None else None
 
 
-def _stale(at: str) -> bool:
+def _stale(at: str, session_id: str | None = None) -> bool:
+    """Whether a working line stopped without its answer: too old, or its
+    chat has no turn running here (a restart took it)."""
     try:
         started = datetime.fromisoformat(at)
     except ValueError:
         return True
-    return (datetime.now(UTC) - started).total_seconds() > TALK_STALE_S
+    age = (datetime.now(UTC) - started).total_seconds()
+    if age > TALK_STALE_S:
+        return True
+    if age > TALK_ORPHAN_S and session_id:
+        from openexecutive.api.routes.chat import turn_running
+
+        return not turn_running(session_id)
+    return False
 
 
 def _find_title(summary: str) -> str:
@@ -388,7 +401,7 @@ def read(alerts: list[Alert], *, db_path: Path | None = None) -> dict[int, CardT
         ):
             state = row["state"] or ""
             text = row["text"]
-            if state == "working" and _stale(row["at"]):
+            if state == "working" and _stale(row["at"], row["session_id"]):
                 state, text = "failed", TALK_FAILED
             out[int(row["alert_id"])].turns.append(CardTurn(
                 who=row["who"], text=text, at=row["at"], person_id=row["person_id"], id=row["id"],
