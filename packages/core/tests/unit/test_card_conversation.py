@@ -550,3 +550,18 @@ def test_a_later_turn_that_saved_nothing_never_takes_the_earlier_answer(
     turns.calls[-1]["done"](True)  # ended with nothing saved
     last = _turns_of(aid)[-1]
     assert (last.state, last.text) == ("failed", card_talk.TALK_FAILED)
+
+
+def test_a_lost_line_stays_failed_when_a_later_turn_answers(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    aid = _watch_card(db)
+    turn = card_talk.add_turn(aid, "me", "", person_id=1, state="working", session_id="s-lost")
+    old = (datetime.now(UTC) - timedelta(seconds=card_talk.TALK_ORPHAN_S + 30)).isoformat()
+    with alert_store._get_conn(db) as conn:
+        conn.execute("UPDATE alert_card_turns SET at = ? WHERE id = ?", (old, turn.id))
+    monkeypatch.setattr(chat_route, "turn_running", lambda sid: False)
+    assert _turns_of(aid)[0].state == "failed"
+    # The next turn in that chat answers: the lost line keeps its failure.
+    session_store.save_message("s-lost", "user", card_talk.talk_again_message("try again"), db_path=db)
+    session_store.save_message("s-lost", "assistant", "Here it is.", db_path=db)
+    first = _turns_of(aid)[0]
+    assert (first.state, first.text) == ("failed", card_talk.TALK_FAILED)
