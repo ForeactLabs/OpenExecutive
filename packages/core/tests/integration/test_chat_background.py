@@ -495,3 +495,40 @@ def test_a_placeholder_title_is_cut_at_a_word() -> None:
     )
     assert title == "I pressed Do it on my Home page, so this is my go-ahead…"
     assert chat_route.placeholder_title("Short\nand sweet") == "Short and sweet"
+
+
+def test_a_new_chat_sent_without_an_id_says_it_is_answering_while_it_runs(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A web chat's first turn carries no id: the server makes one up, and
+    the turn still holds it, so another page reading the chat meanwhile
+    isn't told its turn was lost."""
+    from openexecutive.orchestrator import executive as exec_mod
+
+    running: list[dict[str, int]] = []
+
+    class _Exec:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def stream_chat(self, **_kwargs: Any) -> AsyncIterator[str]:
+            running.append(dict(chat_route._session_turn_users))
+            yield "Hello."
+
+        async def stream_chat_with_committee(self, **_kwargs: Any) -> AsyncIterator[str]:
+            yield "unused"
+
+    monkeypatch.setattr(exec_mod, "Executive", _Exec)
+    app = FastAPI()
+    app.include_router(chat_route.router)
+    with TestClient(app) as client:
+        resp = client.post("/chat", json={"message": "Hi there"})
+        assert resp.status_code == 200
+    import sqlite3
+
+    with sqlite3.connect(temp_db) as conn:
+        [(session_id,)] = conn.execute("SELECT session_id FROM sessions").fetchall()
+    assert running == [{session_id: 1}]
+    assert not chat_route.turn_running(session_id)

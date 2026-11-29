@@ -2021,4 +2021,5 @@ def test_the_chat_do_it_starts_is_called_by_the_step() -> None:
         "Write a one-page summary of the beta features"
     )
     assert take_on.chat_title(_offer("Want me to chase Priya for the invoice?")) == "Chase Priya for the invoice"
+    assert take_on.chat_title(_offer("I’ll draft the board update.")) == "Draft the board update"
     assert take_on.chat_title(_offer("Draft the board update")) == "Draft the board update"

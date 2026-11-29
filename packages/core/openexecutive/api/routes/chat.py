@@ -1343,6 +1343,17 @@ async def _run_chat_turn(
             if not (again == "allowed" or (again == "missing" and access == "missing")):
                 raise HTTPException(status_code=404, detail="Session not found")
         session = await _get_or_create_session(requested_id, request)
+        if lock_key is None:
+            # A fresh chat holds its own id's lock too, though nobody waits
+            # on it yet: a turn holding it is how ``turn_running`` tells a
+            # chat still answering from one whose turn was lost.
+            from openexecutive.config import get_settings as _lock_settings
+
+            _ls = _lock_settings()
+            lock_key = session.session_id
+            turn_lock = await _acquire_session_turn(
+                lock_key, _ls.chat_stream_timeout_s + _ls.committee_extra_timeout_s
+            )
         # A host origin's page writes only in a conversation it started or
         # already wrote in: one line from it holds the conversation read-only
         # for good, so it must not reach one of the person's own.

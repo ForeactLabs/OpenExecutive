@@ -307,7 +307,7 @@ def clean_preview(items: Any) -> list[tuple[str, str]]:
     return out
 
 
-_OFFER_OPENING = re.compile(r"^(?:I can|I could|I'll|I will|Want me to)\s+", re.IGNORECASE)
+_OFFER_OPENING = re.compile(r"^(?:I can|I could|I[’']ll|I will|Want me to)\s+", re.IGNORECASE)
 
 
 def chat_title(offer: Offer) -> str:

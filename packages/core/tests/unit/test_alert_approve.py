@@ -119,8 +119,6 @@ def test_approve_runs_the_proposal_as_a_chat_on_the_server(
     assert call["message"].index("<proposal>") < call["message"].index("Look into Acme")
     assert call["message"].rstrip().endswith("</proposal>")
     assert call["memory_text"] == "I approve this proposal.\n\"Look into Acme's earnings\""
-    # Its chat is called by the card, not by the instructions it opens with.
-    assert call["title"] == "Look into Acme's earnings"
 
     alert = alert_store.get_alert(aid)
     assert alert is not None and alert.status == "ack"

@@ -539,7 +539,6 @@ async def _approve(
                 alert.headline,
             ),
             on_finished=_turn_finished,
-            title=alert.headline,
         )
     except HTTPException as exc:
         _finished(alert, approval, approvals.STATUS_FAILED, str(exc.detail)[:200])
@@ -657,7 +656,6 @@ async def _answer(alert_id: int, answer_text: str, request: Request) -> approval
             message=_answered_turn_message(alert, answer),
             memory_text=_memory_line(_MEMORY_ANSWERED, f"{alert.question or alert.headline} {answer}"),
             on_finished=_turn_finished,
-            title=alert.headline,
         )
     except HTTPException as exc:
         _finished(alert, approval, approvals.STATUS_FAILED, str(exc.detail)[:200])
