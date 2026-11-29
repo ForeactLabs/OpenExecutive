@@ -928,7 +928,7 @@ def finish(
     decision_id: int | None = None,
     from_card: int | None = None,
     from_run: str | None = None,
-    from_asked: bool = False,
+    from_asked: str | None = None,
     db_path: Path | None = None,
 ) -> bool:
     """What came of Do it: done (with what it did), on a card for them
@@ -937,8 +937,9 @@ def finish(
     card, so two readers settling the same card write it once. With
     ``from_run`` (the run's ``started_at``), only while that run is still the
     one working, so a run that ran late and was started again can't write
-    over the new one. With ``from_asked``, only while it is still waiting
-    on what it asked back, so what the chat said next settles it once.
+    over the new one. With ``from_asked`` (the asked run's ``finished_at``),
+    only while that run is still waiting on what it asked back, so what the
+    chat said next settles it once.
     Returns whether a row changed. Never raises."""
     where = "WHERE person = ? AND key = ?"
     args: list[Any] = [who(email), key]
@@ -948,8 +949,9 @@ def finish(
     if from_run is not None:
         where += " AND status = 'working' AND started_at = ?"
         args.append(from_run)
-    if from_asked:
-        where += " AND status = 'asked'"
+    if from_asked is not None:
+        where += " AND status = 'asked' AND finished_at = ?"
+        args.append(from_asked)
     try:
         with _connect(db_path) as conn:
             cur = conn.execute(

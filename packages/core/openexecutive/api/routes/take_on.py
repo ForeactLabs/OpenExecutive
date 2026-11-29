@@ -213,6 +213,7 @@ def _settle_asked(me: Me, offers: list[take_on.Offer]) -> None:
             continue
         if not replies or _asked_back(replies):
             continue
+        o_done_before = list(o.done)
         done = list(o.done)
         for m in replies:
             for chip in m.get("actions") or []:
@@ -220,9 +221,12 @@ def _settle_asked(me: Me, offers: list[take_on.Offer]) -> None:
                     done.append((str(chip["summary"]), str(chip.get("link") or "")))
         outcome = first_sentence(str(replies[-1].get("content") or "")) or o.outcome
         if take_on.finish(me.email, o.key, "done", outcome=outcome, done=done, decision_id=o.decision_id,
-                          from_asked=True):
+                          from_asked=o.finished_at):
             o.status, o.outcome, o.done = "done", outcome, done
-            _taken_up(me, o)
+            # The place it came from hears it was taken up only when the chat
+            # shows something done, not a reply that only says how it went.
+            if len(done) > len(o_done_before):
+                _taken_up(me, o)
 
 
 def _offers(me: Me) -> list[take_on.Offer]:
