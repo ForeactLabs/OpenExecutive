@@ -121,7 +121,7 @@ def _move_told_roles(conn: sqlite3.Connection) -> None:
     # sets the relationship; and one the principal undid or dismissed stays
     # turned down as a relationship.
     conn.execute(
-        "UPDATE contact_changes SET field = 'relationship'"
+        "UPDATE contact_changes SET field = 'relationship', old_value = ''"
         " WHERE field = 'role' AND reason = 'told' AND status = 'suggested'"
     )
     has_blocks = conn.execute(
