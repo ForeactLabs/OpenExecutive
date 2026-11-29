@@ -292,3 +292,12 @@ def test_not_now_on_a_told_address_and_number_keeps_both_away(owner: int) -> Non
     assert len(changes.list_changes()) == 1
     people_registry.invalidate()
     assert _named("Quinton") == []
+
+
+def test_told_a_number_with_someone_elses_address_only_suggests(owner: int) -> None:
+    qs = people_store.upsert_person(full_name="Quinton Smith", email="qs@work.example", kind="contact")
+    keeper.note_told(owner, "Quinton Smith", number=NUMBER, email="quinton@home.example")
+    [suggested] = changes.list_changes()
+    assert (suggested.status, suggested.person_id) == ("suggested", qs)
+    person = people_store.get_person(qs)
+    assert person is not None and person.details == []

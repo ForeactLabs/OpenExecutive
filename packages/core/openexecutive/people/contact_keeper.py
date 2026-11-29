@@ -681,9 +681,9 @@ def _keep_number(who: str, number: str, *, reason: changes.Reason, address: str 
         return
     if changes.is_blocked(key, "mobile"):
         return
-    # Only a first name matched ("Priya" for Priya Shah): it may be
-    # someone else of that name, so it is a suggestion whatever the switch.
-    if not exact and (person.full_name or "").strip().casefold() != name.casefold():
+    # Only a first name matched ("Priya" for Priya Shah), or they gave an address
+    # that is not this person's: it may be someone else, so only a suggestion.
+    if not exact and (address or (person.full_name or "").strip().casefold() != name.casefold()):
         mode = "ask"
     _propose(
         mode, result, action="update", field_name="mobile", reason=reason, email=key,
