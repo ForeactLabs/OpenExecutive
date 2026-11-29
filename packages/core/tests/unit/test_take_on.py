@@ -786,14 +786,13 @@ def test_an_asked_back_step_settles_once_its_chat_says_how_it_went(
         {"content": "Want me to tell Priya?", "actions": []},
     ]
     assert client.get("/take-on").json()["offers"][0]["outcome"] == "Want me to tell Priya?"
-    later[:] = [
-        {"content": "I called Quentin. They arrive the night of the 23rd.", "actions": [{"summary": "Called Quentin"}]},
-    ]
+    # Answered, in words only: what it did before the question makes it done.
+    later[:] = [{"content": "OK, I won't tell her. The tour stays booked.", "actions": []}]
     assert client.get("/take-on").json()["offers"] == []
     [done] = take_on.finished(ME, datetime.now(UTC) - timedelta(hours=1))
     assert done.key == o2.key
-    assert done.outcome == "I called Quentin."
-    assert done.done == [("Booked the tour", ""), ("Called Quentin", "")]
+    assert done.outcome == "OK, I won't tell her."
+    assert done.done == [("Booked the tour", "")]
     # A chip in that chat says something was done, not that it was this
     # offer's step: its source isn't told.
     assert taken == []
