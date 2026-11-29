@@ -479,3 +479,14 @@ def test_every_is_a_valid_spec() -> None:
     assert is_valid_cadence_spec("every@5m")
     assert not is_valid_cadence_spec("every@0h")
     assert not is_valid_cadence_spec("every@1d")
+
+
+def test_every_hour_is_on_the_hour_in_a_half_hour_zone() -> None:
+    from zoneinfo import ZoneInfo
+
+    kolkata = ZoneInfo("Asia/Kolkata")
+    after = datetime(2026, 11, 29, 17, 14, tzinfo=UTC)  # 22:44 in Kolkata
+    nxt = _parse_cadence_spec("every@1h", after, kolkata)
+    assert nxt is not None
+    assert nxt.astimezone(kolkata).minute == 0
+    assert nxt == datetime(2026, 11, 29, 17, 30, tzinfo=UTC)

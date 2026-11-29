@@ -110,10 +110,13 @@ def _parse_cadence_spec(
 
     step = every_minutes(spec)
     if step is not None:
-        # On a fixed grid counted from the epoch, so a run that finishes late
-        # doesn't push the next one along: every@1h lands on the hour.
+        # On a fixed grid counted from the epoch on the company's clock, so a
+        # run that finishes late doesn't push the next one along and every@1h
+        # lands on the hour there (+05:30 zones too).
         seconds = step * 60
-        return datetime.fromtimestamp((int(after_utc.timestamp()) // seconds + 1) * seconds, UTC)
+        offset = int((after_local.utcoffset() or timedelta(0)).total_seconds())
+        local_ts = int(after_utc.timestamp()) + offset
+        return datetime.fromtimestamp((local_ts // seconds + 1) * seconds - offset, UTC)
 
     daily_m = _DAILY_RE.match(spec)
     if daily_m:
