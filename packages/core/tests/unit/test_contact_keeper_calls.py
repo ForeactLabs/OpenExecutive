@@ -227,3 +227,23 @@ def test_told_a_relation_becomes_an_empty_role(owner: int) -> None:
     keeper.note_told(owner, "Dana Books", relation="accountant")
     person = people_store.get_person(acct)
     assert person is not None and person.role == "CPA, Books LLC"
+
+
+def test_undoing_a_role_blocks_that_role_only(owner: int) -> None:
+    keeper.note_told(owner, "JR", number="407-555-0115", relation="son")
+    role = next(c for c in changes.list_changes() if c.field == "role")
+    changes.undo(role.id)
+    keeper.note_told(owner, "JR", relation="nephew")
+    people_registry.invalidate()
+    [jr] = _named("JR")
+    assert jr.role == "Nephew"
+
+
+def test_a_suggested_new_contact_is_not_added_once_someone_has_the_name(owner: int) -> None:
+    changes.set_mode("ask")
+    keeper.note_call(owner, "Quinton", NUMBER)
+    [suggested] = changes.list_changes()
+    people_store.upsert_person(full_name="Quinton", email="q@home.example", kind="contact")
+    with pytest.raises(changes.UndoRefused):
+        changes.accept(suggested.id)
+    assert len(_named("Quinton")) == 1

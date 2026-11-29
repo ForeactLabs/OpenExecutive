@@ -458,6 +458,9 @@ def apply_change(change: changes.ContactChange) -> int | None:
             # Someone known by a number: a contact with that mobile and no address.
             if _number_holder(change.new_value, include_archived=True) is not None:
                 return None
+            # Someone of that name was added or removed since it was suggested.
+            if _named(change.full_name, people_store.list_people(include_archived=True, include_contacts=True)):
+                return None
             person_id = people_store.upsert_person(
                 full_name=change.full_name, email=None, preferred_channel="any", kind="contact",
             )
@@ -707,7 +710,7 @@ def _keep_relation(who: str, relation: str) -> None:
     key = _reach_key(person)
     if not key or (person.role or "") == role or not _set_here(person, "role"):
         return
-    if changes.is_blocked(key, "role", "" if key.startswith(changes.TEL) else role):
+    if changes.is_blocked(key, "role", role):
         return
     if (person.full_name or "").strip().casefold() != name.casefold():
         mode = "ask"

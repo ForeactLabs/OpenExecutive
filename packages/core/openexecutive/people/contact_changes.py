@@ -472,10 +472,13 @@ def counts_by_day(days: int = 7, db_path: Path | None = None) -> list[tuple[str,
 
 
 def _blocked_value(change: ContactChange) -> str:
-    """What Undo or Not now blocks of an update: its value, or, for a change
-    keyed by a number, nothing more than the number itself (the key), so the
-    same number written another way ("+1 407 555 0112") is blocked too."""
-    return "" if change.email.startswith(TEL) else change.new_value
+    """What Undo or Not now blocks of an update: its value, or, for a number
+    keyed by that number, nothing more than the key, so the same number
+    written another way ("+1 407 555 0112") is blocked too. A role or other
+    field keyed by a number still blocks only its own value."""
+    if change.email.startswith(TEL) and change.field in ("phone", "mobile"):
+        return ""
+    return change.new_value
 
 
 def undo(change_id: int, db_path: Path | None = None) -> ContactChange:
