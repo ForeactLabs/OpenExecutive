@@ -751,6 +751,11 @@ def test_an_asked_back_step_settles_once_its_chat_says_how_it_went(
     assert (got["status"], got["outcome"]) == ("asked", "Quentin didn't pick up, so I left a voicemail.")
     assert take_on.finished(ME, datetime.now(UTC) - timedelta(hours=1)) == [] and taken == []
     assert take_on.recent_titles(ME)["already_done"] == []
+    # Nor is a text still on its way.
+    later[:] = [{"content": "Texting Quentin now.",
+                 "actions": [{"summary": "Text to Quentin on its way", "pending": True}]}]
+    (got,) = client.get("/take-on").json()["offers"]
+    assert (got["status"], got["outcome"]) == ("asked", "Texting Quentin now.") and taken == []
     # A text it can't say went is not done either.
     later[:] = [{"content": "I'm not sure the text to Quentin went.",
                  "actions": [{"summary": "Not sure the text to Quentin went", "unsure": True}]}]
