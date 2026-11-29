@@ -425,3 +425,27 @@ def test_a_deleted_card_chat_starts_again_with_the_card(
     client.post(f"/alerts/{aid}/say", json={"text": "send me the link"})
     assert turns.calls[1]["session_id"] is None
     assert "<card>" in turns.calls[1]["message"] and turns.calls[1]["title"]
+
+
+def test_a_question_that_also_changes_a_plan_keeps_the_change(
+    client: TestClient, db: Path, monkeypatch: pytest.MonkeyPatch, turns: _Turns,
+) -> None:
+    aid = alert_store.insert_alert(
+        source="triage", external_id="ext-plan-2", severity="medium", headline="Alex can't open the Drive",
+        body="Alex asked for access.", suggested_action=PLAN, db_path=db,
+    )
+    assert aid is not None
+    sarah = "I'll share the Drive folder with Sarah instead."
+
+    async def rewrite(*a: Any, **k: Any) -> dict[str, Any]:
+        return {"plan": sarah, "label": "Share with Sarah", "go": False, "talk": True,
+                "reply": "I changed it to Sarah.", "others": []}
+
+    monkeypatch.setattr(replan, "_call_model", rewrite)
+    res = client.post(f"/alerts/{aid}/say", json={"text": "why Alex? share it with Sarah instead", "seen_plan": PLAN})
+    assert res.status_code == 200, res.text
+    assert res.json()["talking"] is True and len(turns.calls) == 1
+    card = alert_store.get_alert(aid)
+    assert card is not None and card.suggested_action == sarah and card.status == "unread"
+    said = [(t.who, t.text, t.state) for t in _turns_of(aid)]
+    assert said[1:] == [("me", "I changed it to Sarah.", ""), ("me", "", "working")]

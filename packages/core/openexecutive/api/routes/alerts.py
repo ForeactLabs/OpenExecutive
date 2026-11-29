@@ -22,6 +22,7 @@ from openexecutive.alerts.models import (
 from openexecutive.api.routes.today import ProposalItem
 
 if TYPE_CHECKING:
+    from openexecutive.alerts.replan import NewPlan
     from openexecutive.monitoring.models import WatchlistItem
 
 # The standalone alerts UI (panel, live toast stream, mute/severity settings,
@@ -1288,17 +1289,27 @@ async def say_on_card(alert_id: int, body: SayBody, request: Request) -> SayResp
         new = await replan.rewrite_plan(existing, line, caller_key=api_caller.caller(request).email)
     except replan.ReplanError as exc:
         raise _refuse(exc) from exc
-    if new.talk and not new.go:
-        # A question or an ask: the plan stays as it is, and a talk turn
-        # answers it on the card.
-        await _talk(existing, line, request, person)
-        return SayResponse(reply="", card=await _card(), talking=True)
-
     previous = (existing.suggested_action or "").strip()
     # Words that ask for no step ("thanks", a question) leave the plan as it
     # is, and a card with none without one.
     changed = bool(new.plan.strip()) and new.plan.strip() != previous
     plan = new.plan if changed else existing.suggested_action or ""
+    if new.talk and not new.go:
+        # A question or an ask: a talk turn answers it on the card. A change
+        # to the plan the same line made stands, and the card says so first.
+        if changed:
+            _replan_from_words(existing, new, plan, request, person)
+        noted = new.reply if changed else ""
+        try:
+            await _talk(store.get_alert(alert_id) or existing, line, request, person, noted=noted)
+        except HTTPException:
+            if changed:
+                # The plan did change: the card keeps that, though no answer
+                # could start.
+                card_talk.add_turn(alert_id, "you", line, person_id=person)
+                card_talk.add_turn(alert_id, "me", noted, person_id=person)
+            raise
+        return SayResponse(reply="", card=await _card(), talking=True)
     # A go runs the plan through the same Approve as a tap. Whether they
     # said go is read from their words and the plans alone, never from the
     # card, so text from outside on the card can't make its plan run.
@@ -1319,23 +1330,10 @@ async def say_on_card(alert_id: int, body: SayBody, request: Request) -> SayResp
     if asked_same and not replan.wait_for_ok(alert_id, expected=existing.suggested_action or ""):
         raise HTTPException(status_code=409, detail="This card just changed. Try again.")
     if changed:
-        # The model call takes seconds: only an open card still showing the
-        # plan the model read takes the new one.
-        change = replan.apply_change(
-            alert_id, expected=existing.suggested_action or "", plan=plan,
-            person_id=person, label=new.label,
-        )
-        if change is None:
-            raise HTTPException(status_code=409, detail="This card just changed. Try again.")
-        _log_plan_change(alert_id, change.id, api_caller.actor(request), via="words")
-    # Words that ask for no step keep the card's options as they are.
-    if plan.strip() and new.plan.strip():
-        had = card_talk.read([existing]).get(alert_id)
-        own = card_talk.CardOption(label=new.label or ("" if changed else existing.action_label) or "Do it", plan=plan)
-        card_talk.keep_options(
-            alert_id, plan.strip(), had.happened if had else "",
-            [own, *(card_talk.CardOption(label=label, plan=text) for label, text in new.others)],
-        )
+        _replan_from_words(existing, new, plan, request, person)
+    elif plan.strip() and new.plan.strip():
+        # Words that ask for no step keep the card's options as they are.
+        _keep_word_options(existing, new, plan, changed=False)
     reply = new.reply if go or not new.go or not plan.strip() else "Here's the plan now. Pick it to go ahead."
     card_talk.add_turn(alert_id, "you", line, person_id=person)
     approval = None
@@ -1343,6 +1341,38 @@ async def say_on_card(alert_id: int, body: SayBody, request: Request) -> SayResp
         reply, approval = await _start(plan, reply)
     card_talk.add_turn(alert_id, "me", reply, person_id=person)
     return SayResponse(reply=reply, card=await _card(), approval=approval)
+
+
+def _replan_from_words(
+    existing: Alert, new: NewPlan, plan: str, request: Request, person: int | None
+) -> None:
+    """Put the plan someone's words made on the card, with its options.
+    409 when the card moved on during the model call: only an open card
+    still showing the plan the model read takes the new one."""
+    from openexecutive.alerts import replan
+    from openexecutive.api import caller as api_caller
+
+    alert_id = int(existing.id or 0)
+    change = replan.apply_change(
+        alert_id, expected=existing.suggested_action or "", plan=plan,
+        person_id=person, label=new.label,
+    )
+    if change is None:
+        raise HTTPException(status_code=409, detail="This card just changed. Try again.")
+    _log_plan_change(alert_id, change.id, api_caller.actor(request), via="words")
+    _keep_word_options(existing, new, plan, changed=True)
+
+
+def _keep_word_options(existing: Alert, new: NewPlan, plan: str, *, changed: bool) -> None:
+    from openexecutive.alerts import card_talk
+
+    alert_id = int(existing.id or 0)
+    had = card_talk.read([existing]).get(alert_id)
+    own = card_talk.CardOption(label=new.label or ("" if changed else existing.action_label) or "Do it", plan=plan)
+    card_talk.keep_options(
+        alert_id, plan.strip(), had.happened if had else "",
+        [own, *(card_talk.CardOption(label=label, plan=text) for label, text in new.others)],
+    )
 
 
 class ReviewResponse(BaseModel):
