@@ -474,10 +474,19 @@ def apply_change(change: changes.ContactChange) -> int | None:
                 return None
             if _archived_address(change.email):
                 return None
+            told_number = change.reason == "told" and change.field == "contact" and bool(change.new_value)
+            if change.reason == "told" and _named(
+                change.full_name, people_store.list_people(include_archived=True, include_contacts=True),
+            ):
+                return None
+            if told_number and _number_holder(change.new_value, include_archived=True) is not None:
+                told_number = False
             person_id = people_store.upsert_person(
                 full_name=change.full_name, role=change.new_value if change.field == "role" else "",
                 email=change.email, preferred_channel="email", kind="contact",
             )
+            if told_number:
+                people_store.add_person_detail(person_id, "mobile", change.new_value, source="contact_keeper")
         else:
             person = people_store.get_person(change.person_id) if change.person_id is not None else None
             if person is None or person.archived or person.is_principal:
@@ -605,10 +614,11 @@ def note_told(
     try:
         if not _is_principal(asker_id):
             return
+        # Both for someone new: one contact with the address and the number.
+        if email and _keep_address(who, email, number=number):
+            number = ""
         if number:
             _keep_number(who, number, reason="told")
-        if email:
-            _keep_address(who, email)
         if relation:
             _keep_relation(who, relation)
     except Exception:
@@ -724,25 +734,34 @@ def _keep_relation(who: str, relation: str) -> None:
     )
 
 
-def _keep_address(who: str, email: str) -> None:
+def _keep_address(who: str, email: str, *, number: str = "") -> bool:
     """A new contact under the name ``who`` at ``email``, when the address is
     nobody's on People (archived included), is not a role, no-reply or
-    company address, and no one goes by that name yet."""
+    company address, and no one goes by that name yet; with ``number`` as
+    their mobile too when nobody has it. Whether it was proposed."""
     from openexecutive.people import store as people_store
+    from openexecutive.people.contact_info import clean_phone
 
     mode = changes.get_mode()
     address = changes.norm(email)
     name = clean_call_name(who)
     if mode == "off" or not name or _skip(address, set(), set()):
-        return
+        return False
     if people_store.find_person_by_address(address, include_contacts=True) is not None:
-        return
+        return False
     if _archived_address(address) or changes.is_blocked(address, "contact"):
-        return
+        return False
     if _named(name, people_store.list_people(include_archived=True, include_contacts=True)):
-        return
+        return False
+    mobile = clean_phone(number) if number and changes.phone_key(number) else ""
+    if mobile and (
+        _number_holder(number, include_archived=True) is not None
+        or changes.is_blocked(changes.phone_key(number), "contact")
+    ):
+        mobile = ""
     _propose(mode, RunResult(status="ok"), action="add", field_name="contact", reason="told",
-             email=address, full_name=name)
+             email=address, full_name=name, new=mobile or "")
+    return True
 
 
 def _archived_address(address: str) -> bool:

@@ -247,3 +247,20 @@ def test_a_suggested_new_contact_is_not_added_once_someone_has_the_name(owner: i
     with pytest.raises(changes.UndoRefused):
         changes.accept(suggested.id)
     assert len(_named("Quinton")) == 1
+
+
+@pytest.mark.parametrize("mode", ["on", "ask"])
+def test_told_a_number_and_an_address_makes_one_contact(owner: int, mode: str) -> None:
+    changes.set_mode(mode)
+    keeper.note_told(owner, "Quinton", number=NUMBER, email="q117@home.example")
+    [change] = changes.list_changes()
+    assert (change.action, change.email, change.new_value) == ("add", "q117@home.example", NUMBER)
+    if mode == "ask":
+        changes.accept(change.id)
+    people_registry.invalidate()
+    [added] = _named("Quinton")
+    assert added.email == "q117@home.example"
+    assert [(d.kind, d.value) for d in added.details] == [("mobile", NUMBER)]
+    # Told again: nothing new.
+    keeper.note_told(owner, "Quinton", number=NUMBER, email="q117@home.example")
+    assert len(changes.list_changes()) == 1
