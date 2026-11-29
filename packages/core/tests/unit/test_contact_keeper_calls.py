@@ -46,7 +46,9 @@ def _named(name: str) -> list[people_store.Person]:
 def test_the_name_is_what_they_were_called() -> None:
     assert keeper.clean_call_name("JR (Olivia's son)") == "JR"
     assert keeper.clean_call_name("Alex Cohen, Fabrikam") == "Alex Cohen"
-    assert keeper.clean_call_name("Shah, Priya") == "Priya Shah"
+    # One word each side of a comma: a last and first name, or a name and a company.
+    assert keeper.clean_call_name("Shah, Priya") == ""
+    assert keeper.clean_call_name("Alex, Fabrikam") == ""
     assert keeper.clean_call_name("quinton") == "Quinton"
     assert keeper.clean_call_name("Quinton - Christmas plans") == "Quinton"
     assert keeper.clean_call_name("+1 407 555 0114") == ""

@@ -538,8 +538,9 @@ def _number_holder(number: str, *, include_archived: bool = False) -> Any | None
 # ForeAct Labs", "Quinton - Christmas".
 _CALL_ASIDE = re.compile(r"\([^)]*\)|\[[^\]]*\]")
 _CALL_TAIL = re.compile(r"\s(?:-|–|—|/)\s.*$|,.*$")
-# "Shah, Priya": a last name and a first, as some apps write a name.
-_LAST_FIRST = re.compile(r"^[^\W\d_][\w'’.\-]*,\s*[A-Z][\w'’.\-]*$", re.UNICODE)
+# "Shah, Priya" or "Quinton, Contoso": one word each side of a comma could
+# be a last name and a first, or a name and a company, so it names no one.
+_ONE_COMMA_ONE = re.compile(r"^[^\s,]+,\s*[^\s,]+$")
 
 
 def clean_call_name(who: str | None) -> str:
@@ -547,8 +548,9 @@ def clean_call_name(who: str | None) -> str:
     called them, without what was said about them ("JR (Rufus's son)" gives
     "JR"); "" when it is not a name (a number, a business's long title)."""
     text = " ".join(_CALL_ASIDE.sub(" ", who or "").split())
-    if not _LAST_FIRST.match(text):
-        text = _CALL_TAIL.sub("", text)
+    if _ONE_COMMA_ONE.match(text):
+        return ""
+    text = _CALL_TAIL.sub("", text)
     name = clean_name(text)
     return name if name and len(name.split()) <= 4 and not mailbox_name(name) else ""
 
