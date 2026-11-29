@@ -114,7 +114,7 @@ export default function LeadTrainingCard({
       }`}
       title={headline}
       enabled={!busy && !editing && !stepBusy && card !== null}
-      onSkip={() => rejectDecision(decisionId)}
+      onSkip={(o) => rejectDecision(decisionId, "", o)}
       onResolved={nextTime.resolved}
     >
       <HeldCardTop

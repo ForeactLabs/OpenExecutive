@@ -85,7 +85,7 @@ export default function HeldActionCard({
       }`}
       title={proposal.headline}
       enabled={!busy && !editing && !stepBusy && held != null}
-      onSkip={() => rejectDecision(decisionId)}
+      onSkip={(o) => rejectDecision(decisionId, "", o)}
       onResolved={nextTime.resolved}
     >
       <HeldCardTop

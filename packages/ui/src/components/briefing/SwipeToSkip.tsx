@@ -26,7 +26,8 @@ export default function SwipeToSkip({
   // What the undo bar names.
   title: string;
   enabled: boolean;
-  onSkip: () => Promise<unknown>;
+  // `keepalive` is set when the page is going away, so the skip still lands.
+  onSkip: (opts: { keepalive?: boolean }) => Promise<unknown>;
   onResolved: () => void;
   children: ReactNode;
 }) {
@@ -42,7 +43,7 @@ export default function SwipeToSkip({
   const swiped = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The skip still owed if the page goes away during the undo bar.
-  const owed = useRef<(() => Promise<unknown>) | null>(null);
+  const owed = useRef<((opts: { keepalive?: boolean }) => Promise<unknown>) | null>(null);
 
   // The page going away (tab closed, app backgrounded) sends the skip now:
   // nothing would run it after.
@@ -50,7 +51,7 @@ export default function SwipeToSkip({
     function flush() {
       if (document.visibilityState === "visible" || !owed.current) return;
       if (timer.current) clearTimeout(timer.current);
-      sendSkip();
+      sendSkip(true);
     }
     document.addEventListener("visibilitychange", flush);
     window.addEventListener("pagehide", flush);
@@ -65,18 +66,18 @@ export default function SwipeToSkip({
       if (timer.current) clearTimeout(timer.current);
       const skip = owed.current;
       owed.current = null;
-      if (skip) void skip().catch(() => {});
+      if (skip) void skip({ keepalive: true }).catch(() => {});
     },
     [],
   );
 
-  function sendSkip() {
+  function sendSkip(keepalive = false) {
     timer.current = null;
     const skip = owed.current;
     owed.current = null;
     if (!skip) return;
     setSending(true);
-    skip().then(onResolved, (err: unknown) => {
+    skip({ keepalive }).then(onResolved, (err: unknown) => {
       setSending(false);
       setError(err instanceof Error ? err.message : "Couldn't skip it. Try again.");
       setDx(0);
@@ -130,7 +131,7 @@ export default function SwipeToSkip({
       setPhase("leaving");
       owed.current = onSkip;
       setTimeout(() => setPhase((p) => (p === "leaving" ? "undo" : p)), 180);
-      timer.current = setTimeout(sendSkip, UNDO_MS);
+      timer.current = setTimeout(() => sendSkip(), UNDO_MS);
     } else {
       setDx(0);
     }

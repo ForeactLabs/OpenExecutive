@@ -42,18 +42,22 @@ test("the skip waits behind Undo, ignores a mouse, and goes the card's own way",
   assert.equal(UNDO_MS, 5000);
   const src = read("../src/components/briefing/SwipeToSkip.tsx");
   assert.match(src, /e\.pointerType === "mouse"/);
-  assert.match(src, /setTimeout\(sendSkip, UNDO_MS\)/);
+  assert.match(src, /setTimeout\(\(\) => sendSkip\(\), UNDO_MS\)/);
   assert.match(src, />\s*Undo\s*</);
   assert.match(src, /touchAction: "pan-y"/);
   // Undo brings the card back as it was, and a page going away sends it.
   assert.match(src, /hidden=\{phase === "undo"\}/);
   assert.match(src, /"pagehide"/);
+  // ...with keepalive, so the request outlives the page.
+  assert.match(src, /sendSkip\(true\)/);
+  assert.match(src, /skip\(\{ keepalive \}\)/);
+  assert.match(read("../src/lib/api.ts"), /\/reject`, \{[\s\S]{0,200}keepalive: opts\.keepalive/);
   // Once the skip has gone out, Undo is gone too.
   assert.match(src, /\{!sending && \(/);
   for (const card of ["HeldActionCard", "LeadTrainingCard"]) {
     const c = read(`../src/components/briefing/${card}.tsx`);
     assert.match(c, /<SwipeToSkip/);
-    assert.match(c, /onSkip=\{\(\) => rejectDecision\(decisionId\)\}\s*onResolved=\{nextTime\.resolved\}/);
+    assert.match(c, /onSkip=\{\(o\) => rejectDecision\(decisionId, "", o\)\}\s*onResolved=\{nextTime\.resolved\}/);
   }
 });
 
