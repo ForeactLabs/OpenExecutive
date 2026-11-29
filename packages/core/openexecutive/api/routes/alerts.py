@@ -1116,8 +1116,13 @@ async def _talk(alert: Alert, line: str, request: Request, person: int | None, *
 
     alert_id = int(alert.id or 0)
     talk = card_talk.read([alert]).get(alert_id)
-    message = card_talk.talk_message(alert, line, talk.finds if talk else None)
     session = card_talk.session_for(alert_id, person)
+    # The card goes in once, on the chat's first talk turn: the chat keeps it,
+    # so a later line carries on from it.
+    message = (
+        card_talk.talk_message(alert, line, talk.finds if talk else None)
+        if session is None else card_talk.talk_again_message(line)
+    )
     turn: list[int] = []
 
     def _finished(answered: bool) -> None:
@@ -1133,6 +1138,7 @@ async def _talk(alert: Alert, line: str, request: Request, person: int | None, *
     try:
         session_id = await start_background_turn(
             request, message=message, session_id=session,
+            title=card_talk.talk_title(alert) if session is None else None,
             memory_text=_memory_line("I asked about your card", alert.headline),
             on_finished=_finished,
         )

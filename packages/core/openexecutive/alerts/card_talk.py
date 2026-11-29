@@ -647,6 +647,17 @@ TALK_PROMPT = (
 )
 
 
+def talk_again_message(line: str) -> str:
+    """A later talk turn in the card's chat: the card is already in it."""
+    return f"More about the same card, said on it:\n{line}"
+
+
+def talk_title(card: Alert) -> str:
+    """The card's chat's name in the chat list until its first answer
+    names it."""
+    return _one_line(card.headline, 80) or "A card on Home"
+
+
 def talk_message(card: Alert, line: str, finds: list[CardFind] | None = None) -> str:
     """The talk turn's message: the prompt, the card (quoted as data, it was
     written from outside sources) with the finds behind it and their links,
