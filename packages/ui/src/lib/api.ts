@@ -7125,6 +7125,8 @@ export interface SayResult {
 // included; null once it was answered or closed. Follows a talk on the card.
 export async function getCard(alertId: number): Promise<ProposalItem | null> {
   const res = await fetch(`${API_BASE}/alerts/${alertId}/card`);
+  // Gone, or no longer theirs to see: the same as a closed card.
+  if (res.status === 404) return null;
   if (!res.ok) throw new Error("Couldn't load the card.");
   return res.json();
 }
