@@ -275,7 +275,13 @@ def _answer_text(text: str) -> str:
     out = "\n".join(lines)
     while "\n\n\n" in out:
         out = out.replace("\n\n\n", "\n\n")
-    return _clip(out, TALK_TURN_MAX_CHARS)
+    if len(out) <= TALK_TURN_MAX_CHARS:
+        return out
+    # Cut at a line break, so a link is never cut in half; the whole answer
+    # is in the card's chat.
+    cut = out[: TALK_TURN_MAX_CHARS - 1]
+    nl = cut.rfind("\n")
+    return (cut[:nl] if nl > TALK_TURN_MAX_CHARS // 2 else cut).rstrip() + "…"
 
 
 def finish_turn(
@@ -343,12 +349,12 @@ def _find_url(url: str) -> str:
 
 
 def _finds(conn: sqlite3.Connection, ids: list[int]) -> dict[int, list[CardFind]]:
-    """The watch finds each card was made from, oldest first."""
+    """The newest watch finds each card was made from, oldest of them first."""
     marks = ",".join("?" * len(ids))
     try:
         rows = conn.execute(
             "SELECT promoted_alert_id, normalized_summary, provenance_url FROM external_signals "
-            f"WHERE promoted_alert_id IN ({marks}) ORDER BY id",
+            f"WHERE promoted_alert_id IN ({marks}) ORDER BY id DESC",
             ids,
         ).fetchall()
     except sqlite3.OperationalError:
@@ -361,7 +367,10 @@ def _finds(conn: sqlite3.Connection, ids: list[int]) -> dict[int, list[CardFind]
             continue
         found = out.setdefault(int(row["promoted_alert_id"]), [])
         if len(found) < FINDS_MAX:
+            # The newest are kept: they're the ones the person asks about.
             found.append(CardFind(title=title, url=_find_url(row["provenance_url"])))
+    for found in out.values():
+        found.reverse()
     return out
 
 
