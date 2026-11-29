@@ -278,14 +278,18 @@ def _is_fuller(current: str, candidate: str) -> bool:
     return len(have) == 1 and len(want) >= 2 and want[0].casefold() == have[0].casefold()
 
 
-def _set_here(person: Any, field_name: str) -> bool:
+def _set_here(person: Any, field_name: str, *, told: bool = False) -> bool:
     """Whether ``field_name`` of ``person`` is empty or last set by this module
-    (and still says so): nobody typed it."""
+    (and still says so): nobody typed it. What the principal told it counts
+    as typed for what mail says; only another ``told`` (``told=True``) may
+    replace it."""
     current = str(getattr(person, field_name, "") or "")
     if not current.strip():
         return True
     last = changes.last_applied(person.id, field_name)
-    return last is not None and last.new_value == current
+    if last is None or last.new_value != current:
+        return False
+    return told or last.reason != "told"
 
 
 # --------------------------------------------------------------------------- #
@@ -493,7 +497,7 @@ def apply_change(change: changes.ContactChange) -> int | None:
                     return None
                 people_store.update_person(person_id, full_name=change.new_value)
             elif change.field == "role":
-                if not _set_here(person, "role"):
+                if not _set_here(person, "role", told=change.reason == "told"):
                     return None
                 people_store.update_person(person_id, role=change.new_value)
             elif change.field in changes.DETAIL_FIELDS:
@@ -708,7 +712,7 @@ def _keep_relation(who: str, relation: str) -> None:
         return
     person = named[0]
     key = _reach_key(person)
-    if not key or (person.role or "") == role or not _set_here(person, "role"):
+    if not key or (person.role or "") == role or not _set_here(person, "role", told=True):
         return
     if changes.is_blocked(key, "role", role):
         return
