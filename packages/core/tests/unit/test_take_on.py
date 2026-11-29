@@ -751,6 +751,13 @@ def test_an_asked_back_step_settles_once_its_chat_says_how_it_went(
     assert (got["status"], got["outcome"]) == ("asked", "Quentin didn't pick up, so I left a voicemail.")
     assert take_on.finished(ME, datetime.now(UTC) - timedelta(hours=1)) == [] and taken == []
     assert take_on.recent_titles(ME)["already_done"] == []
+    # A text it can't say went is not done either.
+    later[:] = [{"content": "I'm not sure the text to Quentin went.",
+                 "actions": [{"summary": "Not sure the text to Quentin went", "unsure": True}]}]
+    (got,) = client.get("/take-on").json()["offers"]
+    assert (got["status"], got["outcome"]) == ("asked", "I'm not sure the text to Quentin went.") and taken == []
+    later[:] = [{"content": "Quentin didn't pick up, so I left a voicemail.", "actions": []}]
+    client.get("/take-on")
     # Read once: the same reply doesn't settle it again.
     assert client.get("/take-on").json()["offers"][0]["outcome"] == "Quentin didn't pick up, so I left a voicemail."
     # And it can be hidden from there.

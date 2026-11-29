@@ -217,7 +217,10 @@ def _settle_asked(me: Me, offers: list[take_on.Offer]) -> None:
         did: list[tuple[str, str]] = []
         for m in replies:
             for chip in m.get("actions") or []:
-                if isinstance(chip, dict) and chip.get("summary") and not chip.get("failed"):
+                # A chip that failed, or can't say whether it went (a text
+                # not confirmed, ``unsure``), is not something done.
+                if (isinstance(chip, dict) and chip.get("summary") and not chip.get("failed")
+                        and not chip.get("unsure")):
                     did.append((str(chip["summary"]), str(chip.get("link") or "")))
         question = _asked_back(replies)
         outcome = question or first_sentence(str(replies[-1].get("content") or "")) or o.outcome
