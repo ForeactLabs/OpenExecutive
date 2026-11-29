@@ -75,7 +75,7 @@ def test_a_call_adds_a_contact_with_their_mobile_and_undo_removes_them(owner: in
 
 def test_the_number_goes_on_the_one_person_of_that_name(owner: int) -> None:
     casey = people_store.upsert_person(full_name="Casey Owner", email="casey@home.example", kind="contact")
-    keeper.note_call(owner, "Casey (Olivia's wife)", "407-555-0112")
+    keeper.note_call(owner, "Casey Owner (Olivia's wife)", "407-555-0112")
     person = people_store.get_person(casey)
     assert person is not None
     assert [(d.kind, d.value) for d in person.details] == [("mobile", "407-555-0112")]
@@ -147,3 +147,19 @@ def test_a_teammates_name_changes_no_one(owner: int) -> None:
     assert changes.list_changes() == []
     person = people_store.get_person(tom)
     assert person is not None and person.details == []
+
+
+def test_a_first_name_alone_only_suggests_the_number(owner: int) -> None:
+    priya = people_store.upsert_person(full_name="Priya Shah", kind="contact")
+    keeper.note_call(owner, "Priya", "617-555-0150 ext 2")
+    [suggested] = changes.list_changes()
+    assert (suggested.status, suggested.person_id, suggested.email) == ("suggested", priya, "tel:6175550150")
+    person = people_store.get_person(priya)
+    assert person is not None and person.details == []
+    changes.accept(suggested.id)
+    person = people_store.get_person(priya)
+    assert person is not None and [d.kind for d in person.details] == ["mobile"]
+
+
+def test_an_extension_is_not_part_of_the_number() -> None:
+    assert changes.phone_key("+1 407 555 0112 ext 9") == changes.phone_key("(407) 555-0112")

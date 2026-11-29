@@ -23,7 +23,8 @@ nothing a message says can steer a turn into adding someone.
   asked for in their own chat: the name is the one they called them by
   (``clean_call_name``), the number becomes their mobile. When exactly one
   contact already goes by that name and has no phone yet, the number goes
-  on them instead; a name a teammate goes by changes no one. A number someone on People has (archived
+  on them instead (only suggested when just their first name matched); a
+  name a teammate goes by changes no one. A number someone on People has (archived
   included) adds no one.
 
 **What suggests one.** Someone the principal never wrote to who sent them
@@ -607,6 +608,10 @@ def note_call(asker_id: int | None, who: str, number: str) -> None:
             return
         if changes.is_blocked(key, "mobile"):
             return
+        # Only a first name matched ("Priya" for Priya Shah): it may be
+        # someone else of that name, so it is a suggestion whatever the switch.
+        if (person.full_name or "").strip().casefold() != name.casefold():
+            mode = "ask"
         _propose(
             mode, result, action="update", field_name="mobile", reason="called", email=key,
             full_name=person.full_name, person_id=int(person.id or 0), new=value,

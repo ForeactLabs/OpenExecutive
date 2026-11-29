@@ -21,6 +21,7 @@ only the principal, and the audit rows are private and name-free).
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -167,7 +168,8 @@ TEL = "tel:"
 def phone_key(number: str | None) -> str:
     """``tel:`` and the last ten digits of ``number``; "" when it has fewer
     than seven."""
-    digits = "".join(c for c in (number or "") if c.isdigit())[-10:]
+    main = re.split(r"(?i)\s*(?:x|ext\.?)\s*\d", number or "")[0]
+    digits = "".join(c for c in main if c.isdigit())[-10:]
     return f"{TEL}{digits}" if len(digits) >= 7 else ""
 
 
