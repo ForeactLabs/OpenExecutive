@@ -240,14 +240,15 @@ def worth_a_pass(words: str) -> bool:
     """Whether a message may hold a note, so is worth one of the day's
     passes: at least ``MIN_CHARS``, never text the app's own button sent
     (``APP_SAYS``), and a short one (under ``SHORT_CHARS``) neither a
-    question ("what's the EIN?") nor, without a figure, only thanks, a yes
+    question without a figure ("what's the EIN?") nor, without a figure, only thanks, a yes
     and filler ("Thanks so much!", "ok sounds good")."""
     text = words.strip()
     if len(text) < MIN_CHARS or " ".join(text.casefold().split()) in APP_SAYS:
         return False
     if len(text) >= SHORT_CHARS:
         return True
-    if text.endswith("?"):
+    if text.endswith("?") and not _DIGIT.search(text):
+        # "what's the EIN?" is skipped; "Our EIN is 43-2598724, right?" is read.
         return False
     # Only when every word is thanks, a yes or filler: "No, we're dropping
     # Acme." is a decision and is read.
