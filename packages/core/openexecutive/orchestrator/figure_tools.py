@@ -37,7 +37,10 @@ KEEP_FIGURE_TOOL: dict[str, Any] = {
         "count you would look up again (sign-ups, a waitlist, open issues, "
         "followers), the status of your own follow-ups, tasks or approvals, a "
         "number repeated from today's brief or from figures you worked out "
-        "before, something the person told you, an example or a guess. One "
+        "before, something the person told you, an example or a guess. A "
+        "lasting number from their own life rather than the company (their own "
+        "plan or account, a household, health, family or travel figure) is "
+        "kept with life 'personal'. One "
         "figure per call. It is kept only if your reply states it, for this "
         "person alone; they can see and remove it under Memories."
     ),
@@ -66,6 +69,11 @@ KEEP_FIGURE_TOOL: dict[str, Any] = {
                 "type": "string",
                 "description": "YYYY-MM-DD the source is dated, when it says.",
             },
+            "life": {
+                "type": "string",
+                "enum": ["work", "personal"],
+                "description": "personal when it is from their own life, not the company; work otherwise.",
+            },
         },
         "required": ["subject", "figure", "source"],
     },
@@ -89,7 +97,8 @@ def _keep_figure(tool_input: dict[str, Any]) -> str:
         )})
     return json.dumps({
         "status": "noted",
-        "figure": {"subject": fig.subject, "figure": fig.figure, "source": fig.source, "as_of": fig.as_of},
+        "figure": {"subject": fig.subject, "figure": fig.figure, "source": fig.source, "as_of": fig.as_of,
+                   "life": fig.life},
         "message": "Noted. It is kept once your reply states this figure.",
     })
 

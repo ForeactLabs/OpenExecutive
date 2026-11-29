@@ -5869,6 +5869,13 @@ chat:
     or from_host. A mail turn's figures are marked private and stay theirs.
     GET / DELETE /memories/worked-out (api/routes/worked_out.py), the
     caller's own only.
+    Work and Personal: each figure has a life column (work, the default, or
+    personal), added in place on an older table. keep_figure takes life, and
+    a lasting number from the person's own life (their own plan, household,
+    health, family or travel) is kept as personal rather than dropped; one-off
+    lookups still keep nothing. The Memories page shows the two as sections
+    (lib/figureSections.ts) and PATCH takes life to move one. Rufus asked on
+    2026-11-29 that personal figures get their own section, not be deleted.
     Never the app's own status: what the Executive tracks itself (follow-ups
     people owe, reminders, watchlist, goals, roster) changes hourly and is
     always read live, so a count of it is no figure about the person. Tools
