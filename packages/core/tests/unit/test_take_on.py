@@ -743,18 +743,31 @@ def test_an_asked_back_step_settles_once_its_chat_says_how_it_went(
     # A new question in the chat keeps it waiting on them.
     later[:] = [{"content": "He picked up. Should I ask about gifts too?", "actions": []}]
     assert client.get("/take-on").json()["offers"][0]["status"] == "asked"
-    # How the call went: done, off the list, and in Done for you.
+    # How the call went, in words only: off the list, not offered again,
+    # and not listed as done (the call shows in Done for you as its own row).
+    later[:] = [{"content": "I called Quentin. They arrive the night of the 23rd.", "actions": []}]
+    assert client.get("/take-on").json()["offers"] == []
+    assert take_on.finished(ME, datetime.now(UTC) - timedelta(hours=1)) == [] and taken == []
+    assert take_on.about(o.title, o.preview) in take_on.about_already(ME)
+    # With something done in that chat: done, in Done for you.
+    o2 = take_on.Offer(key=take_on.made_key("I can book the venue tour with Priya"), origin="made", kind="meeting",
+                       title="I can book the venue tour with Priya", source="Your inbox",
+                       preview=[("With", "priya@venue.example"), ("When", "Tuesday 3pm")])
+    take_on.put_made(ME, [o2])
+    assert client.post(f"/take-on/{o2.key}/do").status_code == 202
+    seen["on_finished"](True)
     later[:] = [
         {"content": "He picked up. Should I ask about gifts too?", "actions": []},
         {"content": "I called Quentin. They arrive the night of the 23rd.", "actions": [{"summary": "Called Quentin"}]},
     ]
     assert client.get("/take-on").json()["offers"] == []
     [done] = take_on.finished(ME, datetime.now(UTC) - timedelta(hours=1))
+    assert done.key == o2.key
     assert done.outcome == "I called Quentin." and done.done == [("Called Quentin", "")]
-    assert taken == [o.key]
+    assert taken == [o2.key]
     # Settled once: a second read neither writes nor tells the source again.
     client.get("/take-on")
-    assert taken == [o.key]
+    assert taken == [o2.key]
 
 
 def test_a_step_that_asked_back_or_failed_can_be_hidden(client: TestClient) -> None:

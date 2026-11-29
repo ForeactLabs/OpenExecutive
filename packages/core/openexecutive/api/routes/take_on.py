@@ -195,10 +195,13 @@ def _settle_cards(me: Me, offers: list[take_on.Offer]) -> None:
 def _settle_asked(me: Me, offers: list[take_on.Offer]) -> None:
     """An offer whose run asked something back, or said it started something
     that reports later (a call placed, a text on its way), follows its chat:
-    once the Executive says more there (the answer taken in the chat, how
-    the call went), the step is done with that, unless it ends on a new
-    question. So a step the chat already finished never sits on the list
-    offering to do it again."""
+    once the Executive says more there that doesn't end on a new question,
+    the step leaves the list, so a step the chat already finished never sits
+    there offering to do it again. With something done in that chat (its
+    chips) it is done, in Done for you, and its source hears it was taken
+    up. With words only (how a call went, which shows in Done for you as the
+    call's own row, or "OK, I won't send it") it is put aside as already
+    done, never listed as done."""
     from openexecutive.memory import episodic
     from openexecutive.memory.session_store import replies_after
     from openexecutive.workflows.run_outcome import first_sentence
@@ -213,20 +216,24 @@ def _settle_asked(me: Me, offers: list[take_on.Offer]) -> None:
             continue
         if not replies or _asked_back(replies):
             continue
-        o_done_before = list(o.done)
-        done = list(o.done)
+        did: list[tuple[str, str]] = []
         for m in replies:
             for chip in m.get("actions") or []:
                 if isinstance(chip, dict) and chip.get("summary") and not chip.get("failed"):
-                    done.append((str(chip["summary"]), str(chip.get("link") or "")))
+                    did.append((str(chip["summary"]), str(chip.get("link") or "")))
+        if not did:
+            try:
+                if take_on.hide(me.email, o, "already_done"):
+                    o.status = "skipped"  # type: ignore[assignment]
+            except Exception:
+                logger.warning("take_on: couldn't put the settled step aside", exc_info=True)
+            continue
         outcome = first_sentence(str(replies[-1].get("content") or "")) or o.outcome
+        done = [*o.done, *did]
         if take_on.finish(me.email, o.key, "done", outcome=outcome, done=done, decision_id=o.decision_id,
                           from_asked=o.finished_at):
             o.status, o.outcome, o.done = "done", outcome, done
-            # The place it came from hears it was taken up only when the chat
-            # shows something done, not a reply that only says how it went.
-            if len(done) > len(o_done_before):
-                _taken_up(me, o)
+            _taken_up(me, o)
 
 
 def _offers(me: Me) -> list[take_on.Offer]:
