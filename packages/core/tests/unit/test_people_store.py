@@ -86,7 +86,7 @@ def test_a_relation_told_before_relationship_existed_moves_out_of_the_role(
             " reports_to_person_id INTEGER, archived INTEGER NOT NULL DEFAULT 0,"
             " created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
         )
-        for name, role in (("JR", "Son"), ("Dana", "Accountant"), ("Lee", "CFO")):
+        for name, role in (("JR", "Son"), ("Dana", "Accountant"), ("Lee", "CFO"), ("Pat", "Accountant")):
             conn.execute(
                 "INSERT INTO people (full_name, role, created_at, updated_at) VALUES (?, ?, 'x', 'x')",
                 (name, role),
@@ -102,6 +102,11 @@ def test_a_relation_told_before_relationship_existed_moves_out_of_the_role(
     contact_changes.record(
         action="update", field="role", reason="signature", status="applied", person_id=3, new_value="CFO",
         db_path=path,
+    )
+    # Pat: a signature role ("Controller") that the told relation replaced.
+    pat_told = contact_changes.record(
+        action="update", field="role", reason="told", status="applied", person_id=4,
+        old_value="Controller", new_value="Accountant", db_path=path,
     )
     # A told relation still suggested, and one turned down (undone) for Lee.
     waiting = contact_changes.record(
@@ -121,6 +126,15 @@ def test_a_relation_told_before_relationship_existed_moves_out_of_the_role(
     assert jr is not None and (jr.role, jr.relationship) == ("", "Son")
     assert dana is not None and (dana.role, dana.relationship) == ("Accountant", "")
     assert lee is not None and (lee.role, lee.relationship) == ("CFO", "")
+    pat = people_store.get_person(4)
+    assert pat is not None and (pat.role, pat.relationship) == ("Controller", "Accountant")
+    pat_change = contact_changes.get_change(pat_told, db_path=path)
+    assert pat_change is not None and (pat_change.field, pat_change.old_value) == ("relationship", "")
+    with sqlite3.connect(path) as conn:  # Undo is the keeper's on a contact
+        conn.execute("UPDATE people SET kind = 'contact' WHERE id = 4")
+    contact_changes.undo(pat_told, db_path=path)
+    pat = people_store.get_person(4)
+    assert pat is not None and (pat.role, pat.relationship) == ("Controller", "")
     moved = contact_changes.get_change(told_jr, db_path=path)
     assert moved is not None and moved.field == "relationship"
     people_store.initialize_db()  # once only: a later start leaves it alone

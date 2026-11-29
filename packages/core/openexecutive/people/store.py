@@ -91,7 +91,7 @@ def _move_told_roles(conn: sqlite3.Connection) -> None:
     """Once, as the relationship column is added: a relation the principal
     told before it existed ("JR is my son") was kept as the role. Where the
     role still says what was told, it moves to the relationship and the role
-    is cleared, and that change is relabelled so Undo and history follow it.
+    goes back to what it was before (cleared when it was empty), and that change is relabelled so Undo and history follow it.
     Told relations still suggested, and the ones turned down, follow too."""
     has_changes = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'contact_changes'"
@@ -99,20 +99,24 @@ def _move_told_roles(conn: sqlite3.Connection) -> None:
     if not has_changes:
         return
     rows = conn.execute(
-        "SELECT c.id, c.person_id, c.new_value, c.reason FROM contact_changes c"
+        "SELECT c.id, c.person_id, c.new_value, c.reason, c.old_value FROM contact_changes c"
         " WHERE c.field = 'role' AND c.status = 'applied' AND c.id = ("
         "   SELECT MAX(id) FROM contact_changes"
         "   WHERE person_id = c.person_id AND field = 'role' AND status = 'applied')"
     ).fetchall()
-    for change_id, person_id, value, reason in rows:
+    for change_id, person_id, value, reason, replaced in rows:
         if reason != "told" or not value:
             continue
+        # The role the told relation replaced (one read from mail) comes back;
+        # the relationship was empty before, so Undo clears it.
         moved = conn.execute(
-            "UPDATE people SET relationship = role, role = '' WHERE id = ? AND role = ?",
-            (person_id, value),
+            "UPDATE people SET relationship = role, role = ? WHERE id = ? AND role = ?",
+            (replaced or "", person_id, value),
         ).rowcount
         if moved:
-            conn.execute("UPDATE contact_changes SET field = 'relationship' WHERE id = ?", (change_id,))
+            conn.execute(
+                "UPDATE contact_changes SET field = 'relationship', old_value = '' WHERE id = ?", (change_id,)
+            )
     # A told relation still waiting as a suggestion is one, so accepting it
     # sets the relationship; and one the principal undid or dismissed stays
     # turned down as a relationship.
