@@ -793,7 +793,10 @@ def stack_of(payload: dict[str, Any]) -> tuple[str, str]:
         steps = held_steps(payload)
         if not stack or len(steps) != 1:
             return "", ""
-        line = " ".join(_words_in(steps[0]).split())
+        # What was said on the card is what Approve sends.
+        said = payload.get("said_input")
+        step = {**steps[0], **said} if isinstance(said, dict) else steps[0]
+        line = " ".join(_words_in(step).split())
         if len(line) > SAYS_MAX:
             line = line[: SAYS_MAX - 1].rstrip() + "…"
         return stack, line
