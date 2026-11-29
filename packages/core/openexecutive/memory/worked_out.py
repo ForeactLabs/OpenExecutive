@@ -310,11 +310,11 @@ def add_figures(
                     or same_figure(key, fig.figure, str(r["subject_key"]), str(r["figure"])))
                 and int(r["id"]) not in ids]
             stale = [int(r["id"]) for r in replaced]
-            # A section the person (or tidying) chose stays with the thing.
-            # A turn can only move it into Personal: Work is the default a
-            # model sends without thinking, never a choice to undo theirs.
+            # The section a thing already has stays with it, whichever way
+            # the person (or tidying) moved it: a turn's life only places a
+            # thing kept for the first time.
             before = next((life_of(r["life"]) for r in replaced), None)
-            life = LIFE_PERSONAL if fig.life == LIFE_PERSONAL else before or life_of(fig.life)
+            life = before or life_of(fig.life)
             conn.executemany(f"DELETE FROM {TABLE} WHERE id = ?", [(i,) for i in stale])  # noqa: S608
             cur = conn.execute(
                 f"INSERT INTO {TABLE} (person_id, subject, subject_key, figure, source, as_of, "  # noqa: S608
