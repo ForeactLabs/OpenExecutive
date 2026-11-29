@@ -1116,15 +1116,21 @@ async def _talk(alert: Alert, line: str, request: Request, person: int | None, *
     from openexecutive.api.routes.chat import may_carry_on, start_background_turn
 
     alert_id = int(alert.id or 0)
-    talk = card_talk.read([alert]).get(alert_id)
-    session = card_talk.session_for(alert_id, person)
-    if session is not None and not may_carry_on(request, session):
-        # Their card's chat is gone (deleted, or no longer theirs): a new one
-        # starts, and it needs the card.
-        session = None
-    # The card goes in on the chat's first talk turn, and again only when it
-    # changed since: otherwise the chat keeps it and a line carries on.
-    message = card_talk.turn_message(session, alert, line, talk.finds if talk else None)
+    try:
+        talk = card_talk.read([alert]).get(alert_id)
+        session = card_talk.session_for(alert_id, person)
+        if session is not None and not may_carry_on(request, session):
+            # Their card's chat is gone (deleted, or no longer theirs): a new
+            # one starts, and it needs the card.
+            session = None
+        # The card goes in on the chat's first talk turn, and again only when
+        # it changed since: otherwise the chat keeps it and a line carries on.
+        message = card_talk.turn_message(session, alert, line, talk.finds if talk else None)
+    except Exception:
+        # Raised as the page's error, so a caller can put back what the same
+        # line already changed.
+        logger.exception("alerts/say: couldn't set up the talk on card %d", alert_id)
+        raise HTTPException(status_code=500, detail="Couldn't start that. Try again.") from None
     turn: list[int] = []
 
     def _finished(answered: bool) -> None:
