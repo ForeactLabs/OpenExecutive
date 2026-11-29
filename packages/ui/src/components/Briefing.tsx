@@ -19,7 +19,6 @@ import {
   heldCardTop,
   rejectDecision,
   rerunWorkflowRun,
-  sendReplyCard,
   snoozeAlert,
   type DoneRow,
   type ProposalItem,
@@ -539,26 +538,18 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
     else await ackAlert(p.alert_id, "dismissed");
     hideAlerts([p.alert_id]);
   };
-  // A reply's row in the Email stack: Send from the row sends the draft as
-  // the card's Send does; a second yes (new people, a newer message) or a
-  // draft with questions left opens the card.
+  // A reply's row in the Email stack. Its Send always first shows who it
+  // goes to and from which mailbox (the card's ask step), so the row's
+  // Review opens the card rather than sending from the row.
   const replyStackRow = (card: (typeof replies.cards)[number]): Pick<QueueItem, "stack" | "row"> => {
     if (card.status === "executing") return {};
-    const asks = card.open_questions.length > 0;
     return {
       stack: "email",
       row: {
         title: `Reply to ${card.from_name || card.from_email}`,
         line: saysLine(card.draft_body.split("\n").find((l) => l.trim()) ?? "") || card.subject,
-        doLabel: "Send",
-        onDo: asks
-          ? undefined
-          : async () => {
-              const out = await sendReplyCard(card.decision_id);
-              if (out.status !== "sent") return "open";
-              replies.gone(card.decision_id);
-              return "done";
-            },
+        doLabel: "Review",
+        onDo: async () => "open",
       },
     };
   };
