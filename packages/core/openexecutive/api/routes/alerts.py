@@ -1122,12 +1122,9 @@ async def _talk(alert: Alert, line: str, request: Request, person: int | None, *
         # Their card's chat is gone (deleted, or no longer theirs): a new one
         # starts, and it needs the card.
         session = None
-    # The card goes in once, on the chat's first talk turn: the chat keeps it,
-    # so a later line carries on from it.
-    message = (
-        card_talk.talk_message(alert, line, talk.finds if talk else None)
-        if session is None else card_talk.talk_again_message(line)
-    )
+    # The card goes in on the chat's first talk turn, and again only when it
+    # changed since: otherwise the chat keeps it and a line carries on.
+    message = card_talk.turn_message(session, alert, line, talk.finds if talk else None)
     turn: list[int] = []
 
     def _finished(answered: bool) -> None:

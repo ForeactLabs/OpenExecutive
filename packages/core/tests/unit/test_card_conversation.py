@@ -449,3 +449,37 @@ def test_a_question_that_also_changes_a_plan_keeps_the_change(
     assert card is not None and card.suggested_action == sarah and card.status == "unread"
     said = [(t.who, t.text, t.state) for t in _turns_of(aid)]
     assert said[1:] == [("me", "I changed it to Sarah.", ""), ("me", "", "working")]
+
+
+def test_a_card_that_changed_goes_back_into_its_chat(
+    client: TestClient, db: Path, monkeypatch: pytest.MonkeyPatch, turns: _Turns,
+) -> None:
+    wid = _watch(db)
+    aid = _watch_card(db)
+    _signal(db, wid, aid, "Newegg: MSI Vector 16 HX", "https://www.newegg.com/msi", "k1")
+    _no_go(monkeypatch)
+    _steer_model(monkeypatch, {"notes": "- JR wants an RTX 5070 Ti with 32GB.", "reply": "x", "talk": True})
+    client.post(f"/alerts/{aid}/say", json={"text": "why is it a miss?"})
+    turns.answer(db, "It's 16GB.")
+    client.post(f"/alerts/{aid}/say", json={"text": "and now?"})
+    assert "<card>" not in turns.calls[1]["message"]
+    turns.answer(db, "Same.")
+    # The watch folds in a new find: the next line carries the card again.
+    _signal(db, wid, aid, "Amazon: Thunderobot Storm 17", "https://www.amazon.com/storm", "k2")
+    client.post(f"/alerts/{aid}/say", json={"text": "send me the link to the new one"})
+    assert "amazon.com/storm" in turns.calls[2]["message"]
+
+
+def test_a_turn_that_answered_but_wasnt_settled_shows_its_answer(
+    db: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    aid = _watch_card(db)
+    turn = card_talk.add_turn(aid, "me", "", person_id=1, state="working", session_id="s-done")
+    old = (datetime.now(UTC) - timedelta(seconds=card_talk.TALK_ORPHAN_S + 30)).isoformat()
+    with alert_store._get_conn(db) as conn:
+        conn.execute("UPDATE alert_card_turns SET at = ? WHERE id = ?", (old, turn.id))
+    session_store.save_message("s-done", "user", "send me the link", db_path=db)
+    session_store.save_message("s-done", "assistant", "Here it is.", db_path=db)
+    monkeypatch.setattr(chat_route, "turn_running", lambda sid: False)
+    said = _turns_of(aid)[0]
+    assert (said.state, said.text) == ("", "Here it is.")
