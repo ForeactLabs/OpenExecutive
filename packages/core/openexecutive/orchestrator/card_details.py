@@ -762,11 +762,13 @@ SAYS_MAX = 160
 def quick_on_row(payload: dict[str, Any], stack: str, says: str, title: str) -> bool:
     """Whether a stacked step's row may carry its card's Do it: only a text
     whose row shows all of it (who it's to in the title, every word in
-    ``says``) and whose card would offer nothing after Do it (a "next time"
-    rule). An email's subject and copies aren't on the row, so it opens its
+    ``says``), whose card would offer nothing after Do it (a "next time"
+    rule) and on which nothing was said (Approve would send that). An email's subject and copies aren't on the row, so it opens its
     card. Never raises."""
     try:
-        if stack != "text" or not title or not says or payload.get("offers"):
+        # Once something was said on the card (``said_input``), Approve sends
+        # that, which the row doesn't show.
+        if stack != "text" or not title or not says or payload.get("offers") or payload.get("said_input"):
             return False
         steps = held_steps(payload)
         return len(steps) == 1 and " ".join(_words_in(steps[0]).split()) == says

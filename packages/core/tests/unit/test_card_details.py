@@ -489,5 +489,7 @@ def test_only_a_text_the_row_shows_whole_may_be_done_from_the_row() -> None:
     assert not card_details.quick_on_row(long, *card_details.stack_of(long), "Text Dana")
     assert not card_details.quick_on_row(text, "text", "On my way.", "")
     assert not card_details.quick_on_row({**text, "offers": [{"kind": "allow"}]}, "text", "On my way.", "Text Dana")
+    said = {**text, "said_input": {"text": "Running 20 min late"}}
+    assert not card_details.quick_on_row(said, "text", "On my way.", "Text Dana")
     mail = {"tool": "send_gmail_message", "input": {"to": "a@b.c", "body": "Hi"}}
     assert not card_details.quick_on_row(mail, "email", "Hi", "Email Dana")
