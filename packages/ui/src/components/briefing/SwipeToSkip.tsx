@@ -1,0 +1,170 @@
+"use client";
+
+// A held step's card that can be swiped left to skip it, on a touch screen.
+// The skip waits a few seconds behind "Skipped · Undo" so a stray swipe can
+// be taken back, then goes the same way as the card's Skip button. With a
+// mouse nothing changes: the card's own Skip button is the way.
+
+import { type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
+
+import { UNDO_MS, startsSwipe, swipeAxis, swipeOffset, swipeSkips, type SwipeAxis } from "@/lib/swipeSkip";
+
+type Phase = "card" | "leaving" | "undo";
+
+export default function SwipeToSkip({
+  id,
+  className,
+  title,
+  enabled,
+  onSkip,
+  onResolved,
+  children,
+}: {
+  id?: string;
+  // The card's own look (border, background, padding).
+  className: string;
+  // What the undo bar names.
+  title: string;
+  enabled: boolean;
+  onSkip: () => Promise<unknown>;
+  onResolved: () => void;
+  children: ReactNode;
+}) {
+  const [dx, setDx] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const [phase, setPhase] = useState<Phase>("card");
+  const [error, setError] = useState<string | null>(null);
+  const start = useRef<{ x: number; y: number; t: number; axis: SwipeAxis; pointer: number } | null>(null);
+  const card = useRef<HTMLDivElement>(null);
+  // Set right after a swipe, so the tap that ends it doesn't press a button.
+  const swiped = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The skip still owed if the page goes away during the undo bar.
+  const owed = useRef<(() => Promise<unknown>) | null>(null);
+
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+      const skip = owed.current;
+      owed.current = null;
+      if (skip) void skip().catch(() => {});
+    },
+    [],
+  );
+
+  function sendSkip() {
+    timer.current = null;
+    const skip = owed.current;
+    owed.current = null;
+    if (!skip) return;
+    skip().then(onResolved, (err: unknown) => {
+      setError(err instanceof Error ? err.message : "Couldn't skip it. Try again.");
+      setDx(0);
+      setPhase("card");
+    });
+  }
+
+  function undo() {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    owed.current = null;
+    setDx(0);
+    setPhase("card");
+  }
+
+  function onPointerDown(e: PointerEvent<HTMLDivElement>) {
+    swiped.current = false;
+    if (!enabled || phase !== "card" || e.pointerType === "mouse") return;
+    const el = e.target as HTMLElement;
+    if (!startsSwipe(el.tagName, el.isContentEditable)) return;
+    start.current = { x: e.clientX, y: e.clientY, t: e.timeStamp, axis: "none", pointer: e.pointerId };
+  }
+
+  function onPointerMove(e: PointerEvent<HTMLDivElement>) {
+    const s = start.current;
+    if (!s || s.pointer !== e.pointerId) return;
+    const mx = e.clientX - s.x;
+    if (s.axis === "none") {
+      s.axis = swipeAxis(mx, e.clientY - s.y);
+      if (s.axis === "y") {
+        start.current = null;
+        return;
+      }
+      if (s.axis === "x") {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        setDragging(true);
+      }
+    }
+    if (s.axis === "x") setDx(swipeOffset(mx));
+  }
+
+  function onPointerEnd(e: PointerEvent<HTMLDivElement>) {
+    const s = start.current;
+    start.current = null;
+    if (!s || s.pointer !== e.pointerId || s.axis !== "x") return;
+    swiped.current = true;
+    setDragging(false);
+    const width = card.current?.offsetWidth ?? 320;
+    if (e.type === "pointerup" && swipeSkips(e.clientX - s.x, width, e.timeStamp - s.t)) {
+      setError(null);
+      setDx(-width - 24);
+      setPhase("leaving");
+      owed.current = onSkip;
+      setTimeout(() => setPhase((p) => (p === "leaving" ? "undo" : p)), 180);
+      timer.current = setTimeout(sendSkip, UNDO_MS);
+    } else {
+      setDx(0);
+    }
+  }
+
+  if (phase === "undo") {
+    return (
+      <div
+        id={id}
+        role="status"
+        className="flex items-center justify-between gap-3 rounded-2xl bg-fg px-4 py-3 text-[15px] text-fg-inverse"
+      >
+        <span className="min-w-0 truncate">Skipped &ldquo;{title}&rdquo;</span>
+        <button type="button" onClick={undo} className="shrink-0 font-semibold underline underline-offset-2">
+          Undo
+        </button>
+      </div>
+    );
+  }
+
+  const showing = dx < 0;
+  return (
+    <div className={`relative rounded-2xl ${showing ? "overflow-hidden bg-slate-500" : ""}`}>
+      {showing && (
+        <div aria-hidden="true" className="absolute inset-0 flex items-center justify-end gap-2 pr-6 font-semibold text-white">
+          <span>✕</span>
+          <span>Skip</span>
+        </div>
+      )}
+      <div
+        id={id}
+        ref={card}
+        className={`relative ${className}`}
+        style={{
+          transform: dx ? `translateX(${dx}px)` : undefined,
+          transition: dragging ? "none" : "transform 180ms ease-out",
+          touchAction: "pan-y",
+        }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerEnd}
+        onPointerCancel={onPointerEnd}
+        onClickCapture={(e) => {
+          if (swiped.current) {
+            swiped.current = false;
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }}
+      >
+        {children}
+        {error && <p role="alert" className="mt-2 text-sm text-red-500">{error}</p>}
+      </div>
+    </div>
+  );
+}
