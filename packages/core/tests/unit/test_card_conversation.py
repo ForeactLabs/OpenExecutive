@@ -527,3 +527,18 @@ def test_a_plan_change_whose_talk_cant_start_still_shows(
     body = res.json()
     assert body["talking"] is False and "Sarah" in body["reply"]
     assert body["card"]["suggested_action"] == sarah
+
+
+def test_a_later_turn_that_saved_nothing_never_takes_the_earlier_answer(
+    client: TestClient, db: Path, monkeypatch: pytest.MonkeyPatch, turns: _Turns,
+) -> None:
+    _watch(db)
+    aid = _watch_card(db)
+    _no_go(monkeypatch)
+    _steer_model(monkeypatch, {"notes": "- JR wants an RTX 5070 Ti with 32GB.", "reply": "x", "talk": True})
+    client.post(f"/alerts/{aid}/say", json={"text": "send me the link"})
+    turns.answer(db, "Here it is.")
+    client.post(f"/alerts/{aid}/say", json={"text": "why did you raise this?"})
+    turns.calls[-1]["done"](True)  # ended with nothing saved
+    last = _turns_of(aid)[-1]
+    assert (last.state, last.text) == ("failed", card_talk.TALK_FAILED)

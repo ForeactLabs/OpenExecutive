@@ -1132,12 +1132,15 @@ async def _talk(alert: Alert, line: str, request: Request, person: int | None, *
         logger.exception("alerts/say: couldn't set up the talk on card %d", alert_id)
         raise HTTPException(status_code=500, detail="Couldn't start that. Try again.") from None
     turn: list[int] = []
+    turn_at: list[str] = []
 
     def _finished(answered: bool) -> None:
         if not turn:
             return
         try:
-            answer = card_talk.last_answer(sid[0]) if answered and sid else ""
+            # Only a reply written since this line: an earlier turn's answer
+            # in the same chat never answers this one.
+            answer = card_talk.last_answer(sid[0], since=turn_at[0]) if answered and sid else ""
             card_talk.finish_turn(turn[0], answer, failed=not answer)
         except Exception:
             logger.exception("alerts/say: couldn't settle the talk on card %d", alert_id)
@@ -1174,6 +1177,7 @@ async def _talk(alert: Alert, line: str, request: Request, person: int | None, *
         logger.exception("alerts/say: couldn't put the talk on card %d", alert_id)
         return
     if me.id is not None:
+        turn_at.append(me.at)
         turn.append(me.id)
 
 
