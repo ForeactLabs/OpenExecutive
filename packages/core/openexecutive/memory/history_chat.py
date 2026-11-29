@@ -40,6 +40,7 @@ import contextvars
 import logging
 import re
 import threading
+from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -335,11 +336,15 @@ async def note_chat_message(
     return ids
 
 
-def schedule_chat_notes(speaker_text: str, *, session: Any, person_id: int | None) -> None:
+def schedule_chat_notes(
+    speaker_text: str, *, session: Any, person_id: int | None, added: Sequence[str] = (),
+) -> None:
     """Fire-and-forget :func:`note_chat_message` for this turn's message,
     when its speaker is verified, may keep notes and the message is long
     enough. Who spoke and where are read now, while the turn's session still
-    says so; the switch and the cap inside the task. Never raises."""
+    says so; the switch and the cap inside the task. ``added`` is what they
+    typed while the turn ran (turn_inbox), already inside ``speaker_text``.
+    Never raises."""
     try:
         if person_id is None or session is None:
             return
@@ -354,9 +359,14 @@ def schedule_chat_notes(speaker_text: str, *, session: Any, person_id: int | Non
             return
         # A button the app speaks for says what of its turn is their words
         # (Session.notes_text): "" for Do it or Approve, an answer alone.
-        # It only narrows what is read, never widens it.
+        # It only narrows what is read, never widens it, and replaces only
+        # the opening message: what they typed while it ran is still theirs.
         override = getattr(session, "notes_text", None)
-        words = own_words(override if isinstance(override, str) else speaker_text or "")
+        if isinstance(override, str):
+            said = "\n\n".join(t for t in (override, *added) if t.strip())
+        else:
+            said = speaker_text or ""
+        words = own_words(said)
         if words is None or not worth_a_pass(words):
             return
         channel = chat_channel(session)

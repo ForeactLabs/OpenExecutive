@@ -244,9 +244,9 @@ def scheduled(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     return calls
 
 
-def _schedule(text: str, session: Session, person_id: int | None) -> None:
+def _schedule(text: str, session: Session, person_id: int | None, added: tuple[str, ...] = ()) -> None:
     async def go() -> None:
-        hc.schedule_chat_notes(text, session=session, person_id=person_id)
+        hc.schedule_chat_notes(text, session=session, person_id=person_id, added=added)
         await asyncio.gather(*list(hc._TASKS))
 
     asyncio.run(go())
@@ -294,6 +294,18 @@ def test_a_short_fact_is_read_but_a_short_question_is_not(
     _schedule("Our EIN is 43-2598724, right?", _web(roster.teammate), roster.teammate)
     assert [c["text"] for c in scheduled] == ["Our EIN is 43-2598724", "Casey is my wife", "No, we're dropping Acme.",
                                                  "Наш ИНН сменился вчера", "Our EIN is 43-2598724, right?"]
+
+
+@pytest.mark.parametrize("notes_text", ["", "Yes"])
+def test_a_button_turn_still_reads_what_they_typed_while_it_ran(
+    roster: SimpleNamespace, scheduled: list[dict[str, Any]], notes_text: str,
+) -> None:
+    """notes_text replaces only the opening message: a message they typed
+    while the turn ran (turn_inbox) is still their own words."""
+    added = "By the way, our EIN is 43-2598724"
+    session = _web(roster.teammate, notes_text=notes_text)
+    _schedule(f"I pressed Do it.\n\n{added}", session, roster.teammate, added=(added,))
+    assert [c["text"] for c in scheduled] == ["\n\n".join(t for t in (notes_text, added) if t)]
 
 
 @pytest.mark.parametrize(("notes_text", "expected"), [
@@ -364,6 +376,6 @@ def test_the_executive_notes_every_turn_from_what_they_typed() -> None:
 
     for method in (executive.Executive.stream_chat, executive.Executive.stream_chat_with_committee):
         src = inspect.getsource(method)
-        assert "schedule_chat_notes(speaker_text or mail_words, session=session, person_id=person_id)" in src, \
-            method.__name__
+        assert "speaker_text or mail_words, session=session, person_id=person_id," in src, method.__name__
+        assert "added=inbox.taken_texts() if inbox is not None else ()" in src, method.__name__
         assert "if not touched_mail:\n                schedule_chat_notes" not in src, method.__name__
