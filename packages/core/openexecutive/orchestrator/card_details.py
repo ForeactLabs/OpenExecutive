@@ -679,7 +679,9 @@ def top(payload: dict[str, Any], *, approver_id: int | None, viewer_id: int | No
     - ``because``: why it waits in a few words ("it's about money"), for a
       one-line row (Home's Waiting on list); may be empty.
     - ``stack`` and ``says``: the stack it sits in on Home's For you and the
-      words it would send, for that stack's one-line row (``stack_of``).
+      words it would send, for that stack's one-line row (``stack_of``);
+      ``quick`` ("yes" or "") says the row shows all of it, so its Do it
+      may sit on the row (``quick_on_row``).
     """
     from openexecutive.people.store import get_person
 
@@ -729,7 +731,7 @@ def top(payload: dict[str, Any], *, approver_id: int | None, viewer_id: int | No
     stack, says = stack_of(payload)
     return {
         "waiting_on": waiting_on, "started": started, "waits": waits, "title": title, "because": because,
-        "stack": stack, "says": says,
+        "stack": stack, "says": says, "quick": "yes" if quick_on_row(payload, stack, says, title) else "",
     }
 
 
@@ -755,6 +757,21 @@ def _words_in(value: Any, depth: int = 0) -> str:
                 return found
     return ""
 SAYS_MAX = 160
+
+
+def quick_on_row(payload: dict[str, Any], stack: str, says: str, title: str) -> bool:
+    """Whether a stacked step's row may carry its card's Do it: only a text
+    whose row shows all of it (who it's to in the title, every word in
+    ``says``) and whose card would offer nothing after Do it (a "next time"
+    rule). An email's subject and copies aren't on the row, so it opens its
+    card. Never raises."""
+    try:
+        if stack != "text" or not title or not says or payload.get("offers"):
+            return False
+        steps = held_steps(payload)
+        return len(steps) == 1 and " ".join(_words_in(steps[0]).split()) == says
+    except Exception:
+        return False
 
 
 def stack_of(payload: dict[str, Any]) -> tuple[str, str]:

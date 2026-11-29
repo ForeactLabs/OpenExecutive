@@ -355,7 +355,7 @@ def test_a_held_cards_top_says_who_it_waits_on_who_started_it_and_why_it_waits(m
     assert card_details.top(lead, approver_id=12, viewer_id=1) == {
         "waiting_on": "Alex", "started": "I started this",
         "waits": "It waits because it's about money. It's on Alex's list.", "title": "",
-        "because": "it's about money", "stack": "", "says": "",
+        "because": "it's about money", "stack": "", "says": "", "quick": "",
     }
     # Alex reads their own card.
     assert card_details.top(lead, approver_id=12, viewer_id=12)["waiting_on"] == ""
@@ -479,3 +479,15 @@ def test_a_held_text_or_email_says_its_stack_and_its_words_in_one_line() -> None
     assert card_details.stack_of({"tool": "send_text"}) == ("", "")
     top = card_details.top(text, approver_id=None, viewer_id=None)
     assert (top["stack"], top["says"]) == ("text", "Not sure, let me check.")
+
+
+def test_only_a_text_the_row_shows_whole_may_be_done_from_the_row() -> None:
+    text = {"tool": "send_text", "input": {"to": "+15550100", "text": "On my way."}}
+    assert card_details.quick_on_row(text, "text", "On my way.", "Text Dana")
+    # Cut short, no title, a "next time" offer on its card, or an email: open the card.
+    long = {"tool": "send_text", "input": {"text": "x" * 400}}
+    assert not card_details.quick_on_row(long, *card_details.stack_of(long), "Text Dana")
+    assert not card_details.quick_on_row(text, "text", "On my way.", "")
+    assert not card_details.quick_on_row({**text, "offers": [{"kind": "allow"}]}, "text", "On my way.", "Text Dana")
+    mail = {"tool": "send_gmail_message", "input": {"to": "a@b.c", "body": "Hi"}}
+    assert not card_details.quick_on_row(mail, "email", "Hi", "Email Dana")

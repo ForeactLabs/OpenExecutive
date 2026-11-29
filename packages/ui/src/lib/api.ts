@@ -7664,6 +7664,8 @@ export interface HeldCardTop {
   // and the words it would send, in one line, for that stack's row.
   stack: "" | "text" | "email";
   says: string;
+  // The row shows all of it (a short text), so its Do it may sit on the row.
+  quick: boolean;
 }
 
 export function heldCardTop(raw: unknown): HeldCardTop | null {
@@ -7676,6 +7678,7 @@ export function heldCardTop(raw: unknown): HeldCardTop | null {
     title: String(t.title ?? ""),
     stack: t.stack === "text" || t.stack === "email" ? t.stack : "",
     says: String(t.says ?? ""),
+    quick: t.quick === "yes",
   };
 }
 

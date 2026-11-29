@@ -553,26 +553,28 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
       },
     };
   };
-  // A held text or email (its top's `stack`): Do it from the row approves
-  // the step as shown, as the card's Do it does. Once something was said
-  // on the card, Do it sends that too, so the row opens the card.
+  // A held text or email (its top's `stack`). Do it sits on the row only
+  // when the row shows all of it (`quick`: a short text, its card offering
+  // nothing after Do it) and nothing was said on the card; otherwise the
+  // row's Review opens the card.
   const heldStackRow = (p: ProposalItem): Pick<QueueItem, "stack" | "row"> => {
     const top = heldCardTop(p.view?.top);
     const id = p.decision_instance_id;
     if (p.view?.panel !== "held" || !top?.stack || id == null) return {};
-    const said = (p.view?.turns.length ?? 0) > 0;
+    const quick = top.quick && (p.view?.turns.length ?? 0) === 0;
     return {
       stack: top.stack,
       row: {
         title: top.title || p.headline,
         line: saysLine(top.says),
-        onDo: said
-          ? undefined
-          : async () => {
+        doLabel: quick ? "Do it" : "Review",
+        onDo: quick
+          ? async () => {
               await approveDecision(id);
               hideAlerts([p.alert_id]);
               return "done";
-            },
+            }
+          : async () => "open",
       },
     };
   };
