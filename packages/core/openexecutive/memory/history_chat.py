@@ -258,6 +258,26 @@ def errand_note(note: NewNote) -> bool:
     return _two_ways([w for w in words if w])
 
 
+_RELATIVE_DAYS = re.compile(r"\b(?:today|tonight|tomorrow|tmrw|eod|eow|next week|this week|end of)\b")
+
+
+def _says_when(own: str, due: str) -> bool:
+    """Whether their own words name ``due`` (an ISO date) in any usual way:
+    its day of the month ("the 8th", "Dec 8"), its month or weekday, the
+    ISO date itself, or a relative day ("tomorrow", "end of week")."""
+    try:
+        d = date.fromisoformat(due)
+    except ValueError:
+        return False
+    text = own.casefold()
+    if due in text or _RELATIVE_DAYS.search(text):
+        return True
+    words = set(re.findall(r"[a-z]+", text))
+    names = {d.strftime("%B").casefold(), d.strftime("%b").casefold(), d.strftime("%A").casefold(),
+             d.strftime("%a").casefold()}
+    return bool(words & names) or re.search(rf"\b0?{d.day}(?:st|nd|rd|th)?\b", text) is not None
+
+
 def worth_a_pass(words: str) -> bool:
     """Whether a message may hold a note, so is worth one of the day's
     passes: at least ``MIN_CHARS``, never text the app's own button sent
@@ -316,7 +336,7 @@ async def take_chat_notes(
     if asked:
         # A deadline the card states isn't one they gave: kept only when
         # their own words have it.
-        kept = [n if not n.due_date or n.due_date in own else replace(n, due_date=None) for n in kept]
+        kept = [n if not n.due_date or _says_when(own, n.due_date) else replace(n, due_date=None) for n in kept]
     dropped = min(len(raw_notes), MAX_NOTES) - len(kept)
     if dropped:
         logger.info("history: dropped %d chat note(s) that failed a check", dropped)

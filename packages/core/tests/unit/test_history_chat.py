@@ -242,6 +242,18 @@ def test_a_deadline_only_the_card_states_is_not_kept(roster: SimpleNamespace, mo
     ))
     [note] = h.list_notes(roster.teammate)
     assert note.due_date is None
+    # One their own words give, however they say it, is kept.
+    for i, (said, when) in enumerate([("I agree, I'll sign it by Dec 4", "by Dec 4"),
+                                      ("I agree to sign it on the 4th", "on the 4th"),
+                                      ("I agree to sign it Friday", "Friday"),
+                                      ("I agree to sign it tomorrow", "tomorrow")]):
+        model["notes"] = [_raw(kind="agreed", summary=f"Agreed to sign it {when}.", quote=said,
+                               due_date="2026-12-04")]
+        asyncio.run(hc.note_chat_message(
+            roster.teammate, text=said, channel="web", conversation_ref=f"s-{i + 2}", said_at=WHEN,
+            context="Can you sign the lease by 2026-12-04?",
+        ))
+    assert [n.due_date for n in h.list_notes(roster.teammate)].count("2026-12-04") == 4
 
 
 def test_an_answered_card_passes_on_what_it_answers(
