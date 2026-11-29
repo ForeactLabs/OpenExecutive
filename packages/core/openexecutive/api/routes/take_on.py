@@ -194,14 +194,12 @@ def _settle_cards(me: Me, offers: list[take_on.Offer]) -> None:
 
 def _settle_asked(me: Me, offers: list[take_on.Offer]) -> None:
     """An offer whose run asked something back, or said it started something
-    that reports later (a call placed, a text on its way), follows its chat:
-    once the Executive says more there that doesn't end on a new question,
-    the step leaves the list, so a step the chat already finished never sits
-    there offering to do it again. With something done in that chat (its
-    chips) it is done, in Done for you, and its source hears it was taken
-    up. With words only (how a call went, which shows in Done for you as the
-    call's own row, or "OK, I won't send it") it is put aside as already
-    done, never listed as done."""
+    that reports later (a call placed, a text on its way), follows its chat.
+    When the Executive says more there that doesn't end on a new question:
+    with something done (its chips) the step is done, leaves the list for
+    Done for you, and its source hears it was taken up; with words only (how
+    a call went, or that it didn't happen) the card shows what was said in
+    place of "Calling … now", with Start again and Hide."""
     from openexecutive.memory import episodic
     from openexecutive.memory.session_store import replies_after
     from openexecutive.workflows.run_outcome import first_sentence
@@ -221,14 +219,14 @@ def _settle_asked(me: Me, offers: list[take_on.Offer]) -> None:
             for chip in m.get("actions") or []:
                 if isinstance(chip, dict) and chip.get("summary") and not chip.get("failed"):
                     did.append((str(chip["summary"]), str(chip.get("link") or "")))
-        if not did:
-            try:
-                if take_on.hide(me.email, o, "already_done"):
-                    o.status = "skipped"  # type: ignore[assignment]
-            except Exception:
-                logger.warning("take_on: couldn't put the settled step aside", exc_info=True)
-            continue
         outcome = first_sentence(str(replies[-1].get("content") or "")) or o.outcome
+        if not did:
+            # Words alone can't tell "it went" from "it didn't": the card
+            # shows what the chat said, with Start again and Hide.
+            if take_on.finish(me.email, o.key, "asked", outcome=outcome, done=o.done, decision_id=o.decision_id,
+                              from_asked=o.finished_at):
+                o.outcome = outcome
+            continue
         done = [*o.done, *did]
         if take_on.finish(me.email, o.key, "done", outcome=outcome, done=done, decision_id=o.decision_id,
                           from_asked=o.finished_at):

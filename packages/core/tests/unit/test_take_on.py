@@ -743,12 +743,18 @@ def test_an_asked_back_step_settles_once_its_chat_says_how_it_went(
     # A new question in the chat keeps it waiting on them.
     later[:] = [{"content": "He picked up. Should I ask about gifts too?", "actions": []}]
     assert client.get("/take-on").json()["offers"][0]["status"] == "asked"
-    # How the call went, in words only: off the list, not offered again,
-    # and not listed as done (the call shows in Done for you as its own row).
-    later[:] = [{"content": "I called Quentin. They arrive the night of the 23rd.", "actions": []}]
-    assert client.get("/take-on").json()["offers"] == []
+    # In words only, which can't tell "it went" from "it didn't": still
+    # offered, now showing what the chat said, and nothing learned from it.
+    later[:] = [{"content": "Quentin didn't pick up, so I left a voicemail.", "actions": []}]
+    (got,) = client.get("/take-on").json()["offers"]
+    assert (got["status"], got["outcome"]) == ("asked", "Quentin didn't pick up, so I left a voicemail.")
     assert take_on.finished(ME, datetime.now(UTC) - timedelta(hours=1)) == [] and taken == []
-    assert take_on.about(o.title, o.preview) in take_on.about_already(ME)
+    assert take_on.recent_titles(ME)["already_done"] == []
+    # Read once: the same reply doesn't settle it again.
+    assert client.get("/take-on").json()["offers"][0]["outcome"] == "Quentin didn't pick up, so I left a voicemail."
+    # And it can be hidden from there.
+    assert client.post(f"/take-on/{o.key}/hide", json={"reason": "not_useful"}).status_code == 204
+    later[:] = []
     # With something done in that chat: done, in Done for you.
     o2 = take_on.Offer(key=take_on.made_key("I can book the venue tour with Priya"), origin="made", kind="meeting",
                        title="I can book the venue tour with Priya", source="Your inbox",
