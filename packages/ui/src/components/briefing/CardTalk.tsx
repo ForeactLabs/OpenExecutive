@@ -20,6 +20,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { loadsInline } from "@/lib/markdownImages";
 
 import {
   type CardFind,
@@ -320,6 +321,17 @@ function Answer({ text }: { text: string }) {
               {children}
             </a>
           ),
+          // An image from another site never loads by itself: its URL could
+          // carry what the answer quotes (see loadsInline).
+          img: ({ src, alt }) =>
+            loadsInline(src) ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={src as string} alt={alt ?? ""} />
+            ) : typeof src === "string" && src ? (
+              <a href={src} target="_blank" rel="noopener noreferrer nofollow">
+                {alt || "Image"}
+              </a>
+            ) : null,
         }}
       >
         {text}

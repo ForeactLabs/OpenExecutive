@@ -969,9 +969,9 @@ async def _steer(alert_id: int, text: str, request: Request) -> SteerResponse:
     now_card = store.get_alert(alert_id)
     if now_card is None or now_card.status not in ("unread", "read"):
         raise HTTPException(status_code=409, detail="This card was just answered.")
-    if plan.notes != item.notes and not monitoring_store.set_watchlist_notes_if(
-        item.id, item.notes, plan.notes
-    ):
+    # Run even when the notes stay as they are: a watch someone changed
+    # meanwhile is a 409 either way.
+    if not monitoring_store.set_watchlist_notes_if(item.id, item.notes, plan.notes):
         raise HTTPException(
             status_code=409, detail="The watch just changed. Try again."
         )
