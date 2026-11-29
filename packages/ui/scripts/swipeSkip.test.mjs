@@ -44,7 +44,7 @@ test("the skip waits behind Undo, ignores a mouse, and goes the card's own way",
   assert.match(src, /e\.pointerType === "mouse"/);
   assert.match(src, /setTimeout\(\(\) => sendSkip\(\), UNDO_MS\)/);
   assert.match(src, />\s*Undo\s*</);
-  assert.match(src, /touchAction: "pan-y"/);
+  assert.match(src, /touchAction: "pan-y pinch-zoom"/);
   // Undo brings the card back as it was, and a page going away sends it.
   assert.match(src, /hidden=\{phase === "undo"\}/);
   assert.match(src, /"pagehide"/);

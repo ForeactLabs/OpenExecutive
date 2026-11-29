@@ -99,6 +99,13 @@ export default function SwipeToSkip({
 
   function onPointerDown(e: PointerEvent<HTMLDivElement>) {
     swiped.current = false;
+    // A second finger is a pinch, not a swipe.
+    if (start.current && start.current.pointer !== e.pointerId) {
+      start.current = null;
+      setDragging(false);
+      setDx(0);
+      return;
+    }
     if (!enabled || phase !== "card" || e.pointerType === "mouse") return;
     if (!startsSwipe(e.target as Element)) return;
     start.current = { x: e.clientX, y: e.clientY, t: e.timeStamp, axis: "none", pointer: e.pointerId };
@@ -178,7 +185,7 @@ export default function SwipeToSkip({
         style={{
           transform: dx ? `translateX(${dx}px)` : undefined,
           transition: dragging ? "none" : "transform 180ms ease-out",
-          touchAction: "pan-y",
+          touchAction: "pan-y pinch-zoom",
         }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
