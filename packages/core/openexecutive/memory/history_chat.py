@@ -41,6 +41,7 @@ import logging
 import re
 import threading
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -312,6 +313,10 @@ async def take_chat_notes(
         # Names and dates are theirs alone: the card's are someone else's.
         if n is not None and not errand_note(n) and not (asked and _unsaid(n.summary, own))
     ]
+    if asked:
+        # A deadline the card states isn't one they gave: kept only when
+        # their own words have it.
+        kept = [n if not n.due_date or n.due_date in own else replace(n, due_date=None) for n in kept]
     dropped = min(len(raw_notes), MAX_NOTES) - len(kept)
     if dropped:
         logger.info("history: dropped %d chat note(s) that failed a check", dropped)

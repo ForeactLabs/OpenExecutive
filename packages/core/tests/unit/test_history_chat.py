@@ -232,6 +232,18 @@ def test_a_short_answer_reads_what_it_answers_but_never_quotes_it(
     assert model["turns"][0].startswith("<chat_message>")
 
 
+def test_a_deadline_only_the_card_states_is_not_kept(roster: SimpleNamespace, model: dict[str, Any]) -> None:
+    h.set_person_settings(roster.teammate, by="test", reply_notes=True)
+    model["notes"] = [_raw(kind="agreed", summary="Agreed to sign the lease.", quote="I agree to sign it",
+                           due_date="2026-12-04")]
+    asyncio.run(hc.note_chat_message(
+        roster.teammate, text="Yes, I agree to sign it", channel="web", conversation_ref="s-1", said_at=WHEN,
+        context="Can you sign the lease by 2026-12-04?",
+    ))
+    [note] = h.list_notes(roster.teammate)
+    assert note.due_date is None
+
+
 def test_an_answered_card_passes_on_what_it_answers(
     roster: SimpleNamespace, scheduled: list[dict[str, Any]]
 ) -> None:
