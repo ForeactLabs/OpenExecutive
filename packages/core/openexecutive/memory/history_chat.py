@@ -266,7 +266,7 @@ _DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "su
 _MONTH_RE = "|".join(sorted(_MONTH_NUM, key=len, reverse=True))
 # "Dec 8", "8 December", "the 8th", "8th": a day of the month said as one.
 _MONTH_DAY = re.compile(rf"\b({_MONTH_RE})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({_MONTH_RE})\b")
-_ORDINAL_DAY = re.compile(r"\b(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b|\bthe\s+(\d{1,2})\b")
+_ORDINAL_DAY = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)\b")
 
 
 def _says_when(own: str, due: str, said_on: date) -> bool:
@@ -288,11 +288,16 @@ def _says_when(own: str, due: str, said_on: date) -> bool:
         return True
     if 0 < (d - said_on).days <= 7 and re.search(rf"\b{_DAYS[d.weekday()]}\b", text):
         return True
-    for m in _MONTH_DAY.finditer(text):
+    dated = list(_MONTH_DAY.finditer(text))
+    for m in dated:
         month, day = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(3))
         if _MONTH_NUM.get(month) == d.month and int(day) == d.day:
             return True
-    return any(int(m.group(1) or m.group(2)) == d.day for m in _ORDINAL_DAY.finditer(text))
+    # "the 4th" alone, never one a named month already placed ("the 4th of
+    # January" isn't December 4).
+    if dated:
+        return False
+    return any(int(m.group(1)) == d.day for m in _ORDINAL_DAY.finditer(text))
 
 
 def worth_a_pass(words: str) -> bool:

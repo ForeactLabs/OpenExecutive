@@ -259,6 +259,8 @@ def test_a_deadline_only_the_card_states_is_not_kept(roster: SimpleNamespace, mo
     # Words that name some other day, or no day, never carry the card's.
     assert not hc._says_when("Sure, I'll look at it tomorrow", "2026-12-04", WHEN.date())
     assert not hc._says_when("Yes, I'll print 4 copies", "2026-12-04", WHEN.date())
+    assert not hc._says_when("I'll sign it on the 4th of January", "2026-12-04", WHEN.date())
+    assert not hc._says_when("Yes, the 4 of us will sign it", "2026-12-04", WHEN.date())
     assert not hc._says_when("I may sign it at the end of the call", "2026-05-04", WHEN.date())
 
 
