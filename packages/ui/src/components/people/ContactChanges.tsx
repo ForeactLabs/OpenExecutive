@@ -261,8 +261,8 @@ export function PersonContactNote({
           ))}
         </ul>
       )}
-      {/* Also with no note written: the rest of the topics and lines. */}
-      {!editing && compact && note && (note.note.length > 140 || note.topics.length > 3 || lines.length > 1) && (
+      {/* Two lines hold about 60 characters on a phone. Also with no note written: the rest of the topics and lines. */}
+      {!editing && compact && note && (note.note.length > 60 || note.topics.length > 3 || lines.length > 1) && (
         <button type="button" onClick={() => setMore((m) => !m)} className="mt-1 text-sm font-medium text-accent hover:underline">
           {more ? "Less" : "More"}
         </button>
