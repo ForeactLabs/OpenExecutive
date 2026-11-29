@@ -266,6 +266,9 @@ def test_a_deadline_only_the_card_states_is_not_kept(roster: SimpleNamespace, mo
     assert not hc._says_when("Yes, I'll print 4 copies", "2026-12-04", WHEN.date())
     assert not hc._says_when("I'll sign it on the 4th of January", "2026-12-04", WHEN.date())
     assert not hc._says_when("Yes, the 4 of us will sign it", "2026-12-04", WHEN.date())
+    assert hc._says_when("the 8th may work for me", "2026-12-08", date(2026, 11, 29))
+    assert not hc._card_says("Decided on the venue by the river.", "yes, the one by the river is fine",
+                             "Have you decided on the venue?")
     # A name that opens the card can't open the note either.
     assert hc._card_says("Maria lands on the 8th.", "it is the 8th", "Maria Lopez flight: when does it land?")
     assert not hc._card_says("Said it lands on the 8th.", "it is the 8th", "Maria Lopez flight: when does it land?")

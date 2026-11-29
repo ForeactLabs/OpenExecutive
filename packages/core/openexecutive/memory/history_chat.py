@@ -265,14 +265,21 @@ _MONTH_NUM = {**{m: i + 1 for i, m in enumerate(_MONTHS)}, **{m[:3]: i + 1 for i
 _DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 _MONTH_RE = "|".join(sorted(_MONTH_NUM, key=len, reverse=True))
 # "Dec 8", "8 December", "the 8th", "8th": a day of the month said as one.
-_MONTH_DAY = re.compile(rf"\b({_MONTH_RE})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({_MONTH_RE})\b")
+# After a day, "may" is the verb ("the 8th may work"), never the month.
+_AFTER_DAY_RE = "|".join(m for m in sorted(_MONTH_NUM, key=len, reverse=True) if m != "may")
+_MONTH_DAY = re.compile(
+    rf"\b({_MONTH_RE})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({_AFTER_DAY_RE})\b"
+)
 _ORDINAL_DAY = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)\b")
 
 
 _RELATIVE = re.compile(r"\b(?:today|tonight|tomorrow|tmrw|yesterday|next (?:week|month)|this (?:week|month)|end of (?:the )?(?:day|week|month))\b")
 
 
-_SUMMARY_VERBS = frozenset({"said", "agreed", "promised", "declined", "answered", "asked", "shared", "told"})
+_SUMMARY_VERBS = frozenset({
+    "said", "agreed", "promised", "declined", "answered", "asked", "shared", "told", "decided", "confirmed",
+    "committed", "chose", "accepted", "approved", "refused", "offered", "planned", "picked", "preferred",
+})
 
 
 def _card_says(summary: str, own: str, asked: str) -> bool:
