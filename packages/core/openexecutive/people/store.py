@@ -87,6 +87,33 @@ def _check_kind(kind: str, is_principal: bool) -> None:
 # Schema
 # --------------------------------------------------------------------------- #
 
+def _move_told_roles(conn: sqlite3.Connection) -> None:
+    """Once, as the relationship column is added: a relation the principal
+    told before it existed ("JR is my son") was kept as the role. Where the
+    role still says what was told, it moves to the relationship and the role
+    is cleared, and that change is relabelled so Undo and history follow it."""
+    has_changes = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'contact_changes'"
+    ).fetchone()
+    if not has_changes:
+        return
+    rows = conn.execute(
+        "SELECT c.id, c.person_id, c.new_value, c.reason FROM contact_changes c"
+        " WHERE c.field = 'role' AND c.status = 'applied' AND c.id = ("
+        "   SELECT MAX(id) FROM contact_changes"
+        "   WHERE person_id = c.person_id AND field = 'role' AND status = 'applied')"
+    ).fetchall()
+    for change_id, person_id, value, reason in rows:
+        if reason != "told" or not value:
+            continue
+        moved = conn.execute(
+            "UPDATE people SET relationship = role, role = '' WHERE id = ? AND role = ?",
+            (person_id, value),
+        ).rowcount
+        if moved:
+            conn.execute("UPDATE contact_changes SET field = 'relationship' WHERE id = ?", (change_id,))
+
+
 def initialize_db(db_path: Path | None = None) -> None:
     """Create People tables idempotently. Call before departments init."""
     with _get_conn(db_path) as conn:
@@ -192,6 +219,9 @@ def initialize_db(db_path: Path | None = None) -> None:
                 except sqlite3.OperationalError as exc:
                     if "duplicate column" not in str(exc).lower():
                         raise
+                else:
+                    if column == "relationship":
+                        _move_told_roles(conn)
         # Additive migration: the chat app each person last talked in.
         for column in ("last_channel", "last_channel_at"):
             if column not in cols:

@@ -1149,6 +1149,18 @@ def _as(email: str | None) -> dict[str, str]:
     return {"x-caller-email": email} if email else {}
 
 
+def test_people_api_shows_a_relationship_to_the_principal_only(roster: SimpleNamespace) -> None:
+    people_store.update_person(roster.teammate, relationship="Son")
+    client = _people_client()
+
+    def ben(headers: dict[str, str]) -> dict[str, Any]:
+        return next(p for p in client.get("/people", headers=headers).json() if p["id"] == roster.teammate)
+
+    assert ben(_as(OWNER_EMAIL))["relationship"] == "Son"
+    assert ben(_as(TEAM_EMAIL))["relationship"] == ""
+    assert client.get(f"/people/{roster.teammate}", headers=_as(TEAM_EMAIL)).json()["relationship"] == ""
+
+
 def test_people_api_viewer(roster: SimpleNamespace) -> None:
     client = _people_client()
     assert client.get("/people/me", headers=_as(OWNER_EMAIL)).json() == {

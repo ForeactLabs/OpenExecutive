@@ -240,6 +240,27 @@ def test_a_told_relationship_fills_in_beside_a_role(owner: int) -> None:
     assert person is not None and (person.role, person.relationship) == ("CPA", "Accountant")
 
 
+
+def test_a_suggested_relationship_is_set_on_accept_unless_one_was_typed(owner: int) -> None:
+    dana = people_store.upsert_person(full_name="Dana Books", role="CPA", email="dana@books.example", kind="contact")
+    keeper.note_told(owner, "Dana", relation="accountant")  # first name only: a suggestion
+    [suggested] = changes.list_changes()
+    assert (suggested.field, suggested.status, suggested.person_id) == ("relationship", "suggested", dana)
+    person = people_store.get_person(dana)
+    assert person is not None and person.relationship == ""
+    changes.accept(suggested.id)
+    person = people_store.get_person(dana)
+    assert person is not None and (person.role, person.relationship) == ("CPA", "Accountant")
+    # Typed between the suggestion and the accept: what was typed stays.
+    lee = people_store.upsert_person(full_name="Lee Park", email="lee@park.example", kind="contact")
+    keeper.note_told(owner, "Lee", relation="brother")
+    suggested = next(c for c in changes.list_changes() if c.person_id == lee)
+    people_store.update_person(lee, relationship="Cousin")
+    with pytest.raises(changes.UndoRefused):
+        changes.accept(suggested.id)
+    person = people_store.get_person(lee)
+    assert person is not None and person.relationship == "Cousin"
+
 def test_undoing_a_relationship_blocks_that_one_only(owner: int) -> None:
     keeper.note_told(owner, "JR", number="407-555-0115", relation="son")
     told = next(c for c in changes.list_changes() if c.field == "relationship")

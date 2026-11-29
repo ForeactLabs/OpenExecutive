@@ -67,6 +67,53 @@ def test_an_older_people_table_gains_company_and_relationship(tmp_path: Path, mo
     assert (old.company, old.relationship) == ("", "")
 
 
+
+def test_a_relation_told_before_relationship_existed_moves_out_of_the_role(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+
+    from openexecutive.people import contact_changes
+
+    path = tmp_path / "old.db"
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "CREATE TABLE people (id INTEGER PRIMARY KEY AUTOINCREMENT, full_name TEXT NOT NULL,"
+            " role TEXT NOT NULL DEFAULT '', is_principal INTEGER NOT NULL DEFAULT 0,"
+            " department_slugs_json TEXT NOT NULL DEFAULT '[]', email TEXT, slack_user_id TEXT,"
+            " telegram_chat_id TEXT, preferred_channel TEXT NOT NULL DEFAULT 'any',"
+            " response_sla_hours INTEGER NOT NULL DEFAULT 24, on_leave_until TEXT,"
+            " reports_to_person_id INTEGER, archived INTEGER NOT NULL DEFAULT 0,"
+            " created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        for name, role in (("JR", "Son"), ("Dana", "Accountant"), ("Lee", "CFO")):
+            conn.execute(
+                "INSERT INTO people (full_name, role, created_at, updated_at) VALUES (?, ?, 'x', 'x')",
+                (name, role),
+            )
+    monkeypatch.setattr(people_store, "DB_PATH", path)
+    # JR: told, still says so. Dana: told, then typed over. Lee: read from mail.
+    told_jr = contact_changes.record(
+        action="update", field="role", reason="told", status="applied", person_id=1, new_value="Son", db_path=path,
+    )
+    contact_changes.record(
+        action="update", field="role", reason="told", status="applied", person_id=2, new_value="Wife", db_path=path,
+    )
+    contact_changes.record(
+        action="update", field="role", reason="signature", status="applied", person_id=3, new_value="CFO",
+        db_path=path,
+    )
+    people_store.initialize_db()
+    jr, dana, lee = (people_store.get_person(i) for i in (1, 2, 3))
+    assert jr is not None and (jr.role, jr.relationship) == ("", "Son")
+    assert dana is not None and (dana.role, dana.relationship) == ("Accountant", "")
+    assert lee is not None and (lee.role, lee.relationship) == ("CFO", "")
+    moved = contact_changes.get_change(told_jr, db_path=path)
+    assert moved is not None and moved.field == "relationship"
+    people_store.initialize_db()  # once only: a later start leaves it alone
+    jr = people_store.get_person(1)
+    assert jr is not None and (jr.role, jr.relationship) == ("", "Son")
+
 def test_upsert_update_existing(db: Path) -> None:
     pid = people_store.upsert_person(full_name="Alex", role="CEO")
     people_store.upsert_person(full_name="Alex Rivera", role="Founder & CEO", person_id=pid)

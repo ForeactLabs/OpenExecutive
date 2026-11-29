@@ -167,7 +167,9 @@ def _visible_person(person_id: int, request: Request) -> Person:
 def _shown(people: list[Person], request: Request) -> list[Person]:
     """``people`` as the caller may see them: a person's phone, website and
     other details (some read from their email signature) go only to the
-    principal and to that person. Fails closed."""
+    principal and to that person; who someone is to the principal
+    (``relationship``, the principal's own words) goes to the principal
+    only. Fails closed."""
     from openexecutive.api.routes.chat import _resolve_caller_person_id
 
     try:
@@ -178,8 +180,15 @@ def _shown(people: list[Person], request: Request) -> list[Person]:
         caller, principal = None, False
     if principal:
         return people
-    return [p if not p.details or (caller is not None and p.id == caller) else p.model_copy(update={"details": []})
-            for p in people]
+    def seen(p: Person) -> Person:
+        hide: dict[str, object] = {}
+        if p.details and not (caller is not None and p.id == caller):
+            hide["details"] = []
+        if p.relationship:
+            hide["relationship"] = ""
+        return p.model_copy(update=hide) if hide else p
+
+    return [seen(p) for p in people]
 
 
 class PeopleViewer(BaseModel):
