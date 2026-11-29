@@ -270,7 +270,13 @@ _AFTER_DAY_RE = "|".join(m for m in sorted(_MONTH_NUM, key=len, reverse=True) if
 _MONTH_DAY = re.compile(
     rf"\b({_MONTH_RE})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({_AFTER_DAY_RE})\b"
 )
-_ORDINAL_DAY = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)\b")
+# "the 8th", "by the 8th": an ordinal said as a day, never one that counts
+# something ("the 4th quarter", "my 2nd draft").
+_ORDINAL_DAY = re.compile(
+    r"\b(?:the|on|by|before|after|until|till)\s+(\d{1,2})(?:st|nd|rd|th)\b"
+    r"(?!\s+(?:quarter|floor|draft|time|grade|place|year|edition|version|round|try|attempt|anniversary|"
+    r"birthday|row|page|item|one|step|week|month|day|hour|minute|person|guest|seat)s?\b)"
+)
 
 
 _RELATIVE = re.compile(r"\b(?:today|tonight|tomorrow|tmrw|yesterday|next (?:week|month)|this (?:week|month)|end of (?:the )?(?:day|week|month))\b")
