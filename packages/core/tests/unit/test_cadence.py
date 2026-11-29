@@ -442,3 +442,40 @@ class TestCancelOrphanedCadences:
 )
 def test_is_valid_cadence_spec(spec: str, valid: bool) -> None:
     assert is_valid_cadence_spec(spec) is valid
+
+
+# --------------------------------------------------------------------------- #
+# every@Nm / every@Nh — any interval, hourly included
+# --------------------------------------------------------------------------- #
+
+
+def test_every_hour_lands_on_the_next_hour() -> None:
+    from openexecutive.departments.cadence import _parse_cadence_spec
+
+    after = datetime(2026, 11, 29, 17, 14, 5, tzinfo=UTC)
+    assert _parse_cadence_spec("every@1h", after) == datetime(2026, 11, 29, 18, 0, tzinfo=UTC)
+    on_the_hour = datetime(2026, 11, 29, 18, 0, tzinfo=UTC)
+    assert _parse_cadence_spec("every@1h", on_the_hour) == datetime(2026, 11, 29, 19, 0, tzinfo=UTC)
+
+
+def test_every_minutes_and_hours() -> None:
+    from openexecutive.departments.cadence import _parse_cadence_spec, every_minutes, every_words
+
+    after = datetime(2026, 11, 29, 17, 14, tzinfo=UTC)
+    assert _parse_cadence_spec("every@15m", after) == datetime(2026, 11, 29, 17, 15, tzinfo=UTC)
+    assert _parse_cadence_spec("every@2h", after) == datetime(2026, 11, 29, 18, 0, tzinfo=UTC)
+    assert every_minutes("every@3h") == 180
+    assert every_minutes("every@0m") is None
+    assert every_minutes("daily@09:00") is None
+    assert every_words(60) == "every hour"
+    assert every_words(120) == "every 2 hours"
+    assert every_words(30) == "every 30 minutes"
+
+
+def test_every_is_a_valid_spec() -> None:
+    from openexecutive.departments.cadence import is_valid_cadence_spec
+
+    assert is_valid_cadence_spec("every@1h")
+    assert is_valid_cadence_spec("every@5m")
+    assert not is_valid_cadence_spec("every@0h")
+    assert not is_valid_cadence_spec("every@1d")
