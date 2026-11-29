@@ -547,7 +547,7 @@ export default function Briefing({ onContinue, onOpenChat, showHeader = false, f
       stack: "email",
       row: {
         title: `Reply to ${card.from_name || card.from_email}`,
-        line: saysLine(card.draft_body.split("\n").find((l) => l.trim()) ?? "") || card.subject,
+        line: saysLine(card.draft_body.replace(/\s+/g, " ")) || card.subject,
         doLabel: "Review",
         onDo: async () => "open",
       },
