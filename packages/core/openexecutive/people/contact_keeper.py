@@ -492,6 +492,13 @@ def apply_change(change: changes.ContactChange) -> int | None:
                     return None
                 people_store.update_person(person_id, role=change.new_value)
             elif change.field in changes.DETAIL_FIELDS:
+                # A called number (``note_call``), when it is accepted later:
+                # still nobody's, and they still have no phone.
+                if change.email.startswith(changes.TEL) and (
+                    _number_holder(change.new_value, include_archived=True) is not None
+                    or any(d.kind in ("phone", "mobile") for d in person.details)
+                ):
+                    return None
                 held = {(d.kind, d.value) for d in person.details}
                 if (change.field, change.new_value) in held:
                     return None

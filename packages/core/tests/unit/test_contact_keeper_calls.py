@@ -165,3 +165,14 @@ def test_a_first_name_alone_only_suggests_the_number(owner: int) -> None:
 
 def test_an_extension_is_not_part_of_the_number() -> None:
     assert changes.phone_key("+1 407 555 0112 ext 9") == changes.phone_key("(407) 555-0112")
+
+
+def test_a_suggested_number_is_not_added_once_they_have_a_phone(owner: int) -> None:
+    priya = people_store.upsert_person(full_name="Priya Shah", kind="contact")
+    keeper.note_call(owner, "Priya", "617-555-0150")
+    [suggested] = changes.list_changes()
+    people_store.add_person_detail(priya, "mobile", "617-555-0999", source="manual")
+    with pytest.raises(changes.UndoRefused):
+        changes.accept(suggested.id)
+    person = people_store.get_person(priya)
+    assert person is not None and [d.value for d in person.details] == ["617-555-0999"]
