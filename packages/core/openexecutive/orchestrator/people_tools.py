@@ -980,7 +980,7 @@ async def handle_list_people(tool_input: dict[str, Any]) -> str:
             "full_name": p.full_name,
             "role": p.role,
             **({"company": p.company} if p.company else {}),
-            **({"relationship": p.relationship} if p.relationship else {}),
+            **({"relationship": p.relationship} if p.relationship and include_contacts else {}),
             "is_principal": p.is_principal,
             "kind": p.kind,
             "email": p.email,

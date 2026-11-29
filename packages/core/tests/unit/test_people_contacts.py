@@ -1971,6 +1971,29 @@ def test_lookup_person_keeps_contacts_and_details_off_other_turns(
     assert "details" not in ben and "kind" not in ben
 
 
+def test_a_teammates_relationship_shows_on_the_principals_turn_only(
+    roster: SimpleNamespace,
+) -> None:
+    from openexecutive.orchestrator.people_tools import handle_list_people
+    from openexecutive.orchestrator.schedule_tools import handle_lookup_person
+
+    people_store.update_person(roster.teammate, relationship="Son")
+    assert "principal's son" in _org_block(include_contacts=True)
+    assert "principal's son" not in _org_block(include_contacts=False)
+
+    principal = _principal_web(roster)
+    [ben] = _tool(handle_lookup_person, {"query": "ben"}, principal)["matches"]
+    assert ben["relationship"] == "Son"
+    listed = _tool(handle_list_people, {}, principal)
+    assert "Son" in json.dumps(listed)
+    # Off the team's verified turns it stays out, like their phone numbers.
+    sessions = _non_principal_sessions(roster)
+    for session in (sessions["principal_by_email"], sessions["unattended"]):
+        [ben] = _tool(handle_lookup_person, {"query": "ben"}, session)["matches"]
+        assert "relationship" not in ben
+        assert "Son" not in json.dumps(_tool(handle_list_people, {}, session))
+
+
 def test_lookup_person_audit_counts_the_team_only(
     roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
