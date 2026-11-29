@@ -72,7 +72,7 @@ KEEP_FIGURE_TOOL: dict[str, Any] = {
             "life": {
                 "type": "string",
                 "enum": ["work", "personal"],
-                "description": "personal when it is from their own life, not the company; work otherwise.",
+                "description": "personal when it is from their own life, not the company. Leave it out otherwise.",
             },
         },
         "required": ["subject", "figure", "source"],

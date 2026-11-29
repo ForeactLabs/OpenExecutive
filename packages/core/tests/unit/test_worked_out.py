@@ -572,5 +572,9 @@ def test_a_figure_kept_again_stays_in_the_section_it_was_moved_to() -> None:
     wo.edit_figure(first, person_id=1, life="personal")
     _keep(1, "Mortgage rate", "6.0%")  # re-kept, no life said
     assert [(f["figure"], f["life"]) for f in wo.list_figures(1)] == [("6.0%", "personal")]
+    # A model's "work" never undoes their move; only they move it back.
     wo.add_figures(1, [wo.Figure("Mortgage rate", "5.9%", "DCA statement", life="work")], session_id="s", private=False)
-    assert [(f["figure"], f["life"]) for f in wo.list_figures(1)] == [("5.9%", "work")]
+    assert [(f["figure"], f["life"]) for f in wo.list_figures(1)] == [("5.9%", "personal")]
+    wo.edit_figure(wo.list_figures(1)[0]["id"], person_id=1, life="work")
+    wo.add_figures(1, [wo.Figure("Mortgage rate", "5.8%", "DCA statement", life="personal")], session_id="s", private=False)
+    assert [(f["figure"], f["life"]) for f in wo.list_figures(1)] == [("5.8%", "personal")]
