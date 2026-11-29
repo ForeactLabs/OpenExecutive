@@ -974,8 +974,10 @@ async def _steer(alert_id: int, text: str, request: Request) -> SteerResponse:
         )
     if plan.talk and not plan.stop_watch:
         # A question or an ask: nothing closes, and a talk turn answers it.
+        # A note it also took says so on the card; nothing else is said
+        # until the talk turn answers.
         return SteerResponse(
-            reply="", watch_slug=slug, watch_title=watch_title(item), notes=plan.notes,
+            reply=plan.reply if plan.notes != item.notes else "", watch_slug=slug, watch_title=watch_title(item), notes=plan.notes,
             previous_notes=item.notes, closed_alert_ids=[], talk=True,
         )
     stopped = False
@@ -1063,7 +1065,7 @@ SAY_MAX_CHARS = 500
 COULD_NOT_START = "I couldn't start that. Pick an option to try again."
 
 
-async def _talk(alert: Alert, line: str, request: Request, person: int | None) -> None:
+async def _talk(alert: Alert, line: str, request: Request, person: int | None, *, noted: str = "") -> None:
     """Answer what the person asked on the card with a real Executive turn,
     as them, in the card's own chat for them (the same chat each time, so
     it remembers what was said). Their line and a ``working`` line go on
@@ -1090,6 +1092,9 @@ async def _talk(alert: Alert, line: str, request: Request, person: int | None) -
 
     sid: list[str] = []
     card_talk.add_turn(alert_id, "you", line, person_id=person)
+    if noted:
+        # What the same line changed on the watch, before the answer.
+        card_talk.add_turn(alert_id, "me", noted, person_id=person)
     try:
         session_id = await start_background_turn(
             request, message=message, session_id=session,
@@ -1212,7 +1217,7 @@ async def say_on_card(alert_id: int, body: SayBody, request: Request) -> SayResp
             return SayResponse(reply=reply, card=await _card(), approval=approval)
         steered = await _steer(alert_id, line, request)
         if steered.talk:
-            await _talk(store.get_alert(alert_id) or existing, line, request, person)
+            await _talk(store.get_alert(alert_id) or existing, line, request, person, noted=steered.reply)
             return SayResponse(reply="", card=await _card(), talking=True)
         card_talk.add_turn(alert_id, "you", line, person_id=person)
         card_talk.add_turn(alert_id, "me", steered.reply, person_id=person)

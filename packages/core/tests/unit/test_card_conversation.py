@@ -206,6 +206,8 @@ def test_a_question_that_also_corrects_the_watch_keeps_both(
     assert client.post(f"/alerts/{aid}/say", json={"text": "send the link, and always include links"}).json()["talking"]
     item = ms.get_watchlist_item_by_slug(SLUG, db_path=db)
     assert item is not None and "Rufus Jones wants direct links" in item.notes
+    # The card says what the line changed on the watch, then the answer.
+    assert [(t.who, t.text, t.state) for t in _turns_of(aid)][1:] == [("me", "Will do.", ""), ("me", "", "working")]
     card = alert_store.get_alert(aid)
     assert card is not None and card.status == "unread"
 
