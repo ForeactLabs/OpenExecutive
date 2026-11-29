@@ -8,7 +8,10 @@ no quoted backstory an adapter added, nothing when an attachment came with
 it) and writes at most three short dated notes of what they committed to,
 decided, declined, answered or shared. An errand they hand the Executive
 ("call JR and ask if he's home for dinner") is not a note (``errand_note``):
-what comes back from it is (``memory.history_heard``). Never what the Executive said, never
+what comes back from it is (``memory.history_heard``). A fact they state
+while asking is ("his number is 407-555-0100, his name is Sam"). A
+button the app speaks for (Do it, Approve) is never their words
+(``Session.notes_text``). Never what the Executive said, never
 anyone else's message: every channel calls the Executive with the one
 speaker's message, and what other people say to each other is never read.
 
@@ -23,7 +26,8 @@ private to the person, and are read back only where nobody else can see them
 The pass uses the same checks as notes from email (``history_notes.check_note``):
 the quote is found word for word in what they typed, the summary adds no
 figure, name or date word they didn't, no link or address. It is paced: a
-message shorter than ``MIN_CHARS`` is skipped, and each person gets at most
+message shorter than ``MIN_CHARS`` is skipped, and so is a short question
+(under ``SHORT_CHARS``, ending in "?"), and each person gets at most
 ``MAX_PASSES_PER_DAY`` passes a day, counted in the company DB.
 
 ``schedule_chat_notes`` is the one entry point. It never raises and logs
@@ -42,7 +46,10 @@ from openexecutive.memory.history import SOURCE_CHAT_MESSAGE, NewNote
 
 logger = logging.getLogger(__name__)
 
-MIN_CHARS = 40
+# Short enough to keep "Our EIN is 43-2598724"; a short question is never a
+# note, so it takes no pass.
+MIN_CHARS = 12
+SHORT_CHARS = 40
 MAX_PASSES_PER_DAY = 40
 MAX_MESSAGE_CHARS = 4000
 
@@ -54,11 +61,16 @@ declined, answered (a fact or answer they gave), asked someone else for \
 themselves, or shared, as they state it. Most messages need no note at all.
 
 Never a note:
-- anything they ask the assistant to do, even when it reaches someone else: \
-"call JR and ask if he's home for dinner", "text Casey it's a test", "email \
-Dana for the deck", "remind me…", "draft…", "look up…". That is an errand; \
-what came of it is kept elsewhere.
+- the errand itself: anything they ask the assistant to do, even when it \
+reaches someone else: "call JR and ask if he's home for dinner", "text Casey \
+it's a test", "email Dana for the deck", "remind me…", "draft…", "look \
+up…". What came of it is kept elsewhere.
 - questions, greetings, thanks or small talk.
+
+A fact they state while asking for an errand is still theirs, and is a \
+note: a number, an address, who someone is, a date, a preference. In "Call \
+him, his number is 407-555-0100 and his name is Sam", the call is not a \
+note, and "Said Sam's phone number is 407-555-0100." (shared) is.
 
 Each note:
 - kind: promised (they will do something), agreed (they agreed or decided \
@@ -207,6 +219,15 @@ def errand_note(note: NewNote) -> bool:
     return _two_ways([w for w in words if w])
 
 
+def worth_a_pass(words: str) -> bool:
+    """Whether a message is long enough to read: at least ``MIN_CHARS``, and
+    not a short question ("what's the EIN?"), which is never a note."""
+    text = words.strip()
+    if len(text) < MIN_CHARS:
+        return False
+    return not (len(text) < SHORT_CHARS and text.endswith("?"))
+
+
 async def _call_model(model: str, turn: str) -> dict[str, Any]:
     from openexecutive.memory.history_notes import record
 
@@ -298,8 +319,11 @@ def schedule_chat_notes(speaker_text: str, *, session: Any, person_id: int | Non
             return
         from openexecutive.delegation.settings import own_words
 
-        words = own_words(speaker_text or "")
-        if words is None or len(words.strip()) < MIN_CHARS:
+        # A button the app speaks for says what of its turn is their words
+        # (Session.notes_text): "" for Do it or Approve, an answer alone.
+        override = getattr(session, "notes_text", None)
+        words = own_words(override if isinstance(override, str) else speaker_text or "")
+        if words is None or not worth_a_pass(words):
             return
         channel = chat_channel(session)
         conversation_ref = str(getattr(session, "session_id", "") or "")

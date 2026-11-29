@@ -3150,7 +3150,8 @@ memory:
       (delegation.settings.private_conversation), so Act as me and
       recall_history may be offered there. Never another person's words, never the reply,
       never a turn that touched the speaker's mailbox.
-    - Paced: messages under MIN_CHARS (40) are skipped and each person gets at
+    - Paced: messages under MIN_CHARS (12) are skipped, so are questions under
+      SHORT_CHARS (40) (history_chat.worth_a_pass), and each person gets at
       most MAX_PASSES_PER_DAY (40) passes a day, counted in the company DB
       (history_chat_passes, history.take_pass) so the cap holds across
       workers and restarts. CHAT_PROMPT says requests to the assistant, questions and
@@ -3163,6 +3164,13 @@ memory:
       summary naming the assistant, an asked note whose quote opens with a
       request verb or "can you", a summary with he/him or she/her both,
       which reads two ways). Rufus saw such a note, garbled, on 2026-11-28.
+      A fact stated while asking is still a note ("his number is ..., his
+      name is Sam" is shared): CHAT_PROMPT says so.
+    - A button that starts a turn for the person speaks for them, so it says
+      what of it is their words (Session.notes_text, passed through
+      chat.start_background_turn): Do it (take_on) and Approve (alerts) pass
+      "", so nothing of the app's message or the Executive's offer is noted;
+      an answered card passes the answer alone, never the card's question.
     - What came back is kept instead: memory.history_heard.note_heard writes
       one note, kind heard, from what the other side said (the words of a
       text that answers one a chat asked for, until one answer is kept (history.heard_since), texts.errand_sent and

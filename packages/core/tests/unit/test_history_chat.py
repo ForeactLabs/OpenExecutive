@@ -283,6 +283,43 @@ def test_nothing_is_scheduled_for(
     assert scheduled == [], label
 
 
+def test_a_short_fact_is_read_but_a_short_question_is_not(
+    roster: SimpleNamespace, scheduled: list[dict[str, Any]]
+) -> None:
+    _schedule("Our EIN is 43-2598724", _web(roster.teammate), roster.teammate)
+    _schedule("what's the EIN for us?", _web(roster.teammate), roster.teammate)
+    assert [c["text"] for c in scheduled] == ["Our EIN is 43-2598724"]
+
+
+@pytest.mark.parametrize(("notes_text", "expected"), [
+    ("", []),
+    ("Yes, and his number is 407-555-0164", ["Yes, and his number is 407-555-0164"]),
+])
+def test_a_button_turn_notes_only_what_it_says_is_theirs(
+    roster: SimpleNamespace, scheduled: list[dict[str, Any]], notes_text: str, expected: list[str],
+) -> None:
+    """Do it and Approve speak for them ("I pressed Do it…" plus the
+    Executive's own offer): nothing of it is noted. An answered card notes
+    their answer alone, never the card's question."""
+    session = _web(roster.teammate, notes_text=notes_text)
+    _schedule('I pressed Do it.\n"I can run a weekly check of the price list"', session, roster.teammate)
+    assert [c["text"] for c in scheduled] == expected
+
+
+def test_the_buttons_say_what_of_their_turn_is_theirs() -> None:
+    """Every button that starts a turn for the person says so."""
+    import inspect
+
+    from openexecutive.api.routes import alerts, take_on
+
+    src = inspect.getsource(take_on)
+    assert 'memory_text=offer.title, on_finished=_finished,\n            # The offer' in src
+    assert 'notes_text="",' in src
+    src = inspect.getsource(alerts)
+    assert src.count("notes_text=") == 2
+    assert 'notes_text="",' in src and "notes_text=answer," in src
+
+
 def test_the_executive_notes_every_turn_from_what_they_typed() -> None:
     """A turn that touched their mailbox notes their own words too (notes
     are theirs alone): mail_words is empty unless it did."""
