@@ -499,3 +499,31 @@ def test_a_reply_to_something_else_in_the_chat_is_not_the_cards_answer(db: Path)
     session_store.save_message("s-other", "user", "what's on my calendar tomorrow?", db_path=db)
     session_store.save_message("s-other", "assistant", "Two meetings.", db_path=db)
     assert card_talk.last_answer("s-other") == ""
+
+
+def test_a_plan_change_whose_talk_cant_start_still_shows(
+    client: TestClient, db: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi import HTTPException
+
+    async def busy(*a: Any, **k: Any) -> str:
+        raise HTTPException(status_code=429, detail="A few things are already being worked on.")
+
+    monkeypatch.setattr(chat_route, "start_background_turn", busy)
+    aid = alert_store.insert_alert(
+        source="triage", external_id="ext-plan-3", severity="medium", headline="Alex can't open the Drive",
+        body="Alex asked for access.", suggested_action=PLAN, db_path=db,
+    )
+    assert aid is not None
+    sarah = "I'll share the Drive folder with Sarah instead."
+
+    async def rewrite(*a: Any, **k: Any) -> dict[str, Any]:
+        return {"plan": sarah, "label": "Share with Sarah", "go": False, "talk": True,
+                "reply": "I changed it to Sarah.", "others": []}
+
+    monkeypatch.setattr(replan, "_call_model", rewrite)
+    res = client.post(f"/alerts/{aid}/say", json={"text": "why Alex? share it with Sarah instead", "seen_plan": PLAN})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["talking"] is False and "Sarah" in body["reply"]
+    assert body["card"]["suggested_action"] == sarah

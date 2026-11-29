@@ -1305,13 +1305,16 @@ async def say_on_card(alert_id: int, body: SayBody, request: Request) -> SayResp
         noted = new.reply if changed else ""
         try:
             await _talk(store.get_alert(alert_id) or existing, line, request, person, noted=noted)
-        except HTTPException:
-            if changed:
-                # The plan did change: the card keeps that, though no answer
-                # could start.
-                card_talk.add_turn(alert_id, "you", line, person_id=person)
-                card_talk.add_turn(alert_id, "me", noted, person_id=person)
-            raise
+        except HTTPException as exc:
+            if not changed:
+                raise
+            # The plan did change: the card keeps that and shows it, and
+            # says the rest couldn't be answered.
+            missed = f"I couldn't answer the rest just now: {exc.detail}"
+            card_talk.add_turn(alert_id, "you", line, person_id=person)
+            card_talk.add_turn(alert_id, "me", noted, person_id=person)
+            card_talk.add_turn(alert_id, "me", missed, person_id=person)
+            return SayResponse(reply=f"{noted} {missed}".strip(), card=await _card())
         return SayResponse(reply="", card=await _card(), talking=True)
     # A go runs the plan through the same Approve as a tap. Whether they
     # said go is read from their words and the plans alone, never from the
