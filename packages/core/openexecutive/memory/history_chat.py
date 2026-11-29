@@ -254,9 +254,10 @@ def worth_a_pass(words: str) -> bool:
         return False
     if len(text) >= SHORT_CHARS:
         return True
-    if text.endswith("?") and not _DIGIT.search(text) and _ASKS.match(text.casefold()):
+    if text.endswith("?") and not _DIGIT.search(text) and "," not in text and _ASKS.match(text.casefold()):
         # "what's the EIN?" is skipped; "Our EIN is 43-2598724, right?" and
-        # "Casey is my wife, can you text her?" are read.
+        # a clause before the ask ("Will is my cofounder, can you add him?")
+        # are read.
         return False
     # Only when every word is thanks, a yes or filler: "No, we're dropping
     # Acme." is a decision and is read.

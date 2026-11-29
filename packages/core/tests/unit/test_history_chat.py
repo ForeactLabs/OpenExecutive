@@ -294,9 +294,11 @@ def test_a_short_fact_is_read_but_a_short_question_is_not(
     _schedule("Our EIN is 43-2598724, right?", _web(roster.teammate), roster.teammate)
     _schedule("Can you text Casey for me?", _web(roster.teammate), roster.teammate)
     _schedule("Casey is my wife, can you text her?", _web(roster.teammate), roster.teammate)
+    _schedule("Will is my cofounder, can you add him?", _web(roster.teammate), roster.teammate)
     assert [c["text"] for c in scheduled] == ["Our EIN is 43-2598724", "Casey is my wife", "No, we're dropping Acme.",
                                                  "Наш ИНН сменился вчера", "Our EIN is 43-2598724, right?",
-                                                 "Casey is my wife, can you text her?"]
+                                                 "Casey is my wife, can you text her?",
+                                                 "Will is my cofounder, can you add him?"]
 
 
 @pytest.mark.parametrize("notes_text", ["", "Yes"])
