@@ -779,7 +779,14 @@ def test_an_asked_back_step_settles_once_its_chat_says_how_it_went(
                        preview=[("With", "priya@venue.example"), ("When", "Tuesday 3pm")])
     take_on.put_made(ME, [o2])
     assert client.post(f"/take-on/{o2.key}/do").status_code == 202
+    # A run that ends on a text still on its way isn't done yet: it reads as
+    # asked back, and its chat settles it.
+    monkeypatch.setattr(session_store, "load_messages", lambda _s: [
+        {"role": "assistant", "content": "Texting Priya now.",
+         "actions": [{"summary": "Text to Priya on its way", "pending": True}]},
+    ])
     seen["on_finished"](True)
+    assert client.get("/take-on").json()["offers"][0]["status"] == "asked"
     # Chips before a new question are kept for when it is done.
     later[:] = [
         {"content": "I booked it.", "actions": [{"summary": "Booked the tour"}]},

@@ -192,6 +192,21 @@ def _settle_cards(me: Me, offers: list[take_on.Offer]) -> None:
             take_on.finish(me.email, o.key, "failed", outcome=o.outcome, decision_id=o.decision_id, from_card=was)
 
 
+def _done_chips(replies: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    """What the replies' chips say was done. A chip that failed (a text that
+    didn't go, texts._tell), can't say whether it went (a text not
+    confirmed, ``unsure``) or is still on its way (``pending``, its outcome
+    comes later in the same chat) is not something done: a run that ends on
+    one reads as asked back, and its chat settles it."""
+    return [
+        (str(chip["summary"]), str(chip.get("link") or ""))
+        for m in replies
+        for chip in m.get("actions") or []
+        if isinstance(chip, dict) and chip.get("summary") and not chip.get("failed")
+        and not chip.get("unsure") and not chip.get("pending")
+    ]
+
+
 def _settle_asked(me: Me, offers: list[take_on.Offer]) -> None:
     """An offer whose run asked something back, or said it started something
     that reports later (a call placed, a text on its way), follows its chat.
@@ -214,15 +229,7 @@ def _settle_asked(me: Me, offers: list[take_on.Offer]) -> None:
             continue
         if not replies:
             continue
-        did: list[tuple[str, str]] = []
-        for m in replies:
-            for chip in m.get("actions") or []:
-                # A chip that failed, can't say whether it went (a text not
-                # confirmed, ``unsure``) or is still on its way (``pending``,
-                # its outcome comes later) is not something done.
-                if (isinstance(chip, dict) and chip.get("summary") and not chip.get("failed")
-                        and not chip.get("unsure") and not chip.get("pending")):
-                    did.append((str(chip["summary"]), str(chip.get("link") or "")))
+        did = _done_chips(replies)
         question = _asked_back(replies)
         outcome = question or first_sentence(str(replies[-1].get("content") or "")) or o.outcome
         if question or not (did or o.done):
@@ -394,13 +401,7 @@ def _what_came_of_it(me: Me, offer: take_on.Offer, session_id: str, answered: bo
         logger.warning("take_on: couldn't read the run", exc_info=True)
         replies = []
     said = (first_sentence(str(replies[-1].get("content") or "")) or "") if replies else ""
-    done: list[tuple[str, str]] = []
-    for m in replies:
-        for chip in m.get("actions") or []:
-            # A chip marked failed says a step didn't happen (a text that
-            # didn't go, texts._tell): not something the run did.
-            if isinstance(chip, dict) and chip.get("summary") and not chip.get("failed"):
-                done.append((str(chip["summary"]), str(chip.get("link") or "")))
+    done = _done_chips(replies)
     try:
         cards = dl.cards_for_session(session_id)
     except Exception:
