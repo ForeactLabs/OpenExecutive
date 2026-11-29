@@ -48,16 +48,20 @@ export default function SwipeToSkip({
   // The page going away (tab closed, app backgrounded) sends the skip now:
   // nothing would run it after.
   useEffect(() => {
-    function flush() {
-      if (document.visibilityState === "visible" || !owed.current) return;
+    // pagehide always means the page is going; some browsers still say
+    // "visible" then, so only a visibility change checks it.
+    function flush(leaving: boolean) {
+      if (!owed.current || (!leaving && document.visibilityState === "visible")) return;
       if (timer.current) clearTimeout(timer.current);
       sendSkip(true);
     }
-    document.addEventListener("visibilitychange", flush);
-    window.addEventListener("pagehide", flush);
+    const onHidden = () => flush(false);
+    const onPageHide = () => flush(true);
+    document.addEventListener("visibilitychange", onHidden);
+    window.addEventListener("pagehide", onPageHide);
     return () => {
-      document.removeEventListener("visibilitychange", flush);
-      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", onHidden);
+      window.removeEventListener("pagehide", onPageHide);
     };
   });
 
