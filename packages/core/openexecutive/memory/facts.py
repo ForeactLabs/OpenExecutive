@@ -880,6 +880,13 @@ _DRAFT_FACTS_HEADER = (
 )
 
 
+# Where a fact comes from when a background pass wrote it for someone (a
+# workflow step, a memory consolidation run) rather than them saying it:
+# such a fact is matched like any other, never put on every email as part
+# of how they write.
+BACKGROUND_SOURCES = frozenset({"system", "dream"})
+
+
 def render_facts_for_draft(
     query: str,
     *,
@@ -894,7 +901,8 @@ def render_facts_for_draft(
     email goes to someone outside, so it carries what it needs and no more.
     ``reader`` is the writer: their own about-me facts (private to them,
     not a decision: a sign-off, how they write) come first on every email,
-    matching or not. Never raises."""
+    matching or not, unless a background pass wrote it
+    (:data:`BACKGROUND_SOURCES`). Never raises."""
     from openexecutive.memory.lessons import _stems
 
     want = _stems(query or "")
@@ -913,7 +921,10 @@ def render_facts_for_draft(
     for i, r in enumerate(rows):
         try:
             shared = len(want & _stems(f"{r['subject']} {r['statement']}"))
-            own = reader is not None and _col(r, "private_to_person_id", None) == reader and not _col(r, "decision", 0)
+            own = (
+                reader is not None and _col(r, "private_to_person_id", None) == reader and not _col(r, "decision", 0)
+                and str(_col(r, "source_channel", "") or "") not in BACKGROUND_SOURCES
+            )
         except Exception:  # noqa: BLE001 - a bad row is skipped, as in _rank_for.
             continue
         # Two shared words, as a lesson needs: one common word matches too much.
