@@ -269,6 +269,16 @@ _MONTH_DAY = re.compile(rf"\b({_MONTH_RE})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b|\b
 _ORDINAL_DAY = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)\b")
 
 
+_RELATIVE = re.compile(r"\b(?:today|tonight|tomorrow|tmrw|yesterday|next (?:week|month)|this (?:week|month)|end of (?:the )?(?:day|week|month))\b")
+
+
+def _new_when(summary: str, own: str) -> list[str]:
+    """Relative days in ``summary`` ("tomorrow", "next week") that their own
+    words don't have: a card's, not theirs."""
+    have = {m.group(0) for m in _RELATIVE.finditer(own.casefold())}
+    return [w for w in (m.group(0) for m in _RELATIVE.finditer(summary.casefold())) if w not in have]
+
+
 def _says_when(own: str, due: str, said_on: date) -> bool:
     """Whether their own words name ``due`` (an ISO date), said on
     ``said_on``: the date itself, "today" or "tomorrow", a weekday in the
@@ -353,7 +363,7 @@ async def take_chat_notes(
     kept = [
         n for n in (check_note(r, body=own, allowed=f"{own}\n{asked}") for r in raw_notes[:MAX_NOTES])
         # Names and dates are theirs alone: the card's are someone else's.
-        if n is not None and not errand_note(n) and not (asked and _unsaid(n.summary, own))
+        if n is not None and not errand_note(n) and not (asked and (_unsaid(n.summary, own) or _new_when(n.summary, own)))
     ]
     if asked:
         # A deadline the card states isn't one they gave: kept only when
