@@ -243,7 +243,11 @@ def _settle_asked(me: Me, offers: list[take_on.Offer]) -> None:
         did = _done_chips(replies)
         question = _asked_back(replies)
         outcome = question or first_sentence(str(replies[-1].get("content") or "")) or o.outcome
-        if question or not (did or o.done):
+        # The newest reply says it failed, or that its outcome comes later
+        # (a text on its way, not confirmed): not done, whatever came before.
+        last = replies[-1].get("actions") or []
+        open_end = any(isinstance(c, dict) and c.get("failed") for c in last) or _still_coming(replies[-1:])
+        if question or open_end or not (did or o.done):
             # A new question, or words alone with nothing done yet, which
             # can't tell "it went" from "it didn't": the card shows what the
             # chat said, with Start again and Hide. Once something was done

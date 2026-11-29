@@ -806,6 +806,12 @@ def test_an_asked_back_step_settles_once_its_chat_says_how_it_went(
         {"content": "Want me to tell Priya?", "actions": []},
     ]
     assert client.get("/take-on").json()["offers"][0]["outcome"] == "Want me to tell Priya?"
+    # A text on its way, or one that didn't go, isn't done, even after
+    # something was.
+    later[:] = [{"content": "Texting Priya now.", "actions": [{"summary": "Text to Priya on its way", "pending": True}]}]
+    assert client.get("/take-on").json()["offers"][0]["status"] == "asked"
+    later[:] = [{"content": "The text to Priya didn't go.", "actions": [{"summary": "Text to Priya", "failed": True}]}]
+    assert client.get("/take-on").json()["offers"][0]["outcome"] == "The text to Priya didn't go."
     # Answered, in words only: what it did before the question makes it done.
     later[:] = [{"content": "OK, I won't tell her. The tour stays booked.", "actions": []}]
     assert client.get("/take-on").json()["offers"] == []
