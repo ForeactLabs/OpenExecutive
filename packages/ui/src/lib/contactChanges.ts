@@ -31,6 +31,8 @@ export function changeReason(change: ContactChange): string {
       return "You asked in chat.";
     case "called":
       return "You had me call them.";
+    case "told":
+      return "You told me how to reach them.";
     case "from_line":
       return "From their own emails.";
     case "signature":

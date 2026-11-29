@@ -45,8 +45,9 @@ Field = Literal[
 DETAIL_FIELDS = frozenset({"phone", "mobile", "website", "linkedin", "social", "address"})
 Status = Literal["applied", "suggested", "undone", "dismissed"]
 # Why: the principal emailed them, met them, asked in chat, had the Executive
-# phone them, or a name or role read from the person's own mail.
-Reason = Literal["emailed", "met", "wrote", "asked", "called", "from_line", "signature"]
+# phone them, told it how to reach them, or a name or role read from the
+# person's own mail.
+Reason = Literal["emailed", "met", "wrote", "asked", "called", "told", "from_line", "signature"]
 
 # How far back the lists reach.
 LIST_DAYS = 30

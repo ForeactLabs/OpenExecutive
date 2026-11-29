@@ -55,6 +55,8 @@ test("someone added from a call reads by their number", () => {
   assert.deepEqual(changeLine(called), { tag: "Added", title: "Quinton", detail: "+14075550114. You had me call them." });
   const mobile = change({ action: "update", field: "mobile", email: "tel:4075550112", new_value: "+14075550112", reason: "called" });
   assert.equal(changeLine(mobile).detail, "Mobile added: +14075550112. You had me call them.");
+  const told = change({ email: "q@home.example", full_name: "Quinton", reason: "told" });
+  assert.equal(changeLine(told).detail, "q@home.example. You told me how to reach them.");
 });
 
 test("the switch says what it waits on", () => {

@@ -4879,6 +4879,11 @@ people:
     Undo and Not now block that number. A number anyone on People has
     (archived too), an archived person of that name, two people of that
     name, and a teammate's call add nothing.
+    note_told keeps what the principal told the Executive in their own words
+    (reason told; the caller checks the words): a number as a call, an
+    address only for someone new (an address is how mail finds a person, so
+    it is never put on someone already there), and a relation ("son") as the
+    empty or keeper-set role of the one contact of that name.
     Routes /contacts/* answer
     caller_is_principal only (404 otherwise). /today/activity gives the
     principal one contacts_kept row per day with changes.
