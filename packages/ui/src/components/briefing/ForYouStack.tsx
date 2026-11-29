@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import Icon from "@/components/Icon";
 import { STACK_WORDS, stackCount, type StackKind } from "@/lib/forYouStacks";
+import { UNDO_MS } from "@/lib/swipeSkip";
 
 import { buttonClass } from "../ui/Button";
 
@@ -12,7 +13,8 @@ import { buttonClass } from "../ui/Button";
 // emails, waiting on you, one line each with Skip and Do it on the row. A
 // row opens to its full card in place. Skip and Do it are what the card's
 // own buttons do; a Do it that needs more than one tap (a second yes, a
-// changed wording) opens the card instead.
+// changed wording) opens the card instead. Skip all waits a few seconds
+// behind "Skipped N · Undo", as a swiped card does, since it skips many.
 
 /** What a stack's row shows and does. */
 export interface StackRow {
@@ -48,6 +50,20 @@ export function ForYouStack({
   const [gone, setGone] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [skippingAll, setSkippingAll] = useState(false);
+  // Skip all's undo window: the rows it will skip, hidden until it goes.
+  const [undoAll, setUndoAll] = useState<StackItem[] | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const owed = useRef<StackItem[] | null>(null);
+  // Leaving the page during the undo bar still skips them.
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+      const left = owed.current;
+      owed.current = null;
+      left?.forEach((i) => void i.clear().catch(() => {}));
+    },
+    [],
+  );
   const shown = items.filter((i) => !gone.has(i.key));
   if (shown.length === 0) return null;
 
@@ -72,17 +88,57 @@ export function ForYouStack({
       });
     }
   };
-  const skipAll = async () => {
-    if (skippingAll) return;
+  const sendSkipAll = async () => {
+    timer.current = null;
+    const these = owed.current;
+    owed.current = null;
+    if (!these) return;
     setSkippingAll(true);
-    setError(null);
-    const results = await Promise.allSettled(shown.map((i) => i.clear()));
-    const left = shown.filter((_, n) => results[n].status === "rejected");
-    setGone(new Set(items.map((i) => i.key).filter((k) => !left.some((l) => l.key === k))));
+    const results = await Promise.allSettled(these.map((i) => i.clear()));
+    const left = these.filter((_, n) => results[n].status === "rejected");
+    setGone((g) => {
+      const next = new Set(g);
+      these.forEach((i) => next.add(i.key));
+      left.forEach((i) => next.delete(i.key));
+      return next;
+    });
     if (left.length > 0) setError(`Couldn't skip ${left.length}. Try again.`);
     setSkippingAll(false);
+    setUndoAll(null);
     onChanged();
   };
+  const skipAll = () => {
+    if (skippingAll || undoAll) return;
+    setError(null);
+    setOpen(null);
+    owed.current = shown;
+    setUndoAll(shown);
+    timer.current = setTimeout(() => void sendSkipAll(), UNDO_MS);
+  };
+  const undo = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    owed.current = null;
+    setUndoAll(null);
+  };
+
+  if (undoAll) {
+    return (
+      <div
+        role="status"
+        className="flex items-center justify-between gap-3 rounded-2xl bg-fg px-4 py-3 text-[15px] text-fg-inverse"
+      >
+        <span className="min-w-0 truncate">
+          {skippingAll ? "Skipping" : "Skipped"} {undoAll.length} {words.title.toLowerCase()}
+        </span>
+        {!skippingAll && (
+          <button type="button" onClick={undo} className="shrink-0 font-semibold underline underline-offset-2">
+            Undo
+          </button>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="overflow-hidden rounded-2xl border border-line bg-surface-elevated">
@@ -95,7 +151,7 @@ export function ForYouStack({
           <button
             type="button"
             disabled={skippingAll}
-            onClick={() => void skipAll()}
+            onClick={skipAll}
             className="font-medium text-fg-muted hover:text-fg disabled:opacity-50"
           >
             {skippingAll ? "Skipping…" : "Skip all"}

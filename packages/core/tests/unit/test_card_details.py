@@ -479,6 +479,11 @@ def test_a_held_text_or_email_says_its_stack_and_its_words_in_one_line() -> None
     assert card_details.stack_of({"tool": "send_text"}) == ("", "")
     html = {"tool": "send_gmail_message", "input": {"body": "<p>Thursday works.</p>", "body_format": "html"}}
     assert card_details.stack_of(html) == ("email", "Thursday works.")
+    outlook_html = {
+        "tool": "microsoft_365__send-mail",
+        "input": {"body": {"message": {"body": {"contentType": "html", "content": "<p>Thursday works.</p>"}}}},
+    }
+    assert card_details.stack_of(outlook_html) == ("email", "Thursday works.")
     # The line says what Approve would send once something was said on the card.
     changed = {**text, "said_input": {"text": "Running 20 min late"}}
     assert card_details.stack_of(changed) == ("text", "Running 20 min late")

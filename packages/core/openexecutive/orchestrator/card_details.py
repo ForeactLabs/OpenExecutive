@@ -747,15 +747,24 @@ _STACKS: dict[str, str] = {
 _SAYS_KEYS = ("text", "body", "message", "content")
 
 
-def _words_in(value: Any, depth: int = 0) -> str:
+def _words_and_html(value: Any, depth: int = 0) -> tuple[str, bool]:
+    """The words a step sends, and whether they're HTML: Gmail says so with
+    the step's `body_format`, Outlook with `contentType` beside `content`."""
     if isinstance(value, str):
-        return value
+        return value, False
     if isinstance(value, dict) and depth < 4:
         for key in _SAYS_KEYS:
-            found = _words_in(value.get(key), depth + 1)
+            found, html = _words_and_html(value.get(key), depth + 1)
             if found.strip():
-                return found
-    return ""
+                fmt = value.get("body_format") or value.get("contentType")
+                return found, html or str(fmt or "").lower() == "html"
+    return "", False
+
+
+def _words_in(value: Any, depth: int = 0) -> str:
+    return _words_and_html(value, depth)[0]
+
+
 SAYS_MAX = 160
 
 
@@ -796,8 +805,8 @@ def stack_of(payload: dict[str, Any]) -> tuple[str, str]:
         # What was said on the card is what Approve sends.
         said = payload.get("said_input")
         step = {**steps[0], **said} if isinstance(said, dict) else steps[0]
-        words = _words_in(step)
-        if str(step.get("body_format") or "").lower() == "html":
+        words, html = _words_and_html(step)
+        if html:
             from openexecutive.integrations.workspace._html import html_to_text
 
             words = html_to_text(words)
