@@ -1091,10 +1091,6 @@ async def _talk(alert: Alert, line: str, request: Request, person: int | None, *
             logger.exception("alerts/say: couldn't settle the talk on card %d", alert_id)
 
     sid: list[str] = []
-    card_talk.add_turn(alert_id, "you", line, person_id=person)
-    if noted:
-        # What the same line changed on the watch, before the answer.
-        card_talk.add_turn(alert_id, "me", noted, person_id=person)
     try:
         session_id = await start_background_turn(
             request, message=message, session_id=session,
@@ -1102,15 +1098,19 @@ async def _talk(alert: Alert, line: str, request: Request, person: int | None, *
             on_finished=_finished,
         )
     except HTTPException:
-        card_talk.add_turn(alert_id, "me", card_talk.TALK_FAILED, person_id=person, state="failed")
+        # Nothing started: the card keeps no line of it, and the page shows
+        # why it couldn't.
         raise
     except Exception:
         logger.exception("alerts/say: couldn't start the talk on card %d", alert_id)
-        card_talk.add_turn(alert_id, "me", card_talk.TALK_FAILED, person_id=person, state="failed")
         raise HTTPException(status_code=500, detail="Couldn't start that. Try again.") from None
     # No await from here to the end: the turn's task can't finish (and call
-    # ``_finished``) before its line is on the card.
+    # ``_finished``) before its lines are on the card.
     sid.append(session_id)
+    card_talk.add_turn(alert_id, "you", line, person_id=person)
+    if noted:
+        # What the same line changed on the watch, before the answer.
+        card_talk.add_turn(alert_id, "me", noted, person_id=person)
     me = card_talk.add_turn(
         alert_id, "me", "", person_id=person, state="working", session_id=session_id,
     )

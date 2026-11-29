@@ -327,3 +327,20 @@ def test_the_steer_turn_names_who_is_speaking() -> None:
     plan = steer.parse_plan({"notes": "- a", "reply": "ok", "talk": True}, allowed_ids=set())
     assert plan.talk is True
     assert steer.parse_plan({"notes": "- a", "reply": "ok", "talk": "yes"}, allowed_ids=set()).talk is False
+
+
+def test_a_talk_that_cant_start_leaves_nothing_on_the_card(
+    client: TestClient, db: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi import HTTPException
+
+    async def busy(*a: Any, **k: Any) -> str:
+        raise HTTPException(status_code=429, detail="A few things are already being worked on.")
+
+    monkeypatch.setattr(chat_route, "start_background_turn", busy)
+    _watch(db)
+    aid = _watch_card(db)
+    _no_go(monkeypatch)
+    _steer_model(monkeypatch, {"notes": "- JR wants an RTX 5070 Ti with 32GB.", "reply": "x", "talk": True})
+    assert client.post(f"/alerts/{aid}/say", json={"text": "send me the link"}).status_code == 429
+    assert _turns_of(aid) == []
