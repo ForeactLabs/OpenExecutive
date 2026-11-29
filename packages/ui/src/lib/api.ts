@@ -6090,6 +6090,18 @@ export interface CardOption {
 export interface CardLine {
   who: "you" | "me";
   text: string;
+  // "working" while the Executive is still answering this line (its text is
+  // empty until then); "failed" when it ended without an answer.
+  state?: "" | "working" | "failed";
+  // The reader's own chat the answer was worked out in ("See what I did").
+  session_id?: string | null;
+}
+
+// One thing a watch found that the card was made from, and its link ("" when
+// it has none).
+export interface CardFind {
+  title: string;
+  url: string;
 }
 
 export interface CardView {
@@ -6114,6 +6126,8 @@ export interface CardView {
   // "Or tell me…": the person can say anything on the card (sayOnCard).
   tell_me: boolean;
   turns: CardLine[];
+  // What a watch found for the card, each with its link.
+  finds?: CardFind[];
   waiting_because: string;
   radar: string;
   review: { title: string; text: string; tone: CardTone } | null;
@@ -7099,6 +7113,17 @@ export interface SayResult {
   closed_alert_ids?: number[];
   /** They asked to stop the watch, and it is now off. */
   stopped?: boolean;
+  /** They asked something or asked for something now: the Executive is
+   * answering on the card (its last line is "working"; getCard follows it). */
+  talking?: boolean;
+}
+
+// One card as Needs you shows it to the caller, their conversation on it
+// included; null once it was answered or closed. Follows a talk on the card.
+export async function getCard(alertId: number): Promise<ProposalItem | null> {
+  const res = await fetch(`${API_BASE}/alerts/${alertId}/card`);
+  if (!res.ok) throw new Error("Couldn't load the card.");
+  return res.json();
 }
 
 // "Or tell me…" on any card: an answer, "ask Dan instead", "yes, send it
