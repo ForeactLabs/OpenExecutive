@@ -64,10 +64,10 @@ class _Turns:
         self.refuse: Exception | None = None
 
     async def __call__(self, request: Any, *, message: str, memory_text: str | None = None,
-                       on_finished: Callable[[bool], None] | None = None) -> str:
+                       on_finished: Callable[[bool], None] | None = None, title: str | None = None) -> str:
         if self.refuse is not None:
             raise self.refuse
-        self.calls.append({"message": message, "memory_text": memory_text})
+        self.calls.append({"message": message, "memory_text": memory_text, "title": title})
         self.finish = on_finished
         return f"session-{len(self.calls)}"
 
@@ -119,6 +119,8 @@ def test_approve_runs_the_proposal_as_a_chat_on_the_server(
     assert call["message"].index("<proposal>") < call["message"].index("Look into Acme")
     assert call["message"].rstrip().endswith("</proposal>")
     assert call["memory_text"] == "I approve this proposal.\n\"Look into Acme's earnings\""
+    # Its chat is called by the card, not by the instructions it opens with.
+    assert call["title"] == "Look into Acme's earnings"
 
     alert = alert_store.get_alert(aid)
     assert alert is not None and alert.status == "ack"
