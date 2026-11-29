@@ -45,7 +45,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from openexecutive.departments.models import DepartmentState, Goal
 
@@ -268,7 +268,7 @@ def _render_people_section(people: list | None = None) -> str:
                 s.value for s in person.authority_scope
             ) if person.authority_scope else "none"
             name = _safe(person.full_name, 80)
-            role = _safe(person.role, 80) if person.role else "—"
+            role = _who(person)
             channel = person.preferred_channel
             sla = person.response_sla_hours
             principal_tag = " (principal)" if person.is_principal else ""
@@ -307,6 +307,18 @@ def _render_people_section(people: list | None = None) -> str:
         return ""
 
 
+def _who(person: Any) -> str:
+    """Who someone is, for their line: the relationship the principal gave
+    ("principal's wife"), then the role and company; "—" when none is set.
+    Exactly the role alone when only the role is set."""
+    role = _safe(person.role, 80) if person.role else ""
+    company = _safe(getattr(person, "company", "") or "", 80)
+    relationship = _safe(getattr(person, "relationship", "") or "", 40)
+    work = f"{role} at {company}" if role and company else role or company
+    parts = ([f"principal's {relationship.lower()}"] if relationship else []) + ([work] if work else [])
+    return "; ".join(parts) or "—"
+
+
 def _render_contacts_section(contacts: list) -> str:
     """Render the compact ## Contacts section, or "" when there are none.
 
@@ -320,7 +332,7 @@ def _render_contacts_section(contacts: list) -> str:
         lines = [f"{_CONTACTS_HEADER}\n", _CONTACTS_NOTE]
         for person in contacts[:_MAX_CONTACTS_IN_BLOCK]:
             name = _safe(person.full_name, 80)
-            role = _safe(person.role, 80) if person.role else "—"
+            role = _who(person)
             email = "email on file" if person.email else "no email"
             lines.append(f"- {name} — {role} — {email}")
         extra = len(contacts) - _MAX_CONTACTS_IN_BLOCK

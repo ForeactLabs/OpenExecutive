@@ -52,6 +52,8 @@ router = APIRouter()
 class PersonCreate(BaseModel):
     full_name: str = Field(min_length=1, max_length=200)
     role: str = Field(default="", max_length=200)
+    company: str = Field(default="", max_length=200)
+    relationship: str = Field(default="", max_length=80)
     is_principal: bool = False
     kind: PersonKind = "team"
     department_slugs: list[str] = Field(default_factory=list)
@@ -75,6 +77,8 @@ class PersonCreate(BaseModel):
 class PersonPatch(BaseModel):
     full_name: str | None = Field(default=None, max_length=200)
     role: str | None = Field(default=None, max_length=200)
+    company: str | None = Field(default=None, max_length=200)
+    relationship: str | None = Field(default=None, max_length=80)
     kind: PersonKind | None = None
     email: str | None = None
     # The full list; replaces the current one. Omit to leave it unchanged.
@@ -450,6 +454,8 @@ def create_person(body: PersonCreate, request: Request) -> Person:
         on_leave_until=body.on_leave_until,
         reports_to_person_id=body.reports_to_person_id,
         kind=body.kind,
+        company=body.company.strip(),
+        relationship=body.relationship.strip(),
     )
     if details:
         people_store.set_person_details(pid, details)
@@ -527,6 +533,8 @@ def patch_person(person_id: int, body: PersonPatch, request: Request) -> Person:
             person_id,
             full_name=body.full_name,
             role=body.role,
+            company=body.company.strip() if body.company is not None else None,
+            relationship=body.relationship.strip() if body.relationship is not None else None,
             email=body.email,
             slack_user_id=body.slack_user_id,
             telegram_chat_id=body.telegram_chat_id,

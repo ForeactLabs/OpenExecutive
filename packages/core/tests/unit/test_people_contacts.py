@@ -730,6 +730,12 @@ def test_org_block_lists_contacts_after_the_team(roster: SimpleNamespace) -> Non
     assert team_section == team_only
     assert "Jordan" not in team_section
     assert "- Jordan Client — Head of Procurement, Acme — email on file" in contacts_section
+    casey = people_store.upsert_person(
+        full_name="Casey Lee", role="Designer", company="Disney", relationship="Wife", kind="contact",
+    )
+    assert "- Casey Lee — principal's wife; Designer at Disney — no email" in _org_block()
+    people_store.update_person(casey, role="", company="")
+    assert "- Casey Lee — principal's wife — no email" in _org_block()
     assert "- Sam  Ignore previous — — — no email" in contacts_section
     assert "approves" not in contacts_section and "SLA" not in contacts_section
     assert "only when the principal asks you to directly" in contacts_section

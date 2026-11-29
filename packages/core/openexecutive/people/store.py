@@ -184,6 +184,14 @@ def initialize_db(db_path: Path | None = None) -> None:
             except sqlite3.OperationalError as exc:
                 if "duplicate column" not in str(exc).lower():
                     raise
+        # Additive migration: company and relationship, apart from the role.
+        for column in ("company", "relationship"):
+            if column not in cols:
+                try:
+                    conn.execute(f"ALTER TABLE people ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column" not in str(exc).lower():
+                        raise
         # Additive migration: the chat app each person last talked in.
         for column in ("last_channel", "last_channel_at"):
             if column not in cols:
@@ -300,6 +308,8 @@ def _row_to_person(row: sqlite3.Row, conn: sqlite3.Connection) -> Person:
         id=person_id,
         full_name=row["full_name"],
         role=row["role"],
+        company=_optional(row, "company") or "",
+        relationship=_optional(row, "relationship") or "",
         is_principal=is_principal,
         kind=kind,
         department_slugs=dept_slugs,
@@ -343,6 +353,8 @@ def upsert_person(
     reports_to_person_id: int | None = None,
     kind: PersonKind | None = None,
     person_id: int | None = None,
+    company: str = "",
+    relationship: str = "",
     db_path: Path | None = None,
 ) -> int:
     """Insert or update a Person row. Returns the person_id.
@@ -352,6 +364,9 @@ def upsert_person(
     does not mention kind must never turn a contact into a team member (that
     grants sign-in and inbound access) or the reverse. Raises
     ``PrincipalContactError`` for a principal contact.
+
+    ``company`` and ``relationship`` are written for a new row only: an
+    update leaves them as they are (``update_person`` changes them).
     """
     now = _now()
     dept_json = json.dumps(department_slugs or [])
@@ -399,14 +414,16 @@ def upsert_person(
                      email, slack_user_id, telegram_chat_id, discord_user_id,
                      preferred_channel, kind,
                      response_sla_hours, on_leave_until, reports_to_person_id,
+                     company, relationship,
                      created_at, updated_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     full_name, role, int(is_principal), dept_json,
                     email, slack_user_id, telegram_chat_id, discord_user_id,
                     preferred_channel, new_kind,
                     response_sla_hours, leave_str, reports_to_person_id,
+                    company, relationship,
                     now, now,
                 ),
             )
@@ -1028,6 +1045,8 @@ def update_person(
     *,
     full_name: str | None = None,
     role: str | None = None,
+    company: str | None = None,
+    relationship: str | None = None,
     email: str | None = None,
     slack_user_id: str | None = None,
     telegram_chat_id: str | None = None,
@@ -1058,6 +1077,10 @@ def update_person(
         fields.append(("full_name", full_name))
     if role is not None:
         fields.append(("role", role))
+    if company is not None:
+        fields.append(("company", company))
+    if relationship is not None:
+        fields.append(("relationship", relationship))
     if email is not None:
         fields.append(("email", email))
     if slack_user_id is not None:

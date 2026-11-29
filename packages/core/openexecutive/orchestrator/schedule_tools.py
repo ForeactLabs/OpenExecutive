@@ -1435,6 +1435,8 @@ async def handle_lookup_person(tool_input: dict[str, Any]) -> str:
                 "person_id": p.id,
                 "full_name": p.full_name,
                 "role": p.role,
+                **({"company": p.company} if p.company else {}),
+                **({"relationship": p.relationship} if p.relationship else {}),
                 "is_principal": p.is_principal,
                 "email": p.email,
                 "slack_user_id": p.slack_user_id,

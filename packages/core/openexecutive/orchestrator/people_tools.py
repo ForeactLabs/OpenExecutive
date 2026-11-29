@@ -96,8 +96,20 @@ UPSERT_PERSON_TOOL: dict[str, Any] = {
             "role": {
                 "type": "string",
                 "description": (
-                    "Role/title (e.g. 'Head of Marketing', 'Bookkeeper'); for a "
-                    "contact, their role and company (e.g. 'CFO, Acme Corp')."
+                    "Role/title only (e.g. 'Head of Marketing', 'CFO'). Put the "
+                    "company in company and who they are to the principal in "
+                    "relationship, not here."
+                ),
+            },
+            "company": {
+                "type": "string",
+                "description": "Where they work (e.g. 'Acme Corp'). Omit on an update to keep it.",
+            },
+            "relationship": {
+                "type": "string",
+                "description": (
+                    "Who they are to the principal, in a word or two (e.g. 'Wife', "
+                    "'Son', 'Accountant', 'Investor'). Omit on an update to keep it."
                 ),
             },
             "department_slugs": {
@@ -967,6 +979,8 @@ async def handle_list_people(tool_input: dict[str, Any]) -> str:
             "person_id": p.id,
             "full_name": p.full_name,
             "role": p.role,
+            **({"company": p.company} if p.company else {}),
+            **({"relationship": p.relationship} if p.relationship else {}),
             "is_principal": p.is_principal,
             "kind": p.kind,
             "email": p.email,
@@ -1070,6 +1084,10 @@ def _is_store_refusal(exc: BaseException) -> bool:
     return type(exc) is ValueError or isinstance(
         exc, (people_store.AddressInUseError, people_store.PrincipalContactError)
     )
+
+
+def _one_line(raw: Any, limit: int) -> str:
+    return " ".join(str(raw or "").split())[:limit]
 
 
 async def handle_upsert_person(tool_input: dict[str, Any]) -> str:
@@ -1241,6 +1259,12 @@ async def handle_upsert_person(tool_input: dict[str, Any]) -> str:
             people_store.set_person_emails(new_id, aliases, source="chat_tool")
         if details is not None:
             people_store.set_person_details(new_id, details, source="chat_tool")
+        if "company" in tool_input or "relationship" in tool_input:
+            people_store.update_person(
+                new_id,
+                company=_one_line(tool_input["company"], 200) if "company" in tool_input else None,
+                relationship=_one_line(tool_input["relationship"], 80) if "relationship" in tool_input else None,
+            )
     except Exception as exc:
         if _is_store_refusal(exc):
             # A rule the store explains (address already on someone, bad

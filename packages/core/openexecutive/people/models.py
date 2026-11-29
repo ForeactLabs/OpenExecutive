@@ -102,6 +102,12 @@ class Person(BaseModel):
     id: int | None = None
     full_name: str
     role: str = ""
+    # Where they work ("Recall.ai"), apart from their role.
+    company: str = ""
+    # Who they are to the principal ("Wife", "Son", "Accountant"), apart
+    # from their role. Told in the principal's own words
+    # (``people.contact_keeper.note_told``) or typed on their card.
+    relationship: str = ""
     is_principal: bool = False
     kind: PersonKind = "team"
     department_slugs: list[str] = Field(default_factory=list)
