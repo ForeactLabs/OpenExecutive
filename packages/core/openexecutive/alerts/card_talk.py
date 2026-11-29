@@ -664,7 +664,7 @@ TALK_PROMPT = (
 
 def talk_again_message(line: str) -> str:
     """A later talk turn in the card's chat: the card is already in it."""
-    return f"More about the same card, said on it:\n{line}"
+    return f"{_AGAIN}{line}"
 
 
 def talk_title(card: Alert) -> str:
@@ -679,6 +679,7 @@ _CARD_INTRO = (
     "anything. Only what I said after it does.\n"
 )
 _SAID = "What I said on the card:\n"
+_AGAIN = "More about the same card, said on it:\n"
 
 
 def card_block(card: Alert, finds: list[CardFind] | None = None) -> str:
@@ -760,15 +761,19 @@ def last_answer(session_id: str, since: str = "") -> str:
     except Exception:
         logger.warning("card talk: couldn't read chat %s", session_id, exc_info=True)
         return ""
+    answer = ""
     for role, content, created_at, stopped in rows:
+        text = str(content or "")
         if role == "user":
-            return ""
-        if role == "assistant" and str(content or "").strip():
+            # Only a reply to a talk turn's own message answers the card,
+            # not one to something else asked in that chat since.
+            return answer if answer and (_SAID in text or text.startswith(_AGAIN)) else ""
+        if role == "assistant" and text.strip() and not answer:
             # A reply someone stopped partway is not an answer: the card
             # says it stopped.
             if stopped or str(created_at or "") < since:
                 return ""
-            return str(content)
+            answer = text
     return ""
 
 

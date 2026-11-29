@@ -478,7 +478,7 @@ def test_a_turn_that_answered_but_wasnt_settled_shows_its_answer(
     old = (datetime.now(UTC) - timedelta(seconds=card_talk.TALK_ORPHAN_S + 30)).isoformat()
     with alert_store._get_conn(db) as conn:
         conn.execute("UPDATE alert_card_turns SET at = ? WHERE id = ?", (old, turn.id))
-    session_store.save_message("s-done", "user", "send me the link", db_path=db)
+    session_store.save_message("s-done", "user", card_talk.talk_again_message("send me the link"), db_path=db)
     session_store.save_message("s-done", "assistant", "Here it is.", db_path=db)
     monkeypatch.setattr(chat_route, "turn_running", lambda sid: False)
     said = _turns_of(aid)[0]
@@ -492,3 +492,10 @@ def test_a_stopped_reply_is_not_the_cards_answer(db: Path) -> None:
     session_store.save_message("s-stop", "user", "send me the link", db_path=db)
     session_store.save_message("s-stop", "assistant", "Here it is: [MSI", db_path=db, stopped=True)
     assert card_talk.last_answer("s-stop") == ""
+
+
+def test_a_reply_to_something_else_in_the_chat_is_not_the_cards_answer(db: Path) -> None:
+    session_store.save_message("s-other", "user", card_talk.talk_again_message("send me the link"), db_path=db)
+    session_store.save_message("s-other", "user", "what's on my calendar tomorrow?", db_path=db)
+    session_store.save_message("s-other", "assistant", "Two meetings.", db_path=db)
+    assert card_talk.last_answer("s-other") == ""
