@@ -468,6 +468,13 @@ def counts_by_day(days: int = 7, db_path: Path | None = None) -> list[tuple[str,
 # --------------------------------------------------------------------------- #
 
 
+def _blocked_value(change: ContactChange) -> str:
+    """What Undo or Not now blocks of an update: its value, or, for a change
+    keyed by a number, nothing more than the number itself (the key), so the
+    same number written another way ("+1 407 555 0112") is blocked too."""
+    return "" if change.email.startswith(TEL) else change.new_value
+
+
 def undo(change_id: int, db_path: Path | None = None) -> ContactChange:
     """Take back an applied change. Raises ``UndoRefused``."""
     from openexecutive.people import registry as people_registry
@@ -495,7 +502,7 @@ def undo(change_id: int, db_path: Path | None = None) -> ContactChange:
                 people_store.add_person_detail(
                     change.person_id, change.field, change.old_value, source="contact_keeper",
                 )
-        block(change.email, change.field, change.new_value, db_path=db_path)
+        block(change.email, change.field, _blocked_value(change), db_path=db_path)
     people_registry.invalidate()
     _decide(change_id, "undone", db_path)
     _audit("contact_change_undone", f"contact change {change_id} undone", change)
@@ -507,7 +514,7 @@ def dismiss(change_id: int, db_path: Path | None = None) -> ContactChange:
     change = get_change(change_id, db_path)
     if change is None or change.status != "suggested":
         raise UndoRefused("no open suggestion")
-    block(change.email, change.field, "" if change.field == "contact" else change.new_value, db_path=db_path)
+    block(change.email, change.field, "" if change.field == "contact" else _blocked_value(change), db_path=db_path)
     _decide(change_id, "dismissed", db_path)
     _audit("contact_change_dismissed", f"contact suggestion {change_id} dismissed", change)
     return get_change(change_id, db_path) or change

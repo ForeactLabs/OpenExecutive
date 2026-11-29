@@ -600,7 +600,7 @@ def note_call(asker_id: int | None, who: str, number: str) -> None:
         person = named[0]
         if person.is_principal or any(d.kind in ("phone", "mobile") for d in person.details):
             return
-        if changes.is_blocked(key, "mobile", value):
+        if changes.is_blocked(key, "mobile"):
             return
         _propose(
             mode, result, action="update", field_name="mobile", reason="called", email=key,

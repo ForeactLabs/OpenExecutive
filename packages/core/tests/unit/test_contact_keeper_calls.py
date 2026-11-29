@@ -86,6 +86,19 @@ def test_the_number_goes_on_the_one_person_of_that_name(owner: int) -> None:
     person = people_store.get_person(casey)
     assert person is not None and person.details == []
     keeper.note_call(owner, "Casey", "407-555-0112")
+    keeper.note_call(owner, "Casey", "+1 407 555 0112")
+    person = people_store.get_person(casey)
+    assert person is not None and person.details == []
+
+
+def test_not_now_on_a_suggested_number_blocks_it_however_written(owner: int) -> None:
+    casey = people_store.upsert_person(full_name="Casey Owner", kind="contact")
+    changes.set_mode("ask")
+    keeper.note_call(owner, "Casey", "407-555-0112")
+    [suggested] = changes.list_changes()
+    changes.dismiss(suggested.id)
+    keeper.note_call(owner, "Casey", "(407) 555-0112")
+    assert len(changes.list_changes()) == 1
     person = people_store.get_person(casey)
     assert person is not None and person.details == []
 
