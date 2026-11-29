@@ -292,8 +292,11 @@ def test_a_short_fact_is_read_but_a_short_question_is_not(
     _schedule("Наш ИНН сменился вчера", _web(roster.teammate), roster.teammate)
     _schedule("what's the EIN for us?", _web(roster.teammate), roster.teammate)
     _schedule("Our EIN is 43-2598724, right?", _web(roster.teammate), roster.teammate)
+    _schedule("Can you text Casey for me?", _web(roster.teammate), roster.teammate)
+    _schedule("Casey is my wife, can you text her?", _web(roster.teammate), roster.teammate)
     assert [c["text"] for c in scheduled] == ["Our EIN is 43-2598724", "Casey is my wife", "No, we're dropping Acme.",
-                                                 "Наш ИНН сменился вчера", "Our EIN is 43-2598724, right?"]
+                                                 "Наш ИНН сменился вчера", "Our EIN is 43-2598724, right?",
+                                                 "Casey is my wife, can you text her?"]
 
 
 @pytest.mark.parametrize("notes_text", ["", "Yes"])
@@ -363,8 +366,8 @@ def test_the_buttons_say_what_of_their_turn_is_theirs() -> None:
     assert 'memory_text=offer.title, on_finished=_finished,\n            # The offer' in src
     assert 'notes_text="",' in src
     src = inspect.getsource(alerts)
-    assert src.count("notes_text=") == 2
-    assert 'notes_text="",' in src and "notes_text=answer," in src
+    assert src.count("notes_text=") == 3
+    assert 'notes_text="",' in src and "notes_text=answer," in src and "notes_text=line," in src
 
 
 def test_the_executive_notes_every_turn_from_what_they_typed() -> None:

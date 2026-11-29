@@ -1155,6 +1155,8 @@ async def _talk(alert: Alert, line: str, request: Request, person: int | None, *
             request, message=message, session_id=session,
             title=card_talk.talk_title(alert) if session is None else None,
             memory_text=_memory_line("I asked about your card", alert.headline),
+            # Their notes read the line they typed, never the card's headline.
+            notes_text=line,
             on_finished=_finished,
         )
     except HTTPException:

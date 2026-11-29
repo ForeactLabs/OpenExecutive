@@ -63,6 +63,12 @@ _ACK_WORDS = frozenset({
     "so", "much", "you", "that", "this", "it", "all", "very", "for", "now", "again", "then", "me", "a",
     "lot", "too", "just", "well", "will", "works", "with", "ahead", "the", "one",
 })
+# A question that opens with a question word or an auxiliary only asks.
+_ASKS = re.compile(
+    r"(?:what|what's|whats|who|who's|whom|whose|when|where|where's|why|how|which|"
+    r"can|could|would|will|should|shall|is|are|was|were|do|does|did|have|has|had|"
+    r"may|might|am|any)\b"
+)
 _WORD = re.compile(r"[a-z']+")
 _DIGIT = re.compile(r"\d")
 # What the web chat's own buttons send in the person's place (the browser
@@ -248,8 +254,9 @@ def worth_a_pass(words: str) -> bool:
         return False
     if len(text) >= SHORT_CHARS:
         return True
-    if text.endswith("?") and not _DIGIT.search(text):
-        # "what's the EIN?" is skipped; "Our EIN is 43-2598724, right?" is read.
+    if text.endswith("?") and not _DIGIT.search(text) and _ASKS.match(text.casefold()):
+        # "what's the EIN?" is skipped; "Our EIN is 43-2598724, right?" and
+        # "Casey is my wife, can you text her?" are read.
         return False
     # Only when every word is thanks, a yes or filler: "No, we're dropping
     # Acme." is a decision and is read.
