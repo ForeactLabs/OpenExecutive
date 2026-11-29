@@ -62,6 +62,8 @@ class _Turns:
 
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
+        # The chats the caller may carry on in (``chat.may_carry_on``).
+        self.chats: set[str] = set()
 
     async def __call__(
         self, request: Any, *, message: str, memory_text: str | None = None,
@@ -69,6 +71,7 @@ class _Turns:
         title: str | None = None,
     ) -> str:
         sid = session_id or f"session-{len(self.calls) + 1}"
+        self.chats.add(sid)
         self.calls.append({"message": message, "session_id": session_id, "sid": sid, "done": on_finished, "title": title})
         return sid
 
@@ -83,6 +86,7 @@ class _Turns:
 def turns(monkeypatch: pytest.MonkeyPatch) -> _Turns:
     fake = _Turns()
     monkeypatch.setattr(chat_route, "start_background_turn", fake)
+    monkeypatch.setattr(chat_route, "may_carry_on", lambda request, sid: sid in fake.chats)
     return fake
 
 
@@ -406,3 +410,18 @@ def test_a_working_line_whose_turn_is_gone_reads_failed_soon(db: Path, monkeypat
     assert _turns_of(aid)[0].state == "working"
     monkeypatch.setattr(chat_route, "turn_running", lambda sid: False)
     assert _turns_of(aid)[0].state == "failed"
+
+
+def test_a_deleted_card_chat_starts_again_with_the_card(
+    client: TestClient, db: Path, monkeypatch: pytest.MonkeyPatch, turns: _Turns,
+) -> None:
+    _watch(db)
+    aid = _watch_card(db)
+    _no_go(monkeypatch)
+    _steer_model(monkeypatch, {"notes": "- JR wants an RTX 5070 Ti with 32GB.", "reply": "x", "talk": True})
+    client.post(f"/alerts/{aid}/say", json={"text": "why is it a miss?"})
+    turns.answer(db, "It's 17-inch.")
+    turns.chats.clear()  # they deleted the card's chat
+    client.post(f"/alerts/{aid}/say", json={"text": "send me the link"})
+    assert turns.calls[1]["session_id"] is None
+    assert "<card>" in turns.calls[1]["message"] and turns.calls[1]["title"]

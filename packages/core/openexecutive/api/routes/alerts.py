@@ -1112,11 +1112,15 @@ async def _talk(alert: Alert, line: str, request: Request, person: int | None, *
     The turn runs under the same rules as any chat: what it does that needs
     an OK waits on a card for them."""
     from openexecutive.alerts import card_talk
-    from openexecutive.api.routes.chat import start_background_turn
+    from openexecutive.api.routes.chat import may_carry_on, start_background_turn
 
     alert_id = int(alert.id or 0)
     talk = card_talk.read([alert]).get(alert_id)
     session = card_talk.session_for(alert_id, person)
+    if session is not None and not may_carry_on(request, session):
+        # Their card's chat is gone (deleted, or no longer theirs): a new one
+        # starts, and it needs the card.
+        session = None
     # The card goes in once, on the chat's first talk turn: the chat keeps it,
     # so a later line carries on from it.
     message = (
