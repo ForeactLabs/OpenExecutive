@@ -787,8 +787,19 @@ def test_an_asked_back_step_settles_once_its_chat_says_how_it_went(
     ])
     # Even from a turn cut off after it: never Try again, which would send
     # it twice.
+    mid: list[str] = []
+
+    def cards_mid_read(_s: str) -> dict[str, str]:
+        # The text confirms while the run's record is being read.
+        mid.append(datetime.now(UTC).isoformat())
+        return {}
+
+    monkeypatch.setattr(decision_ledger, "cards_for_session", cards_mid_read)
     seen["on_finished"](False)
+    asked_since.clear()
     assert client.get("/take-on").json()["offers"][0]["status"] == "asked"
+    # Its chat is read on from before that, so the confirmation isn't missed.
+    assert asked_since[-1][0] == "sess-call" and asked_since[-1][1] < mid[0]
     # Chips before a new question are kept for when it is done.
     later[:] = [
         {"content": "I booked it.", "actions": [{"summary": "Booked the tour"}]},

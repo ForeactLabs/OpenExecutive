@@ -22,6 +22,7 @@ import asyncio
 import json
 import logging
 import re
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
@@ -405,6 +406,9 @@ def _what_came_of_it(me: Me, offer: take_on.Offer, session_id: str, answered: bo
     from openexecutive.workflows.run_outcome import first_sentence
 
     key = offer.key
+    # Taken before the read: an asked step's chat is read on from here, so a
+    # reply saved while this runs (a text confirming) is still read.
+    read_from = datetime.now(UTC).isoformat()
     try:
         replies = [m for m in load_messages(session_id) if m.get("role") == "assistant"]
     except Exception:
@@ -440,7 +444,8 @@ def _what_came_of_it(me: Me, offer: take_on.Offer, session_id: str, answered: bo
         # off after: its chat settles it, and it's never offered as Try
         # again, which would send it twice.
         status, wrote = "asked", take_on.finish(
-            me.email, key, "asked", outcome=_asked_back(replies) or said or "It answered in the chat.", from_run=run)
+            me.email, key, "asked", outcome=_asked_back(replies) or said or "It answered in the chat.", from_run=run,
+            at=read_from)
     else:
         status, wrote = "failed", take_on.finish(me.email, key, "failed",
                                                  outcome=said or "It stopped before it finished.", from_run=run)
