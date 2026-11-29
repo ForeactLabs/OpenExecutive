@@ -179,7 +179,8 @@ export default function PersonCard({
       <div className="text-[13px] text-fg-subtle mt-0.5">
         {changeReason(made.latest).replace(/\.$/, "")}
         {shortDate(made.latest.created_at) ? `, ${shortDate(made.latest.created_at)}` : ""}
-        {canEdit && (
+        {/* Not while a line is open: an Undo reloads the lines under it. */}
+        {canEdit && !editing && (
           <>
             {" · "}
             <button type="button" disabled={busy} onClick={() => void undo(made.latest.id)} className="font-semibold text-accent hover:underline">
@@ -462,7 +463,7 @@ export default function PersonCard({
         {added && addChange && (
           <li className="py-3 text-[13px] text-fg-subtle">
             {added}
-            {canEdit && (
+            {canEdit && !editing && (
               <>
                 {" "}
                 <button type="button" disabled={busy} onClick={() => void undo(addChange.id)} className="font-semibold text-accent hover:underline">
