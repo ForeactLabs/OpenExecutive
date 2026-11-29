@@ -50,6 +50,13 @@ test("an update says what it is now and where it came from", () => {
   assert.equal(changeLine(alias).detail, "Also writes from priya@home.example. You emailed them at this address.");
 });
 
+test("someone added from a call reads by their number", () => {
+  const called = change({ email: "tel:4075550114", new_value: "+14075550114", full_name: "Quinton", reason: "called" });
+  assert.deepEqual(changeLine(called), { tag: "Added", title: "Quinton", detail: "+14075550114. You had me call them." });
+  const mobile = change({ action: "update", field: "mobile", email: "tel:4075550112", new_value: "+14075550112", reason: "called" });
+  assert.equal(changeLine(mobile).detail, "Mobile added: +14075550112. You had me call them.");
+});
+
 test("the switch says what it waits on", () => {
   assert.equal(keeperBlocked("ok"), null);
   assert.equal(keeperBlocked(""), null);

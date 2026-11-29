@@ -1,6 +1,6 @@
 """What the Executive changed in the principal's contacts, and how to undo it.
 
-``people.contact_keeper`` adds a contact the principal writes to or meets,
+``people.contact_keeper`` adds a contact the principal writes to, meets or calls,
 and fills in a name or role from their own mail. Every change it makes, and
 every contact added from a chat, is one row here (``contact_changes``) so the
 principal sees it ("Changes I made" on Contacts, a line on the person's
@@ -43,9 +43,9 @@ Field = Literal[
 ]
 DETAIL_FIELDS = frozenset({"phone", "mobile", "website", "linkedin", "social", "address"})
 Status = Literal["applied", "suggested", "undone", "dismissed"]
-# Why: the principal emailed them, met them, asked in chat, or a name or role
-# read from the person's own mail.
-Reason = Literal["emailed", "met", "wrote", "asked", "from_line", "signature"]
+# Why: the principal emailed them, met them, asked in chat, had the Executive
+# phone them, or a name or role read from the person's own mail.
+Reason = Literal["emailed", "met", "wrote", "asked", "called", "from_line", "signature"]
 
 # How far back the lists reach.
 LIST_DAYS = 30
@@ -156,6 +156,19 @@ def _now() -> str:
 
 def norm(email: str | None) -> str:
     return (email or "").strip().lower()
+
+
+# A change about someone known by a phone number rather than an address
+# keeps ``tel:`` and the number's last ten digits where an address goes, so
+# Undo and Not now block that number the way they block an address.
+TEL = "tel:"
+
+
+def phone_key(number: str | None) -> str:
+    """``tel:`` and the last ten digits of ``number``; "" when it has fewer
+    than seven."""
+    digits = "".join(c for c in (number or "") if c.isdigit())[-10:]
+    return f"{TEL}{digits}" if len(digits) >= 7 else ""
 
 
 def _row(row: sqlite3.Row) -> ContactChange:

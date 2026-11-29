@@ -18,6 +18,14 @@ nothing a message says can steer a turn into adding someone.
   ``LOOKBACK_MEETINGS`` ago to ``AHEAD_MEETINGS`` ahead, on a meeting of at
   most ``MAX_RECIPIENTS`` guests.
 
+- **Called:** someone the principal had the Executive phone at a number
+  (``note_call``), once the call connected. Only for a call the principal
+  asked for in their own chat: the name is the one they called them by
+  (``clean_call_name``), the number becomes their mobile. When exactly one
+  person on People already goes by that name and has no phone yet, the
+  number goes on them instead. A number someone on People has (archived
+  included) adds no one.
+
 **What suggests one.** Someone the principal never wrote to who sent them
 ``WROTE_MIN`` or more authenticated mails in the inbox (not a list, bulk,
 automatic mail or an invite): kept as a suggestion whatever the switch.
@@ -54,7 +62,8 @@ From line of their own authenticated mail, or a ``first.last`` address).
   contact's full name (two words or more) becomes an alias.
 
 A signature can change a role, never who gets mail. Names and addresses come
-from mail headers and guest lists only, never from a message's text.
+from mail headers and guest lists only, never from a message's text (the one
+other name is what the principal called someone they had the Executive phone).
 
 **Team members** get the same signature read (role, phone and website, each
 only when nobody typed it) and the same note; nothing else about them
@@ -442,7 +451,15 @@ def apply_change(change: changes.ContactChange) -> int | None:
     from openexecutive.people import store as people_store
 
     try:
-        if change.action == "add":
+        if change.action == "add" and change.email.startswith(changes.TEL):
+            # Someone known by a number: a contact with that mobile and no address.
+            if _number_holder(change.new_value, include_archived=True) is not None:
+                return None
+            person_id = people_store.upsert_person(
+                full_name=change.full_name, email=None, preferred_channel="any", kind="contact",
+            )
+            people_store.add_person_detail(person_id, "mobile", change.new_value, source="contact_keeper")
+        elif change.action == "add":
             if people_store.find_person_by_address(change.email, include_contacts=True) is not None:
                 return None
             if _archived_address(change.email):
@@ -499,6 +516,98 @@ def apply_change(change: changes.ContactChange) -> int | None:
     except Exception:
         logger.warning("contact_keeper: roster follow-up failed", exc_info=True)
     return person_id
+
+
+def _number_holder(number: str, *, include_archived: bool = False) -> Any | None:
+    """Who on People has ``number`` as a phone or mobile (contacts
+    included), or None. Matched on the last ten digits."""
+    from openexecutive.people import store as people_store
+
+    key = changes.phone_key(number)
+    if not key:
+        return None
+    for person in people_store.list_people(include_archived=include_archived, include_contacts=True):
+        for detail in person.details:
+            if detail.kind in ("phone", "mobile") and changes.phone_key(detail.value) == key:
+                return person
+    return None
+
+
+# What a call's "who" adds around a name: "JR (Rufus's son)", "Alex Cohen,
+# ForeAct Labs", "Quinton - Christmas".
+_CALL_ASIDE = re.compile(r"\([^)]*\)|\[[^\]]*\]")
+_CALL_TAIL = re.compile(r"\s(?:-|–|—|/)\s.*$|,.*$")
+
+
+def clean_call_name(who: str | None) -> str:
+    """The name a call was made to, as it may be stored: what the person
+    called them, without what was said about them ("JR (Rufus's son)" gives
+    "JR"); "" when it is not a name (a number, a business's long title)."""
+    text = _CALL_ASIDE.sub(" ", who or "")
+    text = _CALL_TAIL.sub("", " ".join(text.split()))
+    name = clean_name(text)
+    return name if name and len(name.split()) <= 4 and not mailbox_name(name) else ""
+
+
+def _named(name: str, people: list[Any]) -> list[Any]:
+    """The people ``name`` is: the same full name, or, for one word, the
+    same first name."""
+    want = name.casefold()
+    same = [p for p in people if (p.full_name or "").strip().casefold() == want]
+    if same or " " in want:
+        return same
+    return [p for p in people if ((p.full_name or "").split() or [""])[0].casefold() == want]
+
+
+def note_call(asker_id: int | None, who: str, number: str) -> None:
+    """A call the principal asked for in their own chat connected: keep the
+    number. A new contact under the name they called them by, or the number
+    on the one person of that name with no phone yet. Follows the switch
+    (``on`` makes it, ``ask`` suggests it, ``off`` does nothing) and lists it
+    under Changes I made with Undo. Never raises."""
+    from openexecutive.people import store as people_store
+
+    try:
+        principal = people_store.find_principal_person()
+        if principal is None or asker_id is None or principal.id != asker_id:
+            return
+        mode = changes.get_mode()
+        key = changes.phone_key(number)
+        from openexecutive.people.contact_info import clean_phone
+
+        value = clean_phone(number)
+        if mode == "off" or not key or not value:
+            return
+        if _number_holder(number, include_archived=True) is not None:
+            return
+        name = clean_call_name(who)
+        if not name:
+            return
+        everyone = people_store.list_people(include_archived=True, include_contacts=True)
+        named = _named(name, [p for p in everyone if not p.archived])
+        result = RunResult(status="ok")
+        if not named:
+            # Someone of that name was removed: they stay removed.
+            if _named(name, [p for p in everyone if p.archived]) or changes.is_blocked(key, "contact"):
+                return
+            _propose(
+                mode, result, action="add", field_name="contact", reason="called", email=key, full_name=name,
+                new=value,
+            )
+            return
+        if len(named) != 1:
+            return
+        person = named[0]
+        if person.is_principal or any(d.kind in ("phone", "mobile") for d in person.details):
+            return
+        if changes.is_blocked(key, "mobile", value):
+            return
+        _propose(
+            mode, result, action="update", field_name="mobile", reason="called", email=key,
+            full_name=person.full_name, person_id=int(person.id or 0), new=value,
+        )
+    except Exception:
+        logger.warning("contact_keeper: couldn't keep a called number", exc_info=True)
 
 
 def _archived_address(address: str) -> bool:

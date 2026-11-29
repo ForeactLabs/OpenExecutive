@@ -1,0 +1,127 @@
+"""Contacts kept from calls the principal had the Executive make
+(people/contact_keeper.py ``note_call``): who it adds, whose number it fills
+in, what it leaves alone, and how each is taken back."""
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from openexecutive.memory import episodic
+from openexecutive.people import contact_changes as changes
+from openexecutive.people import contact_keeper as keeper
+from openexecutive.people import registry as people_registry
+from openexecutive.people import store as people_store
+
+OWNER = "olivia@co.example"
+NUMBER = "+14075550114"
+
+
+@pytest.fixture(autouse=True)
+def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    path = tmp_path / "episodic.db"
+    monkeypatch.setattr(episodic, "DB_PATH", path)
+    monkeypatch.setattr(people_store, "DB_PATH", path)
+    episodic.initialize_db(path)
+    people_store.initialize_db(path)
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **kw: None)
+    monkeypatch.setattr("openexecutive.integrations.roster_intake.after_roster_write", lambda: None)
+    people_registry.invalidate()
+    yield path
+    people_registry.invalidate()
+
+
+@pytest.fixture
+def owner() -> int:
+    pid = people_store.upsert_person(full_name="Olivia Owner", is_principal=True, email=OWNER)
+    people_registry.invalidate()
+    return pid
+
+
+def _named(name: str) -> list[people_store.Person]:
+    return [p for p in people_store.list_people(include_contacts=True) if p.full_name == name]
+
+
+def test_the_name_is_what_they_were_called() -> None:
+    assert keeper.clean_call_name("JR (Olivia's son)") == "JR"
+    assert keeper.clean_call_name("Alex Cohen, Fabrikam") == "Alex Cohen"
+    assert keeper.clean_call_name("quinton") == "Quinton"
+    assert keeper.clean_call_name("Quinton - Christmas plans") == "Quinton"
+    assert keeper.clean_call_name("+1 407 555 0114") == ""
+    assert keeper.clean_call_name("") == ""
+
+
+def test_a_call_adds_a_contact_with_their_mobile_and_undo_removes_them(owner: int) -> None:
+    keeper.note_call(owner, "Quinton", NUMBER)
+    people_registry.invalidate()
+    [added] = _named("Quinton")
+    assert added.kind == "contact" and not added.email
+    assert [(d.kind, d.value) for d in added.details] == [("mobile", NUMBER)]
+    [change] = changes.list_changes()
+    assert (change.action, change.reason, change.email, change.new_value) == ("add", "called", "tel:4075550114", NUMBER)
+
+    # Called again under another spelling: the number is theirs, no one new.
+    keeper.note_call(owner, "Quentin", "(407) 555-0114")
+    assert len(changes.list_changes()) == 1
+
+    changes.undo(change.id)
+    people_registry.invalidate()
+    assert _named("Quinton") == []
+    keeper.note_call(owner, "Quinton", NUMBER)
+    assert len(changes.list_changes()) == 1
+
+
+def test_the_number_goes_on_the_one_person_of_that_name(owner: int) -> None:
+    casey = people_store.upsert_person(full_name="Casey Owner", email="casey@home.example", kind="contact")
+    keeper.note_call(owner, "Casey (Olivia's wife)", "407-555-0112")
+    person = people_store.get_person(casey)
+    assert person is not None
+    assert [(d.kind, d.value) for d in person.details] == [("mobile", "407-555-0112")]
+    assert person.email == "casey@home.example"
+    [change] = changes.list_changes()
+    assert (change.action, change.field, change.person_id) == ("update", "mobile", casey)
+
+    changes.undo(change.id)
+    person = people_store.get_person(casey)
+    assert person is not None and person.details == []
+    keeper.note_call(owner, "Casey", "407-555-0112")
+    person = people_store.get_person(casey)
+    assert person is not None and person.details == []
+
+
+def test_a_typed_phone_or_two_of_that_name_is_left_alone(owner: int) -> None:
+    sam = people_store.upsert_person(full_name="Sam Lee", kind="contact")
+    people_store.add_person_detail(sam, "phone", "617-555-0100", source="manual")
+    keeper.note_call(owner, "Sam", "617-555-0199")
+    people_store.upsert_person(full_name="Pat One", kind="contact")
+    people_store.upsert_person(full_name="Pat Two", kind="contact")
+    keeper.note_call(owner, "Pat", "617-555-0123")
+    assert changes.list_changes() == []
+    person = people_store.get_person(sam)
+    assert person is not None and [d.value for d in person.details] == ["617-555-0100"]
+
+
+def test_only_the_principals_calls_and_only_while_the_switch_is_on(owner: int) -> None:
+    mate = people_store.upsert_person(full_name="Tom Teammate", email="tom@co.example")
+    keeper.note_call(mate, "Quinton", NUMBER)
+    keeper.note_call(None, "Quinton", NUMBER)
+    changes.set_mode("off")
+    keeper.note_call(owner, "Quinton", NUMBER)
+    assert changes.list_changes() == []
+
+    changes.set_mode("ask")
+    keeper.note_call(owner, "Quinton", NUMBER)
+    [suggested] = changes.list_changes()
+    assert suggested.status == "suggested" and _named("Quinton") == []
+    changes.accept(suggested.id)
+    people_registry.invalidate()
+    [added] = _named("Quinton")
+    assert [d.value for d in added.details] == [NUMBER]
+
+
+def test_a_removed_person_of_that_name_stays_removed(owner: int) -> None:
+    gone = people_store.upsert_person(full_name="Quinton", kind="contact")
+    people_store.archive_person(gone)
+    keeper.note_call(owner, "Quinton", NUMBER)
+    assert changes.list_changes() == []
