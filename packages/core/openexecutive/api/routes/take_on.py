@@ -207,6 +207,16 @@ def _done_chips(replies: list[dict[str, Any]]) -> list[tuple[str, str]]:
     ]
 
 
+def _still_coming(replies: list[dict[str, Any]]) -> bool:
+    """A chip whose outcome comes later in the same chat: on its way
+    (``pending``) or not yet confirmed (``unsure``)."""
+    return any(
+        isinstance(chip, dict) and not chip.get("failed") and (chip.get("pending") or chip.get("unsure"))
+        for m in replies
+        for chip in m.get("actions") or []
+    )
+
+
 def _settle_asked(me: Me, offers: list[take_on.Offer]) -> None:
     """An offer whose run asked something back, or said it started something
     that reports later (a call placed, a text on its way), follows its chat.
@@ -422,10 +432,13 @@ def _what_came_of_it(me: Me, offer: take_on.Offer, session_id: str, answered: bo
         # A doc answered in words is the doc: what it said shows, and See
         # how opens the chat.
         status, wrote = "done", take_on.finish(me.email, key, "done", outcome=said, from_run=run)
-    elif answered:
+    elif answered or _still_coming(replies):
         # It did nothing: asked one thing back, or said why not (nothing
         # sent, nothing set up). The offer stays, with that, until they
-        # answer in the chat or start it again.
+        # answer in the chat or start it again. Or it started something
+        # whose outcome comes later (a text on its way), even in a turn cut
+        # off after: its chat settles it, and it's never offered as Try
+        # again, which would send it twice.
         status, wrote = "asked", take_on.finish(
             me.email, key, "asked", outcome=_asked_back(replies) or said or "It answered in the chat.", from_run=run)
     else:

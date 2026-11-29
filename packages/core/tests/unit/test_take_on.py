@@ -785,7 +785,9 @@ def test_an_asked_back_step_settles_once_its_chat_says_how_it_went(
         {"role": "assistant", "content": "Texting Priya now.",
          "actions": [{"summary": "Text to Priya on its way", "pending": True}]},
     ])
-    seen["on_finished"](True)
+    # Even from a turn cut off after it: never Try again, which would send
+    # it twice.
+    seen["on_finished"](False)
     assert client.get("/take-on").json()["offers"][0]["status"] == "asked"
     # Chips before a new question are kept for when it is done.
     later[:] = [
