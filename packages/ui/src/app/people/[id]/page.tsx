@@ -633,6 +633,9 @@ export default function PersonDetailPage() {
   // Contacts are outside the team: no approvals, no reply SLA, no
   // availability windows, no departments — and nothing to chase.
   const contact = person ? isContact(person) : false;
+  // The API shows someone's phone, website and the rest to the principal
+  // and to them only.
+  const seesDetails = viewerIsPrincipal || (viewerPersonId !== null && viewerPersonId === personId);
   const formContact = form.kind === "contact" && !person?.is_principal;
 
   // Slack, Discord and Telegram by name, while editing (the principal's alone;
@@ -722,7 +725,9 @@ export default function PersonDetailPage() {
         ...(person?.is_principal || !viewerIsPrincipal ? {} : { kind: form.kind }),
         email: form.email.trim() || null,
         email_aliases: form.email_aliases.split(/[\s,;]+/).map((a) => a.trim()).filter(Boolean),
-        details: textToDetails(form.details),
+        // Hidden from this viewer, the form holds none; sending that would
+        // clear theirs.
+        ...(seesDetails ? { details: textToDetails(form.details) } : {}),
         slack_user_id: form.slack_user_id.trim() || null,
         telegram_chat_id: form.telegram_chat_id.trim() || null,
         discord_user_id: form.discord_user_id.trim() || null,
@@ -966,6 +971,7 @@ export default function PersonDetailPage() {
                       </span>
                     </label>
 
+                    {seesDetails && (
                     <label className={LABEL_CLS}>
                       Phone, website and more
                       <textarea
@@ -979,6 +985,7 @@ export default function PersonDetailPage() {
                         One per line: Phone, Mobile, Website, LinkedIn, Profile or Address.
                       </span>
                     </label>
+                    )}
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
@@ -1058,6 +1065,7 @@ export default function PersonDetailPage() {
                   person={person}
                   canEdit={viewerIsPrincipal && !person.archived}
                   showsRelationship={viewerIsPrincipal}
+                  showsDetails={seesDetails}
                   changes={person.is_principal ? [] : contactChanges}
                   reach={reachLine(person, { self: viewerPersonId === personId, contact })}
                   reachExtra={
