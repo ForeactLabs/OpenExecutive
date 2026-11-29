@@ -48,6 +48,8 @@ test("the skip waits behind Undo, ignores a mouse, and goes the card's own way",
   // Undo brings the card back as it was, and a page going away sends it.
   assert.match(src, /hidden=\{phase === "undo"\}/);
   assert.match(src, /"pagehide"/);
+  // Once the skip has gone out, Undo is gone too.
+  assert.match(src, /\{!sending && \(/);
   for (const card of ["HeldActionCard", "LeadTrainingCard"]) {
     const c = read(`../src/components/briefing/${card}.tsx`);
     assert.match(c, /<SwipeToSkip/);

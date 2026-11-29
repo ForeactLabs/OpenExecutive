@@ -34,6 +34,8 @@ export default function SwipeToSkip({
   const [dragging, setDragging] = useState(false);
   const [phase, setPhase] = useState<Phase>("card");
   const [error, setError] = useState<string | null>(null);
+  // The skip has gone out: Undo can't take it back any more.
+  const [sending, setSending] = useState(false);
   const start = useRef<{ x: number; y: number; t: number; axis: SwipeAxis; pointer: number } | null>(null);
   const card = useRef<HTMLDivElement>(null);
   // Set right after a swipe, so the tap that ends it doesn't press a button.
@@ -73,7 +75,9 @@ export default function SwipeToSkip({
     const skip = owed.current;
     owed.current = null;
     if (!skip) return;
+    setSending(true);
     skip().then(onResolved, (err: unknown) => {
+      setSending(false);
       setError(err instanceof Error ? err.message : "Couldn't skip it. Try again.");
       setDx(0);
       setPhase("card");
@@ -142,10 +146,12 @@ export default function SwipeToSkip({
           role="status"
           className="flex items-center justify-between gap-3 rounded-2xl bg-fg px-4 py-3 text-[15px] text-fg-inverse"
         >
-          <span className="min-w-0 truncate">Skipped &ldquo;{title}&rdquo;</span>
-          <button type="button" onClick={undo} className="shrink-0 font-semibold underline underline-offset-2">
-            Undo
-          </button>
+          <span className="min-w-0 truncate">{sending ? "Skipping" : "Skipped"} &ldquo;{title}&rdquo;</span>
+          {!sending && (
+            <button type="button" onClick={undo} className="shrink-0 font-semibold underline underline-offset-2">
+              Undo
+            </button>
+          )}
         </div>
       )}
       {showing && (
