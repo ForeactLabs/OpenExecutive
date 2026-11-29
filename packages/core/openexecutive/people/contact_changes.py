@@ -495,7 +495,7 @@ def undo(change_id: int, db_path: Path | None = None) -> ContactChange:
             people_store.archive_person(change.person_id)
         block(change.email, "contact", db_path=db_path)
     elif person is not None and (
-        person.kind == "contact" or change.field == "role" or change.field in DETAIL_FIELDS
+        person.kind == "contact" or change.field in ("role", "relationship") or change.field in DETAIL_FIELDS
     ):
         # A team member's name and addresses are never the keeper's to change.
         if change.field == "email_alias":

@@ -261,6 +261,18 @@ def test_a_suggested_relationship_is_set_on_accept_unless_one_was_typed(owner: i
     person = people_store.get_person(lee)
     assert person is not None and person.relationship == "Cousin"
 
+
+def test_undoing_a_relationship_works_on_a_team_member(owner: int) -> None:
+    jr = people_store.upsert_person(full_name="JR Owner", email="jr@co.example")  # on the team
+    people_store.update_person(jr, relationship="Son")
+    told = changes.record(
+        action="update", field="relationship", reason="told", status="applied", person_id=jr,
+        email="jr@co.example", new_value="Son",
+    )
+    changes.undo(told)
+    person = people_store.get_person(jr)
+    assert person is not None and person.relationship == ""
+
 def test_undoing_a_relationship_blocks_that_one_only(owner: int) -> None:
     keeper.note_told(owner, "JR", number="407-555-0115", relation="son")
     told = next(c for c in changes.list_changes() if c.field == "relationship")
