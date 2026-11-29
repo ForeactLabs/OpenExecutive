@@ -254,13 +254,9 @@ def _recipient(email: str, roster: dict[str, Any]) -> Any:
 
 
 def _principals_turn() -> bool:
-    from openexecutive.orchestrator.people_tools import is_principal_on_verified_surface
-    from openexecutive.orchestrator.schedule_tools import current_session
+    from openexecutive.orchestrator.people_tools import relationship_shown_now
 
-    try:
-        return is_principal_on_verified_surface(current_session.get())
-    except Exception:
-        return False
+    return relationship_shown_now()
 
 
 def _new_recipients(raw: Any) -> list[str] | str:

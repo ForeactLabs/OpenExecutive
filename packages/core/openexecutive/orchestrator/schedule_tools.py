@@ -1414,9 +1414,13 @@ async def handle_lookup_person(tool_input: dict[str, Any]) -> str:
     # Contacts, and everyone's phone numbers and addresses, only on the
     # principal's own verified turn — the same rule as list_people. Anyone
     # else gets the team exactly as if no contact existed.
-    from openexecutive.orchestrator.people_tools import contacts_reachable_now
+    from openexecutive.orchestrator.people_tools import (
+        contacts_reachable_now,
+        relationship_shown_now,
+    )
 
     private_ok = contacts_reachable_now()
+    show_relationship = relationship_shown_now()
     if private_ok:
         audit_query = ""
     try:
@@ -1432,14 +1436,14 @@ async def handle_lookup_person(tool_input: dict[str, Any]) -> str:
         role = (p.role or "").lower()
         company = (p.company or "").lower()
         # Who they are to the principal ("son") only where it is shown.
-        relationship = (p.relationship or "").lower() if private_ok else ""
+        relationship = (p.relationship or "").lower() if show_relationship else ""
         if query in name or any(query in text for text in (role, company, relationship) if text):
             matches.append({
                 "person_id": p.id,
                 "full_name": p.full_name,
                 "role": p.role,
                 **({"company": p.company} if p.company else {}),
-                **({"relationship": p.relationship} if p.relationship and private_ok else {}),
+                **({"relationship": p.relationship} if p.relationship and show_relationship else {}),
                 "is_principal": p.is_principal,
                 "email": p.email,
                 "slack_user_id": p.slack_user_id,

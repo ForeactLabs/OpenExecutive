@@ -2003,9 +2003,8 @@ def test_a_teammates_relationship_shows_on_the_principals_turn_only(
     [by_relation] = _tool(handle_lookup_person, {"query": "son"}, principal)["matches"]
     [by_company] = _tool(handle_lookup_person, {"query": "initech"}, principal)["matches"]
     assert by_relation["person_id"] == by_company["person_id"] == roster.teammate
-    # Off the team's verified turns it stays out, like their phone numbers.
-    sessions = _non_principal_sessions(roster)
-    for session in (sessions["principal_by_email"], sessions["unattended"]):
+    # Anyone else's turn, a teammate's included: it never shows or matches.
+    for session in _non_principal_sessions(roster).values():
         [ben] = _tool(handle_lookup_person, {"query": "ben"}, session)["matches"]
         assert "relationship" not in ben
         assert _tool(handle_lookup_person, {"query": "son"}, session)["matches"] == []
