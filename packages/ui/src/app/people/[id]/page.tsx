@@ -715,7 +715,8 @@ export default function PersonDetailPage() {
         full_name: trimmedName,
         role: form.role.trim(),
         company: form.company.trim(),
-        relationship: form.relationship.trim(),
+        // Only the principal sees it; anyone else's form holds "" for it.
+        ...(viewerIsPrincipal ? { relationship: form.relationship.trim() } : {}),
         // The principal is always on the team, and only the principal may
         // change anyone's kind; the server refuses otherwise.
         ...(person?.is_principal || !viewerIsPrincipal ? {} : { kind: form.kind }),
@@ -912,7 +913,7 @@ export default function PersonDetailPage() {
                           className={INPUT_CLS}
                         />
                       </label>
-                      {!person.is_principal && (
+                      {!person.is_principal && viewerIsPrincipal && (
                         <label className={LABEL_CLS}>
                           Relationship
                           <input
@@ -1056,6 +1057,7 @@ export default function PersonDetailPage() {
                 <PersonCard
                   person={person}
                   canEdit={viewerIsPrincipal && !person.archived}
+                  showsRelationship={viewerIsPrincipal}
                   changes={person.is_principal ? [] : contactChanges}
                   reach={reachLine(person, { self: viewerPersonId === personId, contact })}
                   reachExtra={
