@@ -40,7 +40,7 @@ import {
 } from "@/lib/api";
 import { assignNoticeLine } from "@/lib/assignNotice";
 import { detailsToText, personLine, textToDetails } from "@/lib/contactChanges";
-import { isContact, shouldSwitchToTeam } from "@/lib/peopleKinds";
+import { hiddenFromViewer, isContact, shouldSwitchToTeam, withoutHidden } from "@/lib/peopleKinds";
 import { onLeaveLine, reachLine } from "@/lib/personReach";
 import { PageSpinner } from "@/components/ui/Spinner";
 
@@ -633,9 +633,8 @@ export default function PersonDetailPage() {
   // Contacts are outside the team: no approvals, no reply SLA, no
   // availability windows, no departments — and nothing to chase.
   const contact = person ? isContact(person) : false;
-  // The API shows someone's phone, website and the rest to the principal
-  // and to them only.
-  const seesDetails = viewerIsPrincipal || (viewerPersonId !== null && viewerPersonId === personId);
+  const hidden = hiddenFromViewer({ viewerIsPrincipal, viewerPersonId, personId });
+  const seesDetails = !hidden.details;
   const formContact = form.kind === "contact" && !person?.is_principal;
 
   // Slack, Discord and Telegram by name, while editing (the principal's alone;
@@ -714,20 +713,18 @@ export default function PersonDetailPage() {
     try {
       const slaNum = Number(form.response_sla_hours);
       const wasContact = person ? isContact(person) : false;
-      const updated = await updatePerson(personId, {
+      // A field the API hid from this viewer arrived as "" or [] and stays as it is.
+      const updated = await updatePerson(personId, withoutHidden({
         full_name: trimmedName,
         role: form.role.trim(),
         company: form.company.trim(),
-        // Only the principal sees it; anyone else's form holds "" for it.
-        ...(viewerIsPrincipal ? { relationship: form.relationship.trim() } : {}),
+        relationship: form.relationship.trim(),
         // The principal is always on the team, and only the principal may
         // change anyone's kind; the server refuses otherwise.
         ...(person?.is_principal || !viewerIsPrincipal ? {} : { kind: form.kind }),
         email: form.email.trim() || null,
         email_aliases: form.email_aliases.split(/[\s,;]+/).map((a) => a.trim()).filter(Boolean),
-        // Hidden from this viewer, the form holds none; sending that would
-        // clear theirs.
-        ...(seesDetails ? { details: textToDetails(form.details) } : {}),
+        details: textToDetails(form.details),
         slack_user_id: form.slack_user_id.trim() || null,
         telegram_chat_id: form.telegram_chat_id.trim() || null,
         discord_user_id: form.discord_user_id.trim() || null,
@@ -740,7 +737,7 @@ export default function PersonDetailPage() {
         // come back if the contact is later moved onto the team.
         authority_scope: formContact ? [] : form.authority_scope,
         availability: form.availability,
-      });
+      }, hidden));
       setPerson(updated);
       setEditing(false);
       setSaved(true);
