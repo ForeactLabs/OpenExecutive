@@ -164,7 +164,16 @@ export default function PersonCard({
     const made = fieldChange(changes, field, value);
     if (!made) return null;
     const older = changes
-      .filter((c) => c.action === "update" && c.field === field && c.id !== made.latest.id && c.status === "applied")
+      .filter(
+        (c) =>
+          c.action === "update" &&
+          c.field === field &&
+          c.id !== made.latest.id &&
+          c.status === "applied" &&
+          // A detail line (its own key) has its own history: the changes to
+          // or from its value, not another number of the same kind.
+          (key === field || value === undefined || c.new_value === value || c.old_value === value),
+      )
       .sort((a, b) => b.created_at.localeCompare(a.created_at));
     return (
       <div className="text-[13px] text-fg-subtle mt-0.5">
@@ -354,10 +363,12 @@ export default function PersonCard({
                   <a href={`mailto:${person.email}`} className="text-[15px] text-fg break-words hover:text-accent">
                     {person.email}
                   </a>
-                ) : (
+                ) : canEdit && !reachLocked ? (
                   <button type="button" onClick={() => open({ kind: "email" }, "", aliases.join("\n"))} className="text-[15px] text-fg-subtle hover:text-accent">
                     Add
                   </button>
+                ) : (
+                  <p className="text-[15px] text-fg-subtle">No email</p>
                 )}
                 {aliases.map((a) => (
                   <p key={a} className="text-sm text-fg-muted break-words">
