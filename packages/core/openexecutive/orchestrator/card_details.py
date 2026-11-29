@@ -740,8 +740,20 @@ _STACKS: dict[str, str] = {
     "send_gmail_message": "email",
     "send_mail": "email",
 }
-# The argument that holds the words a stacked step sends.
-_SAYS_KEYS = ("text", "body", "message")
+# Where the words a stacked step sends are kept: a text's `text`, Gmail's
+# `body`, Outlook's `body.message.body.content` (Graph's sendMail).
+_SAYS_KEYS = ("text", "body", "message", "content")
+
+
+def _words_in(value: Any, depth: int = 0) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict) and depth < 4:
+        for key in _SAYS_KEYS:
+            found = _words_in(value.get(key), depth + 1)
+            if found.strip():
+                return found
+    return ""
 SAYS_MAX = 160
 
 
@@ -751,13 +763,13 @@ def stack_of(payload: dict[str, Any]) -> tuple[str, str]:
     ``SAYS_MAX``, for that stack's row. A card that holds several steps is
     in no stack. Never raises."""
     try:
-        tool = str(payload.get("tool") or "").rsplit("__", 1)[-1]
+        # Outlook's tools are hyphenated ("microsoft_365__send-mail").
+        tool = str(payload.get("tool") or "").rsplit("__", 1)[-1].replace("-", "_")
         stack = _STACKS.get(tool, "")
         steps = held_steps(payload)
         if not stack or len(steps) != 1:
             return "", ""
-        words = next((steps[0][k] for k in _SAYS_KEYS if isinstance(steps[0].get(k), str) and steps[0][k].strip()), "")
-        line = " ".join(words.split())
+        line = " ".join(_words_in(steps[0]).split())
         if len(line) > SAYS_MAX:
             line = line[: SAYS_MAX - 1].rstrip() + "…"
         return stack, line

@@ -469,6 +469,9 @@ def test_a_held_text_or_email_says_its_stack_and_its_words_in_one_line() -> None
     mail = {"tool": "google_workspace__send_gmail_message", "input": {"to": "a@b.c", "body": "x" * 400}}
     stack, says = card_details.stack_of(mail)
     assert stack == "email" and len(says) == card_details.SAYS_MAX and says.endswith("…")
+    outlook = {"tool": "microsoft_365__send-mail", "input": {"body": {"message": {
+        "subject": "Hi", "body": {"contentType": "Text", "content": "Thursday works."}}}}}
+    assert card_details.stack_of(outlook) == ("email", "Thursday works.")
     # Anything else, and a card holding several steps, is in no stack.
     assert card_details.stack_of({"tool": "create_task", "input": {"title": "x"}}) == ("", "")
     many = {"tool": "send_text", "input": {"text": "a"}, "steps": [{"text": "a"}, {"text": "b"}]}
