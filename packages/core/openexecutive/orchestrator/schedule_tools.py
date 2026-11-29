@@ -1430,7 +1430,10 @@ async def handle_lookup_person(tool_input: dict[str, Any]) -> str:
     for p in people:
         name = (p.full_name or "").lower()
         role = (p.role or "").lower()
-        if query in name or (role and query in role):
+        company = (p.company or "").lower()
+        # Who they are to the principal ("son") only where it is shown.
+        relationship = (p.relationship or "").lower() if private_ok else ""
+        if query in name or any(query in text for text in (role, company, relationship) if text):
             matches.append({
                 "person_id": p.id,
                 "full_name": p.full_name,
@@ -1457,7 +1460,9 @@ async def handle_lookup_person(tool_input: dict[str, Any]) -> str:
     team_matches = sum(
         1 for p in people
         if p.kind == "team" and (
-            query in (p.full_name or "").lower() or (p.role and query in p.role.lower())
+            query in (p.full_name or "").lower()
+            or (p.role and query in p.role.lower())
+            or (p.company and query in p.company.lower())
         )
     )
     if team_matches:
