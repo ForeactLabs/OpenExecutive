@@ -311,7 +311,7 @@ def test_replies_after_reads_only_the_executives_later_messages(db: Path) -> Non
     save_message("s-late", "user", "Thanks", db_path=db)
     save_message("s-late", "assistant", "I called Quentin: they arrive on the 23rd.",
                  action_chips='[{"summary": "Called Quentin", "link": "/calls"}]', db_path=db)
-    assert replies_after("s-late", since, db) == [
-        {"content": "I called Quentin: they arrive on the 23rd.", "actions": [{"summary": "Called Quentin", "link": "/calls"}]},
-    ]
+    (got,) = replies_after("s-late", since, db)
+    assert got["content"] == "I called Quentin: they arrive on the 23rd."
+    assert got["actions"] == [{"summary": "Called Quentin", "link": "/calls"}] and got["at"] > since
     assert replies_after("s-other", since, db) == []

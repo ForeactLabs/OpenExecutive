@@ -230,8 +230,10 @@ def _settle_asked(me: Me, offers: list[take_on.Offer]) -> None:
             # again and Hide.
             # What it did meanwhile stays with it, for when it is done.
             kept = [*o.done, *did]
+            # The newest reply read is where the next read starts, so a reply
+            # saved meanwhile is still read.
             if take_on.finish(me.email, o.key, "asked", outcome=outcome, done=kept, decision_id=o.decision_id,
-                              from_asked=o.finished_at):
+                              from_asked=o.finished_at, at=str(replies[-1].get("at") or "") or None):
                 o.outcome, o.done = outcome, kept
             continue
         done = [*o.done, *did]

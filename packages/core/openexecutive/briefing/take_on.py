@@ -929,6 +929,7 @@ def finish(
     from_card: int | None = None,
     from_run: str | None = None,
     from_asked: str | None = None,
+    at: str | None = None,
     db_path: Path | None = None,
 ) -> bool:
     """What came of Do it: done (with what it did), on a card for them
@@ -939,7 +940,8 @@ def finish(
     one working, so a run that ran late and was started again can't write
     over the new one. With ``from_asked`` (the asked run's ``finished_at``),
     only while that run is still waiting on what it asked back, so what the
-    chat said next settles it once.
+    chat said next settles it once. ``at`` is the finish time to record,
+    else now.
     Returns whether a row changed. Never raises."""
     where = "WHERE person = ? AND key = ?"
     args: list[Any] = [who(email), key]
@@ -958,7 +960,7 @@ def finish(
                 f"UPDATE {STATE_TABLE} SET status = ?, outcome = ?, done = ?, decision_id = ?, finished_at = ? "  # noqa: S608
                 + where,
                 (status, line(outcome, 300), json.dumps([[line(t, 160), _link(u)] for t, u in (done or [])][:4]),
-                 decision_id, _now().isoformat(), *args),
+                 decision_id, at or _now().isoformat(), *args),
             )
             return cur.rowcount > 0
     except (sqlite3.Error, OSError):
