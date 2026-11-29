@@ -247,7 +247,20 @@ def _recipient(email: str, roster: dict[str, Any]) -> Any:
         relation = f"{relation}, {person.role}"
     if person.company:
         relation = f"{relation} at {person.company}"
+    if person.relationship and _principals_turn():
+        # Who they are to the principal ("Wife"), in a draft of their own.
+        relation = f"their {person.relationship.lower()}; {relation}"
     return Recipient(email=email, name=person.full_name, relation=relation)
+
+
+def _principals_turn() -> bool:
+    from openexecutive.orchestrator.people_tools import is_principal_on_verified_surface
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    try:
+        return is_principal_on_verified_surface(current_session.get())
+    except Exception:
+        return False
 
 
 def _new_recipients(raw: Any) -> list[str] | str:
