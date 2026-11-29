@@ -796,7 +796,12 @@ def stack_of(payload: dict[str, Any]) -> tuple[str, str]:
         # What was said on the card is what Approve sends.
         said = payload.get("said_input")
         step = {**steps[0], **said} if isinstance(said, dict) else steps[0]
-        line = " ".join(_words_in(step).split())
+        words = _words_in(step)
+        if str(step.get("body_format") or "").lower() == "html":
+            from openexecutive.integrations.workspace._html import html_to_text
+
+            words = html_to_text(words)
+        line = " ".join(words.split())
         if len(line) > SAYS_MAX:
             line = line[: SAYS_MAX - 1].rstrip() + "…"
         return stack, line
