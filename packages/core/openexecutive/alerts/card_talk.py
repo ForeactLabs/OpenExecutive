@@ -298,18 +298,6 @@ def session_for(alert_id: int, person_id: int | None, *, db_path: Path | None = 
     return str(row["session_id"]) if row is not None else None
 
 
-def is_talking(alert_id: int, person_id: int | None, *, db_path: Path | None = None) -> bool:
-    """Whether a talk turn of this person's on the card is still running."""
-    with _get_conn(db_path) as conn:
-        ensure_schema(conn)
-        row = conn.execute(
-            "SELECT at FROM alert_card_turns WHERE alert_id = ? AND person_id IS ? AND state = 'working' "
-            "ORDER BY id DESC LIMIT 1",
-            (alert_id, person_id),
-        ).fetchone()
-    return row is not None and not _stale(row["at"])
-
-
 def _stale(at: str) -> bool:
     try:
         started = datetime.fromisoformat(at)
@@ -689,7 +677,6 @@ __all__ = [
     "fill_soon",
     "finish_turn",
     "forget",
-    "is_talking",
     "last_answer",
     "keep_options",
     "kind_of",

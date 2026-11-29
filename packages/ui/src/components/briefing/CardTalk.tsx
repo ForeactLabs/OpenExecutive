@@ -273,9 +273,11 @@ function Working({ approval }: { approval: AlertApproval }) {
   );
 }
 
-// How long a card follows the Executive's answer before it stops asking.
+// How long a card follows the Executive's answer before it stops asking: a
+// little past the 30 minutes after which the server reads a line still
+// working as failed (card_talk.TALK_STALE_S), so the card always settles.
 const TALK_POLL_MS = 2500;
-const TALK_POLL_MAX_MS = 10 * 60 * 1000;
+const TALK_POLL_MAX_MS = 31 * 60 * 1000;
 // What the card shows of the conversation; the panel shows all of it.
 const ON_CARD = 2;
 

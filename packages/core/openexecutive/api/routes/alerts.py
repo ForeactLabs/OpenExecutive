@@ -1054,7 +1054,7 @@ class SayResponse(BaseModel):
     stopped: bool = False
     # What they said asked something or asked for something now: a talk
     # turn answers it on the card (its "me" line shows ``working`` until
-    # then; GET /alerts/{id}/talk follows it).
+    # then; GET /alerts/{id}/card follows it).
     talking: bool = False
 
 

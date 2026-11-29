@@ -288,10 +288,8 @@ def test_a_working_line_left_by_a_restart_reads_failed(db: Path) -> None:
         conn.execute("UPDATE alert_card_turns SET at = ? WHERE id = ?", (old, turn.id))
     said = _turns_of(aid)
     assert said[0].state == "failed" and said[0].text == card_talk.TALK_FAILED
-    assert not card_talk.is_talking(aid, 1)
     # A late answer never rewrites a settled line... but a working one takes it.
     fresh = card_talk.add_turn(aid, "me", "", person_id=1, state="working", session_id="s")
-    assert card_talk.is_talking(aid, 1)
     assert fresh.id is not None
     card_talk.finish_turn(fresh.id, "Done.")
     card_talk.finish_turn(fresh.id, "Again.")
