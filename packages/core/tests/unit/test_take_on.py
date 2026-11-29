@@ -813,13 +813,16 @@ def test_an_asked_back_step_settles_once_its_chat_says_how_it_went(
     assert client.get("/take-on").json()["offers"][0]["status"] == "asked"
     later[:] = [{"content": "The text to Priya didn't go.", "actions": [{"summary": "Text to Priya", "failed": True}]}]
     assert client.get("/take-on").json()["offers"][0]["outcome"] == "The text to Priya didn't go."
-    # Answered, in words only: what it did before the question makes it done.
+    # Words alone don't close it: they can't say nothing is still on its way.
     later[:] = [{"content": "OK, I won't tell her. The tour stays booked.", "actions": []}]
+    assert client.get("/take-on").json()["offers"][0]["outcome"] == "OK, I won't tell her."
+    # The text going does.
+    later[:] = [{"content": "I texted Priya after all.", "actions": [{"summary": "Texted Priya"}]}]
     assert client.get("/take-on").json()["offers"] == []
     [done] = take_on.finished(ME, datetime.now(UTC) - timedelta(hours=1))
     assert done.key == o2.key
-    assert done.outcome == "OK, I won't tell her."
-    assert done.done == [("Noted the tour", ""), ("Booked the tour", "")]
+    assert done.outcome == "I texted Priya after all."
+    assert done.done == [("Noted the tour", ""), ("Booked the tour", ""), ("Texted Priya", "")]
     # A chip in that chat says something was done, not that it was this
     # offer's step: its source isn't told.
     assert taken == []

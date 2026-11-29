@@ -230,8 +230,8 @@ def _open_end(replies: list[dict[str, Any]]) -> bool:
 def _settle_asked(me: Me, offers: list[take_on.Offer]) -> None:
     """An offer whose run asked something back, or said it started something
     that reports later (a call placed, a text on its way), follows its chat.
-    When the Executive says more there: with something done (its chips, now
-    or on an earlier read) and no new question, the step is done and leaves the list for Done for you;
+    When the Executive says more there: with something done (its chips) and
+    no new question, the step is done and leaves the list for Done for you;
     otherwise (a new question, or words
     only: how a call went, or that it didn't happen) the card shows what was
     said in place of "Calling … now", with Start again and Hide."""
@@ -252,12 +252,11 @@ def _settle_asked(me: Me, offers: list[take_on.Offer]) -> None:
         did = _done_chips(replies)
         question = _asked_back(replies)
         outcome = question or first_sentence(str(replies[-1].get("content") or "")) or o.outcome
-        if question or _open_end(replies) or not (did or o.done):
-            # A new question, or words alone with nothing done yet, which
-            # can't tell "it went" from "it didn't": the card shows what the
-            # chat said, with Start again and Hide. Once something was done
-            # (chips kept from an earlier read), a reply with no question
-            # closes it.
+        if question or _open_end(replies) or not did:
+            # A new question, an outcome still open (on its way, or it
+            # didn't go), or words alone, which can't tell "it went" from "it
+            # didn't" nor that nothing is still on its way: the card shows
+            # what the chat said, with Start again and Hide.
             # What it did meanwhile stays with it, for when it is done.
             kept = [*o.done, *did]
             # The newest reply read is where the next read starts, so a reply
