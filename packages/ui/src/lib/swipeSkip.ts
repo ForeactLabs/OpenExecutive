@@ -31,8 +31,10 @@ export function swipeSkips(dx: number, width: number, msTaken: number): boolean 
   return far || flick;
 }
 
-// A drag that starts in a text box or a link is the person typing, selecting
-// or following it, not a swipe.
-export function startsSwipe(tag: string, editable: boolean): boolean {
-  return !editable && !["INPUT", "TEXTAREA", "SELECT", "A"].includes(tag.toUpperCase());
+// A drag that starts in (or inside) a text box or a link is the person
+// typing, selecting or following it, not a swipe.
+export const NOT_A_SWIPE = "a, input, textarea, select, [contenteditable='true'], [contenteditable='']";
+
+export function startsSwipe(target: { closest(selector: string): unknown } | null): boolean {
+  return target != null && target.closest(NOT_A_SWIPE) == null;
 }

@@ -28,12 +28,14 @@ test("far enough left, or a quick flick, skips; right never does", () => {
   assert.equal(swipeSkips(-70, 150, 600), false);
 });
 
-test("a drag that starts in a text box or link isn't a swipe", () => {
-  assert.equal(startsSwipe("textarea", false), false);
-  assert.equal(startsSwipe("A", false), false);
-  assert.equal(startsSwipe("DIV", true), false);
-  assert.equal(startsSwipe("BUTTON", false), true);
-  assert.equal(startsSwipe("DIV", false), true);
+test("a drag that starts in or inside a text box or link isn't a swipe", () => {
+  // A stand-in element: its ancestors are the selectors it "matches".
+  const el = (inside) => ({ closest: (sel) => (inside && sel.split(", ").some((s) => s.startsWith(inside)) ? {} : null) });
+  assert.equal(startsSwipe(el("textarea")), false);
+  assert.equal(startsSwipe(el("a")), false);
+  assert.equal(startsSwipe(el("[contenteditable")), false);
+  assert.equal(startsSwipe(el(null)), true);
+  assert.equal(startsSwipe(null), false);
 });
 
 test("the skip waits behind Undo, ignores a mouse, and goes the card's own way", () => {
@@ -43,6 +45,9 @@ test("the skip waits behind Undo, ignores a mouse, and goes the card's own way",
   assert.match(src, /setTimeout\(sendSkip, UNDO_MS\)/);
   assert.match(src, />\s*Undo\s*</);
   assert.match(src, /touchAction: "pan-y"/);
+  // Undo brings the card back as it was, and a page going away sends it.
+  assert.match(src, /hidden=\{phase === "undo"\}/);
+  assert.match(src, /"pagehide"/);
   for (const card of ["HeldActionCard", "LeadTrainingCard"]) {
     const c = read(`../src/components/briefing/${card}.tsx`);
     assert.match(c, /<SwipeToSkip/);

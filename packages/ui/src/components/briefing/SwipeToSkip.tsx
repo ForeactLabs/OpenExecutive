@@ -42,6 +42,22 @@ export default function SwipeToSkip({
   // The skip still owed if the page goes away during the undo bar.
   const owed = useRef<(() => Promise<unknown>) | null>(null);
 
+  // The page going away (tab closed, app backgrounded) sends the skip now:
+  // nothing would run it after.
+  useEffect(() => {
+    function flush() {
+      if (document.visibilityState === "visible" || !owed.current) return;
+      if (timer.current) clearTimeout(timer.current);
+      sendSkip();
+    }
+    document.addEventListener("visibilitychange", flush);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      document.removeEventListener("visibilitychange", flush);
+      window.removeEventListener("pagehide", flush);
+    };
+  });
+
   useEffect(
     () => () => {
       if (timer.current) clearTimeout(timer.current);
@@ -75,8 +91,7 @@ export default function SwipeToSkip({
   function onPointerDown(e: PointerEvent<HTMLDivElement>) {
     swiped.current = false;
     if (!enabled || phase !== "card" || e.pointerType === "mouse") return;
-    const el = e.target as HTMLElement;
-    if (!startsSwipe(el.tagName, el.isContentEditable)) return;
+    if (!startsSwipe(e.target as Element)) return;
     start.current = { x: e.clientX, y: e.clientY, t: e.timeStamp, axis: "none", pointer: e.pointerId };
   }
 
