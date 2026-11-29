@@ -246,6 +246,29 @@ def load_messages(
     return out
 
 
+def replies_after(session_id: str, since: str, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    """The Executive's messages in ``session_id`` saved after ``since`` (ISO
+    8601), oldest first, as ``{"content", "actions"}``: what a chat said
+    after a turn ended, such as how a call it placed went or the answer to a
+    question it asked."""
+    if not session_id or not db_path.exists():
+        return []
+    with _get_conn(db_path) as conn:
+        rows = conn.execute(
+            "SELECT content, action_chips FROM chat_messages "
+            "WHERE session_id = ? AND role = 'assistant' AND created_at > ? ORDER BY id",
+            (session_id, since),
+        ).fetchall()
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        try:
+            chips = json.loads(row["action_chips"] or "[]")
+        except (ValueError, TypeError):
+            chips = []
+        out.append({"content": str(row["content"] or ""), "actions": chips if isinstance(chips, list) else []})
+    return out
+
+
 def list_sessions(
     caller_person_id: int,
     db_path: Path = DB_PATH,

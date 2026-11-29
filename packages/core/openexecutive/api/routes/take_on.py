@@ -192,6 +192,39 @@ def _settle_cards(me: Me, offers: list[take_on.Offer]) -> None:
             take_on.finish(me.email, o.key, "failed", outcome=o.outcome, decision_id=o.decision_id, from_card=was)
 
 
+def _settle_asked(me: Me, offers: list[take_on.Offer]) -> None:
+    """An offer whose run asked something back, or said it started something
+    that reports later (a call placed, a text on its way), follows its chat:
+    once the Executive says more there (the answer taken in the chat, how
+    the call went), the step is done with that, unless it ends on a new
+    question. So a step the chat already finished never sits on the list
+    offering to do it again."""
+    from openexecutive.memory import episodic
+    from openexecutive.memory.session_store import replies_after
+    from openexecutive.workflows.run_outcome import first_sentence
+
+    for o in offers:
+        if o.status != "asked" or not o.session_id or not o.finished_at:
+            continue
+        try:
+            replies = replies_after(o.session_id, o.finished_at, episodic._resolve_db_path(None))
+        except Exception:
+            logger.warning("take_on: couldn't read the run's chat", exc_info=True)
+            continue
+        if not replies or _asked_back(replies):
+            continue
+        done = list(o.done)
+        for m in replies:
+            for chip in m.get("actions") or []:
+                if isinstance(chip, dict) and chip.get("summary") and not chip.get("failed"):
+                    done.append((str(chip["summary"]), str(chip.get("link") or "")))
+        outcome = first_sentence(str(replies[-1].get("content") or "")) or o.outcome
+        if take_on.finish(me.email, o.key, "done", outcome=outcome, done=done, decision_id=o.decision_id,
+                          from_asked=True):
+            o.status, o.outcome, o.done = "done", outcome, done
+            _taken_up(me, o)
+
+
 def _offers(me: Me) -> list[take_on.Offer]:
     # Someone signed in who isn't on People has no list of their own, here
     # as on ``GET /take-on``, so a source is never read for no one.
@@ -199,6 +232,7 @@ def _offers(me: Me) -> list[take_on.Offer]:
         return []
     offers = take_on.offers_for(me.email, me.person_id, principal=me.principal)
     _settle_cards(me, offers)
+    _settle_asked(me, offers)
     # A finished step leaves the list: Done for you shows it (today.py).
     return [o for o in offers if o.status not in ("skipped", "done")]
 

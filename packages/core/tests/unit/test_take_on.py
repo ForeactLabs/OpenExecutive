@@ -701,6 +701,77 @@ def test_a_run_that_only_asks_back_keeps_the_offer_with_the_question(
     assert client.post(f"/take-on/{o.key}/do").status_code == 202
 
 
+def test_an_asked_back_step_settles_once_its_chat_says_how_it_went(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run that said it started something that reports later (a call
+    placed) reads as asked back. Once its chat says how it went, the step is
+    done and leaves the list, so it never offers to do it again; a new
+    question there keeps it waiting."""
+    from openexecutive.api.routes import chat as chat_route
+    from openexecutive.api.routes import take_on as route
+    from openexecutive.memory import decision_ledger, session_store
+
+    o = _offer("I can call Quentin to get the Christmas arrival times", "followup")
+    take_on.put_made(ME, [o])
+    seen: dict[str, Any] = {}
+    taken: list[str] = []
+
+    async def fake_turn(_request: object, **kw: Any) -> str:
+        seen.update(kw)
+        return "sess-call"
+
+    monkeypatch.setattr(chat_route, "start_background_turn", fake_turn)
+    monkeypatch.setattr(route, "_taken_up", lambda _me, offer: taken.append(offer.key))
+    client.post(f"/take-on/{o.key}/do")
+    monkeypatch.setattr(session_store, "load_messages", lambda _s: [
+        {"role": "assistant", "content": "Calling Quentin now. I'll post what he says here when the call ends."},
+    ])
+    monkeypatch.setattr(decision_ledger, "cards_for_session", lambda _s: {})
+    seen["on_finished"](True)
+    later: list[dict[str, Any]] = []
+    asked_since: list[tuple[str, str]] = []
+
+    def replies(session_id: str, since: str, _db: Any) -> list[dict[str, Any]]:
+        asked_since.append((session_id, since))
+        return later
+
+    monkeypatch.setattr(session_store, "replies_after", replies)
+    (got,) = client.get("/take-on").json()["offers"]
+    assert got["status"] == "asked"
+    assert asked_since and asked_since[0][0] == "sess-call" and asked_since[0][1]
+    # A new question in the chat keeps it waiting on them.
+    later[:] = [{"content": "He picked up. Should I ask about gifts too?", "actions": []}]
+    assert client.get("/take-on").json()["offers"][0]["status"] == "asked"
+    # How the call went: done, off the list, and in Done for you.
+    later[:] = [
+        {"content": "He picked up. Should I ask about gifts too?", "actions": []},
+        {"content": "I called Quentin. They arrive the night of the 23rd.", "actions": [{"summary": "Called Quentin"}]},
+    ]
+    assert client.get("/take-on").json()["offers"] == []
+    [done] = take_on.finished(ME, datetime.now(UTC) - timedelta(hours=1))
+    assert done.outcome == "I called Quentin." and done.done == [("Called Quentin", "")]
+    assert taken == [o.key]
+    # Settled once: a second read neither writes nor tells the source again.
+    client.get("/take-on")
+    assert taken == [o.key]
+
+
+def test_a_step_that_asked_back_or_failed_can_be_hidden(client: TestClient) -> None:
+    o = _offer()
+    take_on.put_made(ME, [o])
+    take_on.start(ME, o)
+    take_on.finish(ME, o.key, "asked", outcome="Which Dana?")
+    assert client.post(f"/take-on/{o.key}/hide", json={"reason": "already_done"}).status_code == 204
+    assert client.get("/take-on").json()["offers"] == []
+    f = _apart(1)
+    take_on.put_made(ME, [f])
+    take_on.start(ME, f)
+    take_on.finish(ME, f.key, "failed", outcome="It stopped.")
+    assert client.post(f"/take-on/{f.key}/hide", json={"reason": "not_useful"}).status_code == 204
+    assert all(x["key"] != f.key for x in client.get("/take-on").json()["offers"])
+
+
 def test_a_doc_written_in_the_chat_is_done() -> None:
     assert route_asked([{"role": "assistant", "content": "Here is your 30-day plan.\n\n1. Week one..."}]) == ""
     assert route_asked([{"role": "assistant", "content": "Want me to send it to **Dana?**"}]) == "Want me to send it to Dana?"
