@@ -9,9 +9,9 @@ read back as a lead to check, not as truth.
 
 **What writes them.** The Executive itself, during the turn: it calls the
 ``keep_figure`` chat tool (``orchestrator.figure_tools``) for a lasting
-number about the company it worked out from what it read, judging by what
-the person asked and what the company does, as it judges everything else in
-the turn. A personal errand or one-off lookup keeps nothing, nor does a live
+number about the company, or the person's own life, it worked out from what
+it read, judging by what the person asked and what the company does, as it
+judges everything else in the turn. A one-off errand or lookup keeps nothing, nor does a live
 count it would look up again. The tool only notes the figure; once the reply
 is written, code checks each one before it is kept (``keep_turn_figures``):
 every number in it is in the reply, its source is named in what the turn

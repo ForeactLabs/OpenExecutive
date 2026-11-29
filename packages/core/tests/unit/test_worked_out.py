@@ -291,7 +291,7 @@ def test_the_tool_tells_the_executive_what_is_worth_keeping() -> None:
     from openexecutive.orchestrator.figure_tools import KEEP_FIGURE_TOOL
 
     words = KEEP_FIGURE_TOOL["description"].casefold()
-    for phrase in ("lasting knowledge about their company", "what they asked", "personal errand",
+    for phrase in ("lasting knowledge they will need again", "what they asked", "one-off errand",
                    "live count", "most turns keep nothing", "kept only if your reply states it"):
         assert phrase in words, phrase
 
@@ -560,5 +560,8 @@ def test_a_person_moves_their_figure_between_work_and_personal(client: TestClien
 def test_the_tool_keeps_a_lasting_personal_figure_as_personal() -> None:
     from openexecutive.orchestrator.figure_tools import KEEP_FIGURE_TOOL
 
-    assert "kept with life 'personal'" in KEEP_FIGURE_TOOL["description"]
+    text = KEEP_FIGURE_TOOL["description"]
+    assert "About their own life, with life 'personal'" in text
+    # One rule, not two that disagree: nothing says only the company's.
+    assert "Only lasting knowledge about their company" not in text and "their own shopping" not in text
     assert KEEP_FIGURE_TOOL["input_schema"]["properties"]["life"]["enum"] == ["work", "personal"]

@@ -5857,9 +5857,11 @@ chat:
     excluded) or the reply, and the lesson deny patterns and non-Latin check
     refuse links, handles, markup, instruction and approval talk. Withheld
     from unattended, private-to-principal and MCP-client turns; private
-    dispatch row. The tool description asks for only lasting numbers about
-    the business (its own prices, plans, targets, terms, a customer's or deal's
-    numbers, ids it was issued); shopping and web-search lookups and live
+    dispatch row. The tool description asks for only lasting numbers they
+    will need again: about the business (its own prices, plans, targets, terms,
+    a customer's or deal's numbers, ids it was issued) or, with life personal,
+    their own life (their own plan, account, loan or statement); one-off
+    shopping and web-search lookups and live
     counts it would look up again (sign-ups, a waitlist, open issues, stars)
     are left out, since they filled the list with noise. Same subject (stem
     key) replaces, and so does the same value under another name for it
