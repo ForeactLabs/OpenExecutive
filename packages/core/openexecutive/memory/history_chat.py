@@ -272,11 +272,14 @@ _ORDINAL_DAY = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)\b")
 _RELATIVE = re.compile(r"\b(?:today|tonight|tomorrow|tmrw|yesterday|next (?:week|month)|this (?:week|month)|end of (?:the )?(?:day|week|month))\b")
 
 
+_SUMMARY_VERBS = frozenset({"said", "agreed", "promised", "declined", "answered", "asked", "shared", "told"})
+
+
 def _card_says(summary: str, own: str, asked: str) -> bool:
     """Whether a summary read with a card takes something from the card
     that their words don't have: a name or date word (``_unsaid``), a name
-    the card has opening the summary (where ``_unsaid`` lets a capital
-    pass), or a relative day."""
+    or word the card has opening the summary (where ``_unsaid`` lets a
+    capital pass), or a relative day."""
     from openexecutive.memory.history_notes import _unsaid
 
     if _unsaid(summary, own) or _new_when(summary, own):
@@ -286,9 +289,11 @@ def _card_says(summary: str, own: str, asked: str) -> bool:
         return False
     word = first.group(1)
     theirs = {w.casefold() for w in re.findall(r"[A-Za-z][\w'-]*", own)}
-    # A name in the card: capitalised there past its first word.
-    names = {w.casefold() for w in re.findall(r"[A-Za-z][\w'-]*", asked)[1:] if w[0].isupper()}
-    return word.casefold() in names and word.casefold() not in theirs
+    # A summary opens with a verb of what they did ("Said", "Agreed"); any
+    # other opening word the card has and they don't is the card's.
+    card = {w.casefold() for w in re.findall(r"[A-Za-z][\w'-]*", asked)}
+    key = word.casefold()
+    return key in card and key not in theirs and key not in _SUMMARY_VERBS
 
 
 def _new_when(summary: str, own: str) -> list[str]:
