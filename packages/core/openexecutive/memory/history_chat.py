@@ -251,8 +251,8 @@ def worth_a_pass(words: str) -> bool:
         return False
     # Only when every word is thanks, a yes or filler: "No, we're dropping
     # Acme." is a decision and is read.
-    words = _WORD.findall(text.casefold())
-    return bool(_DIGIT.search(text)) or not all(w in _ACK_WORDS for w in words)
+    said = _WORD.findall(text.casefold())
+    return bool(_DIGIT.search(text)) or not all(w in _ACK_WORDS for w in said)
 
 
 async def _call_model(model: str, turn: str) -> dict[str, Any]:
