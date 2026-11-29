@@ -38,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
+import re
 import threading
 from datetime import UTC, date, datetime
 from typing import Any
@@ -51,6 +52,18 @@ logger = logging.getLogger(__name__)
 MIN_CHARS = 12
 SHORT_CHARS = 40
 MAX_PASSES_PER_DAY = 40
+# How a short reply that holds nothing to keep starts: thanks, a yes or no,
+# a go-ahead. Without a figure in it, it takes no pass.
+_ACK_WORDS = frozenset({
+    "ok", "okay", "k", "thanks", "thank", "thx", "ty", "great", "yes", "yeah", "yep", "yup", "no", "nope",
+    "sure", "cool", "nice", "perfect", "sounds", "got", "good", "awesome", "lol", "haha", "hi", "hello", "hey",
+    "done", "please", "try", "go", "do", "omg", "wow", "right", "fine", "agreed", "love",
+})
+_DIGIT = re.compile(r"\d")
+# What the web chat's own buttons send in the person's place (the browser
+# card's go-ahead, ui BrowserExtensionCard.BROWSER_GO_AHEAD): the app's
+# words, never theirs.
+APP_SAYS = frozenset({"go ahead, my browser is connected now."})
 MAX_MESSAGE_CHARS = 4000
 
 CHAT_PROMPT = """You keep a person's record of what they said. \
@@ -220,12 +233,20 @@ def errand_note(note: NewNote) -> bool:
 
 
 def worth_a_pass(words: str) -> bool:
-    """Whether a message is long enough to read: at least ``MIN_CHARS``, and
-    not a short question ("what's the EIN?"), which is never a note."""
+    """Whether a message may hold a note, so is worth one of the day's
+    passes: at least ``MIN_CHARS``, never text the app's own button sent
+    (``APP_SAYS``), and a short one (under ``SHORT_CHARS``) neither a
+    question ("what's the EIN?") nor, without a figure, thanks or a yes
+    ("Thanks so much!", "ok sounds good")."""
     text = words.strip()
-    if len(text) < MIN_CHARS:
+    if len(text) < MIN_CHARS or " ".join(text.casefold().split()) in APP_SAYS:
         return False
-    return not (len(text) < SHORT_CHARS and text.endswith("?"))
+    if len(text) >= SHORT_CHARS:
+        return True
+    if text.endswith("?"):
+        return False
+    first = text.split(None, 1)[0].strip(".,;:!").casefold()
+    return bool(_DIGIT.search(text)) or first not in _ACK_WORDS
 
 
 async def _call_model(model: str, turn: str) -> dict[str, Any]:
@@ -319,8 +340,13 @@ def schedule_chat_notes(speaker_text: str, *, session: Any, person_id: int | Non
             return
         from openexecutive.delegation.settings import own_words
 
+        # Nothing the turn says is theirs (a host page, a mailbox turn, a
+        # replay): a button's own words can't change that.
+        if not (speaker_text or "").strip():
+            return
         # A button the app speaks for says what of its turn is their words
         # (Session.notes_text): "" for Do it or Approve, an answer alone.
+        # It only narrows what is read, never widens it.
         override = getattr(session, "notes_text", None)
         words = own_words(override if isinstance(override, str) else speaker_text or "")
         if words is None or not worth_a_pass(words):

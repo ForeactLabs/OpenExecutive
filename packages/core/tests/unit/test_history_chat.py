@@ -287,8 +287,9 @@ def test_a_short_fact_is_read_but_a_short_question_is_not(
     roster: SimpleNamespace, scheduled: list[dict[str, Any]]
 ) -> None:
     _schedule("Our EIN is 43-2598724", _web(roster.teammate), roster.teammate)
+    _schedule("Casey is my wife", _web(roster.teammate), roster.teammate)
     _schedule("what's the EIN for us?", _web(roster.teammate), roster.teammate)
-    assert [c["text"] for c in scheduled] == ["Our EIN is 43-2598724"]
+    assert [c["text"] for c in scheduled] == ["Our EIN is 43-2598724", "Casey is my wife"]
 
 
 @pytest.mark.parametrize(("notes_text", "expected"), [
@@ -304,6 +305,36 @@ def test_a_button_turn_notes_only_what_it_says_is_theirs(
     session = _web(roster.teammate, notes_text=notes_text)
     _schedule('I pressed Do it.\n"I can run a weekly check of the price list"', session, roster.teammate)
     assert [c["text"] for c in scheduled] == expected
+
+
+def test_a_button_never_widens_what_a_turn_notes(
+    roster: SimpleNamespace, scheduled: list[dict[str, Any]]
+) -> None:
+    """A turn the caller noted nothing of (a host page, a mailbox turn)
+    stays that way, whatever answer a card carried."""
+    session = _web(roster.teammate, notes_text="Yes, and his number is 407-555-0164", from_host=True)
+    _schedule("", session, roster.teammate)
+    assert scheduled == []
+
+
+@pytest.mark.parametrize("text", [
+    "Thanks so much!", "ok sounds good", "Great, thank you", "yes, do that.",
+    "Go ahead, my browser is connected now.",  # the browser card's own button
+])
+def test_thanks_a_yes_or_the_apps_own_button_takes_no_pass(
+    roster: SimpleNamespace, scheduled: list[dict[str, Any]], text: str,
+) -> None:
+    _schedule(text, _web(roster.teammate), roster.teammate)
+    assert scheduled == [], text
+
+
+def test_the_apps_button_words_match_the_web_chat() -> None:
+    import re
+    from pathlib import Path
+
+    card = Path(__file__).parents[3] / "ui/src/components/browser/BrowserExtensionCard.tsx"
+    [said] = re.findall(r'BROWSER_GO_AHEAD = "([^"]+)"', card.read_text())
+    assert said.casefold() in hc.APP_SAYS
 
 
 def test_the_buttons_say_what_of_their_turn_is_theirs() -> None:

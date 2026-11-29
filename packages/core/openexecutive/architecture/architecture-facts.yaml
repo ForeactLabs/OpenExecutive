@@ -3151,7 +3151,9 @@ memory:
       recall_history may be offered there. Never another person's words, never the reply,
       never a turn that touched the speaker's mailbox.
     - Paced: messages under MIN_CHARS (12) are skipped, so are questions under
-      SHORT_CHARS (40) (history_chat.worth_a_pass), and each person gets at
+      SHORT_CHARS (40) and so are short thanks or yes replies with no figure and
+      the browser card's own go-ahead (history_chat.worth_a_pass, APP_SAYS,
+      checked against the UI constant by a test), and each person gets at
       most MAX_PASSES_PER_DAY (40) passes a day, counted in the company DB
       (history_chat_passes, history.take_pass) so the cap holds across
       workers and restarts. CHAT_PROMPT says requests to the assistant, questions and
@@ -3171,6 +3173,8 @@ memory:
       chat.start_background_turn): Do it (take_on) and Approve (alerts) pass
       "", so nothing of the app's message or the Executive's offer is noted;
       an answered card passes the answer alone, never the card's question.
+      It only narrows: when the caller passed "" (host page, mailbox turn,
+      replay) nothing is noted, whatever notes_text says.
     - What came back is kept instead: memory.history_heard.note_heard writes
       one note, kind heard, from what the other side said (the words of a
       text that answers one a chat asked for, until one answer is kept (history.heard_since), texts.errand_sent and
