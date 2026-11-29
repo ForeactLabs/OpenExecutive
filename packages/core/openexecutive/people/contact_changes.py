@@ -521,6 +521,11 @@ def dismiss(change_id: int, db_path: Path | None = None) -> ContactChange:
     if change is None or change.status != "suggested":
         raise UndoRefused("no open suggestion")
     block(change.email, change.field, "" if change.field == "contact" else _blocked_value(change), db_path=db_path)
+    # Someone told with an address and a number: the number is not them again either.
+    if change.action == "add" and change.reason == "told" and not change.email.startswith(TEL) and phone_key(
+        change.new_value,
+    ):
+        block(phone_key(change.new_value), "contact", db_path=db_path)
     _decide(change_id, "dismissed", db_path)
     _audit("contact_change_dismissed", f"contact suggestion {change_id} dismissed", change)
     return get_change(change_id, db_path) or change

@@ -278,3 +278,17 @@ def test_told_a_number_with_their_address_goes_on_whoever_has_it(owner: int) -> 
     keeper.note_told(owner, "Tommy", number="617-555-0199", email="tom@co.example")
     person = people_store.get_person(tom)
     assert person is not None and person.details == [] and _named("Tommy") == []
+
+
+def test_not_now_on_a_told_address_and_number_keeps_both_away(owner: int) -> None:
+    changes.set_mode("ask")
+    keeper.note_told(owner, "Quinton", number=NUMBER, email="q117@home.example")
+    [suggested] = changes.list_changes()
+    changes.dismiss(suggested.id)
+    keeper.note_told(owner, "Quinton", number=NUMBER, email="q117@home.example")
+    changes.set_mode("on")
+    keeper.note_told(owner, "Quinton", number=NUMBER, email="q117@home.example")
+    keeper.note_told(owner, "Quinton", number=NUMBER)
+    assert len(changes.list_changes()) == 1
+    people_registry.invalidate()
+    assert _named("Quinton") == []

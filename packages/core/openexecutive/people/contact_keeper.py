@@ -655,7 +655,8 @@ def _keep_number(who: str, number: str, *, reason: changes.Reason, address: str 
     named = _named(name, [p for p in everyone if not p.archived])
     # Told with an address someone on People has: that is who it is.
     address = changes.norm(address) if address else ""
-    if address and _archived_address(address):
+    # Removed, or Not now on them at that address: they stay that way.
+    if address and (_archived_address(address) or changes.is_blocked(address, "contact")):
         return
     holder = people_store.find_person_by_address(address, include_contacts=True) if address else None
     exact = holder is not None
