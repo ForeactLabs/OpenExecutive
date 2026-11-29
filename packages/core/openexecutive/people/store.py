@@ -128,6 +128,12 @@ def _move_told_roles(conn: sqlite3.Connection) -> None:
         # The role a told relation replaced (one read from mail) comes back;
         # the relationship was empty before the first, so its Undo clears it.
         base = chain[-1][1]
+        if base and conn.execute(
+            "SELECT 1 FROM contact_changes WHERE person_id = ? AND field = 'role' AND new_value = ?"
+            " AND status IN ('undone', 'dismissed')",
+            (person_id, base),
+        ).fetchone():
+            base = ""  # the principal took that role back
         conn.execute("UPDATE people SET relationship = role, role = ? WHERE id = ?", (base, person_id))
         conn.executemany(
             "UPDATE contact_changes SET field = 'relationship' WHERE id = ?", [(cid,) for cid, _ in chain]
@@ -144,12 +150,21 @@ def _move_told_roles(conn: sqlite3.Connection) -> None:
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'contact_keeper_blocks'"
     ).fetchone()
     if has_blocks:
-        conn.execute(
+        # Folded as contact_changes.block folds them (casefold, not ASCII).
+        told = {
+            (email, (value or "").strip().casefold())
+            for email, value in conn.execute(
+                "SELECT email, new_value FROM contact_changes"
+                " WHERE reason = 'told' AND field IN ('role', 'relationship')"
+            )
+        }
+        blocks = conn.execute(
+            "SELECT email, value, created_at FROM contact_keeper_blocks WHERE field = 'role'"
+        ).fetchall()
+        conn.executemany(
             "INSERT OR IGNORE INTO contact_keeper_blocks (email, field, value, created_at)"
-            " SELECT b.email, 'relationship', b.value, b.created_at FROM contact_keeper_blocks b"
-            " WHERE b.field = 'role' AND EXISTS ("
-            "   SELECT 1 FROM contact_changes c WHERE c.reason = 'told' AND c.email = b.email"
-            "   AND c.field IN ('role', 'relationship') AND lower(trim(c.new_value)) = b.value)"
+            " VALUES (?, 'relationship', ?, ?)",
+            [(email, value, at) for email, value, at in blocks if (email, value) in told],
         )
 
 

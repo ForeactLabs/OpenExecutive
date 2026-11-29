@@ -88,6 +88,7 @@ def test_a_relation_told_before_relationship_existed_moves_out_of_the_role(
         )
         for name, role in (
             ("JR", "Son"), ("Dana", "Accountant"), ("Lee", "CFO"), ("Pat", "Accountant"), ("Max", "Business partner"),
+            ("Ana", "Wife"),
         ):
             conn.execute(
                 "INSERT INTO people (full_name, role, created_at, updated_at) VALUES (?, ?, 'x', 'x')",
@@ -116,6 +117,21 @@ def test_a_relation_told_before_relationship_existed_moves_out_of_the_role(
             action="update", field="role", reason="told", status="applied", person_id=5,
             old_value=old_value, new_value=new_value, db_path=path,
         )
+    # Ana: a signature role "CFO" the principal took back, then a told "Wife",
+    # and a told "Épouse" they turned down.
+    contact_changes.record(
+        action="update", field="role", reason="signature", status="undone", person_id=6, new_value="CFO",
+        db_path=path,
+    )
+    contact_changes.record(
+        action="update", field="role", reason="told", status="applied", person_id=6,
+        old_value="CFO", new_value="Wife", db_path=path,
+    )
+    contact_changes.record(
+        action="update", field="role", reason="told", status="undone", person_id=6, new_value="Épouse",
+        email="ana@x.example", db_path=path,
+    )
+    contact_changes.block("ana@x.example", "role", "Épouse", db_path=path)
     # A told relation still suggested, and one turned down (undone) for Lee.
     waiting = contact_changes.record(
         action="update", field="role", reason="told", status="suggested", person_id=3,
@@ -135,6 +151,9 @@ def test_a_relation_told_before_relationship_existed_moves_out_of_the_role(
     assert jr is not None and (jr.role, jr.relationship) == ("", "Son")
     assert dana is not None and (dana.role, dana.relationship) == ("Accountant", "")
     assert lee is not None and (lee.role, lee.relationship) == ("CFO", "")
+    ana = people_store.get_person(6)
+    assert ana is not None and (ana.role, ana.relationship) == ("", "Wife")
+    assert contact_changes.is_blocked("ana@x.example", "relationship", "épouse", db_path=path)
     max_ = people_store.get_person(5)
     assert max_ is not None and (max_.role, max_.relationship) == ("Director", "Business partner")
     assert {
