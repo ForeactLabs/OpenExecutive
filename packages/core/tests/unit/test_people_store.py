@@ -86,7 +86,9 @@ def test_a_relation_told_before_relationship_existed_moves_out_of_the_role(
             " reports_to_person_id INTEGER, archived INTEGER NOT NULL DEFAULT 0,"
             " created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
         )
-        for name, role in (("JR", "Son"), ("Dana", "Accountant"), ("Lee", "CFO"), ("Pat", "Accountant")):
+        for name, role in (
+            ("JR", "Son"), ("Dana", "Accountant"), ("Lee", "CFO"), ("Pat", "Accountant"), ("Max", "Business partner"),
+        ):
             conn.execute(
                 "INSERT INTO people (full_name, role, created_at, updated_at) VALUES (?, ?, 'x', 'x')",
                 (name, role),
@@ -108,6 +110,12 @@ def test_a_relation_told_before_relationship_existed_moves_out_of_the_role(
         action="update", field="role", reason="told", status="applied", person_id=4,
         old_value="Controller", new_value="Accountant", db_path=path,
     )
+    # Max: told twice in a row, over a signature role ("Director").
+    for old_value, new_value in (("Director", "Son"), ("Son", "Business partner")):
+        contact_changes.record(
+            action="update", field="role", reason="told", status="applied", person_id=5,
+            old_value=old_value, new_value=new_value, db_path=path,
+        )
     # A told relation still suggested, and one turned down (undone) for Lee.
     waiting = contact_changes.record(
         action="update", field="role", reason="told", status="suggested", person_id=3,
@@ -127,6 +135,11 @@ def test_a_relation_told_before_relationship_existed_moves_out_of_the_role(
     assert jr is not None and (jr.role, jr.relationship) == ("", "Son")
     assert dana is not None and (dana.role, dana.relationship) == ("Accountant", "")
     assert lee is not None and (lee.role, lee.relationship) == ("CFO", "")
+    max_ = people_store.get_person(5)
+    assert max_ is not None and (max_.role, max_.relationship) == ("Director", "Business partner")
+    assert {
+        (c.field, c.old_value, c.new_value) for c in contact_changes.list_changes(db_path=path) if c.person_id == 5
+    } == {("relationship", "", "Son"), ("relationship", "Son", "Business partner")}
     pat = people_store.get_person(4)
     assert pat is not None and (pat.role, pat.relationship) == ("Controller", "Accountant")
     pat_change = contact_changes.get_change(pat_told, db_path=path)
