@@ -880,10 +880,11 @@ _DRAFT_FACTS_HEADER = (
 )
 
 
-# Where a fact comes from when a background pass wrote it for someone (a
-# workflow step, a memory consolidation run) rather than them saying it:
-# such a fact is matched like any other, never put on every email as part
-# of how they write.
+# Where a fact comes from when a background pass wrote it for someone
+# rather than them saying it in a turn (remember_fact keeps unattended
+# turns out already): a memory consolidation ("dream") run that files what
+# they said, or a workflow step. Such a fact is matched like any other,
+# never put on every email as part of how they write.
 BACKGROUND_SOURCES = frozenset({"system", "dream"})
 
 
@@ -923,7 +924,7 @@ def render_facts_for_draft(
             shared = len(want & _stems(f"{r['subject']} {r['statement']}"))
             own = (
                 reader is not None and _col(r, "private_to_person_id", None) == reader and not _col(r, "decision", 0)
-                and str(_col(r, "source_channel", "") or "") not in BACKGROUND_SOURCES
+                and str(_col(r, "source_channel", "") or "").strip().casefold() not in BACKGROUND_SOURCES
             )
         except Exception:  # noqa: BLE001 - a bad row is skipped, as in _rank_for.
             continue

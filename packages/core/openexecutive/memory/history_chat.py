@@ -191,10 +191,12 @@ def render_message(text: str, *, channel: str, said_on: date, context: str = "")
     header = [f"Channel: {channel}", f"Date: {said_on.isoformat()} ({said_on.strftime('%A')})"]
     lines = [scrub_block_line(line, "</chat_message>") for line in [*header, "", *text.splitlines()]]
     turn = f"<chat_message>\n{no_tags(chr(10).join(lines)).strip()}\n</chat_message>"
-    asked = no_tags(" ".join((context or "").split())[:MAX_CONTEXT_CHARS]).strip()
+    # Scrubbed first, then defanged: scrub_block_line folds look-alike
+    # brackets into real ones, which no_tags must then catch.
+    asked = no_tags(scrub_block_line(" ".join((context or "").split())[:MAX_CONTEXT_CHARS], "</answering>")).strip()
     if not asked:
         return turn
-    return f"<answering>\n{scrub_block_line(asked, '</answering>')}\n</answering>\n\n{turn}"
+    return f"<answering>\n{asked}\n</answering>\n\n{turn}"
 
 
 # How a request to the assistant starts: a verb that tells it to do
@@ -255,16 +257,14 @@ def errand_note(note: NewNote) -> bool:
     return _two_ways([w for w in words if w])
 
 
-def worth_a_pass(words: str, *, answering: bool = False) -> bool:
+def worth_a_pass(words: str) -> bool:
     """Whether a message may hold a note, so is worth one of the day's
     passes: at least ``MIN_CHARS``, never text the app's own button sent
     (``APP_SAYS``), and a short one (under ``SHORT_CHARS``) neither a
     question without a figure ("what's the EIN?") nor, without a figure, only thanks, a yes
-    and filler ("Thanks so much!", "ok sounds good"). ``answering``: it
-    answers a question the pass is shown, so a short one ("the 8th") has a
-    meaning and may be under ``MIN_CHARS``."""
+    and filler ("Thanks so much!", "ok sounds good")."""
     text = words.strip()
-    if not text or (len(text) < MIN_CHARS and not answering) or " ".join(text.casefold().split()) in APP_SAYS:
+    if len(text) < MIN_CHARS or " ".join(text.casefold().split()) in APP_SAYS:
         return False
     if len(text) >= SHORT_CHARS:
         return True
@@ -290,9 +290,9 @@ async def take_chat_notes(
     text: str, *, channel: str, said_on: date, model: str | None = None, context: str = "",
 ) -> list[NewNote]:
     """The checked notes for one message. Empty on any failure. ``context``
-    is what it answers: a summary may use its words, but each quote, and
-    every number, still comes from the message."""
-    from openexecutive.memory.history_notes import MAX_NOTES, check_note, notes_model
+    is what it answers: a summary may use its plain words, but each quote,
+    every number, name and date word still comes from the message."""
+    from openexecutive.memory.history_notes import MAX_NOTES, _unsaid, check_note, notes_model
 
     own = (text or "").strip()[:MAX_MESSAGE_CHARS]
     if not own:
@@ -309,7 +309,8 @@ async def take_chat_notes(
     asked = " ".join((context or "").split())[:MAX_CONTEXT_CHARS]
     kept = [
         n for n in (check_note(r, body=own, allowed=f"{own}\n{asked}") for r in raw_notes[:MAX_NOTES])
-        if n is not None and not errand_note(n)
+        # Names and dates are theirs alone: the card's are someone else's.
+        if n is not None and not errand_note(n) and not (asked and _unsaid(n.summary, own))
     ]
     dropped = min(len(raw_notes), MAX_NOTES) - len(kept)
     if dropped:
@@ -347,7 +348,9 @@ async def note_chat_message(
             return []
         ids = history.add_notes(
             person_id, notes, source=SOURCE_CHAT_MESSAGE, channel=channel, conversation_ref=conversation_ref,
-            counterpart="", subject="", trust="high", occurred_at=when, skip_repeats=True,
+            # Read with a card's words: theirs, but less sure than a message alone.
+            counterpart="", subject="", trust="medium" if context.strip() else "high", occurred_at=when,
+            skip_repeats=True,
         )
     except Exception:
         logger.warning("history: noting a chat message failed", exc_info=True)
@@ -397,7 +400,7 @@ def schedule_chat_notes(
         # What they were answering (Session.notes_context): read, never theirs.
         answering = getattr(session, "notes_context", "")
         context = answering.strip() if isinstance(answering, str) else ""
-        if words is None or not worth_a_pass(words, answering=bool(context)):
+        if words is None or not worth_a_pass(words):
             return
         channel = chat_channel(session)
         conversation_ref = str(getattr(session, "session_id", "") or "")
