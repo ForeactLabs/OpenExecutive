@@ -178,17 +178,9 @@ def _shown(people: list[Person], request: Request) -> list[Person]:
     except Exception:
         logger.exception("people: caller check failed — details stay hidden")
         caller, principal = None, False
-    if principal:
-        return people
-    def seen(p: Person) -> Person:
-        hide: dict[str, object] = {}
-        if p.details and not (caller is not None and p.id == caller):
-            hide["details"] = []
-        if p.relationship:
-            hide["relationship"] = ""
-        return p.model_copy(update=hide) if hide else p
+    from openexecutive.people.models import as_seen_by
 
-    return [seen(p) for p in people]
+    return as_seen_by(people, viewer_id=caller, viewer_is_principal=bool(principal))
 
 
 class PeopleViewer(BaseModel):
