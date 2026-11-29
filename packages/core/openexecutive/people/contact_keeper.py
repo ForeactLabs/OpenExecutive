@@ -618,7 +618,7 @@ def note_told(
         if email and _keep_address(who, email, number=number):
             number = ""
         if number:
-            _keep_number(who, number, reason="told")
+            _keep_number(who, number, reason="told", address=email)
         if relation:
             _keep_relation(who, relation)
     except Exception:
@@ -632,7 +632,7 @@ def _is_principal(asker_id: int | None) -> bool:
     return principal is not None and asker_id is not None and principal.id == asker_id
 
 
-def _keep_number(who: str, number: str, *, reason: changes.Reason) -> None:
+def _keep_number(who: str, number: str, *, reason: changes.Reason, address: str = "") -> None:
     """A new contact under the name ``who`` with ``number`` as their mobile,
     or the number on the one contact of that name with no phone yet (never a
     teammate; only suggested when just the first name matched). Follows the
@@ -653,6 +653,14 @@ def _keep_number(who: str, number: str, *, reason: changes.Reason) -> None:
         return
     everyone = people_store.list_people(include_archived=True, include_contacts=True)
     named = _named(name, [p for p in everyone if not p.archived])
+    # Told with an address someone on People has: that is who it is.
+    address = changes.norm(address) if address else ""
+    if address and _archived_address(address):
+        return
+    holder = people_store.find_person_by_address(address, include_contacts=True) if address else None
+    exact = holder is not None
+    if holder is not None:
+        named = [holder]
     result = RunResult(status="ok")
     if not named:
         # Someone of that name was removed: they stay removed.
@@ -674,7 +682,7 @@ def _keep_number(who: str, number: str, *, reason: changes.Reason) -> None:
         return
     # Only a first name matched ("Priya" for Priya Shah): it may be
     # someone else of that name, so it is a suggestion whatever the switch.
-    if (person.full_name or "").strip().casefold() != name.casefold():
+    if not exact and (person.full_name or "").strip().casefold() != name.casefold():
         mode = "ask"
     _propose(
         mode, result, action="update", field_name="mobile", reason=reason, email=key,

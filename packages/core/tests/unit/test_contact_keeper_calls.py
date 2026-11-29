@@ -264,3 +264,17 @@ def test_told_a_number_and_an_address_makes_one_contact(owner: int, mode: str) -
     # Told again: nothing new.
     keeper.note_told(owner, "Quinton", number=NUMBER, email="q117@home.example")
     assert len(changes.list_changes()) == 1
+
+
+def test_told_a_number_with_their_address_goes_on_whoever_has_it(owner: int) -> None:
+    bob = people_store.upsert_person(full_name="Robert Smith", email="bob@x.example", kind="contact")
+    keeper.note_told(owner, "Bob", number="407 555 0114", email="bob@x.example")
+    people_registry.invalidate()
+    assert _named("Bob") == []
+    person = people_store.get_person(bob)
+    assert person is not None and [(d.kind, d.value) for d in person.details] == [("mobile", "407 555 0114")]
+    # A teammate's address: no one changes.
+    tom = people_store.upsert_person(full_name="Tom Teammate", email="tom@co.example")
+    keeper.note_told(owner, "Tommy", number="617-555-0199", email="tom@co.example")
+    person = people_store.get_person(tom)
+    assert person is not None and person.details == [] and _named("Tommy") == []
