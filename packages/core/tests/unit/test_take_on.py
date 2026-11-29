@@ -734,7 +734,7 @@ def test_an_asked_back_step_settles_once_its_chat_says_how_it_went(
 
     def replies(session_id: str, since: str, _db: Any) -> list[dict[str, Any]]:
         asked_since.append((session_id, since))
-        return later
+        return [r for r in later if not r.get("at") or r["at"] > since]
 
     monkeypatch.setattr(session_store, "replies_after", replies)
     (got,) = client.get("/take-on").json()["offers"]
@@ -756,8 +756,13 @@ def test_an_asked_back_step_settles_once_its_chat_says_how_it_went(
                  "actions": [{"summary": "Not sure the text to Quentin went", "unsure": True}]}]
     (got,) = client.get("/take-on").json()["offers"]
     assert (got["status"], got["outcome"]) == ("asked", "I'm not sure the text to Quentin went.") and taken == []
-    later[:] = [{"content": "Quentin didn't pick up, so I left a voicemail.", "actions": []}]
+    at = (datetime.now(UTC) + timedelta(seconds=1)).isoformat()
+    later[:] = [{"content": "Quentin didn't pick up, so I left a voicemail.", "actions": [], "at": at}]
     client.get("/take-on")
+    # The next read starts from that reply, not the clock.
+    asked_since.clear()
+    client.get("/take-on")
+    assert asked_since[-1] == ("sess-call", at)
     # Read once: the same reply doesn't settle it again.
     assert client.get("/take-on").json()["offers"][0]["outcome"] == "Quentin didn't pick up, so I left a voicemail."
     # And it can be hidden from there.
@@ -784,10 +789,9 @@ def test_an_asked_back_step_settles_once_its_chat_says_how_it_went(
     assert done.key == o2.key
     assert done.outcome == "I called Quentin."
     assert done.done == [("Booked the tour", ""), ("Called Quentin", "")]
-    assert taken == [o2.key]
-    # Settled once: a second read neither writes nor tells the source again.
-    client.get("/take-on")
-    assert taken == [o2.key]
+    # A chip in that chat says something was done, not that it was this
+    # offer's step: its source isn't told.
+    assert taken == []
 
 
 def test_a_step_that_asked_back_or_failed_can_be_hidden(client: TestClient) -> None:

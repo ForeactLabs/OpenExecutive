@@ -196,8 +196,8 @@ def _settle_asked(me: Me, offers: list[take_on.Offer]) -> None:
     """An offer whose run asked something back, or said it started something
     that reports later (a call placed, a text on its way), follows its chat.
     When the Executive says more there: with something done (its chips) and
-    no new question, the step is done, leaves the list for Done for you, and
-    its source hears it was taken up; otherwise (a new question, or words
+    no new question, the step is done and leaves the list for Done for you;
+    otherwise (a new question, or words
     only: how a call went, or that it didn't happen) the card shows what was
     said in place of "Calling … now", with Start again and Hide."""
     from openexecutive.memory import episodic
@@ -239,18 +239,22 @@ def _settle_asked(me: Me, offers: list[take_on.Offer]) -> None:
         done = [*o.done, *did]
         if take_on.finish(me.email, o.key, "done", outcome=outcome, done=done, decision_id=o.decision_id,
                           from_asked=o.finished_at):
+            # Its source isn't told it was taken up: a chip in this chat
+            # says something was done, not that it was this offer's step.
             o.status, o.outcome, o.done = "done", outcome, done
-            _taken_up(me, o)
 
 
-def _offers(me: Me) -> list[take_on.Offer]:
+def _offers(me: Me, *, settle_asked: bool = False) -> list[take_on.Offer]:
     # Someone signed in who isn't on People has no list of their own, here
     # as on ``GET /take-on``, so a source is never read for no one.
     if me.person_id is None:
         return []
     offers = take_on.offers_for(me.email, me.person_id, principal=me.principal)
     _settle_cards(me, offers)
-    _settle_asked(me, offers)
+    if settle_asked:
+        # Only when the list is read: a button pressed on a card acts on the
+        # card as shown (a Hide keeps its reason).
+        _settle_asked(me, offers)
     # A finished step leaves the list: Done for you shows it (today.py).
     return [o for o in offers if o.status not in ("skipped", "done")]
 
@@ -264,7 +268,7 @@ def _read_list(me: Me) -> tuple[list[take_on.Offer], list[str], bool, bool] | No
     # no list, and no pass over the company's goals and team for them.
     if me.person_id is None or not take_on.who(me.email):
         return None
-    offers = _offers(me)
+    offers = _offers(me, settle_asked=True)
     own = take_on_maker.on_its_own(take_on_maker.person_for(me.person_id, me.principal)).lines()
     # Fewer than Home's few left to offer: top the list up.
     short = sum(1 for o in offers if not o.status) < HOME_MAX
