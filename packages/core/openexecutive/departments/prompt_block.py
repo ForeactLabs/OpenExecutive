@@ -318,7 +318,7 @@ def _who(person: Any, *, with_relationship: bool = True) -> str:
     is set."""
     role = _safe(person.role, 80) if person.role else ""
     company = _safe(getattr(person, "company", "") or "", 80)
-    relationship = _safe(getattr(person, "relationship", "") or "", 40) if with_relationship else ""
+    relationship = _safe(getattr(person, "relationship", "") or "", 80) if with_relationship else ""
     work = f"{role} at {company}" if role and company else role or company
     parts = ([f"principal's {relationship.lower()}"] if relationship else []) + ([work] if work else [])
     return "; ".join(parts) or "—"
