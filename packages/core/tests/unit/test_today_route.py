@@ -3604,9 +3604,10 @@ def test_a_card_that_names_the_reader_says_you_only_to_them(
         headline="Sam Reyes called Jordan", body="Sam Reyes called Jordan about the lease.", db_path=db,
     )
 
-    def headline(email: str) -> str:
-        proposals = _make_client().get("/today", headers={"x-caller-email": email}).json()["proposals"]
+    def headline(email: str, path: str = "/today") -> str:
+        proposals = _make_client().get(path, headers={"x-caller-email": email}).json()["proposals"]
         return str(next(p["headline"] for p in proposals if "called" in p["headline"]))
 
     assert headline("jordan@example.com") == "Sam Reyes called you"
+    assert headline("jordan@example.com", "/morning-brief") == "Sam Reyes called you"
     assert alert_store.list_alerts(db_path=db)[0].headline == "Sam Reyes called Jordan"

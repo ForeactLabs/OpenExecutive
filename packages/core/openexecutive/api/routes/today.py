@@ -4363,4 +4363,9 @@ def get_morning_brief(request: Request, response: Response) -> TodayResponse:
     _attach_narrative(
         payload, caller_person_id=payload.caller_person_id, background_tasks=None
     )
+    # As GET /today: a card that names the reader says "you", last.
+    from openexecutive.briefing.card_view import for_reader
+    from openexecutive.people.you import names_for
+
+    for_reader(payload.proposals, names_for(caller))
     return payload
