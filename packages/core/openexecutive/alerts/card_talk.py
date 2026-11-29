@@ -200,7 +200,12 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     have = {row["name"] for row in conn.execute("PRAGMA table_info(alert_card_turns)")}
     for col, ddl in (("state", "TEXT NOT NULL DEFAULT ''"), ("session_id", "TEXT")):
         if col not in have:
-            conn.execute(f"ALTER TABLE alert_card_turns ADD COLUMN {col} {ddl}")
+            try:
+                conn.execute(f"ALTER TABLE alert_card_turns ADD COLUMN {col} {ddl}")
+            except sqlite3.OperationalError as exc:
+                # Another connection added it first.
+                if "duplicate column" not in str(exc).lower():
+                    raise
 
 
 def _now() -> str:
