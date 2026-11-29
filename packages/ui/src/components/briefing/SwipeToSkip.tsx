@@ -117,24 +117,22 @@ export default function SwipeToSkip({
     }
   }
 
-  if (phase === "undo") {
-    return (
-      <div
-        id={id}
-        role="status"
-        className="flex items-center justify-between gap-3 rounded-2xl bg-fg px-4 py-3 text-[15px] text-fg-inverse"
-      >
-        <span className="min-w-0 truncate">Skipped &ldquo;{title}&rdquo;</span>
-        <button type="button" onClick={undo} className="shrink-0 font-semibold underline underline-offset-2">
-          Undo
-        </button>
-      </div>
-    );
-  }
-
-  const showing = dx < 0;
+  // While the undo bar shows, the card stays mounted but hidden, so Undo
+  // brings it back as it was (what was said on it, its working state).
+  const showing = dx < 0 && phase !== "undo";
   return (
     <div className={`relative rounded-2xl ${showing ? "overflow-hidden bg-slate-500" : ""}`}>
+      {phase === "undo" && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 rounded-2xl bg-fg px-4 py-3 text-[15px] text-fg-inverse"
+        >
+          <span className="min-w-0 truncate">Skipped &ldquo;{title}&rdquo;</span>
+          <button type="button" onClick={undo} className="shrink-0 font-semibold underline underline-offset-2">
+            Undo
+          </button>
+        </div>
+      )}
       {showing && (
         <div aria-hidden="true" className="absolute inset-0 flex items-center justify-end gap-2 pr-6 font-semibold text-white">
           <span>✕</span>
@@ -144,6 +142,7 @@ export default function SwipeToSkip({
       <div
         id={id}
         ref={card}
+        hidden={phase === "undo"}
         className={`relative ${className}`}
         style={{
           transform: dx ? `translateX(${dx}px)` : undefined,
