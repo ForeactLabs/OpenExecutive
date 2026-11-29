@@ -520,7 +520,7 @@ def test_only_the_apps_own_loops_are_status() -> None:
 def test_a_figure_says_which_part_of_life_it_is_from(own_turn: None) -> None:
     """The tool's life carries through to the kept figure; anything else is Work."""
     assert wo.check_figure(_raw(life="personal"), reply=REPLY, read=READ, today=TODAY).life == "personal"  # type: ignore[union-attr]
-    assert wo.check_figure(_raw(life="secret"), reply=REPLY, read=READ, today=TODAY).life == "work"  # type: ignore[union-attr]
+    assert wo.check_figure(_raw(life="secret"), reply=REPLY, read=READ, today=TODAY).life is None  # type: ignore[union-attr]
     out = _call_tool(_raw(life="personal"), _session(caller_person_id=1))
     assert out["figure"]["life"] == "personal"
     calls = [("read_document", READ), ("keep_figure", __import__("json").dumps(out))]
@@ -565,3 +565,12 @@ def test_the_tool_keeps_a_lasting_personal_figure_as_personal() -> None:
     # One rule, not two that disagree: nothing says only the company's.
     assert "Only lasting knowledge about their company" not in text and "their own shopping" not in text
     assert KEEP_FIGURE_TOOL["input_schema"]["properties"]["life"]["enum"] == ["work", "personal"]
+
+
+def test_a_figure_kept_again_stays_in_the_section_it_was_moved_to() -> None:
+    first = _keep(1, "Mortgage rate", "6.1%")
+    wo.edit_figure(first, person_id=1, life="personal")
+    _keep(1, "Mortgage rate", "6.0%")  # re-kept, no life said
+    assert [(f["figure"], f["life"]) for f in wo.list_figures(1)] == [("6.0%", "personal")]
+    wo.add_figures(1, [wo.Figure("Mortgage rate", "5.9%", "DCA statement", life="work")], session_id="s", private=False)
+    assert [(f["figure"], f["life"]) for f in wo.list_figures(1)] == [("5.9%", "work")]

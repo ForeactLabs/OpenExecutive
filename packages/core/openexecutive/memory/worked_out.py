@@ -102,6 +102,12 @@ LIFE_PERSONAL = "personal"
 LIVES = (LIFE_WORK, LIFE_PERSONAL)
 
 
+def _said_life(value: Any) -> str | None:
+    """``value`` as a part of life when it names one, else None."""
+    said = str(value or "").strip().casefold()
+    return said if said in LIVES else None
+
+
 def life_of(value: Any) -> str:
     """``value`` as a part of life: ``personal`` only when it says so."""
     return LIFE_PERSONAL if str(value or "").strip().casefold() == LIFE_PERSONAL else LIFE_WORK
@@ -113,7 +119,8 @@ class Figure:
     figure: str
     source: str
     as_of: str | None = None
-    life: str = LIFE_WORK
+    # None: the turn didn't say, so a figure it replaces keeps its section.
+    life: str | None = None
 
 
 def _now() -> datetime:
@@ -272,7 +279,7 @@ def check_figure(raw: Any, *, reply: str | None, read: str | None, today: date) 
             when = None
         if when is not None and when <= today:
             as_of = when.isoformat()
-    return Figure(subject=subject, figure=figure, source=source, as_of=as_of, life=life_of(raw.get("life")))
+    return Figure(subject=subject, figure=figure, source=source, as_of=as_of, life=_said_life(raw.get("life")))
 
 
 # --------------------------------------------------------------------------- #
@@ -297,17 +304,21 @@ def add_figures(
             key = _key(fig.subject)
             # One row per thing: a later figure replaces any earlier one on the
             # same subject, however the subject was worded then.
-            stale = [int(r["id"]) for r in conn.execute(
-                f"SELECT id, subject_key, figure FROM {TABLE} WHERE person_id = ?", (person_id,))  # noqa: S608
+            replaced = [r for r in conn.execute(
+                f"SELECT id, subject_key, figure, life FROM {TABLE} WHERE person_id = ?", (person_id,))  # noqa: S608
                 if (same_subject(key, str(r["subject_key"]))
                     or same_figure(key, fig.figure, str(r["subject_key"]), str(r["figure"])))
                 and int(r["id"]) not in ids]
+            stale = [int(r["id"]) for r in replaced]
+            # A section the person (or tidying) chose stays with the thing
+            # unless this turn says otherwise.
+            life = fig.life or next((life_of(r["life"]) for r in replaced), LIFE_WORK)
             conn.executemany(f"DELETE FROM {TABLE} WHERE id = ?", [(i,) for i in stale])  # noqa: S608
             cur = conn.execute(
                 f"INSERT INTO {TABLE} (person_id, subject, subject_key, figure, source, as_of, "  # noqa: S608
                 "session_id, private, created_at, life) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (person_id, fig.subject, key, fig.figure, fig.source, fig.as_of, session_id,
-                 1 if private else 0, now, life_of(fig.life)),
+                 1 if private else 0, now, life_of(life)),
             )
             ids.append(int(cur.lastrowid or 0))
         conn.execute(
