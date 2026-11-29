@@ -483,6 +483,9 @@ def test_a_turn_that_answered_but_wasnt_settled_shows_its_answer(
     monkeypatch.setattr(chat_route, "turn_running", lambda sid: False)
     said = _turns_of(aid)[0]
     assert (said.state, said.text) == ("", "Here it is.")
+    # Kept: a later line in that chat doesn't take it back.
+    session_store.save_message("s-done", "user", "thanks", db_path=db)
+    assert _turns_of(aid)[0].text == "Here it is."
 
 
 def test_a_stopped_reply_is_not_the_cards_answer(db: Path) -> None:

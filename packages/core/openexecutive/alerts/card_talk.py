@@ -403,11 +403,12 @@ def read(alerts: list[Alert], *, db_path: Path | None = None) -> dict[int, CardT
                 out[aid].written = bool(row["happened"])
                 out[aid].happened = row["happened"]
                 out[aid].options = _options_of(row["options"])
+        settled: list[tuple[str, int]] = []
         for row in conn.execute(
             "SELECT id, alert_id, who, text, person_id, at, state, session_id FROM alert_card_turns "
             f"WHERE alert_id IN ({marks}) ORDER BY id",
             ids,
-        ):
+        ).fetchall():
             state = row["state"] or ""
             text = row["text"]
             if state == "working" and _stale(row["at"], row["session_id"]):
@@ -418,11 +419,19 @@ def read(alerts: list[Alert], *, db_path: Path | None = None) -> dict[int, CardT
                     if row["session_id"] else ""
                 )
                 state, text = ("", answer) if answer else ("failed", TALK_FAILED)
+                if answer:
+                    # Kept, so a later line in that chat can't take it back.
+                    settled.append((answer, int(row["id"])))
             out[int(row["alert_id"])].turns.append(CardTurn(
                 who=row["who"], text=text, at=row["at"], person_id=row["person_id"], id=row["id"],
                 state="working" if state == "working" else "failed" if state == "failed" else "",
                 session_id=row["session_id"],
             ))
+        for answer, turn_id in settled:
+            conn.execute(
+                "UPDATE alert_card_turns SET text = ?, state = '' WHERE id = ? AND state = 'working'",
+                (answer, turn_id),
+            )
         for aid, found in _finds(conn, ids).items():
             if aid in out:
                 out[aid].finds = found
