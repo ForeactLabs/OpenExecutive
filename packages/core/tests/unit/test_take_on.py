@@ -742,7 +742,8 @@ def test_an_asked_back_step_settles_once_its_chat_says_how_it_went(
     assert asked_since and asked_since[0][0] == "sess-call" and asked_since[0][1]
     # A new question in the chat keeps it waiting on them.
     later[:] = [{"content": "He picked up. Should I ask about gifts too?", "actions": []}]
-    assert client.get("/take-on").json()["offers"][0]["status"] == "asked"
+    (got,) = client.get("/take-on").json()["offers"]
+    assert (got["status"], got["outcome"]) == ("asked", "Should I ask about gifts too?")
     # In words only, which can't tell "it went" from "it didn't": still
     # offered, now showing what the chat said, and nothing learned from it.
     later[:] = [{"content": "Quentin didn't pick up, so I left a voicemail.", "actions": []}]
