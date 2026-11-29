@@ -744,18 +744,22 @@ def last_answer(session_id: str, since: str = "") -> str:
             return ""
         with sqlite3.connect(episodic.DB_PATH) as conn:
             rows = conn.execute(
-                "SELECT role, content, created_at FROM chat_messages WHERE session_id = ? "
+                "SELECT role, content, created_at, stopped FROM chat_messages WHERE session_id = ? "
                 "ORDER BY id DESC LIMIT 20",
                 (session_id,),
             ).fetchall()
     except Exception:
         logger.warning("card talk: couldn't read chat %s", session_id, exc_info=True)
         return ""
-    for role, content, created_at in rows:
+    for role, content, created_at, stopped in rows:
         if role == "user":
             return ""
         if role == "assistant" and str(content or "").strip():
-            return str(content) if str(created_at or "") >= since else ""
+            # A reply someone stopped partway is not an answer: the card
+            # says it stopped.
+            if stopped or str(created_at or "") < since:
+                return ""
+            return str(content)
     return ""
 
 
