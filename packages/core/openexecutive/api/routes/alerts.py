@@ -1146,13 +1146,19 @@ async def _talk(alert: Alert, line: str, request: Request, person: int | None, *
     # No await from here to the end: the turn's task can't finish (and call
     # ``_finished``) before its lines are on the card.
     sid.append(session_id)
-    card_talk.add_turn(alert_id, "you", line, person_id=person)
-    if noted:
-        # What the same line changed on the watch, before the answer.
-        card_talk.add_turn(alert_id, "me", noted, person_id=person)
-    me = card_talk.add_turn(
-        alert_id, "me", "", person_id=person, state="working", session_id=session_id,
-    )
+    try:
+        card_talk.add_turn(alert_id, "you", line, person_id=person)
+        if noted:
+            # What the same line changed on the watch, before the answer.
+            card_talk.add_turn(alert_id, "me", noted, person_id=person)
+        me = card_talk.add_turn(
+            alert_id, "me", "", person_id=person, state="working", session_id=session_id,
+        )
+    except Exception:
+        # The turn is running and its answer is in the card's chat: a card
+        # that couldn't take the lines is no reason to fail what started.
+        logger.exception("alerts/say: couldn't put the talk on card %d", alert_id)
+        return
     if me.id is not None:
         turn.append(me.id)
 
