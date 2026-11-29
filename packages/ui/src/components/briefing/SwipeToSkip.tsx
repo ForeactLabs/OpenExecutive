@@ -122,7 +122,12 @@ export default function SwipeToSkip({
     const s = start.current;
     start.current = null;
     if (!s || s.pointer !== e.pointerId || s.axis !== "x") return;
+    // Swallow only the click this very gesture may fire, never a later one
+    // (a keyboard or screen-reader press sends a click with no pointerdown).
     swiped.current = true;
+    setTimeout(() => {
+      swiped.current = false;
+    }, 0);
     setDragging(false);
     const width = card.current?.offsetWidth ?? 320;
     if (e.type === "pointerup" && swipeSkips(e.clientX - s.x, width, e.timeStamp - s.t)) {
