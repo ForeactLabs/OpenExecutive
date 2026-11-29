@@ -3173,6 +3173,8 @@ memory:
       chat.start_background_turn): Do it (take_on) and Approve (alerts) pass
       "", so nothing of the app's message or the Executive's offer is noted;
       an answered card passes the answer alone, never the card's question.
+      A /chat or /chat/background request with memory_text (a briefing
+      hand-off seeds the Executive's own card) passes "" too (chat._app_seeded).
       It only narrows: when the caller passed "" (host page, mailbox turn,
       replay) nothing is noted, whatever notes_text says.
     - What came back is kept instead: memory.history_heard.note_heard writes

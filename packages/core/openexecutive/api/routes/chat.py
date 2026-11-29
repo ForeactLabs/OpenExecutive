@@ -2300,7 +2300,16 @@ async def chat_stream(body: ChatRequest, request: Request) -> StreamingResponse:
         memory_text=body.memory_text,
         approve_card=body.approve_card,
         approve_input=body.approve_input,
+        notes_text=_app_seeded(body.memory_text),
     )
+
+
+def _app_seeded(memory_text: str | None) -> str | None:
+    """A request that carries ``memory_text`` sent a message the app wrote
+    (a briefing hand-off seeds it with the Executive's own card), and its
+    memory line quotes that card too: chat notes keep nothing of it
+    (``Session.notes_text``). None, the person's own message, otherwise."""
+    return "" if memory_text is not None else None
 
 
 # Background turns (POST /chat/background): how many each caller has running,
@@ -2483,6 +2492,7 @@ async def chat_background(body: BackgroundChatRequest, request: Request) -> Back
     """
     session_id = await start_background_turn(
         request, message=body.message, memory_text=body.memory_text, session_id=body.session_id,
+        notes_text=_app_seeded(body.memory_text),
     )
     return BackgroundChatResponse(session_id=session_id)
 
