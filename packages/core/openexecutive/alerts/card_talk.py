@@ -765,10 +765,19 @@ def last_answer(session_id: str, since: str = "") -> str:
     for role, content, created_at, stopped in rows:
         text = str(content or "")
         if role == "user":
-            # Only a reply to a talk turn's own message answers the card,
-            # not one to something else asked in that chat since.
-            return answer if answer and (_SAID in text or text.startswith(_AGAIN)) else ""
-        if role == "assistant" and text.strip() and not answer:
+            if not answer:
+                return ""
+            # Only a reply to a talk turn's own message answers the card.
+            # Lines they added in the chat while it answered are folded into
+            # the same reply, so they are passed over.
+            if _SAID in text or text.startswith(_AGAIN):
+                return answer
+            continue
+        if role == "assistant" and text.strip():
+            if answer:
+                # An earlier turn's reply came first: this one answered
+                # something else asked in that chat.
+                return ""
             # A reply someone stopped partway is not an answer: the card
             # says it stopped.
             if stopped or str(created_at or "") < since:

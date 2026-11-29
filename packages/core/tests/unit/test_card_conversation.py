@@ -495,10 +495,18 @@ def test_a_stopped_reply_is_not_the_cards_answer(db: Path) -> None:
 
 
 def test_a_reply_to_something_else_in_the_chat_is_not_the_cards_answer(db: Path) -> None:
-    session_store.save_message("s-other", "user", card_talk.talk_again_message("send me the link"), db_path=db)
+    session_store.save_message("s-other", "user", card_talk.talk_again_message("why a miss?"), db_path=db)
+    session_store.save_message("s-other", "assistant", "It's 17-inch.", db_path=db)
     session_store.save_message("s-other", "user", "what's on my calendar tomorrow?", db_path=db)
     session_store.save_message("s-other", "assistant", "Two meetings.", db_path=db)
     assert card_talk.last_answer("s-other") == ""
+
+
+def test_a_line_added_in_the_chat_mid_turn_still_answers_the_card(db: Path) -> None:
+    session_store.save_message("s-add", "user", card_talk.talk_again_message("send me the link"), db_path=db)
+    session_store.save_message("s-add", "user", "also the price", db_path=db)
+    session_store.save_message("s-add", "assistant", "Here it is, $1,599.", db_path=db)
+    assert card_talk.last_answer("s-add") == "Here it is, $1,599."
 
 
 def test_a_plan_change_whose_talk_cant_start_still_shows(
