@@ -47,6 +47,7 @@ export function ForYouStack({
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [gone, setGone] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
+  const [skippingAll, setSkippingAll] = useState(false);
   const shown = items.filter((i) => !gone.has(i.key));
   if (shown.length === 0) return null;
 
@@ -72,11 +73,14 @@ export function ForYouStack({
     }
   };
   const skipAll = async () => {
+    if (skippingAll) return;
+    setSkippingAll(true);
     setError(null);
     const results = await Promise.allSettled(shown.map((i) => i.clear()));
     const left = shown.filter((_, n) => results[n].status === "rejected");
     setGone(new Set(items.map((i) => i.key).filter((k) => !left.some((l) => l.key === k))));
     if (left.length > 0) setError(`Couldn't skip ${left.length}. Try again.`);
+    setSkippingAll(false);
     onChanged();
   };
 
@@ -88,8 +92,13 @@ export function ForYouStack({
           {words.title} <span className="font-normal text-fg-muted">{stackCount(shown.length)}</span>
         </h3>
         <div className="ml-auto flex items-center gap-3 text-sm">
-          <button type="button" onClick={() => void skipAll()} className="font-medium text-fg-muted hover:text-fg">
-            Skip all
+          <button
+            type="button"
+            disabled={skippingAll}
+            onClick={() => void skipAll()}
+            className="font-medium text-fg-muted hover:text-fg disabled:opacity-50"
+          >
+            {skippingAll ? "Skipping…" : "Skip all"}
           </button>
           <Link href={words.href} className="font-medium text-accent hover:underline">
             {words.open}
@@ -116,7 +125,7 @@ export function ForYouStack({
                   <div className="flex flex-shrink-0 items-center gap-3">
                     <button
                       type="button"
-                      disabled={Boolean(doing)}
+                      disabled={Boolean(doing) || skippingAll}
                       onClick={() => void run(item, "Skipping…", item.clear)}
                       className={buttonClass("secondary", "sm")}
                     >
@@ -125,7 +134,7 @@ export function ForYouStack({
                     {item.row.onDo ? (
                       <button
                         type="button"
-                        disabled={Boolean(doing)}
+                        disabled={Boolean(doing) || skippingAll}
                         onClick={() => void run(item, "Working…", item.row.onDo!)}
                         className={buttonClass("primary", "sm")}
                       >

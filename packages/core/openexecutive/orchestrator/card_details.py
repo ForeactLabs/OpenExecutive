@@ -770,6 +770,11 @@ def quick_on_row(payload: dict[str, Any], stack: str, says: str, title: str) -> 
         # that, which the row doesn't show.
         if stack != "text" or not title or not says or payload.get("offers") or payload.get("said_input"):
             return False
+        # Who it's to, as named when it was held, must be in the row's title
+        # ("Text Dana"), not a bare "Send a text".
+        to_words = payload.get("to_words")
+        if not isinstance(to_words, str) or not to_words.strip() or to_words.strip() not in title:
+            return False
         steps = held_steps(payload)
         return len(steps) == 1 and " ".join(_words_in(steps[0]).split()) == says
     except Exception:
