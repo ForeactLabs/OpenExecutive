@@ -783,7 +783,7 @@ def test_an_asked_back_step_settles_once_its_chat_says_how_it_went(
     # asked back, and its chat settles it.
     monkeypatch.setattr(session_store, "load_messages", lambda _s: [
         {"role": "assistant", "content": "Texting Priya now.",
-         "actions": [{"summary": "Text to Priya on its way", "pending": True}]},
+         "actions": [{"summary": "Noted the tour"}, {"summary": "Text to Priya on its way", "pending": True}]},
     ])
     # Even from a turn cut off after it: never Try again, which would send
     # it twice.
@@ -819,7 +819,7 @@ def test_an_asked_back_step_settles_once_its_chat_says_how_it_went(
     [done] = take_on.finished(ME, datetime.now(UTC) - timedelta(hours=1))
     assert done.key == o2.key
     assert done.outcome == "OK, I won't tell her."
-    assert done.done == [("Booked the tour", "")]
+    assert done.done == [("Noted the tour", ""), ("Booked the tour", "")]
     # A chip in that chat says something was done, not that it was this
     # offer's step: its source isn't told.
     assert taken == []

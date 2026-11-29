@@ -218,6 +218,15 @@ def _still_coming(replies: list[dict[str, Any]]) -> bool:
     )
 
 
+def _open_end(replies: list[dict[str, Any]]) -> bool:
+    """The newest reply with chips says it failed, or that its outcome comes
+    later (a text on its way, not confirmed): not done, whatever came before,
+    and words after it don't change that."""
+    last = next((r for r in reversed(replies) if r.get("actions")), {})
+    chips = last.get("actions") or []
+    return any(isinstance(c, dict) and c.get("failed") for c in chips) or _still_coming([last])
+
+
 def _settle_asked(me: Me, offers: list[take_on.Offer]) -> None:
     """An offer whose run asked something back, or said it started something
     that reports later (a call placed, a text on its way), follows its chat.
@@ -243,13 +252,7 @@ def _settle_asked(me: Me, offers: list[take_on.Offer]) -> None:
         did = _done_chips(replies)
         question = _asked_back(replies)
         outcome = question or first_sentence(str(replies[-1].get("content") or "")) or o.outcome
-        # The newest reply with chips says it failed, or that its outcome
-        # comes later (a text on its way, not confirmed): not done, whatever
-        # came before, and words after it don't change that.
-        last = next((r for r in reversed(replies) if r.get("actions")), {})
-        chips = last.get("actions") or []
-        open_end = any(isinstance(c, dict) and c.get("failed") for c in chips) or _still_coming([last])
-        if question or open_end or not (did or o.done):
+        if question or _open_end(replies) or not (did or o.done):
             # A new question, or words alone with nothing done yet, which
             # can't tell "it went" from "it didn't": the card shows what the
             # chat said, with Start again and Hide. Once something was done
@@ -435,6 +438,12 @@ def _what_came_of_it(me: Me, offer: take_on.Offer, session_id: str, answered: bo
         follow = next((i for i, st in cards.items() if st in dl.OPEN_STATUSES), list(cards)[-1])
         status, wrote = "card", take_on.finish(me.email, key, "card", outcome=said, done=done,
                                                decision_id=follow, from_run=run)
+    elif done and _still_coming(replies):
+        # It did something and also started something whose outcome comes
+        # later (a text on its way): what it did is kept, and its chat
+        # settles it.
+        status, wrote = "asked", take_on.finish(me.email, key, "asked", outcome=said or "It answered in the chat.",
+                                                done=done, from_run=run, at=read_from)
     elif done:
         # What it did shows, even from a turn cut off at its deadline.
         status, wrote = "done", take_on.finish(me.email, key, "done", outcome=said, done=done, from_run=run)
