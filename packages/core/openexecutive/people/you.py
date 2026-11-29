@@ -105,6 +105,10 @@ _WORD_NAMES = frozenset({
     "dawn", "ray", "pat", "rob", "sue", "chase", "hunter", "frank", "earl", "page", "brook", "drew",
     "gene", "jack", "lane", "miles", "penny", "sandy", "victor", "amber", "ivy", "jade", "ruby", "river",
     "grant", "max", "rich", "sterling", "major", "cash", "bud", "stone", "glen", "norm", "guy", "price",
+    # ... or places ("Train from Paris"). Names more often a person's (Jordan,
+    # Austin, Madison) stay, so they still read "you" to that person.
+    "paris", "dallas", "georgia", "india", "china", "israel", "houston", "denver", "kent", "orlando",
+    "york", "camden", "phoenix",
 })
 
 
