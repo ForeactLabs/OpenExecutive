@@ -371,11 +371,12 @@ export default function PersonCard({
                   <p className="text-[15px] text-fg-subtle">No email</p>
                 )}
                 {aliases.map((a) => (
-                  <p key={a} className="text-sm text-fg-muted break-words">
-                    {a}
-                  </p>
+                  <div key={a}>
+                    <p className="text-sm text-fg-muted break-words">{a}</p>
+                    {/* Each address I added has its own Undo. */}
+                    {madeBy("email_alias", a.toLowerCase(), `alias-${a}`)}
+                  </div>
                 ))}
-                {madeBy("email_alias")}
               </div>,
               reachLocked ? null : pencil("Change email", () => open({ kind: "email" }, person.email ?? "", aliases.join("\n"))),
             )}
