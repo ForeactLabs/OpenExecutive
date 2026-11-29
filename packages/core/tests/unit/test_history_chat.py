@@ -208,6 +208,8 @@ def test_a_short_answer_reads_what_it_answers_but_never_quotes_it(
         # A name or date the card has and they didn't say.
         _raw(kind="answered", summary="Said the Cedar Court check-in is the 8th.", quote="it is on the 8th",
              due_date=None),
+        # A name only the card says, opening the summary.
+        _raw(kind="answered", summary="Cedar Court check-in is the 8th.", quote="it is on the 8th", due_date=None),
         # A relative day only the card says.
         _raw(kind="answered", summary="Said the holiday house check-in is tomorrow.", quote="it is on the 8th",
              due_date=None),

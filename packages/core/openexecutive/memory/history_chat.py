@@ -272,6 +272,25 @@ _ORDINAL_DAY = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)\b")
 _RELATIVE = re.compile(r"\b(?:today|tonight|tomorrow|tmrw|yesterday|next (?:week|month)|this (?:week|month)|end of (?:the )?(?:day|week|month))\b")
 
 
+def _card_says(summary: str, own: str, asked: str) -> bool:
+    """Whether a summary read with a card takes something from the card
+    that their words don't have: a name or date word (``_unsaid``), a name
+    the card has opening the summary (where ``_unsaid`` lets a capital
+    pass), or a relative day."""
+    from openexecutive.memory.history_notes import _unsaid
+
+    if _unsaid(summary, own) or _new_when(summary, own):
+        return True
+    first = re.match(r"\W*([A-Za-z][\w'-]*)", summary)
+    if first is None:
+        return False
+    word = first.group(1)
+    theirs = {w.casefold() for w in re.findall(r"[A-Za-z][\w'-]*", own)}
+    # A name in the card: capitalised there past its first word.
+    names = {w.casefold() for w in re.findall(r"[A-Za-z][\w'-]*", asked)[1:] if w[0].isupper()}
+    return word.casefold() in names and word.casefold() not in theirs
+
+
 def _new_when(summary: str, own: str) -> list[str]:
     """Relative days in ``summary`` ("tomorrow", "next week") that their own
     words don't have: a card's, not theirs."""
@@ -345,7 +364,7 @@ async def take_chat_notes(
     """The checked notes for one message. Empty on any failure. ``context``
     is what it answers: a summary may use its plain words, but each quote,
     every number, name and date word still comes from the message."""
-    from openexecutive.memory.history_notes import MAX_NOTES, _unsaid, check_note, notes_model
+    from openexecutive.memory.history_notes import MAX_NOTES, check_note, notes_model
 
     own = (text or "").strip()[:MAX_MESSAGE_CHARS]
     if not own:
@@ -363,7 +382,7 @@ async def take_chat_notes(
     kept = [
         n for n in (check_note(r, body=own, allowed=f"{own}\n{asked}") for r in raw_notes[:MAX_NOTES])
         # Names and dates are theirs alone: the card's are someone else's.
-        if n is not None and not errand_note(n) and not (asked and (_unsaid(n.summary, own) or _new_when(n.summary, own)))
+        if n is not None and not errand_note(n) and not (asked and _card_says(n.summary, own, asked))
     ]
     if asked:
         # A deadline the card states isn't one they gave: kept only when
