@@ -258,24 +258,41 @@ def errand_note(note: NewNote) -> bool:
     return _two_ways([w for w in words if w])
 
 
-_RELATIVE_DAYS = re.compile(r"\b(?:today|tonight|tomorrow|tmrw|eod|eow|next week|this week|end of)\b")
+_MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september",
+           "october", "november", "december")
+_MONTH_NUM = {**{m: i + 1 for i, m in enumerate(_MONTHS)}, **{m[:3]: i + 1 for i, m in enumerate(_MONTHS)},
+              "sept": 9}
+_DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+_MONTH_RE = "|".join(sorted(_MONTH_NUM, key=len, reverse=True))
+# "Dec 8", "8 December", "the 8th", "8th": a day of the month said as one.
+_MONTH_DAY = re.compile(rf"\b({_MONTH_RE})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b|\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({_MONTH_RE})\b")
+_ORDINAL_DAY = re.compile(r"\b(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b|\bthe\s+(\d{1,2})\b")
 
 
-def _says_when(own: str, due: str) -> bool:
-    """Whether their own words name ``due`` (an ISO date) in any usual way:
-    its day of the month ("the 8th", "Dec 8"), its month or weekday, the
-    ISO date itself, or a relative day ("tomorrow", "end of week")."""
+def _says_when(own: str, due: str, said_on: date) -> bool:
+    """Whether their own words name ``due`` (an ISO date), said on
+    ``said_on``: the date itself, "today" or "tomorrow", a weekday in the
+    week ahead, or its day of the month as a date ("Dec 4", "the 4th")."""
+    from datetime import timedelta
+
     try:
         d = date.fromisoformat(due)
     except ValueError:
         return False
     text = own.casefold()
-    if due in text or _RELATIVE_DAYS.search(text):
+    if due in text:
         return True
-    words = set(re.findall(r"[a-z]+", text))
-    names = {d.strftime("%B").casefold(), d.strftime("%b").casefold(), d.strftime("%A").casefold(),
-             d.strftime("%a").casefold()}
-    return bool(words & names) or re.search(rf"\b0?{d.day}(?:st|nd|rd|th)?\b", text) is not None
+    if re.search(r"\b(?:today|tonight)\b", text) and d == said_on:
+        return True
+    if re.search(r"\b(?:tomorrow|tmrw)\b", text) and d == said_on + timedelta(days=1):
+        return True
+    if 0 < (d - said_on).days <= 7 and re.search(rf"\b{_DAYS[d.weekday()]}\b", text):
+        return True
+    for m in _MONTH_DAY.finditer(text):
+        month, day = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(3))
+        if _MONTH_NUM.get(month) == d.month and int(day) == d.day:
+            return True
+    return any(int(m.group(1) or m.group(2)) == d.day for m in _ORDINAL_DAY.finditer(text))
 
 
 def worth_a_pass(words: str) -> bool:
@@ -336,7 +353,9 @@ async def take_chat_notes(
     if asked:
         # A deadline the card states isn't one they gave: kept only when
         # their own words have it.
-        kept = [n if not n.due_date or _says_when(own, n.due_date) else replace(n, due_date=None) for n in kept]
+        kept = [
+            n if not n.due_date or _says_when(own, n.due_date, said_on) else replace(n, due_date=None) for n in kept
+        ]
     dropped = min(len(raw_notes), MAX_NOTES) - len(kept)
     if dropped:
         logger.info("history: dropped %d chat note(s) that failed a check", dropped)

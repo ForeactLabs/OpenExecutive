@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterator
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -243,17 +243,23 @@ def test_a_deadline_only_the_card_states_is_not_kept(roster: SimpleNamespace, mo
     [note] = h.list_notes(roster.teammate)
     assert note.due_date is None
     # One their own words give, however they say it, is kept.
-    for i, (said, when) in enumerate([("I agree, I'll sign it by Dec 4", "by Dec 4"),
-                                      ("I agree to sign it on the 4th", "on the 4th"),
-                                      ("I agree to sign it Friday", "Friday"),
-                                      ("I agree to sign it tomorrow", "tomorrow")]):
-        model["notes"] = [_raw(kind="agreed", summary=f"Agreed to sign it {when}.", quote=said,
-                               due_date="2026-12-04")]
+    tomorrow = (WHEN + timedelta(days=1)).date().isoformat()
+    weekday = (WHEN + timedelta(days=3)).date()
+    cases = [("I agree, I'll sign it by Dec 4", "by Dec 4", "2026-12-04"),
+             ("I agree to sign it on the 4th", "on the 4th", "2026-12-04"),
+             (f"I agree to sign it {weekday.strftime('%A')}", weekday.strftime("%A"), weekday.isoformat()),
+             ("I agree to sign it tomorrow", "tomorrow", tomorrow)]
+    for i, (said, when, due) in enumerate(cases):
+        model["notes"] = [_raw(kind="agreed", summary=f"Agreed to sign it {when}.", quote=said, due_date=due)]
         asyncio.run(hc.note_chat_message(
             roster.teammate, text=said, channel="web", conversation_ref=f"s-{i + 2}", said_at=WHEN,
             context="Can you sign the lease by 2026-12-04?",
         ))
-    assert [n.due_date for n in h.list_notes(roster.teammate)].count("2026-12-04") == 4
+    assert sum(n.due_date is not None for n in h.list_notes(roster.teammate)) == 4
+    # Words that name some other day, or no day, never carry the card's.
+    assert not hc._says_when("Sure, I'll look at it tomorrow", "2026-12-04", WHEN.date())
+    assert not hc._says_when("Yes, I'll print 4 copies", "2026-12-04", WHEN.date())
+    assert not hc._says_when("I may sign it at the end of the call", "2026-05-04", WHEN.date())
 
 
 def test_an_answered_card_passes_on_what_it_answers(
