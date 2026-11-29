@@ -578,3 +578,14 @@ def test_a_figure_kept_again_stays_in_the_section_it_was_moved_to() -> None:
     wo.edit_figure(wo.list_figures(1)[0]["id"], person_id=1, life="work")
     wo.add_figures(1, [wo.Figure("Mortgage rate", "5.8%", "DCA statement", life="personal")], session_id="s", private=False)
     assert [(f["figure"], f["life"]) for f in wo.list_figures(1)] == [("5.8%", "work")]
+
+
+def test_a_turn_places_a_re_kept_figure_nobody_moved() -> None:
+    """A figure only ever kept as work (an old row, or one kept without a
+    section) goes to Personal when a later turn says it is personal."""
+    _keep(1, "Mortgage balance", "$312,000")
+    wo.add_figures(1, [wo.Figure("Mortgage balance", "$311,000", "statement", life="personal")],
+                   session_id="s", private=False)
+    assert [(f["figure"], f["life"]) for f in wo.list_figures(1)] == [("$311,000", "personal")]
+    _keep(1, "Mortgage balance", "$310,000")  # no section said: it keeps its own
+    assert [(f["figure"], f["life"]) for f in wo.list_figures(1)] == [("$310,000", "personal")]

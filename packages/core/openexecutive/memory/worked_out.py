@@ -149,10 +149,14 @@ def _connect(db_path: Path | None) -> sqlite3.Connection:
     conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{TABLE}_person ON {TABLE}(person_id, created_at DESC)")
     # Added in place: a table from before Work and Personal gains the column,
     # its rows work until someone says otherwise.
+    # life_moved: the person (or tidying) chose the section, so a later
+    # keep of the same thing leaves it there.
     cols = {str(r["name"]) for r in conn.execute(f"PRAGMA table_info({TABLE})")}
-    if "life" not in cols:
+    for col, decl in (("life", f"TEXT NOT NULL DEFAULT '{LIFE_WORK}'"), ("life_moved", "INTEGER NOT NULL DEFAULT 0")):
+        if col in cols:
+            continue
         try:
-            conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN life TEXT NOT NULL DEFAULT '{LIFE_WORK}'")
+            conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN {col} {decl}")
         except sqlite3.OperationalError as exc:
             # Another connection added it first.
             if "duplicate column" not in str(exc).lower():
@@ -305,22 +309,23 @@ def add_figures(
             # One row per thing: a later figure replaces any earlier one on the
             # same subject, however the subject was worded then.
             replaced = [r for r in conn.execute(
-                f"SELECT id, subject_key, figure, life FROM {TABLE} WHERE person_id = ?", (person_id,))  # noqa: S608
+                f"SELECT id, subject_key, figure, life, life_moved FROM {TABLE} WHERE person_id = ?",  # noqa: S608
+                (person_id,))
                 if (same_subject(key, str(r["subject_key"]))
                     or same_figure(key, fig.figure, str(r["subject_key"]), str(r["figure"])))
                 and int(r["id"]) not in ids]
             stale = [int(r["id"]) for r in replaced]
-            # The section a thing already has stays with it, whichever way
-            # the person (or tidying) moved it: a turn's life only places a
-            # thing kept for the first time.
+            # A section the person (or tidying) moved it to stays, whichever
+            # way; otherwise the turn's life places it, or it keeps its own.
+            moved = next((life_of(r["life"]) for r in replaced if r["life_moved"]), None)
             before = next((life_of(r["life"]) for r in replaced), None)
-            life = before or life_of(fig.life)
+            life = moved or fig.life or before or LIFE_WORK
             conn.executemany(f"DELETE FROM {TABLE} WHERE id = ?", [(i,) for i in stale])  # noqa: S608
             cur = conn.execute(
                 f"INSERT INTO {TABLE} (person_id, subject, subject_key, figure, source, as_of, "  # noqa: S608
-                "session_id, private, created_at, life) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "session_id, private, created_at, life, life_moved) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (person_id, fig.subject, key, fig.figure, fig.source, fig.as_of, session_id,
-                 1 if private else 0, now, life_of(life)),
+                 1 if private else 0, now, life_of(life), 1 if moved else 0),
             )
             ids.append(int(cur.lastrowid or 0))
         conn.execute(
@@ -401,10 +406,11 @@ def edit_figure(figure_id: int, *, person_id: int, subject: str | None = None, f
         conn.execute(f"DELETE FROM {TABLE} WHERE person_id = ? AND subject_key = ? AND id != ?",  # noqa: S608
                      (int(person_id), _key(new["subject"]), int(figure_id)))
         conn.execute(
-            f"UPDATE {TABLE} SET subject = ?, subject_key = ?, figure = ?, source = ?, life = ? "  # noqa: S608
-            "WHERE id = ? AND person_id = ?",
+            f"UPDATE {TABLE} SET subject = ?, subject_key = ?, figure = ?, source = ?, life = ?, "  # noqa: S608
+            "life_moved = ? WHERE id = ? AND person_id = ?",
             (new["subject"], _key(new["subject"]), new["figure"], new["source"],
-             life_of(life if life is not None else row["life"]), int(figure_id), int(person_id)),
+             life_of(life if life is not None else row["life"]),
+             1 if life is not None or row["life_moved"] else 0, int(figure_id), int(person_id)),
         )
         conn.commit()
         saved = conn.execute(f"SELECT * FROM {TABLE} WHERE id = ?", (int(figure_id),)).fetchone()  # noqa: S608
