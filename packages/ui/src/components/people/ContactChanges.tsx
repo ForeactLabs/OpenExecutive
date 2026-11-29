@@ -237,14 +237,7 @@ export function PersonContactNote({
         </div>
       ) : (
         note?.note && (
-          <>
-            <p className={`text-[15px] text-fg mt-1.5 break-words ${compact && !more ? "line-clamp-2" : ""}`}>{note.note}</p>
-            {compact && (note.note.length > 140 || note.topics.length > 3 || lines.length > 1) && (
-              <button type="button" onClick={() => setMore((m) => !m)} className="text-sm font-medium text-accent hover:underline">
-                {more ? "Less" : "More"}
-              </button>
-            )}
-          </>
+          <p className={`text-[15px] text-fg mt-1.5 break-words ${compact && !more ? "line-clamp-2" : ""}`}>{note.note}</p>
         )
       )}
       {error && <p className="mt-2 text-sm text-fg-muted">{error}</p>}
@@ -267,6 +260,12 @@ export function PersonContactNote({
             <li key={l}>{l}</li>
           ))}
         </ul>
+      )}
+      {/* Also with no note written: the rest of the topics and lines. */}
+      {!editing && compact && note && (note.note.length > 140 || note.topics.length > 3 || lines.length > 1) && (
+        <button type="button" onClick={() => setMore((m) => !m)} className="mt-1 text-sm font-medium text-accent hover:underline">
+          {more ? "Less" : "More"}
+        </button>
       )}
       <p className="mt-2.5 text-[12px] text-fg-subtle">
         {compact
