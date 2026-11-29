@@ -57,6 +57,8 @@ test("someone added from a call reads by their number", () => {
   assert.equal(changeLine(mobile).detail, "Mobile added: +14075550112. You had me call them.");
   const told = change({ email: "q@home.example", full_name: "Quinton", reason: "told" });
   assert.equal(changeLine(told).detail, "q@home.example. You told me how to reach them.");
+  const son = change({ action: "update", field: "role", email: "tel:4075550115", new_value: "Son", reason: "told" });
+  assert.equal(changeLine(son).detail, "Role is now Son. You told me who they are.");
 });
 
 test("the switch says what it waits on", () => {
