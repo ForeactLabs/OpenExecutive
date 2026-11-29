@@ -47,7 +47,7 @@ _COMMANDS = frozenset({
 })
 # ... unless it is one of these nouns before "to", "from" or "with": a title
 # ("Call to Dana", "Text from Dana").
-_TITLE_NOUNS = frozenset({"call", "text", "email", "message", "meeting", "chat", "note"})
+_TITLE_NOUNS = frozenset({"call", "text", "email", "message", "meeting", "chat", "note", "notes"})
 # Other ways a sentence tells someone to do something: opening with one of
 # these ("Remember to...", "Decide whether..."), a command after one of the
 # short openers ("Then ask Dana"), or "to" before a command anywhere ("time
@@ -207,6 +207,41 @@ def _at_start(text: str, i: int) -> bool:
     return not before or before[-1] in ".!?\n"
 
 
+# Words a statement opens with ("The call to Dana ended", "My call with
+# Dana"). Any other opener may be a command no list could hold ("Hand the
+# deck to Dana"), so that sentence keeps every name.
+_STATEMENT_OPENERS = frozenset({
+    "the", "a", "an", "my", "our", "i", "we", "it", "its", "this", "that", "these", "those", "there",
+    "no", "new", "today", "yesterday", "tonight", "earlier", "lunch", "dinner", "coffee", "flight",
+    "trip", "invoice", "update", "reply", "question", "request", "notes", "re", "fw", "fwd",
+})
+_NAME_THEN_VERB = re.compile(
+    rf"^\s*(?:[A-Z][\w'’.-]*\s+){{1,3}}(?:is|was|has|had|will|[a-z]+ed|{'|'.join(_IRREGULAR_PAST)})\b"
+)
+
+
+def _statement(sentence: str, names: tuple[str, ...]) -> bool:
+    """Whether ``sentence`` opens like a statement, so a name in it can
+    become "you": a past-tense or -ing word ("Called Dana", "Calling
+    Dana"), a title ("Call to Dana"), a known opener ("The call to Dana"), or
+    someone doing something ("Sam emailed Dana", "Dana asked")."""
+    text = sentence.strip()
+    if not text or text.endswith("?"):
+        return False
+    words = re.findall(r"[A-Za-z']+", text)
+    if not words:
+        return False
+    head = words[0].casefold()
+    nxt = words[1].casefold() if len(words) > 1 else ""
+    if head in _TITLE_NOUNS and nxt in ("to", "from", "with", "about", "on", "for"):
+        return True
+    if head in _STATEMENT_OPENERS or head.endswith(("ed", "ing")) or head in _IRREGULAR_PAST:
+        return True
+    if any(text.startswith(n) for n in names):
+        return True
+    return bool(_NAME_THEN_VERB.match(text))
+
+
 def _commands(sentence: str) -> bool:
     words = re.findall(r"[a-z']+", sentence.casefold())
     if not words:
@@ -241,7 +276,9 @@ def to_reader(text: str, reader: Iterable[str]) -> str:
         return text
     # Sentence by sentence, keeping what parts them.
     out = "".join(
-        part if i % 2 or _commands(part) or _YOU.search(part) or _AND_VERB.search(part) else _sentence(part, names)
+        part
+        if i % 2 or not _statement(part, names) or _commands(part) or _YOU.search(part) or _AND_VERB.search(part)
+        else _sentence(part, names)
         for i, part in enumerate(_SENTENCES.split(text))
     )
     # Half changed ("Sam emailed you and Dana replied") reads as two people:
