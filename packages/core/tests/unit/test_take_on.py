@@ -763,14 +763,20 @@ def test_an_asked_back_step_settles_once_its_chat_says_how_it_went(
     take_on.put_made(ME, [o2])
     assert client.post(f"/take-on/{o2.key}/do").status_code == 202
     seen["on_finished"](True)
+    # Chips before a new question are kept for when it is done.
     later[:] = [
-        {"content": "He picked up. Should I ask about gifts too?", "actions": []},
+        {"content": "I booked it.", "actions": [{"summary": "Booked the tour"}]},
+        {"content": "Want me to tell Priya?", "actions": []},
+    ]
+    assert client.get("/take-on").json()["offers"][0]["outcome"] == "Want me to tell Priya?"
+    later[:] = [
         {"content": "I called Quentin. They arrive the night of the 23rd.", "actions": [{"summary": "Called Quentin"}]},
     ]
     assert client.get("/take-on").json()["offers"] == []
     [done] = take_on.finished(ME, datetime.now(UTC) - timedelta(hours=1))
     assert done.key == o2.key
-    assert done.outcome == "I called Quentin." and done.done == [("Called Quentin", "")]
+    assert done.outcome == "I called Quentin."
+    assert done.done == [("Booked the tour", ""), ("Called Quentin", "")]
     assert taken == [o2.key]
     # Settled once: a second read neither writes nor tells the source again.
     client.get("/take-on")

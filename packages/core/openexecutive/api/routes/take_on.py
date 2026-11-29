@@ -225,9 +225,11 @@ def _settle_asked(me: Me, offers: list[take_on.Offer]) -> None:
             # A new question, or words alone, which can't tell "it went" from
             # "it didn't": the card shows what the chat said, with Start
             # again and Hide.
-            if take_on.finish(me.email, o.key, "asked", outcome=outcome, done=o.done, decision_id=o.decision_id,
+            # What it did meanwhile stays with it, for when it is done.
+            kept = [*o.done, *did]
+            if take_on.finish(me.email, o.key, "asked", outcome=outcome, done=kept, decision_id=o.decision_id,
                               from_asked=o.finished_at):
-                o.outcome = outcome
+                o.outcome, o.done = outcome, kept
             continue
         done = [*o.done, *did]
         if take_on.finish(me.email, o.key, "done", outcome=outcome, done=done, decision_id=o.decision_id,
