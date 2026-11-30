@@ -19,6 +19,7 @@ import OverflowMenu from "@/components/ui/OverflowMenu";
 import { useWorkspace } from "@/components/workspace/WorkspaceContext";
 import {
   getCompanyProfile,
+  getPeopleViewer,
   updateCompanyProfile,
   type CompanyProfile,
   type PageFormField,
@@ -37,7 +38,17 @@ export default function CompanyProfilePage() {
   const [notFound, setNotFound] = useState(false);
   const [saving, setSaving] = useState(false);
   const [pending, setPending] = useState<PendingValues | null>(null);
+  // The profile is administration: someone who may not change it reads it
+  // without Edit buttons. Until we know (or if asking fails) it stays
+  // editable, and the server still has the last word on a save.
+  const [readOnly, setReadOnly] = useState(false);
   const seqRef = useRef(0);
+
+  useEffect(() => {
+    getPeopleViewer()
+      .then((viewer) => setReadOnly(!viewer.can_administer))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     getCompanyProfile()
@@ -182,6 +193,7 @@ export default function CompanyProfilePage() {
                 pending={pending}
                 wording={wording}
                 layout="columns"
+                readOnly={readOnly}
               />
             </>
           )}

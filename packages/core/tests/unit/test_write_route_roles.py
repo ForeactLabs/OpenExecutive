@@ -17,6 +17,7 @@ checks the caller before it does anything else.
 from __future__ import annotations
 
 import re
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -280,3 +281,38 @@ def test_the_principal_is_let_through(app: Any) -> None:
     principal = {"x-caller-email": "ceo@example.com"}
     assert client.put("/workspace", json={}, headers=principal).status_code == 200
     assert client.patch("/agents/cso", json={"role": "Strategy"}, headers=principal).status_code == 200
+
+
+def _seed_profile(tmp_path: Path) -> Path:
+    path = tmp_path / "company" / "profile.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("name: Acme\n")
+    return path
+
+
+def test_the_principal_saves_the_company_profile(app: Any, tmp_path: Path) -> None:
+    path = _seed_profile(tmp_path)
+    client = TestClient(app)
+    principal = {"x-caller-email": "ceo@example.com"}
+    res = client.patch("/company-profile", json={"mission": "Ship it"}, headers=principal)
+    assert res.status_code == 200, res.text
+    assert "Ship it" in path.read_text()
+    # The page shows its editors to the principal and hides them from a teammate.
+    assert client.get("/people/me", headers=principal).json()["can_administer"] is True
+    assert client.get("/people/me", headers={"x-caller-email": "tia@example.com"}).json()[
+        "can_administer"
+    ] is False
+
+
+def test_anyone_saves_the_company_profile_before_a_principal_exists(
+    app: Any, tmp_path: Path
+) -> None:
+    path = _seed_profile(tmp_path)
+    with sqlite3.connect(tmp_path / "episodic.db") as conn:
+        conn.execute("UPDATE people SET is_principal = 0")
+    client = TestClient(app)
+    teammate = {"x-caller-email": "tia@example.com"}
+    assert client.get("/people/me", headers=teammate).json()["can_administer"] is True
+    res = client.patch("/company-profile", json={"mission": "First setup"}, headers=teammate)
+    assert res.status_code == 200, res.text
+    assert "First setup" in path.read_text()
