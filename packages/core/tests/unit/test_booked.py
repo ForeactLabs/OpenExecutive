@@ -78,7 +78,7 @@ def _book(person_id: int, words: str, *, hours: float = 3, session_id: str | Non
     """A text booked to go in ``hours``, from chat ``session_id``."""
     tx.save_settings(person_id, enabled=True)
     send = tx.queue_send(person_id, words, to_number="+1 617 555 0199", asked_in=session_id,
-                         send_at=NOW + timedelta(hours=hours))
+                         send_at=datetime.now(UTC) + timedelta(hours=hours))
     if session_id:
         tx.tell_later(send.id, session_id)
     return send
@@ -138,15 +138,17 @@ def test_move_followup_moves_a_booked_text(roster: SimpleNamespace) -> None:
 
 def test_taking_back_a_turn_cancels_only_what_that_turn_booked(roster: SimpleNamespace) -> None:
     pid = roster.principal.id
+    # Now, not when the module was imported: a full run reaches this test minutes later.
+    now = datetime.now(UTC)
     earlier = _book(pid, "From an earlier turn")
-    _made(earlier.id, NOW - timedelta(hours=1))
+    _made(earlier.id, now - timedelta(hours=1))
     this_turn = _book(pid, "From the turn taken back")
     other_chat = _book(pid, "From another chat", session_id="s-2")
 
     after_reply = _book(pid, "Booked by another tab after the reply")
-    _made(after_reply.id, NOW + timedelta(minutes=5))
+    _made(after_reply.id, now + timedelta(minutes=5))
 
-    taken = asyncio.run(booked.take_back(pid, "s-1", NOW - timedelta(minutes=5), NOW + timedelta(minutes=1)))
+    taken = asyncio.run(booked.take_back(pid, "s-1", now - timedelta(minutes=5), now + timedelta(minutes=1)))
 
     assert [b.booking for b in taken] == [f"text-{this_turn.id}"]
     assert _status(this_turn.id) == tx.FAILED
