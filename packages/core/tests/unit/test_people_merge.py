@@ -244,6 +244,25 @@ def test_a_primary_address_taken_mid_merge_is_a_merge_error(monkeypatch: pytest.
     assert people_store.get_person(wrong).archived is False  # type: ignore[union-attr]
 
 
+def test_another_address_given_to_someone_mid_merge_is_a_merge_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    wrong = _contact("q117", email="q117@home.example")
+    people_store.set_person_emails(wrong, ["q@home.example"])
+    right = _contact("Quinton", email="quinton@example.com")
+    sam = _contact("Sam")
+    real = people_store.address_holder
+
+    def _late(address: str, *args: Any, **kwargs: Any) -> int | None:
+        found = real(address, *args, **kwargs)
+        people_store.update_person(sam, email="q@home.example")
+        return found
+
+    monkeypatch.setattr(people_store, "address_holder", _late)
+    with pytest.raises(MergeError):
+        merge_into(wrong, right)
+    assert people_store.get_person(right).email_aliases == []  # type: ignore[union-attr]
+    assert people_store.get_person(wrong).archived is False  # type: ignore[union-attr]
+
+
 def test_a_merged_address_is_not_a_removed_one() -> None:
     from openexecutive.people.contact_keeper import _archived_address
 

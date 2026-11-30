@@ -166,6 +166,19 @@ def merge_into(source_id: int, target_id: int, db_path: Path | None = None) -> P
     return merged
 
 
+def _not_taken(conn: sqlite3.Connection, address: str, source_id: int, target_id: int) -> None:
+    """Raise when someone other than the two is given ``address`` (inside
+    ``_write``'s transaction: people.email has no unique index)."""
+    norm = store.normalize_email(address)
+    taken = conn.execute(
+        "SELECT 1 FROM people WHERE archived = 0 AND id NOT IN (?, ?) AND LOWER(TRIM(email)) = ?"
+        " UNION SELECT 1 FROM person_emails WHERE email_norm = ? AND person_id != ?",
+        (source_id, target_id, norm, norm, target_id),
+    ).fetchone()
+    if taken is not None:
+        raise MergeError("One of their addresses is already on someone else")
+
+
 def _write(
     source: Person, target: Person, primary: str | None, aliases: list[str], now: str, db_path: Path | None,
 ) -> None:
@@ -187,13 +200,7 @@ def _write(
             # people.email has no unique index, so look again inside the
             # transaction: someone may have been given it since the check.
             norm = store.normalize_email(primary)
-            taken = conn.execute(
-                "SELECT 1 FROM people WHERE archived = 0 AND id NOT IN (?, ?) AND LOWER(TRIM(email)) = ?"
-                " UNION SELECT 1 FROM person_emails WHERE email_norm = ? AND person_id != ?",
-                (source_id, target_id, norm, norm, target_id),
-            ).fetchone()
-            if taken is not None:
-                raise MergeError("One of their addresses is already on someone else")
+            _not_taken(conn, primary, source_id, target_id)
             # Only into an empty address: a card edit saved since the read
             # above keeps its address, and this one joins as another.
             conn.execute(
@@ -205,6 +212,9 @@ def _write(
             if store.normalize_email(now_email or "") != norm:
                 aliases = [primary, *aliases]
         for address in aliases:
+            # The index on person_emails covers other addresses, not a
+            # primary someone was given since the check in merge_into.
+            _not_taken(conn, address, source_id, target_id)
             conn.execute(
                 "INSERT INTO person_emails (person_id, email, email_norm, source, created_at)"
                 " VALUES (?, ?, ?, 'merged', ?)",
