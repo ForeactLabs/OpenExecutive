@@ -161,13 +161,22 @@ async def take_back(
 # --------------------------------------------------------------------------- #
 
 
-def _text(send: Any) -> Booking:
+def _text(send: Any, known: dict[str, str] | None = None) -> Booking:
+    """``send`` as a booking. ``known`` keeps who each number is across one
+    listing, so People is read once per number, not once per text."""
     from openexecutive.delegation import texts
 
+    key = f"{send.conversation_id or ''}|{send.to_number or ''}"
+    if known is None or key not in known:
+        who = texts.send_who(send)
+        if known is not None:
+            known[key] = who
+    else:
+        who = known[key]
     return Booking(
         booking=f"text-{send.id}",
         kind="text",
-        who=texts.send_who(send),
+        who=who,
         at=str(send.send_at or ""),
         says=" ".join(str(send.text or "").split())[:200],
         created_at=str(send.created_at or ""),
@@ -180,7 +189,8 @@ def _texts_mine(person_id: int) -> list[Booking]:
 
     if not texts.available():
         return []
-    return [_text(s) for s in texts.booked(person_id)]
+    known: dict[str, str] = {}
+    return [_text(s, known) for s in texts.booked(person_id)]
 
 
 def _send_id(raw: str) -> int | None:

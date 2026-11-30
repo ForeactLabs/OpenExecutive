@@ -206,3 +206,39 @@ def test_home_lists_a_booked_text_with_its_time_and_stop_cancels_it(
         "stopped": True,
     }
     assert _status(mine.id) == tx.FAILED
+
+
+def test_the_chat_review_names_a_booked_text_by_its_person_and_words(roster: SimpleNamespace) -> None:
+    from openexecutive.memory import chat_review as cr
+
+    mine = _book(roster.principal.id, "Running late, there by 3")
+    bens = _book(roster.teammate.id, "Ben's own")
+
+    with set_session(_web(roster.principal)):
+        target = cr._target_text("cancel_followup", {"booking": f"text-{mine.id}"})
+        # Their words name it: the review may cancel it.
+        assert cr._not_named(target, "cancel the text saying I'm running late, she called") is None
+        # Another person's booking names nothing, so the review leaves it.
+        assert cr._target_text("cancel_followup", {"booking": f"text-{bens.id}"}) == ""
+
+
+def test_the_chip_names_the_booked_text_it_cancelled_or_moved() -> None:
+    from openexecutive.orchestrator.action_chips import summarize_action
+
+    cancelled = summarize_action(
+        tool_name="cancel_followup", tool_input={"booking": "text-12"},
+        tool_result=json.dumps({"status": "cancelled", "booking": "text-12", "summary": "Cancelled: Text to Dana"}),
+    )
+    assert cancelled is not None and cancelled["summary"] == "Cancelled: Text to Dana"
+    moved = summarize_action(
+        tool_name="move_followup", tool_input={"booking": "text-12"},
+        tool_result=json.dumps({"status": "moved", "booking": "text-12", "summary": "Moved: Text to Dana",
+                                "run_at": "2026-12-01T14:00:00+00:00"}),
+    )
+    assert moved is not None and moved["summary"].startswith("Moved: Text to Dana to ")
+    # A follow-up still reads as before.
+    plain = summarize_action(
+        tool_name="cancel_followup", tool_input={"action_id": 3},
+        tool_result=json.dumps({"status": "cancelled", "action_id": 3}),
+    )
+    assert plain is not None and plain["summary"] == "Cancelled a follow-up"
