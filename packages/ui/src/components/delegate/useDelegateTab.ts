@@ -9,19 +9,27 @@ import { HOME_VIEW, tabForClick, tabFromHash, type DelegateTab } from "@/lib/rea
 // including a link clicked while the page is already open: the app's own
 // links change the address without a hashchange, so a click on one is read
 // here too. Opening a view from the page adds it to history, so Back returns
-// to the page; a reload or a shared link opens the same view.
+// to the page; a reload or a shared link opens the same view. Going back to
+// the page from a view opened that way steps back in history too, so the
+// page isn't in history twice.
 
 let current: DelegateTab | null = null;
+// The open view was opened from the page in this visit, one entry after it.
+let openedFromHome = false;
 const listeners = new Set<() => void>();
 
 function set(tab: DelegateTab) {
   if (tab === current) return;
+  if (tab !== HOME_VIEW) openedFromHome = current === HOME_VIEW;
   current = tab;
   listeners.forEach((fn) => fn());
 }
 
 function fromAddress() {
-  set(tabFromHash(window.location.hash));
+  const tab = tabFromHash(window.location.hash);
+  set(tab);
+  // Back, Forward or a typed hash: history no longer matches a click from the page.
+  openedFromHome = false;
 }
 
 function onClick(event: MouseEvent) {
@@ -50,6 +58,7 @@ function subscribe(fn: () => void) {
     listeners.delete(fn);
     if (listeners.size === 0) {
       current = null;
+      openedFromHome = false;
       window.removeEventListener("hashchange", fromAddress);
       window.removeEventListener("popstate", fromAddress);
       document.removeEventListener("click", onClick, true);
@@ -64,8 +73,13 @@ function snapshot(): DelegateTab {
 export function useDelegateTab(): [DelegateTab, (tab: DelegateTab) => void] {
   const tab = useSyncExternalStore<DelegateTab>(subscribe, snapshot, () => HOME_VIEW);
   const pick = useCallback((next: DelegateTab) => {
-    const url = next === HOME_VIEW ? window.location.pathname + window.location.search : `#${next}`;
     const from = tabFromHash(window.location.hash);
+    if (next === HOME_VIEW && from !== HOME_VIEW && openedFromHome) {
+      // The page is the entry just before this one: go back to it.
+      window.history.back();
+      return;
+    }
+    const url = next === HOME_VIEW ? window.location.pathname + window.location.search : `#${next}`;
     if (from === HOME_VIEW && next !== HOME_VIEW) window.history.pushState(window.history.state, "", url);
     else window.history.replaceState(window.history.state, "", url);
     set(next);

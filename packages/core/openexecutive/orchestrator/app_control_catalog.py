@@ -1139,6 +1139,7 @@ _SCREENS = (
     ("notifications", "/settings/notifications", "Settings, Notifications"),
     ("act_as_me", "/settings/act-as-me", "Handled, Your email"),
     ("as_me", "/delegate#as-me", "Handled, Keeping things moving"),
+    ("standing", "/delegate#standing", "Handled, Standing work"),
     ("approvals", "/delegate#approvals", "Handled, When it asks you first"),
     ("memory_settings", "/settings/memory", "Settings, Memory"),
     ("people", "/people", "People"),
