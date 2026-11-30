@@ -107,8 +107,8 @@ function AskRow({
   // The answer sent from the row, if any (askStage's `sentAnswer`).
   const [sentAnswer, setSentAnswer] = useState(() => ask.answer);
   const count = useRef(0);
-  // How many messages the chat had when the row last marked it read.
-  const readUpTo = useRef(0);
+  // The reply the row last marked read.
+  const readReply = useRef<number | null>(null);
   // Looks in a row that couldn't read the chat (gone, or no longer theirs).
   const misses = useRef(0);
   // Failed looks at each held card in a row: a passing blip retries, and only
@@ -139,11 +139,17 @@ function AskRow({
       misses.current = 0;
       count.current = messages.length;
       const stage = askStage(messages, asked, Date.now(), before, doneTools, sentAnswer);
-      // The row now shows the reply, so it isn't new on Chats: read the chat
-      // once (not a peek) for what this look saw.
-      if ((stage.stage === "done" || stage.stage === "waiting") && readUpTo.current < messages.length) {
-        readUpTo.current = messages.length;
-        void getSessionMessages(ask.session).catch(() => {});
+      // The row now shows its reply, so that reply isn't new on Chats: mark
+      // it, and only it, read (the rest of the chat stays as it was).
+      if (stage.stage === "done" || stage.stage === "waiting") {
+        const shown = stage.reply;
+        const replyId = messages
+          .slice(before)
+          .find((m) => m.role === "assistant" && (m.content || "").trim() === shown)?.id;
+        if (typeof replyId === "number" && readReply.current !== replyId) {
+          readReply.current = replyId;
+          void getSessionMessages(ask.session, { reply: replyId }).catch(() => {});
+        }
       }
       const cards: Record<number, string> = {};
       if (stage.stage === "waiting") {

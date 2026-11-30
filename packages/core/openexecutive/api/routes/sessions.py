@@ -41,6 +41,7 @@ from openexecutive.memory.session_store import (
     list_sessions,
     list_shared_with_person,
     load_messages,
+    mark_one_reply_seen,
     mark_seen,
     rename_session,
     rewind_last_turn,
@@ -361,7 +362,9 @@ def get_session(session_id: str, request: Request) -> SessionSummary:
 
 
 @router.get("/sessions/{session_id:session}/messages")
-def get_session_messages(session_id: str, request: Request, read: bool = True) -> list[dict]:
+def get_session_messages(
+    session_id: str, request: Request, read: bool = True, reply: int | None = None
+) -> list[dict]:
     """The chat's messages. In a shared chat each person's message also says
     who wrote it (``sender_person_id``, ``sender_name``). The last reply
     carries ``held_steps`` while what its turn held for an outside read still
@@ -378,12 +381,17 @@ def get_session_messages(session_id: str, request: Request, read: bool = True) -
     messages = load_messages(session_id, with_senders=bool(names))
     # Reading the chat is reading what it says: what was new to the caller
     # here no longer is (``mark_seen``), up to what this read returned. A page
-    # only checking on a chat (``read=false``) leaves it new. A failed mark
-    # leaves it new too, and never fails the read.
+    # only checking on a chat (``read=false``) leaves it new; one that shows a
+    # single reply from it (``reply``, an ask's answer on its row) marks only
+    # that (``mark_one_reply_seen``). A failed mark leaves it new too, and
+    # never fails the read.
     if caller is not None and read:
-        newest = max((m["id"] for m in messages if isinstance(m.get("id"), int)), default=0)
+        ids = {m["id"] for m in messages if isinstance(m.get("id"), int)}
         try:
-            mark_seen(session_id, caller, newest)
+            if reply is None:
+                mark_seen(session_id, caller, max(ids, default=0))
+            elif reply in ids:
+                mark_one_reply_seen(session_id, caller, reply)
         except Exception:
             logger.exception("sessions: couldn't mark %s read", session_id)
     # A reply's steps that name the reader say "you" to them; they are saved

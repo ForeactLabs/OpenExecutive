@@ -386,6 +386,21 @@ def mark_reply_seen(
     return True
 
 
+def mark_one_reply_seen(session_id: str, person_id: int, reply_id: int, db_path: Path = DB_PATH) -> bool:
+    """Mark one reply a page showed the person read (an ask's answer on its
+    row), unless a reply they haven't read comes before it: one mark covers
+    every id below it, and that one they never saw. Whether it marked."""
+    with _get_conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT up_to FROM chat_seen WHERE session_id = ? AND person_id = ?",
+            (session_id, person_id),
+        ).fetchone()
+    since = int(row["up_to"]) if row is not None else 0
+    if reply_id <= since:
+        return True
+    return mark_reply_seen(session_id, person_id, reply_id, since, db_path=db_path)
+
+
 def _unread_by_session(conn: Any, caller_person_id: int) -> dict[str, int]:
     """How many of the Executive's messages in each of the caller's own chats
     came after what they last read (``mark_seen``). A chat app's conversation

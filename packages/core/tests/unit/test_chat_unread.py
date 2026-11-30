@@ -178,3 +178,29 @@ def test_deleting_a_chat_forgets_how_far_it_was_read(db: Path) -> None:
     session_store.delete_session("c1", db_path=db)
     with sqlite3.connect(db) as conn:
         assert conn.execute("SELECT COUNT(*) FROM chat_seen").fetchone()[0] == 0
+
+
+def test_a_row_marking_its_own_reply_leaves_an_earlier_report_new(
+    client: TestClient, people: dict[str, int], db: Path
+) -> None:
+    _chat("c1", people["alex"], db)
+    save_message("c1", "assistant", "Quentin answered.", db_path=db)  # never seen
+    save_message("c1", "user", "Text Quentin thanks", db_path=db)
+    answer = save_message("c1", "assistant", "Texted Quentin.", db_path=db)
+    assert client.get(f"/sessions/c1/messages?reply={answer}", headers=ALEX).status_code == 200
+    assert client.get("/sessions/unread", headers=ALEX).json() == {"chats": 1}
+
+
+def test_a_row_marking_its_reply_with_nothing_unread_before_it(
+    client: TestClient, people: dict[str, int], db: Path
+) -> None:
+    _chat("c1", people["alex"], db)
+    save_message("c1", "user", "Text Quentin thanks", db_path=db)
+    answer = save_message("c1", "assistant", "Texted Quentin.", db_path=db)
+    later = save_message("c1", "assistant", "Quentin replied: you're welcome.", db_path=db)
+    assert client.get(f"/sessions/c1/messages?reply={answer}", headers=ALEX).status_code == 200
+    listed = {r["session_id"]: r for r in client.get("/sessions", headers=ALEX).json()}
+    assert listed["c1"]["unread"] == 1  # the later reply, not the row's
+    # A reply id from another chat marks nothing.
+    assert client.get(f"/sessions/c1/messages?reply={later + 100}", headers=ALEX).status_code == 200
+    assert client.get("/sessions/unread", headers=ALEX).json() == {"chats": 1}

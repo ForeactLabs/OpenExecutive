@@ -1372,14 +1372,14 @@ export async function startBackgroundChat(message: string, sessionId?: string): 
 }
 
 /** A chat's messages. Reading them marks the chat read for the caller (the
- * Chats badge), unless `peek`: a page only checking on a chat leaves it new. */
+ * Chats badge), unless `peek`: a page only checking on a chat leaves it new.
+ * `reply`: the page shows only that reply, so only it is marked read. */
 export async function getSessionMessages(
   sessionId: string,
-  { peek = false }: { peek?: boolean } = {},
+  { peek = false, reply }: { peek?: boolean; reply?: number } = {},
 ): Promise<ChatMessage[]> {
-  const res = await fetch(
-    `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/messages${peek ? "?read=false" : ""}`,
-  );
+  const query = peek ? "?read=false" : reply !== undefined ? `?reply=${reply}` : "";
+  const res = await fetch(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/messages${query}`);
   if (!res.ok) throw new Error("Failed to load session messages");
   const messages = (await res.json()) as ChatMessage[];
   // Reading the chat marked it read on the server: the badge reads again.
