@@ -211,3 +211,12 @@ def test_an_address_taken_mid_merge_is_a_merge_error(monkeypatch: pytest.MonkeyP
     with pytest.raises(MergeError):
         merge_into(wrong, right)
     assert people_store.get_person(wrong).archived is False  # type: ignore[union-attr]
+
+
+def test_merge_keeps_a_chat_app_id_the_right_person_lacks() -> None:
+    wrong = people_store.upsert_person(full_name="Quinton R", slack_user_id="U123")
+    right = people_store.upsert_person(full_name="Quinton", email="quinton@home.example", slack_user_id=None)
+    merged = merge_into(wrong, right)
+    assert merged.slack_user_id == "U123"
+    found = people_store.find_person_by_slack_id("U123")
+    assert found is not None and found.id == right

@@ -9,20 +9,20 @@ entry knows onto the right one, then deletes the wrong entry the way
   (the address, when they have none yet; otherwise other addresses), so
   mail from it reaches them from now on.
 - **Contact details:** each phone, website or profile they don't have yet.
-- **Role, company, relationship:** only where the right person's is empty.
-
+- **Role, company, relationship, chat app ids (Slack, Telegram, Discord):**
+  only where the right person's is empty, so someone who wrote from a chat
+  app still reaches the Executive there.
 - **Open loops:** what they owe, onto a team member (a contact is never
   chased, so a contact's close with the wrong entry).
 
-Nothing else moves (chat app ids, approvals, the Executive's notes): those
-are about how someone signs in or is chased, and a wrong entry has none
-worth keeping. Who may do this is who may archive (the People write rules
+Nothing else moves (approvals, availability, the Executive's notes): a
+wrong entry has none worth keeping. Who may do this is who may archive (the People write rules
 in ``api.routes.people``); nothing here decides it.
 
 ``likely_same`` finds who an entry is probably a duplicate of, for the card
 to offer Merge: someone whose name holds all of its name words (or the
-reverse), or, for an entry named like an
-address ("q117"), someone whose name starts with the same letter.
+reverse), or, for an entry named like an address ("q117"), someone whose
+name starts with the same letter. Never the owner on a guess.
 """
 from __future__ import annotations
 
@@ -202,6 +202,9 @@ def _write(
                 ("role", source.role, target.role),
                 ("company", source.company, target.company),
                 ("relationship", source.relationship, target.relationship),
+                ("slack_user_id", source.slack_user_id or "", target.slack_user_id or ""),
+                ("telegram_chat_id", source.telegram_chat_id or "", target.telegram_chat_id or ""),
+                ("discord_user_id", source.discord_user_id or "", target.discord_user_id or ""),
             ) if value.strip() and not current.strip()
         ]
         sets = ", ".join(f"{column} = ?" for column, _ in fill)
