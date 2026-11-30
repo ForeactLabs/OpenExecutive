@@ -729,8 +729,8 @@ def _named_before_addresses(text: str) -> list[tuple[str, str]]:
             if not _NAME_WORD_RE.fullmatch(w):  # "dear", "Cc:", "with"
                 break
             name.insert(0, w)
-        if name:
-            out.append((" ".join(name), m.group(1).lower()))
+        # Each word may start the name ("From Dana", "Meeting With Dana").
+        out += [(" ".join(name[i:]), m.group(1).lower()) for i in range(len(name))]
     return out
 
 
