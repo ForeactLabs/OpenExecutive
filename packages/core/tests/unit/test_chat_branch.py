@@ -504,3 +504,33 @@ def test_a_late_second_ask_never_brings_back_a_kept_offer(people: dict[str, int]
     # The other tab's ask for the same reply comes back now.
     assert not chat_branch.note_offer(sid, dict(offer))
     assert chat_branch.saved_offer(sid, last) is None
+
+
+def test_what_was_kept_of_the_moved_turns_goes_with_them(people: dict[str, int]) -> None:
+    import sqlite3
+
+    sid = _sentry_then_stripe(people["alex"])
+    path = episodic.DB_PATH
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "CREATE TABLE chat_review_turns (id INTEGER PRIMARY KEY, session_id TEXT, message TEXT, created_at TEXT)"
+        )
+        conn.execute(
+            "INSERT INTO chat_review_turns (session_id, message, created_at) VALUES (?, 'sentry?', '2026-01-01T00:00:00+00:00')",
+            (sid,),
+        )
+        conn.execute(
+            "INSERT INTO chat_review_turns (session_id, message, created_at) VALUES (?, 'stripe?', '2999-01-01T00:00:00+00:00')",
+            (sid,),
+        )
+    moved = chat_branch.move_turns(sid, _reply_ids(sid)[1], "web-2", "Stripe", "", people["alex"])
+    assert moved is not None
+
+    def kept() -> dict[str, str]:
+        with sqlite3.connect(path) as conn:
+            return dict(conn.execute("SELECT message, session_id FROM chat_review_turns").fetchall())
+
+    # Deleting the new chat now deletes what the nightly review kept of it.
+    assert kept() == {"sentry?": sid, "stripe?": "web-2"}
+    assert chat_branch.undo_move(moved["move_id"]) == sid
+    assert kept() == {"sentry?": sid, "stripe?": sid}

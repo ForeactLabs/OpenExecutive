@@ -83,14 +83,15 @@ def move_turns(
             "UPDATE chat_messages SET session_id = ? WHERE session_id = ? AND id > ?",
             (new_session_id, session_id, since),
         )
-        # What the moved turns booked to go later is the new chat's: a Try
-        # again there takes it back, and how it went is told there.
+        # What the moved turns booked or left behind is the new chat's: a
+        # Try again there takes a booking back, how it went is told there,
+        # and deleting that chat deletes what was kept of its turns.
         # A turn's messages are saved when it ends, so what it booked
         # predates its own messages: cut at the reply before it instead.
         cut = conn.execute(
             "SELECT created_at FROM chat_messages WHERE id = ?", (since,)
         ).fetchone()
-        _repoint_bookings(conn, session_id, new_session_id, str(cut["created_at"]))
+        _repoint_turn_rows(conn, session_id, new_session_id, str(cut["created_at"]))
         # An earlier move out of the part that moved now leaves its note
         # (and its Undo) in the new chat, under the reply it follows.
         conn.execute(
@@ -145,7 +146,7 @@ def undo_move(move_id: int, db_path: Path = DB_PATH) -> str | None:
         conn.execute(
             "UPDATE chat_messages SET session_id = ? WHERE session_id = ?", (from_id, to_id)
         )
-        _repoint_bookings(conn, to_id, str(from_id), None)
+        _repoint_turn_rows(conn, to_id, str(from_id), None)
         # Notes of moves made out of the new chat come back with its messages.
         conn.execute(
             "UPDATE chat_moves SET from_session_id = ? WHERE from_session_id = ? AND undone_at IS NULL",
@@ -158,21 +159,33 @@ def undo_move(move_id: int, db_path: Path = DB_PATH) -> str | None:
         return str(from_id)
 
 
-# Texts booked from a chat (delegation.texts): the chat told how one went,
-# and the chat whose person asked for it.
-_TEXT_SENDS = "delegation_text_sends"
+# What other stores keep per turn under the chat's id, as (table, the
+# column naming the chat, when the row was written): texts booked from it
+# (delegation.texts: the chat told how one went, and the one whose person
+# asked), its turns kept for the nightly review (memory.chat_review), the
+# questions it couldn't answer (memory.knowledge_gaps) and asks it noticed
+# repeating (workflows.repeat_asks). They follow the turns they came from.
+_TURN_ROWS = (
+    ("delegation_text_sends", "tell_session", "created_at"),
+    ("delegation_text_sends", "asked_in", "created_at"),
+    ("chat_review_turns", "session_id", "created_at"),
+    ("knowledge_gap_asks", "session_id", "asked_at"),
+    ("repeat_asks", "session_id", "created_at"),
+)
 
 
-def _repoint_bookings(conn: Any, from_id: str, to_id: str, since: str | None) -> None:
-    """Texts booked from ``from_id`` after ``since`` (an ISO time; None: any)
-    now belong to ``to_id``."""
-    if conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (_TEXT_SENDS,)
-    ).fetchone() is None:
-        return
-    for column in ("tell_session", "asked_in"):
+def _repoint_turn_rows(conn: Any, from_id: str, to_id: str, since: str | None) -> None:
+    """Rows kept for chat ``from_id``'s turns written after ``since`` (an
+    ISO time; None: all of them) now belong to ``to_id``."""
+    present = {
+        str(r[0]) for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+    }
+    for table, column, written in _TURN_ROWS:
+        if table not in present:
+            continue
         conn.execute(
-            f"UPDATE {_TEXT_SENDS} SET {column} = ? WHERE {column} = ? AND (? IS NULL OR created_at > ?)",
+            f"UPDATE {table} SET {column} = ? "  # noqa: S608 - constant names only
+            f"WHERE {column} = ? AND (? IS NULL OR {written} > ?)",
             (to_id, from_id, since, since),
         )
 
