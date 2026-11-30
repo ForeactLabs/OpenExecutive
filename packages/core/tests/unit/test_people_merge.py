@@ -173,7 +173,9 @@ def test_move_loops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         )
     assert open_loops.move_loops(7, 9, db_path=path) == 1
     with episodic._get_conn(path) as conn:
-        assert conn.execute("SELECT assigned_to_person_id FROM scheduled_actions").fetchone()[0] == 9
+        row = conn.execute("SELECT assigned_to_person_id, channel_ref, scope_key FROM scheduled_actions").fetchone()
+    assert (row[0], row[1]) == (9, "person:9")
+    assert row[2] == open_loops._scope_key(9, "reply")
 
 
 def test_a_teammate_sees_no_contacts_among_likely_same_and_cannot_merge(client: TestClient) -> None:

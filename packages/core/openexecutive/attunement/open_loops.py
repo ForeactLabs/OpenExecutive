@@ -992,12 +992,24 @@ def move_loops(from_person_id: int, to_person_id: int, *, db_path: Path | None =
     if not resolved.exists():
         return 0
     with _get_conn(resolved) as conn:
-        cursor = conn.execute(
-            "UPDATE scheduled_actions SET assigned_to_person_id = ? WHERE kind = ? "
+        rows = conn.execute(
+            "SELECT id, intent_text, private_to_person_id FROM scheduled_actions WHERE kind = ? "
             "AND awaiting_response_since IS NOT NULL AND assigned_to_person_id = ?",
-            (to_person_id, OPEN_LOOP_KIND, from_person_id),
-        )
-        return cursor.rowcount
+            (OPEN_LOOP_KIND, from_person_id),
+        ).fetchall()
+        # As a reassignment does (update_open_loop): the owner, where nudges
+        # go, and the key that keeps the same task from being added twice.
+        for row in rows:
+            conn.execute(
+                "UPDATE scheduled_actions SET assigned_to_person_id = ?, channel_ref = ?, scope_key = ? "
+                "WHERE id = ?",
+                (
+                    to_person_id, f"person:{to_person_id}",
+                    _scope_key(to_person_id, row["intent_text"] or "", row["private_to_person_id"]),
+                    row["id"],
+                ),
+            )
+        return len(rows)
 
 
 def expire_open_loops(
