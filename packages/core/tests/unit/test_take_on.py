@@ -1466,6 +1466,9 @@ def test_no_step_goes_to_the_person_it_is_offered_to() -> None:
     guest = maker.Inputs("MEETINGS THAT ENDED TODAY\n- Renewal call Dana <dana@cust.example>", calendar=False,
                          apps=[], team=[], me=[("Dana Ross", "dana@co.example")])
     assert len(maker.check(renewal, guest, set())) == 1
+    cc = maker.Inputs("INBOUND\n- Cc: Dana <dana@cust.example>", calendar=False, apps=[], team=[],
+                      me=[("Dana Ross", "dana@co.example")])
+    assert len(maker.check(renewal, cc, set())) == 1
     # The reader in their own inbox (a note to self) is not a namesake.
     self_note = maker.Inputs("INBOUND\n- x", calendar=False, apps=[], team=[], me=[("Rufus Smith", "rufus@co.example")],
                              senders=[("Rufus Smith", "rufus@co.example")])

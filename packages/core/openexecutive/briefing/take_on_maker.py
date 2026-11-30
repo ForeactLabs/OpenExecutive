@@ -690,6 +690,7 @@ def _asks_someone_else(title: str, to: str, team: list[tuple[str, str]]) -> bool
     return False
 
 
+_NAME_WORD_RE = re.compile(r"[A-Z][\w'’.-]*")
 _BRACKETED_RE = re.compile(r"<([^<>\s@]{1,64}@[^<>\s]{1,253})>")
 
 
@@ -702,7 +703,7 @@ def _named_before_addresses(text: str) -> list[tuple[str, str]]:
         start = max(text.rfind(c, 0, m.start()) for c in "\n>,") + 1
         name: list[str] = []
         for w in reversed(text[start : m.start()].split()[-3:]):
-            if not w[:1].isupper():
+            if not _NAME_WORD_RE.fullmatch(w):  # "dear", "Cc:", "with"
                 break
             name.insert(0, w)
         if name:
