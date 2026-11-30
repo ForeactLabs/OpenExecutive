@@ -407,6 +407,13 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     setRedoError(null);
     try {
       const back = await undoChatMove(moveId);
+      if (back === adoptedSessionIdRef.current) {
+        // Undone from the chat the messages went back to: it stays open,
+        // so read it again in place (opening the same chat changes nothing).
+        await reloadMessages();
+        loadBranch(back, false);
+      }
+      // Also refreshes the chat list, where the new chat is gone.
       onOpenChat?.(back);
     } catch (err) {
       setRedoError(err instanceof Error ? err.message : "Couldn't put these messages back.");
