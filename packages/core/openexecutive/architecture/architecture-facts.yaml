@@ -2689,7 +2689,9 @@ memory:
     are the old chat's, records a chat_moves row and leaves a Moved to note
     in the old chat. The chat's kept files (conversation_files) are copied
     over, mail marks kept, and a member shared on one side only sees the
-    background, not the other chat's id or title. The new chat keeps up to three lines of background
+    background, not the other chat's id or title.
+    A move from an earlier point carries an earlier move's note along;
+    Undo brings back the notes of moves made out of the chat it removes. The new chat keeps up to three lines of background
     from the earlier messages; the Executive reads it before the first
     message while the chat's start is in the history window
     (Session.carried_background), in the user turn, never a cached block.

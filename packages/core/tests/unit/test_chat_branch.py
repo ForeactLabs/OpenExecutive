@@ -366,3 +366,35 @@ def test_a_member_shared_on_one_side_sees_the_background_but_not_the_other_chat(
     session_store.set_shares(new_id, [people["sabin"]], people["alex"])
     assert client.get(f"/sessions/{sid}", headers=SABIN).json()["moved_out"][0]["session_id"] == new_id
     assert client.get(f"/sessions/{new_id}", headers=SABIN).json()["carried_from"]["title"] == "Recent Sentry issues review"
+
+
+def test_an_earlier_move_takes_a_later_moves_note_along(people: dict[str, int]) -> None:
+    sid = _sentry_then_stripe(people["alex"])
+    first, second, third = _reply_ids(sid)
+    later = chat_branch.move_turns(sid, third, "web-b", "Balance", "", people["alex"])
+    earlier = chat_branch.move_turns(sid, second, "web-c", "Stripe", "", people["alex"])
+    assert later is not None and earlier is not None
+    # The note under the second reply is where that reply now is.
+    assert [m["session_id"] for m in chat_branch.moves_out(sid)] == ["web-c"]
+    assert [(m["session_id"], m["after_message_id"]) for m in chat_branch.moves_out("web-c")] == [("web-b", second)]
+    # Undoing the later move puts its messages back after that reply.
+    assert chat_branch.undo_move(later["move_id"]) == "web-c"
+    assert _reply_ids("web-c") == [second, third]
+    # And undoing the earlier one brings everything home.
+    assert chat_branch.undo_move(earlier["move_id"]) == sid
+    assert len(session_store.load_messages(sid)) == 6
+
+
+def test_undo_brings_back_the_notes_of_moves_made_from_the_new_chat(people: dict[str, int]) -> None:
+    sid = _sentry_then_stripe(people["alex"])
+    _, second, third = _reply_ids(sid)
+    out = chat_branch.move_turns(sid, second, "web-c", "Stripe", "", people["alex"])
+    assert out is not None
+    nested = chat_branch.move_turns("web-c", third, "web-d", "Balance", "", people["alex"])
+    assert nested is not None
+    # The first move is taken back with the second still standing: its note
+    # comes home under the reply it follows, and its own Undo still works.
+    assert chat_branch.undo_move(out["move_id"]) == sid
+    assert [(m["session_id"], m["after_message_id"]) for m in chat_branch.moves_out(sid)] == [("web-d", second)]
+    assert chat_branch.undo_move(nested["move_id"]) == sid
+    assert _reply_ids(sid) == [_reply_ids(sid)[0], second, third]

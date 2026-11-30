@@ -82,11 +82,21 @@ def move_turns(
             "UPDATE chat_messages SET session_id = ? WHERE session_id = ? AND id > ?",
             (new_session_id, session_id, since),
         )
+        # An earlier move out of the part that moved now leaves its note
+        # (and its Undo) in the new chat, under the reply it follows.
+        conn.execute(
+            "UPDATE chat_moves SET from_session_id = ? "
+            "WHERE from_session_id = ? AND undone_at IS NULL AND after_message_id > ?",
+            (new_session_id, session_id, since),
+        )
+        # The newest message anywhere when the move was made: a message in
+        # the new chat past it was written there since, so Undo stops.
+        newest = conn.execute("SELECT MAX(id) AS id FROM chat_messages").fetchone()
         cur = conn.execute(
             "INSERT INTO chat_moves (from_session_id, to_session_id, after_message_id, "
             "first_message_id, last_message_id, message_count, summary, moved_by, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (session_id, new_session_id, since, ids[0], ids[-1], len(ids), summary, owner_person_id, now),
+            (session_id, new_session_id, since, ids[0], int(newest["id"]), len(ids), summary, owner_person_id, now),
         )
         conn.execute(
             "INSERT OR IGNORE INTO session_shares (session_id, person_id, shared_by_person_id, created_at) "
@@ -114,20 +124,22 @@ def undo_move(move_id: int, db_path: Path = DB_PATH) -> str | None:
         if not from_id:
             # The chat it came from was deleted: nowhere to put them back.
             return None
+        # Whatever the new chat holds came with the move, or came back to
+        # it when a later move out of the moved part was taken back; a
+        # message written there since the move is newer than any then.
         span = conn.execute(
-            "SELECT COUNT(*) AS n, MIN(id) AS lo, MAX(id) AS hi FROM chat_messages WHERE session_id = ?",
-            (to_id,),
+            "SELECT MAX(id) AS hi FROM chat_messages WHERE session_id = ?", (to_id,)
         ).fetchone()
         exists = conn.execute("SELECT 1 FROM sessions WHERE session_id = ?", (to_id,)).fetchone()
-        if (
-            exists is None
-            or span["n"] != move["message_count"]
-            or span["lo"] != move["first_message_id"]
-            or span["hi"] != move["last_message_id"]
-        ):
+        if exists is None or span["hi"] is None or span["hi"] > move["last_message_id"]:
             return None
         conn.execute(
             "UPDATE chat_messages SET session_id = ? WHERE session_id = ?", (from_id, to_id)
+        )
+        # Notes of moves made out of the new chat come back with its messages.
+        conn.execute(
+            "UPDATE chat_moves SET from_session_id = ? WHERE from_session_id = ? AND undone_at IS NULL",
+            (from_id, to_id),
         )
         conn.execute("DELETE FROM session_shares WHERE session_id = ?", (to_id,))
         conn.execute("DELETE FROM sessions WHERE session_id = ?", (to_id,))
