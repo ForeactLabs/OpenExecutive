@@ -376,7 +376,11 @@ class TurnTimeline:
         # A step whose line now names its site still takes the same round on
         # that page again ("Looking at the page" after "Looking at
         # papajohns.com"); a round that opens an address never merges into it.
-        again = last is not None and (
+        # A round in another app is a step of its own, whatever its line says.
+        same_app = last is not None and (
+            not (last.app or app) or (last.app == app and last.site == site)
+        )
+        again = last is not None and same_app and (
             last.label == label or (bool(last.plain) and last.plain == label and not step_icons.opens_page(tool))
         )
         if last is not None and not last.named and again:

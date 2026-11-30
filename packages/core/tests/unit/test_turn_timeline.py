@@ -485,6 +485,14 @@ def test_a_connected_apps_step_shows_the_apps_own_icon() -> None:
     ]
 
 
+def test_same_line_rounds_in_two_apps_are_two_steps() -> None:
+    tl = TurnTimeline(Clock())
+    tl.observe({"type": "activity", "label": "Checking an app…", "tool": "read_app", "site": "stripe.com"})
+    tl.observe({"type": "activity", "label": "Checking an app…", "tool": "read_app", "site": "stripe.com"})
+    tl.observe({"type": "activity", "label": "Checking an app…", "tool": "read_app", "site": "hubspot.com"})
+    assert [s.get("site") for s in tl.finish()["steps"]] == ["stripe.com", "hubspot.com"]
+
+
 def test_an_address_the_model_asked_for_is_never_the_site() -> None:
     # A step that waits for the person's OK, or that failed, never ran: the
     # site it would have opened is not shown (nor fetched for its icon).
