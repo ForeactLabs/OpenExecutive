@@ -64,7 +64,7 @@ def test_merge_moves_addresses_details_and_empty_fields() -> None:
     assert merged.role == "Student"
     assert merged.relationship == "Son"
     gone = people_store.get_person(wrong)
-    assert gone is not None and gone.archived and gone.email is None
+    assert gone is not None and gone.archived and gone.email == "q117@home.example"
     # Mail from the old address now reaches the right person.
     found = people_store.find_person_by_address("q117@home.example", include_contacts=True)
     assert found is not None and found.id == right

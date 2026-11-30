@@ -166,10 +166,12 @@ def _write(
     """The merge's writes, in one transaction (``merge_into``)."""
     source_id, target_id = int(source.id or 0), int(target.id or 0)
     with store._get_conn(db_path) as conn:
-        # The wrong entry first: deleted, and its addresses freed, so the
-        # right person can take them (an address is one person's).
+        # The wrong entry first: deleted, and its other addresses freed, so
+        # the right person can take them (an address is one person's). Its
+        # own address stays on the deleted row, as archive leaves it, so the
+        # contact keeper never adds it back on its own.
         cursor = conn.execute(
-            "UPDATE people SET archived = 1, email = NULL, updated_at = ? WHERE id = ? AND archived = 0",
+            "UPDATE people SET archived = 1, updated_at = ? WHERE id = ? AND archived = 0",
             (now, source_id),
         )
         if cursor.rowcount == 0:
