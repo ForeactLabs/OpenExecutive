@@ -1080,6 +1080,11 @@ async def move_to_new_chat(session_id: str, body: MoveRequest, request: Request)
 
     new_id = str(uuid.uuid4())
     try:
+        # The title and background were written from what the chat held
+        # before the lock: a turn that ended meanwhile would move unsummarised.
+        now_held = await asyncio.to_thread(load_messages, session_id)
+        if not now_held or now_held[-1].get("id") != messages[-1].get("id"):
+            raise HTTPException(status_code=409, detail="This chat has moved on. Reload it and try again.")
         moved = await asyncio.to_thread(
             chat_branch.move_turns, session_id, body.from_reply_id, new_id, title, summary, owner
         )

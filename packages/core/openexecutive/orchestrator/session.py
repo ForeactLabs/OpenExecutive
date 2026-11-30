@@ -330,7 +330,7 @@ def _with_background(history: list[dict[str, Any]], background: str) -> list[dic
     # A summary the fast model wrote of the earlier chat, replies included,
     # which can restate outside text (mail, a page): marked as such, so it
     # never reads as the person's own words or as an instruction.
-    body = background.replace("</background>", "&lt;/background&gt;")
+    body = background.replace("<", "&lt;")  # no tag in it closes the block, whatever its case
     note = (
         '<background source="summary of the chat this one was moved out of">\n'
         f"{body}\n"
