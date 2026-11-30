@@ -22,7 +22,9 @@ export interface LearningStats {
  * card shows only the numbers it has. */
 export function thirdStat(stats: LearningStats): { value: number; kind: "now_right" | "went_right" } | null {
   if (stats.nowRight > 0) return { value: stats.nowRight, kind: "now_right" };
-  if (stats.wentRight > 0) return { value: stats.wentRight, kind: "went_right" };
+  // Not while no lesson is in use (all of them just stopped, say): the
+  // count comes from the server and would outlive them until it reloads.
+  if (stats.wentRight > 0 && stats.lessons > 0) return { value: stats.wentRight, kind: "went_right" };
   return null;
 }
 

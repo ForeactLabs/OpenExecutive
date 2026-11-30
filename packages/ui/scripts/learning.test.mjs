@@ -18,6 +18,7 @@ test("the third number never shows a 0: now right, else went right with a lesson
   assert.deepEqual(thirdStat(stats(2, 18)), { value: 2, kind: "now_right" });
   assert.deepEqual(thirdStat(stats(0, 18)), { value: 18, kind: "went_right" });
   assert.equal(thirdStat(stats(0, 0)), null);
+  assert.equal(thirdStat({ lessons: 0, uses: 0, nowRight: 0, wentRight: 18 }), null);
 });
 
 test("Now gets right lists only the misses the nightly recheck passed", () => {
