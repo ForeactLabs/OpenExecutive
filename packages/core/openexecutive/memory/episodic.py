@@ -662,6 +662,9 @@ def initialize_db(db_path: Path | None = None) -> None:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id, id)"
         )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sessions_caller ON sessions(caller_person_id)"
+        )
         if seen_is_new:
             conn.execute(
                 "INSERT OR IGNORE INTO chat_seen (session_id, person_id, up_to) "

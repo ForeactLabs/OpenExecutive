@@ -393,22 +393,27 @@ def _unread_by_session(conn: Any, caller_person_id: int) -> dict[str, int]:
     """How many of the Executive's messages in each of the caller's own chats
     came after what they last read (``mark_seen``). A chat app's conversation
     is left out: it is read in that app."""
+    # Per chat of theirs (idx_sessions_caller), a range over that chat's
+    # messages past what they read (idx_chat_messages_session), never their
+    # whole history.
     rows = conn.execute(
         f"""
-        SELECT m.session_id, COUNT(*) AS n
-        FROM chat_messages m
-        JOIN sessions s ON s.session_id = m.session_id
-        LEFT JOIN chat_seen c ON c.session_id = m.session_id AND c.person_id = ?
-        WHERE s.caller_person_id = ? AND m.role = 'assistant' AND m.id > COALESCE(c.up_to, 0)
-          AND {_NOT_CHAT_APP}
-        GROUP BY m.session_id
+        SELECT s.session_id,
+               (SELECT COUNT(*) FROM chat_messages m
+                 WHERE m.session_id = s.session_id
+                   AND m.id > COALESCE(
+                       (SELECT c.up_to FROM chat_seen c
+                         WHERE c.session_id = s.session_id AND c.person_id = ?), 0)
+                   AND m.role = 'assistant') AS n
+        FROM sessions s
+        WHERE s.caller_person_id = ? AND {_NOT_CHAT_APP}
         """,
         (caller_person_id, caller_person_id, *(f"{p}%" for p in _CHAT_APP_PREFIXES)),
     ).fetchall()
     return {
         str(r["session_id"]): int(r["n"])
         for r in rows
-        if not _read_in_chat_app(str(r["session_id"]))
+        if r["n"] and not _read_in_chat_app(str(r["session_id"]))
     }
 
 
@@ -417,7 +422,7 @@ def _unread_by_session(conn: Any, caller_person_id: int) -> dict[str, int]:
 _CHAT_APP_PREFIXES = ("slack:", "telegram:", "discord:", "email:", "google_chat:")
 # The same, in SQL, so the count never reads those conversations' messages
 # (static text; the prefixes are bound as parameters).
-_NOT_CHAT_APP = " AND ".join("m.session_id NOT LIKE ?" for _ in _CHAT_APP_PREFIXES)
+_NOT_CHAT_APP = " AND ".join("s.session_id NOT LIKE ?" for _ in _CHAT_APP_PREFIXES)
 
 
 def _read_in_chat_app(session_id: str) -> bool:
