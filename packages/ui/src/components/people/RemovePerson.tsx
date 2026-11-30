@@ -26,6 +26,28 @@ export function mergeLine(from: string, into: string): string {
   return `Merge ${from} into ${into}? ${into} gets ${from}'s email and contact details, and ${from} is deleted.`;
 }
 
+// "Not the same" is kept per pair in this browser, so the question doesn't
+// come back on every visit.
+const NOT_SAME_KEY = "people.notSame";
+
+function notSame(): string[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(NOT_SAME_KEY) ?? "[]");
+    return Array.isArray(raw) ? raw.filter((k): k is string => typeof k === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberNotSame(a: number, b: number): void {
+  try {
+    const keys = [...new Set([...notSame(), `${a}:${b}`])].slice(-200);
+    localStorage.setItem(NOT_SAME_KEY, JSON.stringify(keys));
+  } catch {
+    // Private window or storage off: it is hidden until the page reloads.
+  }
+}
+
 /** "Is this the same person as Quinton?" with Merge, when the server
  *  finds a likely duplicate. */
 export function SamePersonNotice({ person, onMerged }: { person: Person; onMerged: (into: Person) => void }) {
@@ -45,7 +67,7 @@ export function SamePersonNotice({ person, onMerged }: { person: Person; onMerge
     };
   }, [person.id]);
 
-  const top = likely?.id === person.id ? likely.rows[0] : undefined;
+  const top = likely?.id === person.id ? likely.rows.find((r) => !notSame().includes(`${person.id}:${r.id}`)) : undefined;
   if (!top || hiddenFor === person.id) return null;
   const same = top;
 
@@ -68,7 +90,10 @@ export function SamePersonNotice({ person, onMerged }: { person: Person; onMerge
         <Button size="sm" variant="primary" disabled={busy} onClick={() => void merge()}>
           {busy ? "Merging…" : `Merge into ${top.full_name}`}
         </Button>
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => setHiddenFor(person.id)}>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => {
+            rememberNotSame(person.id, same.id);
+            setHiddenFor(person.id);
+          }}>
           Not the same
         </Button>
       </div>
