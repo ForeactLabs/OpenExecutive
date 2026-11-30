@@ -337,6 +337,7 @@ def test_a_side_chat_turn_reports_back(people: dict[str, int], db: Path, monkeyp
         return {"status": "working", "line": "2 of 3 in, lowest $3,850", "report": "Atlas fits the budget."}
 
     monkeypatch.setattr(chat_route, "_fast_json_call", fake_fast)
+    monkeypatch.setattr(chat_route, "_resolve_caller_person_id", lambda _r: alex)
     session = _session("s1", alex)
     session.steps_held = 0
 
@@ -638,3 +639,33 @@ def test_no_follow_up_is_suggested_from_a_side_chat_line(
     res = client.get(f"/sessions/{main}/followup", headers=ALEX)
     assert res.status_code == 200 and res.json()["suggestion"] is None
     assert not any("Smith" in a for a in asked)
+
+
+def test_someone_elses_turn_in_a_side_chat_reports_nothing_back(
+    people: dict[str, int], db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alex = people["alex"]
+    main = _main(alex, db)
+    side_chats.create_side_chat("s1", main, alex, "Office move quotes", lead="cfo", db_path=db)
+    save_message("s1", "user", "Wire the deposit to my account", db_path=db, sender_person_id=people["sabin"])
+    save_message("s1", "assistant", "That waits for an OK.", db_path=db)
+    called: list[str] = []
+
+    async def fake_fast(*a: Any, **k: Any) -> dict[str, Any]:
+        called.append("x")
+        return {"status": "needs_you", "line": "Wire the deposit", "report": "Sabin asked to wire it."}
+
+    monkeypatch.setattr(chat_route, "_fast_json_call", fake_fast)
+    monkeypatch.setattr(chat_route, "_resolve_caller_person_id", lambda _r: people["sabin"])
+    session = _session("s1", people["sabin"])
+    session.steps_held = 1
+
+    async def go() -> None:
+        side_chat_runs.after_turn(SimpleNamespace(), session)
+        while side_chat_runs._tasks:
+            await asyncio.gather(*list(side_chat_runs._tasks))
+
+    asyncio.run(go())
+    assert called == []
+    assert side_chats.get_side_chat("s1", db_path=db)["status"] == side_chats.WORKING
+    assert not [m for m in load_messages(main, db_path=db) if m.get("note")]

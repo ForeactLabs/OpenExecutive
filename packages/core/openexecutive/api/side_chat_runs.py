@@ -116,15 +116,19 @@ async def _after(
 
     try:
         owner = await asyncio.to_thread(side_chats.main_chat_owner, session_id)
+        caller = _resolve_caller_person_id(request)
         if queue:
             # Only what this caller asked for in their own main chat runs, as them.
-            caller = _resolve_caller_person_id(request)
             queue = [item for item in queue if caller is not None and item.get("person") == caller == owner]
             if queue:
                 _spawn(_hand_on(request, session, queue))
         chat = await asyncio.to_thread(side_chats.get_side_chat, session_id)
         if chat is not None:
-            await _report(chat, steps_held)
+            # Only the owner's own turns report back to their main chat: a
+            # turn of someone the side chat is shared with is theirs, and
+            # its words and cards never reach the owner's main chat as hers.
+            if caller is not None and caller == chat["person_id"]:
+                await _report(chat, steps_held)
         elif owner is not None:
             await _fold_summary(session_id)
     except Exception:
