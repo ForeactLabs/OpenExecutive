@@ -3570,17 +3570,20 @@ def _booked_lines(caller: int | None) -> list[WatchingItem]:
     """The texts and calls the reader booked to go later, each with when it
     goes (``orchestrator.booked``): theirs alone. Never raises."""
     from openexecutive.orchestrator import booked
+    from openexecutive.people import you
 
     if caller is None:
         return []
     try:
         found = booked.mine(caller)
+        names = you.names_for(caller)
     except Exception:
         logger.warning("today: reading booked texts and calls failed", exc_info=True)
         return []
     return [
         WatchingItem(
-            key=f"booked:{b.booking}", kind="booked", title=_cut_at_word(b.doing(), 200),
+            # "Call Quinton, your son" for the reader who booked it.
+            key=f"booked:{b.booking}", kind="booked", title=_cut_at_word(you.title_to_reader(b.doing(), names), 200),
             detail="Booked for", at=b.at or None,
         )
         for b in found

@@ -40,9 +40,10 @@ class Booking:
     session_id: str | None = None
 
     def doing(self) -> str:
-        """What it does, to the person: "Text Dana", "Call Bright Dental"."""
-        verb = {"text": "Text", "call": "Call"}.get(self.kind, "Send to")
-        return f"{verb} {self.who}".strip()
+        """What it is, as a row's title: "Text to Dana", "Call to Bright
+        Dental" (a label, so a reader's own name in it reads "you")."""
+        noun = {"text": "Text", "call": "Call"}.get(self.kind, "Message")
+        return f"{noun} to {self.who}".strip()
 
 
 @dataclass(frozen=True)

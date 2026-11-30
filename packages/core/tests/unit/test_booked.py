@@ -115,7 +115,7 @@ def test_cancel_followup_cancels_a_booked_text_and_never_another_persons(roster:
     assert gone["status"] == "not_found" and _status(bens.id) == tx.PENDING
 
     out = _call(ct.handle_cancel_followup, {"booking": f"text-{mine.id}"}, _web(roster.principal))
-    assert out["status"] == "cancelled" and out["summary"].startswith("Cancelled: Text ")
+    assert out["status"] == "cancelled" and out["summary"].startswith("Cancelled: Text to ")
     assert _status(mine.id) == tx.FAILED
     assert booked.mine(roster.principal.id) == []
     # Twice is not found, never an error.
@@ -184,7 +184,7 @@ def test_home_lists_a_booked_text_with_its_time_and_stop_cancels_it(
 
     lines = today_route._booked_lines(roster.principal.id)
     assert [(w.key, w.kind, w.detail) for w in lines] == [(f"booked:text-{mine.id}", "booked", "Booked for")]
-    assert lines[0].at == mine.send_at and lines[0].title.startswith("Text ")
+    assert lines[0].at == mine.send_at and lines[0].title.startswith("Text to ")
 
     app = FastAPI()
     app.include_router(today_route.router)
