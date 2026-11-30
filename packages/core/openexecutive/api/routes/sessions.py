@@ -479,6 +479,10 @@ def get_session_messages(
     names = {pid: name for pid, name, _ in people}
     owner_id = next((pid for pid, _, is_owner in people if is_owner), None)
     messages = load_messages(session_id, with_senders=bool(names))
+    if member:
+        # Lines about the owner's side chats are theirs alone: privacy hides
+        # them from anyone the main chat is shared with.
+        messages = [m for m in messages if not m.get("note")]
     # Reading the chat is reading what it says: what was new to the caller
     # here no longer is (``mark_seen``), up to what this read returned. A page
     # only checking on a chat (``read=false``) leaves it new; one that shows a

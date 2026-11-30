@@ -76,12 +76,19 @@ def after_turn(request: Request, session: Any) -> None:
         steps_held = max(0, held_total - int(getattr(session, "side_steps_seen", 0) or 0))
         session.side_steps_seen = held_total
         queue = list(getattr(session, "side_chat_queue", None) or [])
-        if queue:
-            session.side_chat_queue = []
-            _spawn(_hand_on(request, session, queue))
+        session.side_chat_queue = []
         session_id = str(getattr(session, "session_id", "") or "")
         if not session_id:
             return
+        if queue:
+            # Only what this caller asked for in their own main chat runs, as them.
+            from openexecutive.api.routes.chat import _resolve_caller_person_id
+
+            caller = _resolve_caller_person_id(request)
+            owner = side_chats.main_chat_owner(session_id)
+            queue = [item for item in queue if caller is not None and item.get("person") == caller == owner]
+            if queue:
+                _spawn(_hand_on(request, session, queue))
         chat = side_chats.get_side_chat(session_id)
         if chat is not None:
             _spawn(_report(chat, steps_held))
@@ -132,8 +139,13 @@ async def _hand_on(request: Request, session: Any, queue: list[dict[str, Any]]) 
 async def _run_in_side_chat(request: Request, side_id: str, message: str, title: str | None) -> None:
     """A turn in the side chat, as the person, waiting its turn when they
     already have as many running as they may."""
-    from openexecutive.api.routes.chat import start_background_turn
+    from openexecutive.api.routes.chat import _resolve_caller_person_id, start_background_turn
 
+    chat = side_chats.get_side_chat(side_id)
+    if chat is None or chat["person_id"] != _resolve_caller_person_id(request):
+        # Never as anyone else, and never into a new chat in its place.
+        logger.warning("side chats: %s isn't the caller's; turn dropped", side_id)
+        return
     waited = 0.0
     while True:
         try:
@@ -163,6 +175,22 @@ def _turn_text(side_id: str) -> tuple[str, str]:
     return asked, answered
 
 
+def _carry_mail_privacy(chat: dict[str, Any]) -> bool:
+    """A side chat that read the person's mail makes their main chat as
+    private before anything of it reaches there (``mark_mail_private``).
+    False when that couldn't be done, and then nothing is posted."""
+    from openexecutive.memory.session_store import mark_mail_private, session_mail_private
+
+    if not session_mail_private(chat["session_id"]):
+        return True
+    try:
+        mark_mail_private(chat["main_session_id"], chat["person_id"])
+    except Exception:
+        logger.exception("side chats: couldn't keep %s private", chat["main_session_id"])
+        return False
+    return True
+
+
 async def _report(chat: dict[str, Any], steps_held: int) -> None:
     from openexecutive.api import chat_live
     from openexecutive.api.routes.chat import _fast_json_call
@@ -170,6 +198,8 @@ async def _report(chat: dict[str, Any], steps_held: int) -> None:
     side_id = chat["session_id"]
     asked, answered = await asyncio.to_thread(_turn_text, side_id)
     if not answered:
+        return
+    if not await asyncio.to_thread(_carry_mail_privacy, chat):
         return
     prompt = (
         f"SIDE CHAT: {chat['title']}\n"

@@ -1411,6 +1411,10 @@ async def _run_chat_turn(
     # Per turn: a button's turn says what of it, if anything, is their words.
     session.notes_text = notes_text
     session.notes_context = notes_context
+    # Per turn: side chats this turn hands on (side_chat_tools) run after its
+    # reply is saved; anything a failed turn queued is dropped, never run on
+    # someone else's next turn.
+    session.side_chat_queue = []
     # Per turn too: a host origin's page sent it, or wrote earlier in this
     # conversation (Session.from_host). Then it only reads and advises,
     # whichever page asks now: the host's lines stay in what the model reads.

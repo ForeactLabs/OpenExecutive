@@ -1250,6 +1250,10 @@ class Executive:
             # other users of these messages (the committee revision) keep
             # the plain layout. A rolling marker on every history turn used
             # to claim a latent fifth, which Anthropic rejects outright.
+            if turn.get("note") and isinstance(turn.get("content"), str):
+                # A line a side chat posted (memory.side_chats.post_note):
+                # data about that chat, not something the Executive said.
+                turn = {**turn, "content": side_chat_tools.note_for_model(turn["content"])}
             prev = messages[-1] if messages else None
             if (
                 prev is not None
