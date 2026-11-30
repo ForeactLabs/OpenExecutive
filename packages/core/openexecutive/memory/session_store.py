@@ -820,22 +820,31 @@ def last_turn_span(
     """When the turn ending in reply ``last_message_id`` began and ended
     (ISO): the time of the reply before it (None for the chat's first turn)
     and of that reply (None when it isn't there). What that turn did is what
-    happened between them."""
+    happened between them.
+
+    A reply is an assistant row right after a person's message. A message
+    the chat got while a turn ran (how a booked text went) is an assistant
+    row too, and lands before that turn's own rows, which are saved at its
+    end: it is passed over, so it never moves the start past what the turn
+    booked."""
     if not db_path.exists():
         return None, None
     with _get_conn(db_path) as conn:
-        before = conn.execute(
-            "SELECT created_at FROM chat_messages WHERE session_id = ? AND role = 'assistant' AND id < ? "
-            "ORDER BY id DESC LIMIT 1",
+        rows = conn.execute(
+            "SELECT role, created_at FROM chat_messages WHERE session_id = ? AND id < ? ORDER BY id DESC LIMIT 500",
             (session_id, last_message_id),
-        ).fetchone()
+        ).fetchall()
         end = conn.execute(
             "SELECT created_at FROM chat_messages WHERE session_id = ? AND id = ?", (session_id, last_message_id),
         ).fetchone()
-    return (
-        str(before["created_at"]) if before is not None and before["created_at"] else None,
-        str(end["created_at"]) if end is not None and end["created_at"] else None,
-    )
+    # The turn's own messages come first (newest first); then the latest
+    # assistant row that has a person's message just before it.
+    start: str | None = None
+    for newer, older in zip(rows, rows[1:], strict=False):
+        if newer["role"] == "assistant" and older["role"] == "user" and newer["created_at"]:
+            start = str(newer["created_at"])
+            break
+    return start, (str(end["created_at"]) if end is not None and end["created_at"] else None)
 
 
 def rewind_last_turn(

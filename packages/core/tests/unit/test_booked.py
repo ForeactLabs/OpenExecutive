@@ -244,3 +244,27 @@ def test_the_chip_names_the_booked_text_it_cancelled_or_moved() -> None:
         tool_result=json.dumps({"status": "cancelled", "action_id": 3}),
     )
     assert plain is not None and plain["summary"] == "Cancelled a follow-up"
+
+
+def test_a_message_the_chat_got_mid_turn_never_moves_the_turns_start(roster: SimpleNamespace) -> None:
+    pid = roster.principal.id
+    sid = "web-2"
+    session_store.create_session(sid, "Texts", "2026-10-01T09:00:00+00:00", caller_person_id=pid)
+    session_store.save_message(sid, "user", "text Dana at 3", sender_person_id=pid)
+    session_store.save_message(sid, "assistant", "Booked for 3 PM.")
+    reply = session_store.load_messages(sid)[-1]
+    # How a booked text went, written while the next turn ran; that turn's
+    # own rows are saved after it.
+    session_store.save_message(sid, "assistant", "Texted Dana from your phone.")
+    session_store.save_message(sid, "user", "and text Sam at 5", sender_person_id=pid)
+    session_store.save_message(sid, "assistant", "Booked for 5 PM.")
+    last = int(session_store.load_messages(sid)[-1]["id"])
+
+    since, until = session_store.last_turn_span(sid, last)
+
+    with session_store._get_conn(session_store.DB_PATH) as conn:
+        first_reply_at = conn.execute(
+            "SELECT created_at FROM chat_messages WHERE id = ?", (reply["id"],),
+        ).fetchone()["created_at"]
+    assert since == first_reply_at and until is not None
+    assert session_store.last_turn_span(sid, int(reply["id"]))[0] is None
