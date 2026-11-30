@@ -269,6 +269,43 @@ def test_a_covered_answer_with_no_document_leaves_the_line(
     assert len(kg.list_open(db_path=db)) == 1
 
 
+def test_a_question_the_same_chat_answered_later_is_not_listed(
+    db: Path, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It couldn't reach the app at first, then answered once it was back."""
+    pid = roster.principal.id
+    subs = "How many paid subscriptions do we have according to the billing app?"
+    cr.record_turn(subs, "I can't reach the billing app right now.", session=_web(pid),
+                   person_id=pid, calls=[], now=NOW)
+    cr.record_turn("check again, it should be connected", "It shows 2 paid subscriptions.",
+                   session=_web(pid), person_id=pid, calls=[], now=NOW + timedelta(minutes=1))
+    _review(db, [
+        {"turn": 1, "verdict": "fine", "question": subs, "answer": "not_known"},
+        {"turn": 2, "verdict": "fine", "question": subs, "answer": "covered"},
+    ], monkeypatch)
+    assert kg.list_open(db_path=db) == []
+
+
+def test_an_answer_given_before_the_question_was_missed_still_lists_it(
+    db: Path, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a later answer counts: one earlier didn't help the ask after it."""
+    pid = roster.principal.id
+    cr.record_turn(REFUND, "Annual plans are refundable within 30 days.", session=_web(pid),
+                   person_id=pid, calls=[], now=NOW)
+    cr.record_turn(REFUND, "I don't know.", session=_web(pid), person_id=pid, calls=[],
+                   now=NOW + timedelta(minutes=1))
+    _review(db, [
+        {"turn": 1, "verdict": "fine", "question": REFUND, "answer": "covered"},
+        {"turn": 2, "verdict": "fine", "question": REFUND, "answer": "not_known"},
+    ], monkeypatch)
+    assert len(kg.list_open(db_path=db)) == 1
+
+
+def test_the_grader_leaves_connected_app_records_out() -> None:
+    assert "connected app" in cr._GRADE_SYSTEM and "an app or tool it read" in cr._GRADE_SYSTEM
+
+
 def test_the_grader_is_asked_for_the_question_and_document_cause() -> None:
     item = cr.GRADE_TOOL["input_schema"]["properties"]["grades"]["items"]["properties"]
     assert item["answer"]["enum"] == ["covered", "not_known"]
