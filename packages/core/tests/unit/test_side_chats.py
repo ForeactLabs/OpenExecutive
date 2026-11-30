@@ -669,3 +669,33 @@ def test_someone_elses_turn_in_a_side_chat_reports_nothing_back(
     assert called == []
     assert side_chats.get_side_chat("s1", db_path=db)["status"] == side_chats.WORKING
     assert not [m for m in load_messages(main, db_path=db) if m.get("note")]
+
+
+def test_a_shared_main_chat_folds_nothing_into_so_far(
+    people: dict[str, int], db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alex = people["alex"]
+    main = _main(alex, db)
+    folded: list[str] = []
+
+    async def fake_fold(main_id: str) -> None:
+        folded.append(main_id)
+
+    monkeypatch.setattr(side_chat_runs, "_fold_summary", fake_fold)
+
+    def turn(caller: int) -> None:
+        monkeypatch.setattr(chat_route, "_resolve_caller_person_id", lambda _r: caller)
+
+        async def go() -> None:
+            side_chat_runs.after_turn(SimpleNamespace(), _session(main, caller))
+            while side_chat_runs._tasks:
+                await asyncio.gather(*list(side_chat_runs._tasks))
+
+        asyncio.run(go())
+
+    turn(alex)
+    assert folded == [main]
+    session_store.set_shares(main, [people["sabin"]], alex, db_path=db)
+    turn(people["sabin"])
+    turn(alex)
+    assert folded == [main]

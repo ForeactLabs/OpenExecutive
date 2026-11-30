@@ -129,8 +129,13 @@ async def _after(
             # its words and cards never reach the owner's main chat as hers.
             if caller is not None and caller == chat["person_id"]:
                 await _report(chat, steps_held)
-        elif owner is not None:
-            await _fold_summary(session_id)
+        elif owner is not None and caller == owner:
+            from openexecutive.memory.session_store import shared_with
+
+            # So far is the owner's alone: a main chat shared with others
+            # folds nothing of it in, so nobody else's words land there.
+            if not await asyncio.to_thread(shared_with, session_id):
+                await _fold_summary(session_id)
     except Exception:
         logger.exception("side chats: after-turn work failed")
 
