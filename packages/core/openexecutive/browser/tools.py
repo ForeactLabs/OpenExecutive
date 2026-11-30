@@ -123,7 +123,12 @@ TOOLS: dict[str, dict[str, Any]] = {
         },
     },
     "browser_tabs": {
-        "description": "List the tabs open in the person's browser window: id, title and address of each.",
+        "description": (
+            "List the tabs open in the person's browser, in every window: id, title, address, the window it "
+            "is in, whether you opened it (opened_by_executive) and which one your next step works on "
+            "(working). A page you opened earlier, or one they point you to, may be in another window: "
+            "find it here and browser_switch_tab to it before looking."
+        ),
         "input_schema": {"type": "object", "properties": {}},
     },
     "browser_click": {
@@ -262,7 +267,9 @@ TOOLS: dict[str, dict[str, Any]] = {
         },
     },
     "browser_switch_tab": {
-        "description": "Switch to another open tab, by its id from browser_tabs.",
+        "description": (
+            "Work on another open tab, in any window, by its id from browser_tabs: your next steps go there."
+        ),
         "input_schema": {
             "type": "object", "properties": {"tab_id": {"type": "integer"}}, "required": ["tab_id"],
         },
@@ -1075,6 +1082,11 @@ def _handler(name: str) -> Any:
             # A step held in a chat and approved later runs in the side
             # window it was held in (``_side``, set below).
             args["window"] = SIDE_WINDOW
+        if name in ("browser_tabs", "browser_switch_tab"):
+            # Every window of theirs, not only the one the steps work in: a
+            # page it opened earlier is found after they moved to another
+            # (a workflow keeps to its own window).
+            args["every_window"] = True
         if name == "browser_hand_over":
             return await _hand_over(person_id, given, args.get("window"))
         if name in ACTS:

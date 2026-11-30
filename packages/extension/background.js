@@ -30,6 +30,8 @@ async function connectedOrigins() {
 // workflow's step (`window: "own"`) works in the extension's own window
 // instead, so it never takes over their screen.
 async function targetTab(own = false, side = false) {
+  const picked = await pickedTab(own ? "own" : side ? "side" : "");
+  if (picked) return picked;
   if (own) return await ownTab();
   if (side) {
     const tab = await sideTab();
@@ -38,6 +40,76 @@ async function targetTab(own = false, side = false) {
   const win = await personWindow();
   return win?.tabs?.find((t) => t.active) || null;
 }
+
+// ---- Tabs in any window ----
+//
+// The tabs the Executive opened (this browser session) are marked when it
+// lists the tabs, so it finds its own pages again after the person moved to
+// another window. A tab picked with switch_tab in another window than the
+// one its steps work in (its own, or the one beside the chat) is where the
+// next steps go, until it opens a page or the tab closes: the person's view
+// stays where it is.
+
+const OPENED_MAX = 200;
+
+async function noteOpened(tabId) {
+  if (typeof tabId !== "number") return;
+  const { openedTabs } = await chrome.storage.session.get("openedTabs");
+  const ids = (Array.isArray(openedTabs) ? openedTabs : []).filter((id) => id !== tabId);
+  ids.push(tabId);
+  await chrome.storage.session.set({ openedTabs: ids.slice(-OPENED_MAX) });
+}
+
+async function openedTabIds() {
+  const { openedTabs } = await chrome.storage.session.get("openedTabs");
+  return new Set(Array.isArray(openedTabs) ? openedTabs : []);
+}
+
+async function pickedTab(mode) {
+  const { pickedTab: picked } = await chrome.storage.session.get("pickedTab");
+  if (!picked || typeof picked.id !== "number" || picked.window !== mode) return null;
+  const tab = await chrome.tabs.get(picked.id).catch(() => null);
+  if (!tab) await chrome.storage.session.set({ pickedTab: null });
+  return tab;
+}
+
+async function pick(tab, mode) {
+  await chrome.storage.session.set({ pickedTab: tab ? { id: tab.id, window: mode } : null });
+}
+
+// The tabs open in every browser window: the person's, the one beside the
+// chat and its own (never the Open Executive tab pinned there or Google
+// Messages kept for texts). Each says which window it is in, whether the
+// Executive opened it, and which one its next step works on.
+async function everyTab(working, origins) {
+  const ownId = await ownWindowId();
+  const sideId = await sideWindowId();
+  const opened = await openedTabIds();
+  const wins = await chrome.windows.getAll({ populate: true, windowTypes: ["normal"] });
+  // The window it works in first, then the one they used last.
+  const rank = (w) => (working && w.id === working.windowId ? 0 : w.focused ? 1 : 2);
+  wins.sort((a, b) => rank(a) - rank(b));
+  const tabs = [];
+  for (const win of wins) {
+    const where = win.id === ownId ? "its own" : win.id === sideId ? "beside the chat" : "yours";
+    for (const t of win.tabs || []) {
+      if (win.id === ownId && (t.pinned || onMessages(t.url) || OE.onConnected(t.url, origins))) continue;
+      tabs.push({
+        id: t.id,
+        title: OE.squeeze(t.title, 100),
+        url: OE.squeeze(t.url, 200),
+        active: t.active,
+        window: where,
+        working: !!working && t.id === working.id,
+        opened_by_executive: opened.has(t.id),
+        open_executive: OE.onConnected(t.url, origins),
+      });
+    }
+  }
+  return tabs.slice(0, TABS_MAX);
+}
+
+const TABS_MAX = 80;
 
 // The browser window the person is working in: the one they used last, but
 // never the extension's own (kept minimized for workflows).
@@ -1044,6 +1116,9 @@ async function run(step, relayTab, late = { on: false }) {
   if (action === "hand_over_end") return await endHandover(String(args.id || ""));
   if (action === "tabs") {
     const tab = await targetTab(own, side);
+    // From a chat: every window, so a page it opened (or one they point to)
+    // is found after they moved to another window.
+    if (args.every_window === true) return { ok: true, tabs: await everyTab(tab, origins) };
     if (!tab) return { ok: false, error: own ? NO_PAGE : "No browser window is open." };
     let tabs = await chrome.tabs.query({ windowId: tab.windowId });
     if (own) tabs = tabs.filter((t) => !t.pinned && !onMessages(t.url) && !OE.onConnected(t.url, origins));
@@ -1061,14 +1136,30 @@ async function run(step, relayTab, late = { on: false }) {
   if (action === "switch_tab") {
     const tab = await chrome.tabs.get(Number(args.tab_id)).catch(() => null);
     if (!tab) return { ok: false, error: "No tab with that id. List the tabs again." };
+    const ownId = await ownWindowId();
+    if (tab.windowId === ownId && (tab.pinned || onMessages(tab.url))) {
+      return { ok: false, error: "No tab with that id. List the tabs again." };
+    }
     if (own) {
-      // Only its own window's tabs, and the person's view stays where it is.
-      if (tab.windowId !== (await ownWindowId()) || tab.pinned || onMessages(tab.url)) {
-        return { ok: false, error: "No tab with that id. List the tabs again." };
+      // The person's view stays where it is.
+      if (tab.windowId !== ownId) {
+        // Only a chat's step reaches their windows (a workflow keeps to its own).
+        if (args.every_window !== true) return { ok: false, error: "No tab with that id. List the tabs again." };
+        await pick(tab, "own");
+        return { ok: true, done: true, url: tab.url, title: tab.title };
       }
+      await pick(null);
       await chrome.tabs.update(tab.id, { active: true });
       return { ok: true, done: true, url: tab.url, title: tab.title };
     }
+    if (side && tab.windowId !== (await sideWindowId())) {
+      // A tab in another window: the next steps go there, and the chat
+      // keeps the focus.
+      await pick(tab, "side");
+      await chrome.tabs.update(tab.id, { active: true });
+      return { ok: true, done: true, url: tab.url, title: tab.title };
+    }
+    await pick(null);
     await chrome.tabs.update(tab.id, { active: true });
     // In the window beside the chat, the chat keeps the focus.
     if (!(side && tab.windowId === (await sideWindowId()))) await chrome.windows.update(tab.windowId, { focused: true });
@@ -1078,6 +1169,7 @@ async function run(step, relayTab, late = { on: false }) {
     if (own) return { ok: false, error: "Open Executive's own pages can't be opened in its own window." };
     return await showPage(relayTab, args.path, args.new_window === true);
   }
+  if (action === "open_tab" || action === "navigate") await pick(null);
   if (own && (action === "open_tab" || action === "navigate")) {
     if (!OE.openableUrl(args.url) || OE.onConnected(args.url, origins)) {
       return { ok: false, error: "That address can't be opened from here." };
@@ -1100,6 +1192,7 @@ async function run(step, relayTab, late = { on: false }) {
       await chrome.tabs.update(current.id, { url: args.url.trim() });
       tabId = current.id;
     }
+    await noteOpened(tabId);
     await waitLoaded(tabId);
     const tab = await chrome.tabs.get(tabId);
     return { ok: true, done: true, url: tab.url, title: tab.title };
@@ -1132,6 +1225,7 @@ async function run(step, relayTab, late = { on: false }) {
         await chrome.tabs.update(there.id, { url: args.url.trim() });
         return there.id;
       });
+      await noteOpened(tabId);
       await waitLoaded(tabId);
       const tab = await chrome.tabs.get(tabId);
       return { ok: true, done: true, url: tab.url, title: tab.title };
@@ -1151,6 +1245,7 @@ async function run(step, relayTab, late = { on: false }) {
       await chrome.tabs.update(current.id, { url: args.url.trim() });
       tabId = current.id;
     }
+    await noteOpened(tabId);
     await waitLoaded(tabId);
     const tab = await chrome.tabs.get(tabId);
     return { ok: true, done: true, url: tab.url, title: tab.title };

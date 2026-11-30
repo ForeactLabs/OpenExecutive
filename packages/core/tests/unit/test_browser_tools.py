@@ -1101,3 +1101,26 @@ async def test_each_saved_screenshot_is_its_own_file(monkeypatch: pytest.MonkeyP
     # Nothing is put over the person's own file or an earlier screenshot.
     assert handles == ["file:page (2).jpg", "file:page (3).jpg"]
     assert conversation_files.get("chat-shots", "page.jpg") == b"their upload"
+
+
+async def test_a_chat_lists_and_picks_tabs_in_every_window() -> None:
+    # A page it opened earlier is found after the person moved to another
+    # window: the list and the pick reach every window from a chat.
+    token = current_session.set(_session())
+    try:
+        await browser_relay.next_step(7, wait=0)
+        run = asyncio.create_task(browser_tools._handler("browser_tabs")({}))
+        step = await _extension(7, {"ok": True, "tabs": [{"id": 21, "window": "yours", "opened_by_executive": True}]})
+        assert step["action"] == "tabs" and step["args"] == {"window": "side", "every_window": True}
+        assert json.loads(await run)["tabs"][0]["id"] == 21
+        run = asyncio.create_task(browser_tools._handler("browser_switch_tab")({"tab_id": 21}))
+        step = await _extension(7, {"ok": True, "done": True})
+        assert step["args"] == {"tab_id": 21, "window": "side", "every_window": True}
+        await run
+        # Other steps keep to the window they work in.
+        run = asyncio.create_task(browser_tools._handler("browser_look")({}))
+        step = await _extension(7, {"ok": True, "url": "https://example.com/"})
+        assert "every_window" not in step["args"]
+        await run
+    finally:
+        current_session.reset(token)
