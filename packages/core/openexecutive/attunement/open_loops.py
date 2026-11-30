@@ -997,19 +997,43 @@ def move_loops(from_person_id: int, to_person_id: int, *, db_path: Path | None =
             "AND awaiting_response_since IS NOT NULL AND assigned_to_person_id = ?",
             (OPEN_LOOP_KIND, from_person_id),
         ).fetchall()
+        from openexecutive.people.store import get_person
+
+        try:
+            was, now = get_person(from_person_id), get_person(to_person_id)
+        except Exception:
+            was = now = None
+        old_name = was.full_name if was is not None else ""
+        new_name = now.full_name if now is not None else ""
         # As a reassignment does (update_open_loop): the owner, where nudges
-        # go, and the key that keeps the same task from being added twice.
+        # go, the name the task reads with, and the key that keeps the same
+        # task from being added twice.
         for row in rows:
+            text = _renamed(row["intent_text"] or "", old_name, new_name)
             conn.execute(
-                "UPDATE scheduled_actions SET assigned_to_person_id = ?, channel_ref = ?, scope_key = ? "
-                "WHERE id = ?",
+                "UPDATE scheduled_actions SET assigned_to_person_id = ?, channel_ref = ?, intent_text = ?,"
+                " scope_key = ? WHERE id = ?",
                 (
-                    to_person_id, f"person:{to_person_id}",
-                    _scope_key(to_person_id, row["intent_text"] or "", row["private_to_person_id"]),
+                    to_person_id, f"person:{to_person_id}", text,
+                    _scope_key(to_person_id, text, row["private_to_person_id"]),
                     row["id"],
                 ),
             )
         return len(rows)
+
+
+def _renamed(description: str, old: str, new: str) -> str:
+    """``description`` with the owner named ``new`` where it named ``old``
+    ("q117 committed to: …" -> "Quinton committed to: …")."""
+    if not old or not new or old == new:
+        return description
+    if description.startswith(f"{old} committed to: "):
+        return f"{new}{description[len(old):]}"
+    m = _PREFIX_RE.match(description)
+    asked = f" asked {old} for: "
+    if m and m.group("prefix").endswith(asked):
+        return f"{m.group('prefix')[: -len(asked)]} asked {new} for: {m.group('title')}"
+    return description
 
 
 def expire_open_loops(

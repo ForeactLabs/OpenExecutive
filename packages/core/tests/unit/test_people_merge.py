@@ -178,6 +178,14 @@ def test_move_loops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert row[2] == open_loops._scope_key(9, "reply")
 
 
+def test_a_moved_task_reads_with_the_right_name() -> None:
+    from openexecutive.attunement.open_loops import _renamed
+
+    assert _renamed("q117 committed to: send the deck", "q117", "Quinton") == "Quinton committed to: send the deck"
+    assert _renamed("Olivia asked q117 for: the deck", "q117", "Quinton") == "Olivia asked Quinton for: the deck"
+    assert _renamed("send the deck", "q117", "Quinton") == "send the deck"
+
+
 def test_a_teammate_sees_no_contacts_among_likely_same_and_cannot_merge(client: TestClient) -> None:
     people_store.upsert_person(full_name="Olivia Owner", is_principal=True, email=OWNER)
     people_store.upsert_person(full_name="Tia Mate", email="tia@example.com")
