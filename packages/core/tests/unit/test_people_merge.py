@@ -181,6 +181,11 @@ def test_a_teammate_sees_no_contacts_among_likely_same_and_cannot_merge(client: 
     theirs = {"x-caller-email": "tia@example.com"}
     assert client.get(f"/people/{sam}/likely-same", headers=theirs).json() == [{"id": rivers, "full_name": "Sam Rivers"}]
     assert len(client.get(f"/people/{sam}/likely-same", headers=MINE).json()) == 2
+    _contact("Sam Adams")
+    _contact("Sam Brown")
+    _contact("Sam Cole")
+    # Contacts never crowd a teammate's list out.
+    assert client.get(f"/people/{sam}/likely-same", headers=theirs).json() == [{"id": rivers, "full_name": "Sam Rivers"}]
     assert client.post(f"/people/{sam}/merge", headers=theirs, json={"into_person_id": rivers}).status_code == 403
     assert people_store.get_person(sam).archived is False  # type: ignore[union-attr]
 

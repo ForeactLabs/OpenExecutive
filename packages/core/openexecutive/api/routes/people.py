@@ -625,11 +625,10 @@ def likely_same_people(person_id: int, request: Request) -> list[LikelySame]:
     from openexecutive.people.merge import likely_same
 
     _visible_person(person_id, request)
-    principal = caller_is_principal(request)
     return [
         LikelySame(id=p.id, full_name=p.full_name)
-        for p in likely_same(person_id)
-        if p.id is not None and (principal or p.kind == "team")
+        for p in likely_same(person_id, include_contacts=caller_is_principal(request))
+        if p.id is not None
     ]
 
 

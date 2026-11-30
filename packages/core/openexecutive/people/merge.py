@@ -74,14 +74,14 @@ def _words(name: str) -> set[str]:
     return {w.casefold() for w in _WORD.findall(name) if len(w) > 1}
 
 
-def likely_same(person_id: int, db_path: Path | None = None) -> list[Person]:
+def likely_same(person_id: int, db_path: Path | None = None, *, include_contacts: bool = True) -> list[Person]:
     """Up to ``MAX_LIKELY`` people ``person_id`` is probably a duplicate of,
     best first. Empty for an unknown or deleted entry."""
     person = store.get_person(person_id, db_path)
     if person is None or person.archived:
         return []
     others = [
-        p for p in store.list_people(include_contacts=True, db_path=db_path)
+        p for p in store.list_people(include_contacts=include_contacts, db_path=db_path)
         # Never the owner on a guess: an address merged into them counts as them.
         if p.id is not None and p.id != person_id and not p.is_principal
     ]
