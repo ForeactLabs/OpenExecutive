@@ -102,6 +102,10 @@ def test_likely_same() -> None:
     assert [p.id for p in likely_same(wrong)] == [quinn, quinton]
     casey_two = _contact("Casey")
     assert [p.id for p in likely_same(casey_two)] == [p.id for p in people_store.list_people(include_contacts=True) if p.full_name == "Casey Lee"]
+    # Two people who only share a first name are not the same.
+    john = _contact("John Smith")
+    _contact("John Doe")
+    assert likely_same(john) == []
     # A real name is never matched on its first letter alone.
     assert likely_same(quinton) == []
 

@@ -17,7 +17,8 @@ worth keeping. Who may do this is who may archive (the People write rules
 in ``api.routes.people``); nothing here decides it.
 
 ``likely_same`` finds who an entry is probably a duplicate of, for the card
-to offer Merge: someone sharing a name word, or, for an entry named like an
+to offer Merge: someone whose name holds all of its name words (or the
+reverse), or, for an entry named like an
 address ("q117"), someone whose name starts with the same letter.
 """
 from __future__ import annotations
@@ -74,7 +75,12 @@ def likely_same(person_id: int, db_path: Path | None = None) -> list[Person]:
         if p.id is not None and p.id != person_id
     ]
     words = _words(person.full_name)
-    shared = [p for p in others if words & _words(p.full_name)]
+    # One name inside the other ("Quinton" and "Quinton Reyes"); two people
+    # who only share a first name ("John Smith", "John Doe") are not offered.
+    shared = [
+        p for p in others
+        if words and _words(p.full_name) and (words <= _words(p.full_name) or _words(p.full_name) <= words)
+    ]
     picked = sorted(shared, key=lambda p: (-len(words & _words(p.full_name)), p.full_name.casefold()))
     if _looks_like_handle(person):
         first = next((ch.casefold() for ch in person.full_name if ch.isalpha()), "")
