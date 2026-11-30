@@ -5653,9 +5653,12 @@ export interface LikelySame {
 
 /** Who `id` is probably a duplicate of, best first. */
 export async function getLikelySame(id: number): Promise<LikelySame[]> {
-  const res = await fetch(`${API_BASE}/people/${id}/likely-same`);
-  if (!res.ok) return [];
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/people/${id}/likely-same`);
+    return res.ok ? await res.json() : [];
+  } catch {
+    return [];
+  }
 }
 
 // Attunement — open loops: things a person committed to or was asked for in

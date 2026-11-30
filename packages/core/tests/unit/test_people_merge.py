@@ -44,6 +44,9 @@ def test_handle_name() -> None:
     assert not handle_name("Quinton", "q117@home.example")
     assert not handle_name("Priya Shah", "priya.shah@example.com")
     assert not handle_name("q117", None)
+    assert not handle_name("John", "john@acme.example")
+    assert not handle_name("John Smith", "johnsmith@acme.example")
+    assert handle_name("jr2", "jr2@acme.example")
 
 
 def test_merge_moves_addresses_details_and_empty_fields() -> None:

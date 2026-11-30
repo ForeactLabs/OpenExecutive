@@ -40,17 +40,16 @@ class MergeError(ValueError):
 
 def handle_name(name: str, address: str | None) -> bool:
     """Whether ``name`` is only the start of ``address`` ("q117" for
-    q117@home.example), not a name. A ``first.last`` address whose words make a
-    name ("priya.shah@" as "Priya Shah") is a real name, so it is not one."""
+    q117@), not a name: it spells the address's local part and has no word
+    made of letters alone. "John" for john@ and "John Smith" for
+    johnsmith@ are names."""
     if not name or not address or "@" not in address:
         return False
-    from openexecutive.people.contact_keeper import name_from_address
-
     local = address.strip().partition("@")[0].split("+", 1)[0]
     squash = re.sub(r"[\s._\-]", "", name).casefold()
     if not squash or squash != re.sub(r"[._\-]", "", local).casefold():
         return False
-    return not name_from_address(address)
+    return not any(word.isalpha() and len(word) > 1 for word in re.split(r"[\s._\-]+", name))
 
 
 def _looks_like_handle(person: Person) -> bool:
