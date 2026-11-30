@@ -194,7 +194,16 @@ def _write(
             ).fetchone()
             if taken is not None:
                 raise MergeError("One of their addresses is already on someone else")
-            conn.execute("UPDATE people SET email = ? WHERE id = ?", (primary, target_id))
+            # Only into an empty address: a card edit saved since the read
+            # above keeps its address, and this one joins as another.
+            conn.execute(
+                "UPDATE people SET email = CASE WHEN COALESCE(TRIM(email), '') = '' THEN ? ELSE email END"
+                " WHERE id = ?",
+                (primary, target_id),
+            )
+            now_email = conn.execute("SELECT email FROM people WHERE id = ?", (target_id,)).fetchone()[0]
+            if store.normalize_email(now_email or "") != norm:
+                aliases = [primary, *aliases]
         for address in aliases:
             conn.execute(
                 "INSERT INTO person_emails (person_id, email, email_norm, source, created_at)"
@@ -215,17 +224,21 @@ def _write(
                 (target_id, row["kind"], row["value"], row["source"], now),
             )
             count += added.rowcount
+        # Each only where the right person's is still empty as this writes,
+        # so an edit saved since the read above is never overwritten.
         fill = [
-            (column, value) for column, value, current in (
-                ("role", source.role, target.role),
-                ("company", source.company, target.company),
-                ("relationship", source.relationship, target.relationship),
-                ("slack_user_id", source.slack_user_id or "", target.slack_user_id or ""),
-                ("telegram_chat_id", source.telegram_chat_id or "", target.telegram_chat_id or ""),
-                ("discord_user_id", source.discord_user_id or "", target.discord_user_id or ""),
-            ) if value.strip() and not current.strip()
+            (column, value) for column, value in (
+                ("role", source.role),
+                ("company", source.company),
+                ("relationship", source.relationship),
+                ("slack_user_id", source.slack_user_id or ""),
+                ("telegram_chat_id", source.telegram_chat_id or ""),
+                ("discord_user_id", source.discord_user_id or ""),
+            ) if value.strip()
         ]
-        sets = ", ".join(f"{column} = ?" for column, _ in fill)
+        sets = ", ".join(
+            f"{column} = CASE WHEN COALESCE(TRIM({column}), '') = '' THEN ? ELSE {column} END" for column, _ in fill
+        )
         conn.execute(
             f"UPDATE people SET {sets + ', ' if sets else ''}updated_at = ? WHERE id = ?",  # noqa: S608 — fixed column names
             [*(value for _, value in fill), now, target_id],

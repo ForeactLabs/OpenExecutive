@@ -275,3 +275,19 @@ def test_merge_chip_names_the_right_person() -> None:
         tool_result=json.dumps({"status": "archived", "person_id": 7}),
     )
     assert deleted is not None and deleted["summary"] == "Deleted person #7"
+
+
+def test_an_edit_saved_mid_merge_is_kept() -> None:
+    from openexecutive.people import merge as merge_mod
+
+    wrong = _contact("q117", email="q117@home.example", role="Student")
+    right = _contact("Quinton")
+    source, stale = people_store.get_person(wrong), people_store.get_person(right)
+    assert source is not None and stale is not None
+    # Saved on Quinton's card after the merge read him.
+    people_store.update_person(right, role="Engineer", email="quinton@example.com")
+    merge_mod._write(source, stale, "q117@home.example", [], people_store._now(), None)
+    person = people_store.get_person(right)
+    assert person is not None
+    assert (person.role, person.email) == ("Engineer", "quinton@example.com")
+    assert person.email_aliases == ["q117@home.example"]
