@@ -158,3 +158,19 @@ def test_badge_counts_the_callers_chats_and_opening_one_clears_it(
     assert "unread" not in {r["session_id"]: r for r in client.get("/sessions", headers=ALEX).json()}["c1"]
     # Sabin's is still new to Sabin.
     assert client.get("/sessions/unread", headers=SABIN).json() == {"chats": 1}
+
+
+def test_a_page_only_checking_on_a_chat_leaves_it_new(
+    client: TestClient, people: dict[str, int], db: Path
+) -> None:
+    _chat("c1", people["alex"], db)
+    save_message("c1", "assistant", "Done in the background.", db_path=db)
+    assert client.get("/sessions/c1/messages?read=false", headers=ALEX).status_code == 200
+    assert client.get("/sessions/unread", headers=ALEX).json() == {"chats": 1}
+
+
+def test_deleting_a_chat_forgets_how_far_it_was_read(db: Path) -> None:
+    _chat("c1", 1, db)
+    session_store.delete_session("c1", db_path=db)
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM chat_seen").fetchone()[0] == 0

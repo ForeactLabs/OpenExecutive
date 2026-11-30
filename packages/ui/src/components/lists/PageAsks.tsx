@@ -121,7 +121,7 @@ function AskRow({
     async (signal: AbortSignal): Promise<Shown | null> => {
       let messages;
       try {
-        messages = await getSessionMessages(ask.session);
+        messages = await getSessionMessages(ask.session, { peek: true });
       } catch {
         if (signal.aborted) return null;
         // A blip: the next look tries again. A chat that keeps failing is
@@ -205,7 +205,7 @@ function AskRow({
     try {
       // How far the chat has got right now (it may have moved on in Open chat).
       try {
-        count.current = (await getSessionMessages(ask.session)).length;
+        count.current = (await getSessionMessages(ask.session, { peek: true })).length;
       } catch {
         /* keep the last look's count */
       }
