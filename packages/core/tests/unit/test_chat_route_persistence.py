@@ -510,3 +510,41 @@ def test_something_saved_while_the_turn_ran_stays_new(
     resp = client.post("/chat", json={"message": "And the follow-up?"})
     assert '"type": "done"' in resp.text
     assert session_store.unread_chat_count(7) == 1
+
+
+def test_a_report_the_page_never_showed_stays_new_after_a_turn(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A report saved after the person last read the chat, and before they
+    asked again, is not marked read with the new reply."""
+    from openexecutive.orchestrator import executive as exec_mod
+
+    class _RealExecutive:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def stream_chat(self, **_kwargs: Any) -> AsyncIterator[str]:
+            yield "An answer."
+
+    monkeypatch.setattr(exec_mod, "Executive", _RealExecutive)
+    monkeypatch.setattr(chat_route, "_resolve_caller_person_id", lambda _req: 7)
+
+    app = FastAPI()
+    app.include_router(chat_route.router)
+    client = TestClient(app)
+
+    first = client.post("/chat", json={"message": "Text Quentin"})
+    assert '"type": "done"' in first.text
+    (row,) = _all_sessions(temp_db)
+    sid = row["session_id"]
+    assert session_store.unread_chat_count(7) == 0
+    session_store.save_message(sid, "assistant", "I couldn't text Quentin.")
+
+    chat_route._sessions.clear()
+    second = client.post("/chat", json={"message": "And the board deck?", "session_id": sid})
+    assert '"type": "done"' in second.text
+    (row,) = _all_sessions(temp_db)
+    assert row["message_count"] == 5  # the same chat
+    assert session_store.unread_chat_count(7) == 1

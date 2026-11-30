@@ -355,18 +355,6 @@ def mark_seen(session_id: str, person_id: int, up_to: int, db_path: Path = DB_PA
         )
 
 
-def newest_reply_id(session_id: str, db_path: Path = DB_PATH) -> int:
-    """The id of the Executive's newest message in a chat, 0 for none."""
-    if not db_path.exists():
-        return 0
-    with _get_conn(db_path) as conn:
-        row = conn.execute(
-            "SELECT MAX(id) FROM chat_messages WHERE session_id = ? AND role = 'assistant'",
-            (session_id,),
-        ).fetchone()
-    return int(row[0] or 0)
-
-
 def mark_reply_seen(
     session_id: str, person_id: int, reply_id: int, since: int, db_path: Path = DB_PATH
 ) -> bool:
