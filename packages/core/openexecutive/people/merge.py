@@ -62,7 +62,10 @@ def handle_name(name: str, address: str | None) -> bool:
 
 def _looks_like_handle(person: Person) -> bool:
     name = person.full_name.strip()
-    return any(ch.isdigit() for ch in name) or any(
+    # One word with a digit ("q117"); "Studio 54" is a name.
+    if " " not in name and any(ch.isdigit() for ch in name):
+        return True
+    return any(
         handle_name(name, a) for a in [person.email or "", *person.email_aliases]
     )
 

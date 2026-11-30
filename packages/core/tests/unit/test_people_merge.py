@@ -106,6 +106,9 @@ def test_likely_same() -> None:
     john = _contact("John Smith")
     _contact("John Doe")
     assert likely_same(john) == []
+    studio = _contact("Studio 54")
+    _contact("Sarah Lee")
+    assert likely_same(studio) == []
     # A real name is never matched on its first letter alone.
     assert likely_same(quinton) == []
 
