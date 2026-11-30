@@ -330,13 +330,20 @@ async def _report(chat: dict[str, Any], steps_held: int) -> None:
     chat_live.publish(chat["main_session_id"], {"type": "turn_ended", "turn_key": "side_chat"})
 
 
+# Messages: one step of the history window (10 turns).
+_FOLD_AHEAD = 20
+
+
 async def _fold_summary(main_id: str) -> None:
     from openexecutive.api.routes.chat import _fast_json_call
     from openexecutive.memory.session_store import load_messages
     from openexecutive.orchestrator.session import history_window_start
 
     total = len(await asyncio.to_thread(load_messages, main_id))
-    start = history_window_start(total)
+    # One step ahead of the window: side chat lines land between turns and
+    # can move it on before the next fold, so So far must already hold the
+    # talk the next turn may no longer see.
+    start = history_window_start(total + _FOLD_AHEAD)
     folding = await asyncio.to_thread(side_chats.messages_to_fold, main_id, start)
     if not folding:
         return

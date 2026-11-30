@@ -365,11 +365,13 @@ def test_a_side_chat_turn_reports_back(people: dict[str, int], db: Path, monkeyp
 def test_older_main_chat_talk_folds_into_so_far(people: dict[str, int], db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     alex = people["alex"]
     main = _main(alex, db)
-    for i in range(70):
+    # 58 messages are all in view, but three side chat lines before the next
+    # turn would move the window past the first 20: So far is a step ahead.
+    for i in range(58):
         save_message(main, "user" if i % 2 == 0 else "assistant", f"message {i}", db_path=db)
 
     async def fake_fast(system: str, prompt: str, max_tokens: int, tag: str) -> dict[str, Any]:
-        assert "message 0" in prompt and "message 19" in prompt and "message 20" not in prompt
+        assert "message 0\n" in prompt and "message 19" in prompt and "message 20" not in prompt
         return {"summary": "Picked Atlas for the move."}
 
     monkeypatch.setattr(chat_route, "_fast_json_call", fake_fast)
