@@ -2838,6 +2838,11 @@ class Executive:
             # sees it with the turn's other calls.
             claim_calls.extend(web_searches.searched(response_content))
             searches_used += web_searches.searches_run(response_content)
+            # A search the round stopped before its result came back is sent
+            # back only to carry on a paused round (pause_turn); anywhere
+            # else the API refuses the next request over it.
+            paused_round = response_content
+            response_content = web_searches.answered(response_content)
 
             if web_search_queries:
                 session_id = getattr(current_session.get(), "session_id", None)
@@ -2923,7 +2928,7 @@ class Executive:
                     run_on = bool(full_text)
                     continue
             if (
-                final_msg.stop_reason == "pause_turn" and response_content and pauses < MAX_PAUSES
+                final_msg.stop_reason == "pause_turn" and paused_round and pauses < MAX_PAUSES
                 and not repeating and not handing_over
             ):
                 # A long web search paused the round (the API's pause_turn):
@@ -2932,13 +2937,18 @@ class Executive:
                 # turn's searches, it is told to write up instead.
                 pauses += 1
                 logger.info("round %d paused by a long web search; carrying on (%d)", iteration, pauses)
-                current_messages.append({"role": "assistant", "content": response_content})
                 if web_search_tool is not None and web_searches.spent(searches_used):
+                    # A note follows, so the round no longer carries on: its
+                    # unfinished search goes.
+                    if response_content:
+                        current_messages.append({"role": "assistant", "content": response_content})
                     current_messages.append(
                         {"role": "user", "content": [{"type": "text", "text": web_searches.SEARCHES_OVER_NOTE}]},
                     )
                     repeating = True
                     write_up_empty = web_searches.SEARCHES_EMPTY_REPLY
+                else:
+                    current_messages.append({"role": "assistant", "content": paused_round})
                 run_on = bool(full_text)
                 continue
             if final_msg.stop_reason != "tool_use" and not cut_off:
