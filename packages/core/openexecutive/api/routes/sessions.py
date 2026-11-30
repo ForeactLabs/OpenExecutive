@@ -16,7 +16,7 @@ from openexecutive.api import (
     chat_live,
     path_ids,  # noqa: F401  (registers the {…:session} convertor)
 )
-from openexecutive.api.models import SessionSummary
+from openexecutive.api.models import CarriedFrom, MovedOut, SessionSummary
 from openexecutive.api.routes import chat as chat_route
 from openexecutive.api.routes.chat import (
     _SSE_KEEPALIVE,
@@ -29,7 +29,7 @@ from openexecutive.api.routes.chat import (
     chat_people,
     forget_session,
 )
-from openexecutive.memory import chat_export, chat_topics
+from openexecutive.memory import chat_branch, chat_export, chat_topics
 from openexecutive.memory.session_store import (
     delete_session,
     get_session_metadata,
@@ -70,7 +70,11 @@ def get_sessions(request: Request, q: str = "") -> list[SessionSummary]:
     query = q.strip()[:_MAX_QUERY_CHARS]
     if query:
         return [SessionSummary(**s) for s in search_sessions(caller_person_id, query)]
-    return [SessionSummary(**s) for s in list_sessions(caller_person_id)]
+    chats = [SessionSummary(**s) for s in list_sessions(caller_person_id)]
+    came_from = chat_branch.carried_titles([c.session_id for c in chats])
+    for chat in chats:
+        chat.carried_from_title = came_from.get(chat.session_id)
+    return chats
 
 
 def _require_session_access(request: Request, session_id: str) -> int | None:
@@ -309,6 +313,12 @@ def get_session(session_id: str, request: Request) -> SessionSummary:
         raise HTTPException(status_code=404, detail="Session not found")
     summary = SessionSummary(**meta)
     summary.answering = chat_route.turn_running(session_id)
+    came = chat_branch.carried(session_id)
+    if came is not None:
+        summary.carried_from = CarriedFrom(**came)
+    moved = chat_branch.moves_out(session_id)
+    if moved:
+        summary.moved_out = [MovedOut(**m) for m in moved]
     if member:
         # Only the owner pins, so a member never sees the owner's pin.
         _, owner = get_session_owner(session_id)
@@ -812,3 +822,269 @@ async def get_followup_suggestion(session_id: str, request: Request) -> dict[str
             _followup_cache.clear()
         _followup_cache[key] = (now, suggestion)
     return {"suggestion": suggestion}
+
+
+# A chat that changed topic can move on into a new chat (memory.chat_branch).
+# Under the latest reply the web chat asks whether to (``branch-offer``); any
+# of the owner's messages can be moved by hand (``move``).
+
+_BRANCH_MAX_EARLIER = 8
+_BRANCH_MAX_CHARS = 600
+_BRANCH_TTL_S = 3600
+_branch_cache: dict[tuple[str, int], tuple[float, dict[str, Any] | None]] = {}
+
+_BRANCH_OFFER_SYSTEM = """You read the end of a chat between a person and their executive assistant and decide whether the person's LATEST message started a clearly new topic, one that would be better in a chat of its own.
+
+Answer only with a JSON object: {"new_topic": true|false, "topic": "...", "from_topic": "..."}
+
+new_topic is true only when ALL of these hold:
+- The latest message is about a different subject from the EARLIER messages (a different system, matter, person or task), not another side of the same one.
+- It makes sense on its own: it does not lean on earlier answers ("that one", "the third", "it", "those", "do the same for").
+- The EARLIER messages were about one thing the person could come back to.
+
+Otherwise new_topic is false. When in doubt, false.
+topic: the new subject in one to three words, as the person would say it (e.g. "Stripe"). from_topic: what the earlier messages were about, the same way (e.g. "Sentry").
+Never answer true for a topic listed under ALREADY OFFERED."""
+
+_BRANCH_MOVE_SYSTEM = """A chat between a person and their executive assistant changed topic, and the MOVED messages are going into a new chat of their own. Write that new chat's title and the background it carries over from the EARLIER messages.
+
+Answer only with a JSON object: {"title": "...", "background": ["...", "..."]}
+
+title: two to five words naming what the MOVED messages are about, in sentence case, no quotes or trailing period (e.g. "Stripe paid subscriptions").
+background: at most three short lines (each under 25 words) from the EARLIER messages that someone continuing the MOVED conversation should know. Facts only, plain words. Leave out anything that has nothing to do with the MOVED messages. An empty list is fine."""
+
+
+def _branch_lines(messages: list[dict[str, Any]]) -> str:
+    out: list[str] = []
+    for m in messages:
+        who = "EXECUTIVE" if m.get("role") == "assistant" else "PERSON"
+        text = " ".join(str(m.get("content") or "").split())
+        if len(text) > _BRANCH_MAX_CHARS:
+            text = text[:_BRANCH_MAX_CHARS] + " […]"
+        out.append(f"{who}: {text}")
+    return "\n\n".join(out)
+
+
+def _turn_start(messages: list[dict[str, Any]], reply_index: int) -> int:
+    """Index of the first message of the turn answered by the reply at
+    ``reply_index``: just after the reply before it (0 when none)."""
+    for i in range(reply_index - 1, -1, -1):
+        if messages[i].get("role") == "assistant":
+            return i + 1
+    return 0
+
+
+class BranchOffer(BaseModel):
+    """Start a new chat for this? ``reply_id`` is the reply it shows under,
+    and what Move takes from."""
+
+    reply_id: int
+    topic: str
+    from_topic: str
+
+
+class BranchOfferResponse(BaseModel):
+    offer: BranchOffer | None = None
+
+
+@router.get("/sessions/{session_id:session}/branch-offer", response_model=BranchOfferResponse)
+async def get_branch_offer(session_id: str, request: Request) -> BranchOfferResponse:
+    """Whether the chat's latest turn started a clearly new topic, offered
+    as a new chat under its reply. At most once per topic in a chat, never
+    on the chat's first turn, and only to the chat's owner, who is the one
+    who can move it. ``offer`` is null otherwise, and when the fast model
+    fails."""
+    _require_owner(request, session_id)
+    if _is_channel_namespaced(session_id) or chat_route.turn_running(session_id):
+        return BranchOfferResponse()
+    messages = load_messages(session_id)
+    if not messages or messages[-1].get("role") != "assistant" or not messages[-1].get("id"):
+        return BranchOfferResponse()
+    reply_id = int(messages[-1]["id"])
+    start = _turn_start(messages, len(messages) - 1)
+    earlier = [m for m in messages[:start] if m.get("role") in ("user", "assistant")]
+    if not any(m.get("role") == "assistant" for m in earlier):
+        return BranchOfferResponse()
+    saved = chat_branch.saved_offer(session_id, reply_id)
+    if saved is not None:
+        return BranchOfferResponse(offer=BranchOffer(**saved))
+    key = (session_id, reply_id)
+    now = time.monotonic()
+    hit = _branch_cache.get(key)
+    if hit is not None and (now - hit[0]) < _BRANCH_TTL_S:
+        return BranchOfferResponse(offer=BranchOffer(**hit[1]) if hit[1] else None)
+
+    offered = chat_branch.branch_topics(session_id)
+    prompt = (
+        f"EARLIER:\n{_branch_lines(earlier[-_BRANCH_MAX_EARLIER:])}\n\n"
+        f"LATEST:\n{_branch_lines(messages[start:])}\n\n"
+        f"ALREADY OFFERED: {', '.join(offered) if offered else 'none'}"
+    )
+    data = await chat_route._fast_json_call(_BRANCH_OFFER_SYSTEM, prompt, 120, "branch_offer")
+    if data is None:
+        # Not cached: a blip shouldn't hide the offer on this reply.
+        return BranchOfferResponse()
+    offer: dict[str, Any] | None = None
+    topic = " ".join(str(data.get("topic") or "").split())[:40]
+    from_topic = " ".join(str(data.get("from_topic") or "").split())[:40]
+    if (
+        data.get("new_topic") is True
+        and topic
+        and from_topic
+        and topic.lower() not in offered
+        and topic.lower() != from_topic.lower()
+    ):
+        offer = {"reply_id": reply_id, "topic": topic, "from_topic": from_topic}
+        chat_branch.note_offer(session_id, offer)
+    if len(_branch_cache) >= 512:
+        _branch_cache.clear()
+    _branch_cache[key] = (now, offer)
+    return BranchOfferResponse(offer=BranchOffer(**offer) if offer else None)
+
+
+@router.post("/sessions/{session_id:session}/branch-offer/keep", status_code=status.HTTP_204_NO_CONTENT)
+def keep_branch_offer(session_id: str, request: Request) -> Response:
+    """Keep here: the offer goes away, and its topic isn't offered again in
+    this chat."""
+    _require_owner(request, session_id)
+    chat_branch.close_offer(session_id)
+    for key in [k for k in _branch_cache if k[0] == session_id]:
+        _branch_cache.pop(key, None)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+class MoveRequest(BaseModel):
+    """The reply whose turn the move starts at: that turn (the person's
+    message and its answer) and everything after it go to the new chat."""
+
+    from_reply_id: int
+
+
+class MoveResponse(BaseModel):
+    session_id: str
+    title: str
+    move_id: int
+    message_count: int
+
+
+def _fallback_title(messages: list[dict[str, Any]], topic: str | None) -> str:
+    if topic:
+        return topic[:1].upper() + topic[1:]
+    first = next((m for m in messages if m.get("role") == "user"), None)
+    words = " ".join(str((first or {}).get("content") or "").split()).split(" ")
+    title = " ".join(words[:6]).strip(" ?.!,")
+    return (title[:1].upper() + title[1:]) if title else "New chat"
+
+
+@router.post("/sessions/{session_id:session}/move", response_model=MoveResponse)
+async def move_to_new_chat(session_id: str, body: MoveRequest, request: Request) -> MoveResponse:
+    """Move a turn and everything after it into a new chat of its own, with
+    a short background of the earlier messages carried over and a note left
+    behind saying where they went.
+
+    Web chats only, like Try again: a Slack, Telegram or Discord
+    conversation also lives in that app. 409 while a turn is answering here,
+    or when the reply isn't the chat's or is its first (the move would take
+    the whole chat)."""
+    owner = _require_owner(request, session_id)
+    if _is_channel_namespaced(session_id):
+        raise HTTPException(status_code=409, detail="Only a chat started here can be moved.")
+    messages = load_messages(session_id)
+    index = next(
+        (i for i, m in enumerate(messages) if m.get("role") == "assistant" and m.get("id") == body.from_reply_id),
+        None,
+    )
+    if index is None:
+        raise HTTPException(status_code=409, detail="This chat has moved on. Reload it and try again.")
+    start = _turn_start(messages, index)
+    earlier, moving = messages[:start], messages[start:]
+    if not earlier:
+        raise HTTPException(status_code=409, detail="That's the start of the chat, so there's nothing to move it from.")
+
+    offer = chat_branch.saved_offer(session_id, int(messages[-1].get("id") or 0)) if messages else None
+    prompt = (
+        f"EARLIER:\n{_branch_lines(earlier[-_BRANCH_MAX_EARLIER:])}\n\n"
+        f"MOVED:\n{_branch_lines(moving[:_BRANCH_MAX_EARLIER])}"
+    )
+    data = await chat_route._fast_json_call(_BRANCH_MOVE_SYSTEM, prompt, 300, "branch_move") or {}
+    title = " ".join(str(data.get("title") or "").split()).strip(" .\"'")[:80]
+    title = title or _fallback_title(moving, offer.get("topic") if offer else None)
+    lines = data.get("background")
+    background = [
+        " ".join(str(line).split())[:200]
+        for line in (lines if isinstance(lines, list) else [])
+        if isinstance(line, str) and line.strip()
+    ][:3]
+    summary = "\n".join(f"- {line}" for line in background)
+
+    lock = await _acquire_session_turn(session_id, 0.5)
+    if lock is None:
+        raise HTTPException(status_code=409, detail="The Executive is still answering in this chat.")
+    import uuid
+
+    new_id = str(uuid.uuid4())
+    try:
+        moved = chat_branch.move_turns(session_id, body.from_reply_id, new_id, title, summary, owner)
+        if moved is not None:
+            chat_branch.close_offer(session_id)
+            forget_session(session_id)
+            forget_session(new_id)
+    finally:
+        _release_session_turn(session_id, lock)
+    if moved is None:
+        raise HTTPException(status_code=409, detail="This chat has moved on. Reload it and try again.")
+
+    from openexecutive.audit import log_event
+
+    with _owner_rows(session_id, owner):
+        log_event(
+            "session_moved",
+            f"Moved {moved['message_count']} messages to a new chat",
+            session_id=session_id,
+            actor="user",
+            details={"to_session_id": new_id, "from_reply_id": body.from_reply_id, **moved},
+        )
+    chat_live.publish(session_id, {"type": "turn_ended", "turn_key": "move"})
+    return MoveResponse(session_id=new_id, title=title, move_id=moved["move_id"], message_count=moved["message_count"])
+
+
+class UndoMoveResponse(BaseModel):
+    """The chat the messages went back to."""
+
+    session_id: str
+
+
+@router.post("/sessions/moves/{move_id}/undo", response_model=UndoMoveResponse)
+async def undo_move_route(move_id: int, request: Request) -> UndoMoveResponse:
+    """Put moved messages back where they were and remove the new chat. 409
+    once the new chat has moved on (a new message there)."""
+    move = chat_branch.get_move(move_id)
+    if move is None:
+        raise HTTPException(status_code=404, detail="Move not found")
+    owner = _require_owner(request, str(move["from_session_id"]))
+    to_id = str(move["to_session_id"])
+    lock = await _acquire_session_turn(to_id, 0.5)
+    if lock is None:
+        raise HTTPException(status_code=409, detail="The Executive is still answering in that chat.")
+    try:
+        back = chat_branch.undo_move(move_id)
+        if back is not None:
+            forget_session(to_id)
+            forget_session(back)
+    finally:
+        _release_session_turn(to_id, lock)
+    if back is None:
+        raise HTTPException(status_code=409, detail="That chat has moved on since, so its messages stay there.")
+    from openexecutive.audit import log_event
+
+    with _owner_rows(back, owner):
+        log_event(
+            "session_move_undone",
+            f"Put moved messages back (move {move_id})",
+            session_id=back,
+            actor="user",
+            details={"move_id": move_id, "to_session_id": to_id},
+        )
+    chat_live.end_for(to_id, None, "deleted")
+    chat_live.publish(back, {"type": "turn_ended", "turn_key": "move"})
+    return UndoMoveResponse(session_id=back)

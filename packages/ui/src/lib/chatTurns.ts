@@ -67,3 +67,16 @@ export function confirmRedoText(actions: { summary: string; failed?: boolean }[]
   const what = first ? `("${first}")` : "(sent a message, booked a meeting or filed a card)";
   return `That answer already did something ${what}. Doing it again could repeat it. Go ahead?`;
 }
+
+/** The reply a Move to a new chat on the user message at `index` names:
+ * the first saved reply after it. Null when there is none yet, or when the
+ * message is in the chat's first turn (moving it would take the whole chat). */
+export function moveFrom(messages: ChatMessage[], index: number): number | null {
+  if (messages[index]?.role !== "user") return null;
+  if (!messages.slice(0, index).some((m) => m.role === "assistant")) return null;
+  for (let i = index + 1; i < messages.length; i++) {
+    const m = messages[i];
+    if (m.role === "assistant") return typeof m.id === "number" ? m.id : null;
+  }
+  return null;
+}

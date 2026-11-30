@@ -1,0 +1,265 @@
+"""Moving the end of a chat into a new chat when the talk changed topic.
+
+A chat that started on one thing (a Sentry review) and moved on to another
+(Stripe) can carry its latest turns into a new chat of their own. The
+messages move as they are, ids and all. The old chat keeps a note of where
+they went (``moves_out``) and the new chat a short background of the old one
+(``carried``), which the Executive reads with the new chat's history.
+
+A move can be taken back (``undo_move``) until the new chat has moved on.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from openexecutive.memory.episodic import DB_PATH, _get_conn
+
+
+def move_turns(
+    session_id: str,
+    from_reply_id: int,
+    new_session_id: str,
+    title: str,
+    summary: str,
+    owner_person_id: int | None,
+    db_path: Path = DB_PATH,
+) -> dict[str, Any] | None:
+    """Move the turn answered by ``from_reply_id`` and everything after it
+    from ``session_id`` into a new chat ``new_session_id``.
+
+    The turn starts after the reply before it, so a person's message and its
+    answer always move together. Who the old chat is shared with can read
+    the new one too. Returns ``{"move_id", "message_count"}``, or None when
+    ``from_reply_id`` is not one of the chat's replies or the move would
+    take the whole chat (there is nothing to move it away from)."""
+    now = datetime.now(UTC).isoformat()
+    with _get_conn(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        reply = conn.execute(
+            "SELECT id FROM chat_messages WHERE session_id = ? AND id = ? AND role = 'assistant'",
+            (session_id, from_reply_id),
+        ).fetchone()
+        if reply is None:
+            return None
+        before = conn.execute(
+            "SELECT MAX(id) AS id FROM chat_messages "
+            "WHERE session_id = ? AND role = 'assistant' AND id < ?",
+            (session_id, from_reply_id),
+        ).fetchone()
+        since = int(before["id"]) if before is not None and before["id"] is not None else 0
+        if since == 0:
+            return None
+        ids = [
+            int(r["id"])
+            for r in conn.execute(
+                "SELECT id FROM chat_messages WHERE session_id = ? AND id > ? ORDER BY id",
+                (session_id, since),
+            ).fetchall()
+        ]
+        if not ids:
+            return None
+        # The title is the one this move chose, kept like a name the owner
+        # gave it, so the automatic title never writes over it.
+        conn.execute(
+            "INSERT INTO sessions (session_id, title, created_at, updated_at, caller_person_id, title_locked) "
+            "VALUES (?, ?, ?, ?, ?, 1)",
+            (new_session_id, title, now, now, owner_person_id),
+        )
+        conn.execute(
+            "UPDATE chat_messages SET session_id = ? WHERE session_id = ? AND id > ?",
+            (new_session_id, session_id, since),
+        )
+        cur = conn.execute(
+            "INSERT INTO chat_moves (from_session_id, to_session_id, after_message_id, "
+            "first_message_id, last_message_id, message_count, summary, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (session_id, new_session_id, since, ids[0], ids[-1], len(ids), summary, now),
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO session_shares (session_id, person_id, shared_by_person_id, created_at) "
+            "SELECT ?, person_id, shared_by_person_id, ? FROM session_shares WHERE session_id = ?",
+            (new_session_id, now, session_id),
+        )
+        conn.execute("UPDATE sessions SET updated_at = ? WHERE session_id = ?", (now, session_id))
+        return {"move_id": int(cur.lastrowid or 0), "message_count": len(ids)}
+
+
+def undo_move(move_id: int, db_path: Path = DB_PATH) -> str | None:
+    """Put a move's messages back in the chat they came from and remove the
+    new chat. Returns the old chat's id, or None when there is no such move,
+    it was already taken back, or the new chat has moved on since (a new
+    message there, or the chat deleted)."""
+    now = datetime.now(UTC).isoformat()
+    with _get_conn(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        move = conn.execute(
+            "SELECT * FROM chat_moves WHERE id = ? AND undone_at IS NULL", (move_id,)
+        ).fetchone()
+        if move is None:
+            return None
+        to_id, from_id = move["to_session_id"], move["from_session_id"]
+        span = conn.execute(
+            "SELECT COUNT(*) AS n, MIN(id) AS lo, MAX(id) AS hi FROM chat_messages WHERE session_id = ?",
+            (to_id,),
+        ).fetchone()
+        exists = conn.execute("SELECT 1 FROM sessions WHERE session_id = ?", (to_id,)).fetchone()
+        if (
+            exists is None
+            or span["n"] != move["message_count"]
+            or span["lo"] != move["first_message_id"]
+            or span["hi"] != move["last_message_id"]
+        ):
+            return None
+        conn.execute(
+            "UPDATE chat_messages SET session_id = ? WHERE session_id = ?", (from_id, to_id)
+        )
+        conn.execute("DELETE FROM session_shares WHERE session_id = ?", (to_id,))
+        conn.execute("DELETE FROM sessions WHERE session_id = ?", (to_id,))
+        conn.execute("UPDATE chat_moves SET undone_at = ? WHERE id = ?", (now, move_id))
+        conn.execute("UPDATE sessions SET updated_at = ? WHERE session_id = ?", (now, from_id))
+        return str(from_id)
+
+
+def get_move(move_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    """One move that still stands, or None."""
+    if not db_path.exists():
+        return None
+    with _get_conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM chat_moves WHERE id = ? AND undone_at IS NULL", (move_id,)
+        ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def moves_out(session_id: str, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    """Where this chat's messages went: one entry per move that still
+    stands and whose new chat still exists, oldest first. ``after_message_id``
+    is the reply the moved messages followed, where the chat shows the note."""
+    if not db_path.exists():
+        return []
+    with _get_conn(db_path) as conn:
+        rows = conn.execute(
+            "SELECT m.id, m.to_session_id, s.title, m.after_message_id, m.message_count, m.created_at "
+            "FROM chat_moves m JOIN sessions s ON s.session_id = m.to_session_id "
+            "WHERE m.from_session_id = ? AND m.undone_at IS NULL ORDER BY m.id",
+            (session_id,),
+        ).fetchall()
+    return [
+        {
+            "move_id": int(r["id"]),
+            "session_id": str(r["to_session_id"]),
+            "title": str(r["title"]),
+            "after_message_id": int(r["after_message_id"]),
+            "message_count": int(r["message_count"]),
+            "moved_at": str(r["created_at"]),
+        }
+        for r in rows
+    ]
+
+
+def carried(session_id: str, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    """The chat this one was moved out of, and the background carried over
+    from it: ``move_id``, ``session_id``, ``title`` (None once that chat is
+    deleted) and ``summary``. None for a chat that wasn't moved out of one."""
+    if not db_path.exists():
+        return None
+    with _get_conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT m.id, m.from_session_id, m.summary, s.title FROM chat_moves m "
+            "LEFT JOIN sessions s ON s.session_id = m.from_session_id "
+            "WHERE m.to_session_id = ? AND m.undone_at IS NULL ORDER BY m.id DESC LIMIT 1",
+            (session_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    return {
+        "move_id": int(row["id"]),
+        "session_id": str(row["from_session_id"]) if row["title"] is not None else None,
+        "title": str(row["title"]) if row["title"] is not None else None,
+        "summary": str(row["summary"] or ""),
+    }
+
+
+def carried_titles(session_ids: list[str], db_path: Path = DB_PATH) -> dict[str, str]:
+    """For a chat list: each listed chat that was moved out of another, by
+    id, with that other chat's title (still there only)."""
+    if not session_ids or not db_path.exists():
+        return {}
+    marks = ",".join("?" * len(session_ids))
+    with _get_conn(db_path) as conn:
+        rows = conn.execute(
+            f"SELECT m.to_session_id, s.title FROM chat_moves m "  # noqa: S608 - placeholders only
+            f"JOIN sessions s ON s.session_id = m.from_session_id "
+            f"WHERE m.undone_at IS NULL AND m.to_session_id IN ({marks})",
+            session_ids,
+        ).fetchall()
+    return {str(r["to_session_id"]): str(r["title"]) for r in rows}
+
+
+def _branch_state(session_id: str, db_path: Path) -> dict[str, Any]:
+    if not db_path.exists():
+        return {}
+    with _get_conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT branch_topics FROM sessions WHERE session_id = ?", (session_id,)
+        ).fetchone()
+    if row is None or not row["branch_topics"]:
+        return {}
+    try:
+        state = json.loads(row["branch_topics"])
+    except (ValueError, TypeError):
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def _save_branch_state(session_id: str, state: dict[str, Any], db_path: Path) -> None:
+    with _get_conn(db_path) as conn:
+        conn.execute(
+            "UPDATE sessions SET branch_topics = ? WHERE session_id = ?",
+            (json.dumps(state), session_id),
+        )
+
+
+def _topic_key(topic: str) -> str:
+    return " ".join(topic.lower().split())
+
+
+def branch_topics(session_id: str, db_path: Path = DB_PATH) -> list[str]:
+    """The topics this chat was already offered a new chat for, or kept."""
+    topics = _branch_state(session_id, db_path).get("topics")
+    return [str(t) for t in topics if isinstance(t, str)] if isinstance(topics, list) else []
+
+
+def saved_offer(session_id: str, reply_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    """The new-chat offer made under reply ``reply_id``, while it is still
+    open (not kept here, not taken). None otherwise."""
+    offer = _branch_state(session_id, db_path).get("offer")
+    if isinstance(offer, dict) and offer.get("reply_id") == reply_id:
+        return offer
+    return None
+
+
+def note_offer(session_id: str, offer: dict[str, Any], db_path: Path = DB_PATH) -> None:
+    """Remember the offer made under a reply (``reply_id``, ``topic``,
+    ``from_topic``): its topic is never offered again in this chat, and the
+    same reply shows it again when the chat is reopened."""
+    state = _branch_state(session_id, db_path)
+    topics = branch_topics(session_id, db_path)
+    key = _topic_key(str(offer.get("topic") or ""))
+    if key and key not in topics:
+        topics = [*topics, key][-20:]
+    state["topics"] = topics
+    state["offer"] = offer
+    _save_branch_state(session_id, state, db_path)
+
+
+def close_offer(session_id: str, db_path: Path = DB_PATH) -> None:
+    """The person kept the talk here (or moved it): the offer goes away and
+    its topic stays offered."""
+    state = _branch_state(session_id, db_path)
+    if state.pop("offer", None) is not None:
+        _save_branch_state(session_id, state, db_path)

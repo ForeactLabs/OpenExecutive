@@ -1,0 +1,242 @@
+"""Moving the end of a chat into a new chat when the talk changed topic
+(memory/chat_branch.py, the branch-offer / move / undo routes in
+api/routes/sessions.py, and the carried background in orchestrator/session.py)."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from openexecutive.api.routes import chat as chat_route
+from openexecutive.api.routes import sessions as sessions_route
+from openexecutive.memory import chat_branch, episodic, session_store
+from openexecutive.orchestrator.session import Session
+from openexecutive.people import store as people_store
+
+ALEX = {"x-caller-email": "alex@example.com"}  # principal
+SABIN = {"x-caller-email": "sabin@example.com"}
+
+
+@pytest.fixture(autouse=True)
+def _reset(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
+    chat_route._sessions.clear()
+    chat_route._session_starters.clear()
+    sessions_route._branch_cache.clear()
+    events: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        "openexecutive.audit.log_event",
+        lambda event_type, *_a, details=None, **_k: events.append((event_type, details or {})),
+    )
+    return events
+
+
+@pytest.fixture()
+def people(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
+    monkeypatch.chdir(tmp_path)
+    db_path = Path("./episodic_memory.db").resolve()
+    monkeypatch.setattr(episodic, "DB_PATH", db_path)
+    monkeypatch.setattr(people_store, "DB_PATH", tmp_path / "people.db")
+    episodic.initialize_db(db_path)
+    people_store.initialize_db()
+    return {
+        "alex": people_store.upsert_person(full_name="Alex", is_principal=True, email="alex@example.com"),
+        "sabin": people_store.upsert_person(full_name="Sabin", email="sabin@example.com"),
+    }
+
+
+@pytest.fixture()
+def llm(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """The fast model: answers by tag, and records each call."""
+    calls: list[tuple[str, str]] = []
+    answers: dict[str, dict[str, Any] | None] = {
+        "branch_offer": {"new_topic": True, "topic": "Stripe", "from_topic": "Sentry"},
+        "branch_move": {
+            "title": "Stripe paid subscriptions",
+            "background": ["15 Sentry issues this week, none assigned.", "Stripe was reconnected today."],
+        },
+    }
+
+    async def _call(_system: str, prompt: str, _max: int, tag: str) -> dict[str, Any] | None:
+        calls.append((tag, prompt))
+        return answers[tag]
+
+    monkeypatch.setattr(chat_route, "_fast_json_call", _call)
+    return calls
+
+
+@pytest.fixture()
+def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.delenv("BACKEND_SHARED_SECRET", raising=False)
+    app = FastAPI()
+    app.include_router(sessions_route.router)
+    return TestClient(app)
+
+
+def _sentry_then_stripe(owner: int, sid: str = "web-1") -> str:
+    session_store.create_session(sid, "Recent Sentry issues review", "2026-11-30T17:47:00+00:00", caller_person_id=owner)
+    for q, a in [
+        ("have there been any recent sentry issues?", "15 unresolved issues, none assigned."),
+        ("How many paid subscriptions do we have according to stripe?", "2 active paid subscriptions."),
+        ("What's our current balance in Stripe?", "$133.43 in total."),
+    ]:
+        session_store.save_message(sid, "user", q, sender_person_id=owner)
+        session_store.save_message(sid, "assistant", a)
+    return sid
+
+
+def _reply_ids(sid: str) -> list[int]:
+    return [int(m["id"]) for m in session_store.load_messages(sid) if m["role"] == "assistant"]
+
+
+def test_a_move_takes_the_turn_and_everything_after_and_leaves_a_note(people: dict[str, int]) -> None:
+    sid = _sentry_then_stripe(people["alex"])
+    first, second, _third = _reply_ids(sid)
+    moved = chat_branch.move_turns(sid, second, "web-2", "Stripe paid subscriptions", "- bg", people["alex"])
+    assert moved is not None and moved["message_count"] == 4
+    assert [m["content"] for m in session_store.load_messages(sid)] == [
+        "have there been any recent sentry issues?", "15 unresolved issues, none assigned.",
+    ]
+    assert [m["content"] for m in session_store.load_messages("web-2")][0].startswith("How many paid")
+    assert session_store.get_session_owner("web-2") == (True, people["alex"])
+    out = chat_branch.moves_out(sid)
+    assert [(m["session_id"], m["title"], m["after_message_id"], m["message_count"]) for m in out] == [
+        ("web-2", "Stripe paid subscriptions", first, 4)
+    ]
+    came = chat_branch.carried("web-2")
+    assert came == {"move_id": moved["move_id"], "session_id": sid, "title": "Recent Sentry issues review", "summary": "- bg"}
+    assert chat_branch.carried_titles(["web-2", sid]) == {"web-2": "Recent Sentry issues review"}
+
+
+def test_the_whole_chat_or_a_foreign_reply_moves_nothing(people: dict[str, int]) -> None:
+    sid = _sentry_then_stripe(people["alex"])
+    first = _reply_ids(sid)[0]
+    assert chat_branch.move_turns(sid, first, "web-2", "x", "", people["alex"]) is None
+    user_row = first - 1
+    assert chat_branch.move_turns(sid, user_row, "web-2", "x", "", people["alex"]) is None
+    assert len(session_store.load_messages(sid)) == 6
+
+
+def test_undo_puts_the_messages_back_until_the_new_chat_moves_on(people: dict[str, int]) -> None:
+    sid = _sentry_then_stripe(people["alex"])
+    moved = chat_branch.move_turns(sid, _reply_ids(sid)[1], "web-2", "Stripe", "", people["alex"])
+    assert moved is not None
+    assert chat_branch.undo_move(moved["move_id"]) == sid
+    assert len(session_store.load_messages(sid)) == 6
+    assert session_store.get_session_owner("web-2") == (False, None)
+    assert chat_branch.moves_out(sid) == [] and chat_branch.undo_move(moved["move_id"]) is None
+
+    again = chat_branch.move_turns(sid, _reply_ids(sid)[1], "web-3", "Stripe", "", people["alex"])
+    assert again is not None
+    session_store.save_message("web-3", "user", "and refunds?", sender_person_id=people["alex"])
+    assert chat_branch.undo_move(again["move_id"]) is None
+    assert len(session_store.load_messages("web-3")) == 5
+
+
+def test_shares_follow_the_moved_messages(people: dict[str, int]) -> None:
+    sid = _sentry_then_stripe(people["alex"])
+    session_store.set_shares(sid, [people["sabin"]], people["alex"])
+    chat_branch.move_turns(sid, _reply_ids(sid)[1], "web-2", "Stripe", "", people["alex"])
+    assert [s["person_id"] for s in session_store.shared_with("web-2")] == [people["sabin"]]
+
+
+def test_the_executive_reads_the_carried_background_with_the_first_message() -> None:
+    session = Session(session_id="web-2")
+    session.conversation_history = [
+        {"role": "user", "content": "How many paid subscriptions?"},
+        {"role": "assistant", "content": "2."},
+    ]
+    assert session.get_recent_history()[0]["content"] == "How many paid subscriptions?"
+    session.carried_background = "Earlier chat: Sentry review\n- none assigned"
+    first = session.get_recent_history()[0]["content"]
+    assert first.startswith("(Background from the chat this one was moved out of:")
+    assert first.endswith("How many paid subscriptions?")
+    # The stored history itself is untouched.
+    assert session.conversation_history[0]["content"] == "How many paid subscriptions?"
+
+
+def test_the_offer_shows_once_per_topic_and_keep_here_closes_it(
+    client: TestClient, people: dict[str, int], llm: list[tuple[str, str]]
+) -> None:
+    sid = _sentry_then_stripe(people["alex"])
+    last = _reply_ids(sid)[-1]
+    resp = client.get(f"/sessions/{sid}/branch-offer", headers=ALEX)
+    assert resp.json() == {"offer": {"reply_id": last, "topic": "Stripe", "from_topic": "Sentry"}}
+    # Reopening the chat shows the same offer without asking the model again.
+    sessions_route._branch_cache.clear()
+    assert client.get(f"/sessions/{sid}/branch-offer", headers=ALEX).json()["offer"]["topic"] == "Stripe"
+    assert [tag for tag, _ in llm] == ["branch_offer"]
+
+    assert client.post(f"/sessions/{sid}/branch-offer/keep", headers=ALEX).status_code == 204
+    # The model still says Stripe, but Stripe was offered already.
+    assert client.get(f"/sessions/{sid}/branch-offer", headers=ALEX).json() == {"offer": None}
+    assert "ALREADY OFFERED: stripe" in llm[-1][1]
+
+
+def test_no_offer_on_a_chats_first_turn_or_to_someone_else(
+    client: TestClient, people: dict[str, int], llm: list[tuple[str, str]]
+) -> None:
+    session_store.create_session("web-9", "One", "2026-11-30T17:00:00+00:00", caller_person_id=people["alex"])
+    session_store.save_message("web-9", "user", "hi", sender_person_id=people["alex"])
+    session_store.save_message("web-9", "assistant", "hello")
+    assert client.get("/sessions/web-9/branch-offer", headers=ALEX).json() == {"offer": None}
+    sid = _sentry_then_stripe(people["alex"])
+    assert client.get(f"/sessions/{sid}/branch-offer", headers=SABIN).status_code == 404
+    assert llm == []
+
+
+def test_move_route_makes_the_new_chat_and_undo_takes_it_back(
+    client: TestClient, people: dict[str, int], llm: list[tuple[str, str]], _reset: list[tuple[str, dict[str, Any]]]
+) -> None:
+    sid = _sentry_then_stripe(people["alex"])
+    second = _reply_ids(sid)[1]
+    resp = client.post(f"/sessions/{sid}/move", json={"from_reply_id": second}, headers=ALEX)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["title"] == "Stripe paid subscriptions" and body["message_count"] == 4
+    new_id = body["session_id"]
+
+    meta = client.get(f"/sessions/{new_id}", headers=ALEX).json()
+    assert meta["carried_from"]["title"] == "Recent Sentry issues review"
+    assert meta["carried_from"]["summary"] == (
+        "- 15 Sentry issues this week, none assigned.\n- Stripe was reconnected today."
+    )
+    old = client.get(f"/sessions/{sid}", headers=ALEX).json()
+    assert old["moved_out"][0]["session_id"] == new_id
+    listed = {c["session_id"]: c for c in client.get("/sessions", headers=ALEX).json()}
+    assert listed[new_id]["carried_from_title"] == "Recent Sentry issues review"
+    assert "session_moved" in [e for e, _ in _reset]
+
+    # The Executive picks the background up when the new chat is next used.
+    assert "Recent Sentry issues review" in chat_route._carried_background(new_id)
+
+    undo = client.post(f"/sessions/moves/{body['move_id']}/undo", headers=ALEX)
+    assert undo.status_code == 200 and undo.json() == {"session_id": sid}
+    assert len(session_store.load_messages(sid)) == 6
+
+
+def test_move_falls_back_to_a_plain_title_when_the_model_fails(
+    client: TestClient, people: dict[str, int], llm: list[tuple[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _fail(*_a: Any, **_k: Any) -> None:
+        return None
+
+    monkeypatch.setattr(chat_route, "_fast_json_call", _fail)
+    sid = _sentry_then_stripe(people["alex"])
+    resp = client.post(f"/sessions/{sid}/move", json={"from_reply_id": _reply_ids(sid)[2]}, headers=ALEX)
+    assert resp.status_code == 200
+    assert resp.json()["title"] == "What's our current balance in Stripe"
+    assert client.get(f"/sessions/{resp.json()['session_id']}", headers=ALEX).json()["carried_from"]["summary"] == ""
+
+
+def test_move_is_for_the_owners_web_chats(
+    client: TestClient, people: dict[str, int], llm: list[tuple[str, str]]
+) -> None:
+    sid = _sentry_then_stripe(people["alex"])
+    second = _reply_ids(sid)[1]
+    assert client.post(f"/sessions/{sid}/move", json={"from_reply_id": second}, headers=SABIN).status_code == 404
+    assert client.post(f"/sessions/{sid}/move", json={"from_reply_id": _reply_ids(sid)[0]}, headers=ALEX).status_code == 409
+    tg = _sentry_then_stripe(people["alex"], "telegram:42")
+    assert client.post(f"/sessions/{tg}/move", json={"from_reply_id": _reply_ids(tg)[1]}, headers=ALEX).status_code == 409

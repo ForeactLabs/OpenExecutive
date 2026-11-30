@@ -282,6 +282,29 @@ class SkillSearchResponse(BaseModel):
     results: list[SkillSearchHit]
 
 
+class CarriedFrom(BaseModel):
+    """The chat this one was moved out of: its id and title (both absent
+    once it is deleted), the background carried over, and the move's id
+    for Undo."""
+
+    move_id: int
+    session_id: str | None = None
+    title: str | None = None
+    summary: str = ""
+
+
+class MovedOut(BaseModel):
+    """Messages this chat moved into a new chat: shown after the reply
+    ``after_message_id``, with the new chat's id and title."""
+
+    move_id: int
+    session_id: str
+    title: str
+    after_message_id: int
+    message_count: int
+    moved_at: str
+
+
 class SessionSummary(BaseModel):
     session_id: str
     title: str
@@ -311,6 +334,13 @@ class SessionSummary(BaseModel):
     # is answering in it now. A chat with nothing saved and no turn running
     # lost its turn before it was saved (a restart), so it isn't still working.
     answering: bool | None = None
+    # A chat moved out of another when the talk changed topic
+    # (memory.chat_branch): that chat's title, on the list. Read by id, the
+    # chat also says where it came from (`carried_from`) and where any of
+    # its own messages went (`moved_out`).
+    carried_from_title: str | None = None
+    carried_from: CarriedFrom | None = None
+    moved_out: list[MovedOut] | None = None
 
 
 class TargetCustomerData(BaseModel):
