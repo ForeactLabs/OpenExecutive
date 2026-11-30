@@ -191,11 +191,12 @@ def _repoint_turn_rows(conn: Any, from_id: str, to_id: str, since: str | None) -
 
 
 def forget_chat(session_id: str, conn: Any) -> None:
-    """A chat is being deleted. A move into it goes with it. A move out of
+    """A chat is being deleted. A move into it goes with it (one taken back
+    stays on record, as taken back). A move out of
     it stays, so the chat its messages went to keeps its background, but no
     longer names the deleted chat: a new chat that later takes the id (any
     web chat id is free once deleted) never inherits the note or the Undo."""
-    conn.execute("DELETE FROM chat_moves WHERE to_session_id = ?", (session_id,))
+    conn.execute("DELETE FROM chat_moves WHERE to_session_id = ? AND undone_at IS NULL", (session_id,))
     conn.execute(
         "UPDATE chat_moves SET from_session_id = '' WHERE from_session_id = ?", (session_id,)
     )

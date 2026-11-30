@@ -246,6 +246,12 @@ def test_move_route_makes_the_new_chat_and_undo_takes_it_back(
 
     undo = client.post(f"/sessions/moves/{body['move_id']}/undo", headers=ALEX)
     assert undo.status_code == 200 and undo.json() == {"session_id": sid}
+    # The move stays on record, as taken back.
+    import sqlite3
+
+    with sqlite3.connect(episodic.DB_PATH) as conn:
+        row = conn.execute("SELECT undone_at FROM chat_moves WHERE id = ?", (body["move_id"],)).fetchone()
+    assert row is not None and row[0]
     assert len(session_store.load_messages(sid)) == 6
     # The offer was answered by the move: Undo doesn't bring it back.
     assert client.get(f"/sessions/{sid}/branch-offer", headers=ALEX).json() == {"offer": None}
