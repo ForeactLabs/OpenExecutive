@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import Button from "@/components/ui/Button";
+import { Spinner } from "@/components/ui/Spinner";
 import {
   archivePerson,
   getLikelySame,
@@ -154,7 +155,7 @@ export default function RemovePerson({
             className="w-full h-10 px-3 rounded-lg bg-surface-input/60 border border-line text-[15px] text-fg placeholder-fg-subtle focus:outline-none focus:border-accent"
           />
           {people === null ? (
-            <p className="mt-2 text-sm text-fg-muted">Loading…</p>
+            <div className="mt-2"><Spinner /></div>
           ) : shown.length === 0 ? (
             <p className="mt-2 text-sm text-fg-muted">No one by that name.</p>
           ) : (
