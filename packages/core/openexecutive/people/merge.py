@@ -40,7 +40,7 @@ class MergeError(ValueError):
 
 def handle_name(name: str, address: str | None) -> bool:
     """Whether ``name`` is only the start of ``address`` ("q117" for
-    q117@me.com), not a name. A ``first.last`` address whose words make a
+    q117@home.example), not a name. A ``first.last`` address whose words make a
     name ("priya.shah@" as "Priya Shah") is a real name, so it is not one."""
     if not name or not address or "@" not in address:
         return False

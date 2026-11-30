@@ -39,15 +39,15 @@ def _contact(name: str, **kwargs: Any) -> int:
 
 
 def test_handle_name() -> None:
-    assert handle_name("q117", "q117@me.com")
-    assert handle_name("Q117", "Q117+news@me.com")
-    assert not handle_name("Quinton", "q117@me.com")
+    assert handle_name("q117", "q117@home.example")
+    assert handle_name("Q117", "Q117+news@home.example")
+    assert not handle_name("Quinton", "q117@home.example")
     assert not handle_name("Priya Shah", "priya.shah@example.com")
     assert not handle_name("q117", None)
 
 
 def test_merge_moves_addresses_details_and_empty_fields() -> None:
-    wrong = _contact("q117", email="q117@me.com", role="Student")
+    wrong = _contact("q117", email="q117@home.example", role="Student")
     people_store.set_person_emails(wrong, ["quinton@school.edu"])
     people_store.set_person_details(wrong, [ContactDetail(kind="website", value="https://q.example.com")])
     right = _contact("Quinton", relationship="Son")
@@ -55,7 +55,7 @@ def test_merge_moves_addresses_details_and_empty_fields() -> None:
 
     merged = merge_into(wrong, right)
 
-    assert merged.email == "q117@me.com"
+    assert merged.email == "q117@home.example"
     assert merged.email_aliases == ["quinton@school.edu"]
     assert {d.kind for d in merged.details} == {"mobile", "website"}
     assert merged.role == "Student"
@@ -63,16 +63,16 @@ def test_merge_moves_addresses_details_and_empty_fields() -> None:
     gone = people_store.get_person(wrong)
     assert gone is not None and gone.archived and gone.email is None
     # Mail from the old address now reaches the right person.
-    found = people_store.find_person_by_address("q117@me.com", include_contacts=True)
+    found = people_store.find_person_by_address("q117@home.example", include_contacts=True)
     assert found is not None and found.id == right
 
 
 def test_merge_keeps_the_right_persons_own_address_and_fields() -> None:
-    wrong = _contact("q117", email="q117@me.com", role="Student")
+    wrong = _contact("q117", email="q117@home.example", role="Student")
     right = _contact("Quinton", email="quinton@example.com", role="Engineer")
     merged = merge_into(wrong, right)
     assert merged.email == "quinton@example.com"
-    assert merged.email_aliases == ["q117@me.com"]
+    assert merged.email_aliases == ["q117@home.example"]
     assert merged.role == "Engineer"
 
 
@@ -92,7 +92,7 @@ def test_merge_refuses_the_impossible() -> None:
 
 
 def test_likely_same() -> None:
-    wrong = _contact("q117", email="q117@me.com")
+    wrong = _contact("q117", email="q117@home.example")
     quinton = _contact("Quinton")
     _contact("Casey Lee")
     quinn = _contact("Quinn Lee")
@@ -109,13 +109,13 @@ MINE = {"x-caller-email": OWNER}
 
 def test_merge_route(client: TestClient) -> None:
     people_store.upsert_person(full_name="Olivia Owner", is_principal=True, email=OWNER)
-    wrong = _contact("q117", email="q117@me.com")
+    wrong = _contact("q117", email="q117@home.example")
     right = _contact("Quinton")
     assert client.get(f"/people/{wrong}/likely-same", headers=MINE).json() == [{"id": right, "full_name": "Quinton"}]
 
     resp = client.post(f"/people/{wrong}/merge", headers=MINE, json={"into_person_id": right})
     assert resp.status_code == 200
-    assert resp.json()["email"] == "q117@me.com"
+    assert resp.json()["email"] == "q117@home.example"
     assert client.get(f"/people/{wrong}", headers=MINE).json()["archived"] is True
     names = [p["full_name"] for p in client.get("/people?include_contacts=true", headers=MINE).json()]
     assert "q117" not in names
@@ -123,6 +123,6 @@ def test_merge_route(client: TestClient) -> None:
 
 def test_merge_route_bad_target(client: TestClient) -> None:
     people_store.upsert_person(full_name="Olivia Owner", is_principal=True, email=OWNER)
-    wrong = _contact("q117", email="q117@me.com")
+    wrong = _contact("q117", email="q117@home.example")
     assert client.post(f"/people/{wrong}/merge", headers=MINE, json={"into_person_id": wrong}).status_code == 400
     assert client.post(f"/people/{wrong}/merge", headers=MINE, json={"into_person_id": 9999}).status_code == 404

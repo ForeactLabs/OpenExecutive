@@ -264,12 +264,12 @@ def test_archive_missing_person_returns_not_found() -> None:
 
 
 def test_archive_merges_a_wrong_entry_into_the_right_one() -> None:
-    wrong = people_store.upsert_person(full_name="q117", email="q117@me.com", kind="contact")
+    wrong = people_store.upsert_person(full_name="q117", email="q117@home.example", kind="contact")
     right = people_store.upsert_person(full_name="Quinton", kind="contact")
     result = _call(handle_archive_person, {"person_id": wrong, "merge_into_person_id": right})
     assert result["status"] == "merged"
     assert people_store.get_person(wrong).archived  # type: ignore[union-attr]
-    assert people_store.get_person(right).email == "q117@me.com"  # type: ignore[union-attr]
+    assert people_store.get_person(right).email == "q117@home.example"  # type: ignore[union-attr]
 
 
 def test_archive_merge_into_itself_is_an_error() -> None:
@@ -280,10 +280,10 @@ def test_archive_merge_into_itself_is_an_error() -> None:
 
 
 def test_upsert_will_not_name_a_new_person_after_their_address() -> None:
-    result = _call(handle_upsert_person, {"full_name": "q117", "email": "q117@me.com", "kind": "contact"})
+    result = _call(handle_upsert_person, {"full_name": "q117", "email": "q117@home.example", "kind": "contact"})
     assert "error" in result
-    assert "q117@me.com" not in {p.email for p in people_store.list_people(include_contacts=True)}
-    ok = _call(handle_upsert_person, {"full_name": "Quinton Johnson", "email": "q117@me.com", "kind": "contact"})
+    assert "q117@home.example" not in {p.email for p in people_store.list_people(include_contacts=True)}
+    ok = _call(handle_upsert_person, {"full_name": "Quinton Johnson", "email": "q117@home.example", "kind": "contact"})
     assert ok["status"] == "ok"
 
 
