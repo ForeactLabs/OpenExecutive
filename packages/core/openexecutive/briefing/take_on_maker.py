@@ -717,7 +717,9 @@ def _clean_name(name: str) -> str:
 # "ask Rufus", "remind Rufus Smith": who a title says it asks or tells.
 # Not "get"/"let" or a possessive ("get Rufus's travel booked" is for them).
 _TELLS_RE = re.compile(
-    r"\b(?i:ask|asking|tell|telling|remind|reminding|ping|nudge|message|messaging)\s+"
+    # Verbs only ("the welcome message Rufus asked for" names no one asked),
+    # and never after "a", "an" or "the" ("a ping Rufus can send").
+    r"(?<!\ba\s)(?<!\ban\s)(?<!\bthe\s)\b(?i:ask|asking|tell|telling|remind|reminding|ping|pinging|messaging)\s+"
     r"([A-Z][\w-]*)((?:\s+[A-Z][\w-]*)?)(?!['’]|[\w-]|\s+[A-Z])"
 )
 
