@@ -609,7 +609,8 @@ def check(
         if own and not (kind == was_own[0] and own <= was_own[1]):
             drop("already on its own")
             continue
-        if me and _to_themself(title, values.get("to", ""), me, [
+        # Or tell me ("email it to me instead") is the person asking for it.
+        if me and changing is None and _to_themself(title, values.get("to", ""), me, [
             *team, *((n.casefold(), e) for n, e in [*inputs.senders, *inputs.unanswered, *read_people]),
         ]):
             # "I can ask Rufus whether..." with To: Rufus, on Rufus's own

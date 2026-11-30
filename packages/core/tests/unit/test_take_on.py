@@ -1458,6 +1458,11 @@ def test_no_step_goes_to_the_person_it_is_offered_to() -> None:
     assert [o.title for o in maker.check(renewal, met, set())] == ["I can ask Dana whether the renewal is signed"]
     renewal[0]["preview"] = [{"label": "To", "value": "Dana"}]
     assert [o.title for o in maker.check(renewal, met, set())] == ["I can ask Dana whether the renewal is signed"]
+    # Asked for in Or tell me ("email it to me instead"), it is kept.
+    to_me = [{"kind": "email", "title": "I can email you the signed proposal", "source": "x",
+              "preview": [{"label": "To", "value": "rufus@co.example"}, {"label": "Subject", "value": "Proposal"}]}]
+    assert maker.check(to_me, inputs, set()) == []
+    assert len(maker.check(to_me, inputs, set(), changing=_offer())) == 1
     guest = maker.Inputs("MEETINGS THAT ENDED TODAY\n- Renewal call Dana <dana@cust.example>", calendar=False,
                          apps=[], team=[], me=[("Dana Ross", "dana@co.example")])
     assert len(maker.check(renewal, guest, set())) == 1
