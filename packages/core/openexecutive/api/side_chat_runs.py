@@ -162,6 +162,12 @@ async def _hand_on(request: Request, session: Any, queue: list[dict[str, Any]]) 
                     item["side_chat"], main_id, person, item["title"], item["lead"], item["background"],
                 )
                 if not await asyncio.to_thread(_inherit_mail_privacy, main_id, item["side_chat"], person):
+                    # The reply may already say it started: a line says it didn't.
+                    await asyncio.to_thread(
+                        side_chats.post_note, main_id,
+                        f"Not started: {item['title']} (couldn't keep it private). Ask again",
+                        "", side_chats.NEEDS_YOU, item["lead"],
+                    )
                     continue
                 await asyncio.to_thread(
                     side_chats.post_note, main_id, _started_line(item["title"], item["lead"]),

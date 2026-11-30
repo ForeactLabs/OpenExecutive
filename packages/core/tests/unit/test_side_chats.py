@@ -729,6 +729,43 @@ def test_a_side_chat_started_from_a_private_main_chat_is_private(
     assert client.put("/sessions/s5/shares", headers=ALEX, json={"person_ids": [people["sabin"]]}).status_code == 409
 
 
+def test_a_side_chat_that_couldnt_be_kept_private_says_it_never_started(
+    people: dict[str, int], db: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alex = people["alex"]
+    main = client.get("/sessions/main", headers=ALEX).json()["session_id"]
+    session_store.mark_mail_private(main, alex)
+    started: list[str] = []
+
+    async def fake_start(request: Any, **kw: Any) -> str:
+        started.append("x")
+        return "x"
+
+    def locked(*_a: Any, **_k: Any) -> None:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(chat_route, "start_background_turn", fake_start)
+    monkeypatch.setattr(chat_route, "_resolve_caller_person_id", lambda _r: alex)
+    monkeypatch.setattr(session_store, "mark_mail_private", locked)
+    session = _session(main, alex)
+    session.side_chat_queue = [
+        {"kind": "start", "side_chat": "s6", "title": "Dana's offer", "ask": "Reply to Dana",
+         "lead": "", "background": "", "person": alex},
+    ]
+
+    async def go() -> None:
+        side_chat_runs.after_turn(SimpleNamespace(), session)
+        while side_chat_runs._tasks:
+            await asyncio.gather(*list(side_chat_runs._tasks))
+
+    asyncio.run(go())
+    assert started == []
+    assert side_chats.get_side_chat("s6") is None
+    assert [m["content"] for m in load_messages(main) if m.get("note")] == [
+        "Not started: Dana's offer (couldn't keep it private). Ask again"
+    ]
+
+
 def test_a_thumbs_down_is_read_from_the_reply_not_a_line_after_it(db: Path) -> None:
     from openexecutive.orchestrator import pushback
 
