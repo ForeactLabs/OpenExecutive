@@ -690,7 +690,7 @@ def _clean_name(name: str) -> str:
 # Not "get"/"let" or a possessive ("get Rufus's travel booked" is for them).
 _TELLS_RE = re.compile(
     r"\b(?i:ask|asking|tell|telling|remind|reminding|ping|nudge|message|messaging)\s+"
-    r"([A-Z][\w-]*)((?:\s+[A-Z][\w-]*)?)(?!['’]s\b|[\w-])"
+    r"([A-Z][\w-]*)((?:\s+[A-Z][\w-]*)?)(?!['’]s\b|[\w-]|\s+[A-Z])"
 )
 
 

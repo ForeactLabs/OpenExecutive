@@ -1454,7 +1454,11 @@ def test_no_step_goes_to_the_person_it_is_offered_to() -> None:
                "preview": [{"label": "To", "value": "Rufus"}]}]
     assert maker.check(ask_me, self_note, set()) == []
     alone = maker.Inputs("INBOUND\n- x", calendar=False, apps=[], team=[], me=[("Dana Ross", "dana@co.example")])
-    assert [o.title for o in maker.check(namesakes[2:], alone, set())] == ["I can get Dana's travel booked"]
+    assistant = [{"kind": "doc", "title": "I can ask Dana Lee's assistant to book it",
+                  "preview": [{"label": "Doc", "value": "Booking note"}]}]
+    assert [o.title for o in maker.check(namesakes[2:] + assistant, alone, set())] == [
+        "I can get Dana's travel booked", "I can ask Dana Lee's assistant to book it",
+    ]
 
 
 def test_the_pass_knows_who_it_is_for(monkeypatch: pytest.MonkeyPatch) -> None:
