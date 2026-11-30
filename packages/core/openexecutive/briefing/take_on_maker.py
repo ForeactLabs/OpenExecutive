@@ -712,7 +712,9 @@ def _other_full_names(text: str, me: list[tuple[str, str]]) -> list[tuple[str, s
 
 
 _NAME_WORD_RE = re.compile(r"[A-Z][\w'’.-]*")
-_BRACKETED_RE = re.compile(r"<([^<>\s@]{1,64}@[^<>\s]{1,253})>")
+# An address as the pass writes it: "Mara Quinn (mquinn@x.com)", or
+# "Mara Quinn <mquinn@x.com>".
+_BRACKETED_RE = re.compile(r"[<(]([^<>()\s@]{1,64}@[^<>()\s]{1,253})[>)]")
 
 
 def _named_before_addresses(text: str) -> list[tuple[str, str]]:
@@ -721,7 +723,7 @@ def _named_before_addresses(text: str) -> list[tuple[str, str]]:
     before it, back to the last address or comma on its line."""
     out: list[tuple[str, str]] = []
     for m in _BRACKETED_RE.finditer(text):
-        start = max(text.rfind(c, 0, m.start()) for c in "\n>,") + 1
+        start = max(text.rfind(c, 0, m.start()) for c in "\n>),") + 1
         name: list[str] = []
         for w in reversed(text[start : m.start()].split()[-3:]):
             if not _NAME_WORD_RE.fullmatch(w):  # "dear", "Cc:", "with"

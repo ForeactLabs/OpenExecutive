@@ -1481,6 +1481,9 @@ def test_no_step_goes_to_the_person_it_is_offered_to() -> None:
         own_name = maker.Inputs(text, calendar=False, apps=[], team=[], me=[who])
         assert maker.check([{"kind": "followup", "title": "I can ask Rufus whether the stats still need a next step",
                              "preview": [{"label": "To", "value": "Rufus"}]}], own_name, set()) == []
+    rendered = maker.Inputs("INBOUND\n- [09:10] email from Dana (dana@cust.example): Renewal", calendar=False,
+                            apps=[], team=[], me=[("Dana Ross", "dana@co.example")])
+    assert len(maker.check(renewal, rendered, set())) == 1
     cc = maker.Inputs("INBOUND\n- Cc: Dana <dana@cust.example>", calendar=False, apps=[], team=[],
                       me=[("Dana Ross", "dana@co.example")])
     assert len(maker.check(renewal, cc, set())) == 1
