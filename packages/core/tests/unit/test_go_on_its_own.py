@@ -215,6 +215,8 @@ def test_every_card_held_for_the_reader_counts_as_waited(owner: Any) -> None:
     # A card closed because it couldn't be kept with its person never reached anyone.
     lost = _held(app_control.DECISION_CLASS, owner.id, {"title": "x", "card": "Rename x"}, ledger.STATUS_PROPOSED)
     ledger.close_externally(lost, reason=app_control.NOT_KEPT)
+    unseen = _held(app_control.DECISION_CLASS, owner.id, {"title": "y", "card": "Rename y"}, ledger.STATUS_PROPOSED)
+    ledger.close_externally(unseen, reason=app_control.NOT_ON_NEEDS_YOU)
     assert go_on_its_own.week(owner.id, as_you=False, as_me_done=True).waited == 4
     # Someone else's held step is theirs to count, not the reader's.
     _held(department_gate.DECISION_CLASS, owner.id + 1, {"summary": "Text Kai"}, ledger.STATUS_PROPOSED)

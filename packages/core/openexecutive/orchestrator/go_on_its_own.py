@@ -169,7 +169,7 @@ def week(
             continue
         if card.status == ledger.STATUS_FAILED or card.created_at < since:
             continue
-        if card.status == ledger.STATUS_CLOSED_EXTERNALLY and card.reversal_reason == app_control.NOT_KEPT:
+        if card.status == ledger.STATUS_CLOSED_EXTERNALLY and card.reversal_reason in app_control.NEVER_SHOWN:
             continue  # never reached anyone: the step said it couldn't be done
         if card.gate_mode == "auto_execute" and card.status == ledger.STATUS_EXECUTING:
             continue  # going on its own right now
