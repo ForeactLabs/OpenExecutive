@@ -205,11 +205,17 @@ def test_every_card_held_for_the_reader_counts_as_waited(owner: Any) -> None:
 
     _held(department_gate.DECISION_CLASS, owner.id, {"summary": "Text Dana"}, ledger.STATUS_APPROVED_UNCHANGED)
     _held(department_gate.DECISION_CLASS, owner.id, {"summary": "Call Dana"}, ledger.STATUS_REJECTED)
-    _held(app_control.DECISION_CLASS, owner.id, {"title": "Turn off the brief"}, ledger.STATUS_PROPOSED)
+    # The shape app_control._leave_card writes: the item's name, and the card's words.
+    _held(app_control.DECISION_CLASS, owner.id, {"action": "delete", "id": "s1", "value": "", "title": "Q3 plan",
+          "card": "Delete the chat \u201cQ3 plan\u201d\nIt can't be undone."}, ledger.STATUS_PROPOSED)
     _held(ttl.DECISION_CLASS, owner.id, {"headline": "Chase the invoice"}, ledger.STATUS_PROPOSED)
     week = go_on_its_own.week(owner.id, as_you=False, as_me_done=True)
     assert (week.waited, week.waited_as_me, week.approved, week.declined) == (4, 4, 1, 1)
-    assert {i.label for i in week.items} == {"Text Dana", "Call Dana", "Turn off the brief", "Chase the invoice"}
+    assert {i.label for i in week.items} == {"Text Dana", "Call Dana", "Delete the chat \u201cQ3 plan\u201d", "Chase the invoice"}
+    # A card closed because it couldn't be kept with its person never reached anyone.
+    lost = _held(app_control.DECISION_CLASS, owner.id, {"title": "x", "card": "Rename x"}, ledger.STATUS_PROPOSED)
+    ledger.close_externally(lost, reason=app_control.NOT_KEPT)
+    assert go_on_its_own.week(owner.id, as_you=False, as_me_done=True).waited == 4
     # Someone else's held step is theirs to count, not the reader's.
     _held(department_gate.DECISION_CLASS, owner.id + 1, {"summary": "Text Kai"}, ledger.STATUS_PROPOSED)
     assert go_on_its_own.week(owner.id, as_you=False, as_me_done=True).waited == 4

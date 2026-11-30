@@ -169,6 +169,8 @@ def week(
             continue
         if card.status == ledger.STATUS_FAILED or card.created_at < since:
             continue
+        if card.status == ledger.STATUS_CLOSED_EXTERNALLY and card.reversal_reason == app_control.NOT_KEPT:
+            continue  # never reached anyone: the step said it couldn't be done
         if card.gate_mode == "auto_execute" and card.status == ledger.STATUS_EXECUTING:
             continue  # going on its own right now
         try:
@@ -187,7 +189,10 @@ def week(
         else:
             code = str(payload.get("kind") or "")
             label = str(
-                payload.get("headline") or payload.get("summary") or payload.get("title") or "Something it wanted to do"
+                payload.get("headline") or payload.get("summary")
+                # An app change: its card's first line says what it would do.
+                or str(payload.get("card") or "").partition("\n")[0] or payload.get("title")
+                or "Something it wanted to do"
             )
             reason = str(payload.get("reason") or "").strip()
             why = f"It waited because {reason}." if reason else ""
