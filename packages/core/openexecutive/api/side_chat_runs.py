@@ -143,13 +143,16 @@ async def _run_in_side_chat(request: Request, side_id: str, message: str, title:
     already have as many running as they may."""
     from openexecutive.api.routes.chat import _resolve_caller_person_id, start_background_turn
 
-    chat = side_chats.get_side_chat(side_id)
-    if chat is None or chat["person_id"] != _resolve_caller_person_id(request):
-        # Never as anyone else, and never into a new chat in its place.
-        logger.warning("side chats: %s isn't the caller's; turn dropped", side_id)
-        return
+    person = _resolve_caller_person_id(request)
     waited = 0.0
     while True:
+        # Checked before every try: while it waited the side chat may have
+        # been deleted. Never as anyone else, and never into a new chat in
+        # its place.
+        chat = await asyncio.to_thread(side_chats.get_side_chat, side_id)
+        if chat is None or chat["person_id"] != person:
+            logger.warning("side chats: %s is gone or isn't the caller's; turn dropped", side_id)
+            return
         try:
             # Handed over by the Executive, not typed by the person: chat
             # notes read nothing of it as their words.

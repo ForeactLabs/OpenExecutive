@@ -555,3 +555,25 @@ def test_a_fold_never_overwrites_a_correction(db: Path) -> None:
     assert not side_chats.set_summary(main, "Chose Bekins; flights open.", 9, db_path=db, was="Chose Bekins.")
     assert side_chats.summary_of(main, db_path=db) == ("Actually chose Atlas.", 0)
     assert side_chats.set_summary(main, "Chose Atlas; flights open.", 9, db_path=db, was="Actually chose Atlas.")
+
+
+def test_a_side_chat_deleted_while_waiting_never_runs_elsewhere(
+    people: dict[str, int], db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main = _main(people["alex"], db)
+    side_chats.create_side_chat("s1", main, people["alex"], "Quotes", "", db_path=db)
+    monkeypatch.setattr(chat_route, "_resolve_caller_person_id", lambda _r: people["alex"])
+    calls = 0
+
+    async def busy(request: Any, **kw: Any) -> str:
+        nonlocal calls
+        calls += 1
+        raise HTTPException(status_code=429, detail="busy")
+
+    async def delete_while_waiting(_s: float) -> None:
+        delete_session("s1", db_path=db)
+
+    monkeypatch.setattr(chat_route, "start_background_turn", busy)
+    monkeypatch.setattr(side_chat_runs.asyncio, "sleep", delete_while_waiting)
+    asyncio.run(side_chat_runs._run_in_side_chat(SimpleNamespace(), "s1", "go", None))  # type: ignore[arg-type]
+    assert calls == 1
