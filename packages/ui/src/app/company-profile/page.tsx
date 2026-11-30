@@ -76,7 +76,9 @@ export default function CompanyProfilePage() {
   // SAVED profile values — unsaved per-section drafts stay local to each
   // section until the user hits Save.
   useAskOEFormContext(
-    profile
+    // Not offered to someone who can't save the profile: a filled-in field
+    // they could never save would read as done.
+    profile && !readOnly
       ? {
           formId: "company_profile",
           title: "Company profile",
