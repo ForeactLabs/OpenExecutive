@@ -548,3 +548,79 @@ def test_a_report_the_page_never_showed_stays_new_after_a_turn(
     (row,) = _all_sessions(temp_db)
     assert row["message_count"] == 5  # the same chat
     assert session_store.unread_chat_count(7) == 1
+
+
+def test_a_background_turns_reply_is_new_to_its_asker(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A turn that runs on the server (an approved card's go) answers while
+    the person isn't watching: its reply lights the Chats badge."""
+    import time
+
+    from openexecutive.orchestrator import executive as exec_mod
+
+    class _RealExecutive:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def stream_chat(self, **_kwargs: Any) -> AsyncIterator[str]:
+            yield "Called Quentin: he'll send the forms."
+
+    monkeypatch.setattr(exec_mod, "Executive", _RealExecutive)
+    monkeypatch.setattr(chat_route, "_resolve_caller_person_id", lambda _req: 7)
+
+    app = FastAPI()
+    app.include_router(chat_route.router)
+    with TestClient(app) as client:
+        resp = client.post("/chat/background", json={"message": "Call Quentin"})
+        assert resp.status_code == 202, resp.text
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            rows = _all_sessions(temp_db)
+            if rows and rows[0]["message_count"] == 2:
+                break
+            time.sleep(0.02)
+    (row,) = _all_sessions(temp_db)
+    assert row["message_count"] == 2
+    assert session_store.unread_chat_count(7) == 1
+
+
+def test_a_reply_its_asker_left_mid_answer_is_new_to_them(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import starlette.requests
+
+    from openexecutive.orchestrator import executive as exec_mod
+
+    class _SlowExecutive:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def stream_chat(self, **_kwargs: Any) -> AsyncIterator[str]:
+            yield "partial answer"
+            while True:
+                await asyncio.sleep(0)
+                yield "..."
+
+    monkeypatch.setattr(exec_mod, "Executive", _SlowExecutive)
+    monkeypatch.setattr(chat_route, "_resolve_caller_person_id", lambda _req: 7)
+    poll_count = {"n": 0}
+
+    async def _fake_is_disconnected(self: Any) -> bool:
+        poll_count["n"] += 1
+        return poll_count["n"] > 1
+
+    monkeypatch.setattr(starlette.requests.Request, "is_disconnected", _fake_is_disconnected)
+
+    app = FastAPI()
+    app.include_router(chat_route.router)
+    client = TestClient(app)
+    _ = client.post("/chat", json={"message": "explain our burn rate"}).text
+
+    (row,) = _all_sessions(temp_db)
+    assert row["message_count"] == 2
+    assert session_store.unread_chat_count(7) == 1
