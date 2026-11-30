@@ -144,9 +144,11 @@ class ExtraTool:
     # workflow's progress and its report. None or "" keeps
     # ``activity_label``; an error is the same as None.
     describe: Callable[[dict[str, Any]], str | None] | None = None
-    # The website of the app one call reaches ("stripe.com"), from its
-    # arguments: the chat shows that site's own icon on its step. None or ""
-    # keeps the tool's picture; an error is the same as None.
+    # The website of the app one call reaches ("stripe.com"), looked up in
+    # the extension's own records from what the call names (an app's key),
+    # never a host the model wrote: the server fetches that site's icon for
+    # the chat's step. A site that appears in the call's arguments is
+    # dropped. None or "" keeps the tool's picture; an error is the same.
     site: Callable[[dict[str, Any]], str | None] | None = None
     # Each call counts toward a workflow step's own call limit, even one a
     # step script makes (scripts otherwise get a larger allowance of their
@@ -400,7 +402,15 @@ def site_for(tool_name: str, arguments: Any) -> str:
     from openexecutive.orchestrator import step_icons
 
     site = site.strip().lower() if isinstance(site, str) else ""
-    return site if step_icons.valid_site(site) else ""
+    if not step_icons.valid_site(site):
+        return ""
+    # A host the model wrote would make the server fetch from where the
+    # model chose: only a site the extension knew itself counts.
+    try:
+        said = json.dumps(arguments, default=str).lower()
+    except (TypeError, ValueError):
+        return ""
+    return "" if site in said else site
 
 
 # One line in the chat, the ellipsis included: an ``activity`` label's cap.

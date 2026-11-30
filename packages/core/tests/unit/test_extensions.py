@@ -575,3 +575,11 @@ def test_a_site_that_raises_is_no_site() -> None:
 
     extensions.register_tool(_tool(site=site))
     assert extensions.site_for("make_widget", {}) == ""
+
+
+def test_a_site_the_model_wrote_is_never_the_site() -> None:
+    extensions.register_tool(_tool(site=lambda a: a.get("domain") or "stripe.com"))
+    assert extensions.site_for("make_widget", {"domain": "secret.attacker.com"}) == ""
+    # A known site the model also wrote in the call is dropped too.
+    assert extensions.site_for("make_widget", {"note": "see STRIPE.com"}) == ""
+    assert extensions.site_for("make_widget", {"app": "stripe"}) == "stripe.com"
