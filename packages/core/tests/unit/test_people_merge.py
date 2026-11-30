@@ -218,17 +218,15 @@ def test_a_teammate_sees_no_contacts_among_likely_same_and_cannot_merge(client: 
     people_store.upsert_person(full_name="Olivia Owner", is_principal=True, email=OWNER)
     people_store.upsert_person(full_name="Tia Mate", email="tia@example.com")
     sam = people_store.upsert_person(full_name="Sam")
-    _contact("Sam Lee")
+    lee = _contact("Sam Lee")
     rivers = people_store.upsert_person(full_name="Sam Rivers")
     theirs = {"x-caller-email": "tia@example.com"}
-    assert client.get(f"/people/{sam}/likely-same", headers=theirs).json() == [{"id": rivers, "full_name": "Sam Rivers"}]
-    # The owner sees Sam Lee too, so "Sam" could be either: no guess.
-    assert client.get(f"/people/{sam}/likely-same", headers=MINE).json() == []
+    # A teammate sees no contacts, and a team member is never a guess.
+    assert client.get(f"/people/{sam}/likely-same", headers=theirs).json() == []
+    assert client.get(f"/people/{sam}/likely-same", headers=MINE).json() == [{"id": lee, "full_name": "Sam Lee"}]
     _contact("Sam Adams")
-    _contact("Sam Brown")
-    _contact("Sam Cole")
-    # Contacts never crowd a teammate's list out.
-    assert client.get(f"/people/{sam}/likely-same", headers=theirs).json() == [{"id": rivers, "full_name": "Sam Rivers"}]
+    # Two contacts fit as well: no guess.
+    assert client.get(f"/people/{sam}/likely-same", headers=MINE).json() == []
     assert client.post(f"/people/{sam}/merge", headers=theirs, json={"into_person_id": rivers}).status_code == 403
     assert people_store.get_person(sam).archived is False  # type: ignore[union-attr]
 

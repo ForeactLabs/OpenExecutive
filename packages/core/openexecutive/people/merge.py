@@ -19,10 +19,11 @@ Nothing else moves (approvals, availability, the Executive's notes): a
 wrong entry has none worth keeping. Who may do this is who may archive (the People write rules
 in ``api.routes.people``); nothing here decides it.
 
-``likely_same`` finds who an entry is probably a duplicate of, for the card
-to offer Merge: someone whose name holds all of its name words (or the
+``likely_same`` finds the contact an entry is probably a duplicate of, for
+the card to offer Merge: one whose name holds all of its name words (or the
 reverse), or, for an entry named like an address ("q117"), the one contact
-whose name starts with the same letter. Never the owner on a guess.
+whose name starts with the same letter. Never the owner or a team member on
+a guess.
 """
 from __future__ import annotations
 
@@ -82,8 +83,10 @@ def likely_same(person_id: int, db_path: Path | None = None, *, include_contacts
         return []
     others = [
         p for p in store.list_people(include_contacts=include_contacts, db_path=db_path)
-        # Never the owner on a guess: an address merged into them counts as them.
-        if p.id is not None and p.id != person_id and not p.is_principal
+        # Contacts only, never the owner or a team member on a guess: their
+        # addresses and chat accounts are how they sign in, approve and
+        # speak, and a name can come from outside (Merge into… reaches them).
+        if p.id is not None and p.id != person_id and not p.is_principal and p.kind == "contact"
     ]
     words = _words(person.full_name)
     # One name inside the other ("Quinton" and "Quinton Reyes"); two people
@@ -103,9 +106,7 @@ def likely_same(person_id: int, db_path: Path | None = None, *, include_contacts
         if first:
             initial = [
                 p for p in others
-                # Contacts only: a team member's addresses are how they sign
-                # in and approve, so a letter alone never offers one.
-                if p not in picked and p.kind == "contact" and not _looks_like_handle(p)
+                if p not in picked and not _looks_like_handle(p)
                 and p.full_name.strip()[:1].casefold() == first
             ]
             # A letter alone is a guess: offered only when one person fits,
