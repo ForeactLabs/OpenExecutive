@@ -386,6 +386,12 @@ def described(tool_name: str, arguments: Any) -> str | None:
     return turn_live.plain_line(said, _DESCRIBED_MAX) or None
 
 
+def registered(tool_name: str) -> bool:
+    """Whether ``tool_name`` is an installed extension's tool."""
+    load()
+    return tool_name in _tools
+
+
 def site_for(tool_name: str, arguments: Any) -> str:
     """The website of the app one call of extension tool ``tool_name``
     reaches (``ExtraTool.site``), when it names a public domain, else
@@ -608,6 +614,7 @@ __all__ = [
     "counts_on_step_budget",
     "described",
     "get_collection",
+    "registered",
     "site_for",
     "has_chip",
     "in_workflow_step",

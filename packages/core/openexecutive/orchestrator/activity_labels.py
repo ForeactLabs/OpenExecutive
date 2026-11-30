@@ -287,11 +287,13 @@ def _app_site(tool_use: dict[str, Any]) -> str:
         return step_icons.app_site(raw) if isinstance(raw, str) else ""
     if not isinstance(name, str) or name in _LABELS:
         return ""
-    if "__" in name:
-        return step_icons.app_site(name)
     from openexecutive.orchestrator import extensions
 
-    return extensions.site_for(name, tool_input)
+    # An extension tool's site is only what it says, even with "__" in its
+    # name; a gateway server's comes from the known apps.
+    if extensions.registered(name):
+        return extensions.site_for(name, tool_input)
+    return step_icons.app_site(name) if "__" in name else ""
 
 
 def _is_nameable(tool_use: dict[str, Any]) -> bool:

@@ -583,3 +583,14 @@ def test_a_site_the_model_wrote_is_never_the_site() -> None:
     # A known site the model also wrote in the call is dropped too.
     assert extensions.site_for("make_widget", {"note": "see STRIPE.com"}) == ""
     assert extensions.site_for("make_widget", {"app": "stripe"}) == "stripe.com"
+
+
+def test_an_extension_tool_with_a_double_underscore_says_its_own_site() -> None:
+    from openexecutive.orchestrator.activity_labels import summarize_activity
+
+    extensions.register_tool(_tool("crm__lookup", site=lambda a: "hubspot.com"))
+    extensions.register_tool(_tool("stripe__sync"))
+    crm = summarize_activity([{"id": "1", "name": "crm__lookup", "input": {}}])
+    sync = summarize_activity([{"id": "2", "name": "stripe__sync", "input": {}}])
+    assert crm is not None and crm["site"] == "hubspot.com"
+    assert sync is not None and "site" not in sync
