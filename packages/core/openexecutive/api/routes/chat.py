@@ -1732,12 +1732,20 @@ async def _run_chat_turn(
 
     async def _sse_body():
         from openexecutive.memory.session_store import (
-            mark_seen,
+            mark_reply_seen,
+            newest_reply_id,
             save_message,
             update_session_timestamp,
         )
 
         full_response = ""
+        # The chat's newest reply as this turn begins: one saved after it by
+        # anything but this turn (a text's outcome) stays new to the asker
+        # (``mark_reply_seen``). -1 on a failed read, so nothing is marked.
+        try:
+            replies_before = newest_reply_id(session.session_id)
+        except Exception:
+            replies_before = -1
         # The reply as it stood before the Executive wrote it again: it
         # stands when the turn ends before the new one has a word.
         first_reply = ""
@@ -1938,9 +1946,15 @@ async def _run_chat_turn(
                 # card's go, a report back), or one they left before it
                 # ended, is, until they open the chat. Best-effort: a failed
                 # mark leaves it new and never fails the turn.
-                if not background and not client_disconnected and caller_person_id is not None:
+                if (
+                    not background and not client_disconnected
+                    and caller_person_id is not None and replies_before >= 0
+                ):
                     try:
-                        mark_seen(session.session_id, caller_person_id, persisted["assistant_message_id"])
+                        mark_reply_seen(
+                            session.session_id, caller_person_id,
+                            persisted["assistant_message_id"], replies_before,
+                        )
                     except Exception:
                         logger.exception("chat: couldn't mark %s read", session.session_id)
                 # The Executive's own post-turn block (executive.py, after its

@@ -480,3 +480,33 @@ def test_a_reply_the_asker_watched_is_not_new_to_them(
     # The report back that lands later is new until they open the chat.
     session_store.save_message(row["session_id"], "assistant", "Quentin answered.")
     assert session_store.unread_chat_count(7) == 1
+
+
+def test_something_saved_while_the_turn_ran_stays_new(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A text's outcome saved into the chat while a later turn streams is
+    not marked read with that turn's reply: the person never saw it."""
+    from openexecutive.orchestrator import executive as exec_mod
+
+    class _RealExecutive:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def stream_chat(self, **_kwargs: Any) -> AsyncIterator[str]:
+            (row,) = _all_sessions(temp_db)
+            session_store.save_message(row["session_id"], "assistant", "I couldn't text Quentin.")
+            yield "Here is the follow-up."
+
+    monkeypatch.setattr(exec_mod, "Executive", _RealExecutive)
+    monkeypatch.setattr(chat_route, "_resolve_caller_person_id", lambda _req: 7)
+
+    app = FastAPI()
+    app.include_router(chat_route.router)
+    client = TestClient(app)
+
+    resp = client.post("/chat", json={"message": "And the follow-up?"})
+    assert '"type": "done"' in resp.text
+    assert session_store.unread_chat_count(7) == 1

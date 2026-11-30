@@ -355,6 +355,37 @@ def mark_seen(session_id: str, person_id: int, up_to: int, db_path: Path = DB_PA
         )
 
 
+def newest_reply_id(session_id: str, db_path: Path = DB_PATH) -> int:
+    """The id of the Executive's newest message in a chat, 0 for none."""
+    if not db_path.exists():
+        return 0
+    with _get_conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT MAX(id) FROM chat_messages WHERE session_id = ? AND role = 'assistant'",
+            (session_id,),
+        ).fetchone()
+    return int(row[0] or 0)
+
+
+def mark_reply_seen(
+    session_id: str, person_id: int, reply_id: int, since: int, db_path: Path = DB_PATH
+) -> bool:
+    """Mark the reply a person watched stream in (``reply_id``) read, unless
+    something else wrote in the chat while it ran (after ``since``, the
+    newest reply when the turn began): a text's outcome saved then is still
+    new to them, and one mark covers every id below it. Whether it marked."""
+    with _get_conn(db_path) as conn:
+        between = conn.execute(
+            "SELECT 1 FROM chat_messages WHERE session_id = ? AND role = 'assistant' "
+            "AND id > ? AND id < ? LIMIT 1",
+            (session_id, since, reply_id),
+        ).fetchone()
+    if between is not None:
+        return False
+    mark_seen(session_id, person_id, reply_id, db_path=db_path)
+    return True
+
+
 def _unread_by_session(conn: Any, caller_person_id: int) -> dict[str, int]:
     """How many of the Executive's messages in each of the caller's own chats
     came after what they last read (``mark_seen``). A chat app's conversation
