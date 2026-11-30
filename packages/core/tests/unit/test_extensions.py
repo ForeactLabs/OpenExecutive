@@ -551,3 +551,27 @@ def test_a_workflow_tool_name_must_fit_with_its_prefix() -> None:
     with pytest.raises(ExtensionError, match="at most"):
         extensions.register_tool(_tool("w" * 61, workflow=True))
     extensions.register_tool(_tool("w" * 61))
+
+
+def test_a_tool_can_name_the_app_a_call_reaches() -> None:
+    from openexecutive.orchestrator.activity_labels import summarize_activity
+
+    def site(arguments: dict[str, Any]) -> str | None:
+        return {"stripe": "Stripe.com", "bad": "10.0.0.1"}.get(str(arguments.get("app")))
+
+    extensions.register_tool(_tool(site=site, describe=lambda a: f"Checking {a.get('app')}"))
+    assert extensions.site_for("make_widget", {"app": "stripe"}) == "stripe.com"
+    # Never an address that isn't a public name, and nothing for no answer.
+    assert extensions.site_for("make_widget", {"app": "bad"}) == ""
+    assert extensions.site_for("make_widget", {"app": "other"}) == ""
+    assert extensions.site_for("unknown_tool", {"app": "stripe"}) == ""
+    evt = summarize_activity([{"id": "1", "name": "make_widget", "input": {"app": "stripe"}}])
+    assert evt is not None and evt["site"] == "stripe.com" and evt["label"] == "Checking stripe…"
+
+
+def test_a_site_that_raises_is_no_site() -> None:
+    def site(arguments: dict[str, Any]) -> str | None:
+        raise RuntimeError("boom")
+
+    extensions.register_tool(_tool(site=site))
+    assert extensions.site_for("make_widget", {}) == ""
