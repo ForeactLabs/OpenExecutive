@@ -143,6 +143,14 @@ def undo_move(move_id: int, db_path: Path = DB_PATH) -> str | None:
         exists = conn.execute("SELECT 1 FROM sessions WHERE session_id = ?", (to_id,)).fetchone()
         if exists is None or span["hi"] is None or span["hi"] > move["last_message_id"]:
             return None
+        # The reply they followed was taken back (Try again) in the old
+        # chat: put back by id, they would land before its redo.
+        anchor = conn.execute(
+            "SELECT 1 FROM chat_messages WHERE id = ? AND session_id = ?",
+            (move["after_message_id"], from_id),
+        ).fetchone()
+        if anchor is None:
+            return None
         conn.execute(
             "UPDATE chat_messages SET session_id = ? WHERE session_id = ?", (from_id, to_id)
         )

@@ -547,3 +547,18 @@ def test_what_was_kept_of_the_moved_turns_goes_with_them(people: dict[str, int])
     assert kept() == {"sentry?": sid, "stripe?": "web-2", "stripe weekly": "web-2"}
     assert chat_branch.undo_move(moved["move_id"]) == sid
     assert kept() == {"sentry?": sid, "stripe?": sid, "stripe weekly": sid}
+
+
+def test_no_undo_once_the_reply_it_followed_was_redone(people: dict[str, int]) -> None:
+    import sqlite3
+
+    sid = _sentry_then_stripe(people["alex"])
+    _, second, third = _reply_ids(sid)
+    moved = chat_branch.move_turns(sid, third, "web-2", "Balance", "", people["alex"])
+    assert moved is not None
+    # Try again on the reply the move followed: it goes, and its redo is newer.
+    with sqlite3.connect(episodic.DB_PATH) as conn:
+        conn.execute("DELETE FROM chat_messages WHERE id = ?", (second,))
+    session_store.save_message(sid, "assistant", "3 active paid subscriptions.")
+    assert chat_branch.undo_move(moved["move_id"]) is None
+    assert len(session_store.load_messages("web-2")) == 2
