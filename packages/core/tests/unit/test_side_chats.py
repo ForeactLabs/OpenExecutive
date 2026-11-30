@@ -600,3 +600,38 @@ def test_an_export_by_someone_else_leaves_side_chat_lines_out(people: dict[str, 
     client.put(f"/sessions/{main}/shares", headers=ALEX, json={"person_ids": [people["sabin"]]})
     theirs = client.get(f"/sessions/{main}/export", headers=SABIN)
     assert theirs.status_code == 200 and "Severance for Carol" not in theirs.text
+
+
+def test_a_side_chat_that_never_starts_says_so(
+    people: dict[str, int], db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main = _main(people["alex"], db)
+    side_chats.create_side_chat("s1", main, people["alex"], "Quotes", "cfo", db_path=db)
+    monkeypatch.setattr(chat_route, "_resolve_caller_person_id", lambda _r: people["alex"])
+
+    async def refused(request: Any, **kw: Any) -> str:
+        raise HTTPException(status_code=503, detail="down")
+
+    monkeypatch.setattr(chat_route, "start_background_turn", refused)
+    asyncio.run(side_chat_runs._run_in_side_chat(SimpleNamespace(), "s1", "go", None))  # type: ignore[arg-type]
+    assert side_chats.get_side_chat("s1", db_path=db)["status"] == side_chats.NEEDS_YOU
+    assert [m["content"] for m in load_messages(main, db_path=db) if m.get("note")] == [
+        "Finance: Quotes: Couldn't start. Ask again"
+    ]
+
+
+def test_no_follow_up_is_suggested_from_a_side_chat_line(
+    people: dict[str, int], client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main = client.get("/sessions/main", headers=ALEX).json()["session_id"]
+    side_chats.post_note(main, "Legal: Smith severance: $40k, needs you", "s1", "needs_you", "gc")
+    asked: list[str] = []
+
+    async def fake_fast(*a: Any, **k: Any) -> Any:
+        asked.append(str(a))
+        return {"suggestion": "x"}
+
+    monkeypatch.setattr(chat_route, "_fast_json_call", fake_fast)
+    res = client.get(f"/sessions/{main}/followup", headers=ALEX)
+    assert res.status_code == 200 and res.json()["suggestion"] is None
+    assert not any("Smith" in a for a in asked)

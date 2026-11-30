@@ -173,9 +173,33 @@ async def _run_in_side_chat(request: Request, side_id: str, message: str, title:
         except HTTPException as exc:
             if exc.status_code != 429 or waited >= _RETRY_FOR_S:
                 logger.warning("side chats: turn in %s didn't start (%s)", side_id, exc.status_code)
+                await _stalled(chat)
                 return
         await asyncio.sleep(_RETRY_EVERY_S)
         waited += _RETRY_EVERY_S
+
+
+async def _stalled(chat: dict[str, Any]) -> None:
+    """A side chat whose turn never started: it says so on the board and in
+    the main chat, so neither the person nor the Executive reads it as
+    still working."""
+    from openexecutive.api import chat_live
+
+    line = "Couldn't start. Ask again"
+    try:
+        before = await asyncio.to_thread(
+            side_chats.set_report, chat["session_id"], side_chats.NEEDS_YOU, line, chat["report"]
+        )
+        if before is None:
+            return
+        name = side_chats.lead_name(chat["lead"])
+        text = f"{name}: {chat['title']}: {line}" if name else f"{chat['title']}: {line}"
+        await asyncio.to_thread(
+            side_chats.post_note, chat["main_session_id"], text, chat["session_id"], side_chats.NEEDS_YOU, chat["lead"]
+        )
+        chat_live.publish(chat["main_session_id"], {"type": "turn_ended", "turn_key": "side_chat"})
+    except Exception:
+        logger.exception("side chats: couldn't mark %s stalled", chat["session_id"])
 
 
 def _turn_text(side_id: str) -> tuple[str, str]:

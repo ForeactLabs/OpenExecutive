@@ -954,7 +954,8 @@ async def get_followup_suggestion(session_id: str, request: Request) -> dict[str
     people = chat_people(session_id)
     names = {pid: name for pid, name, _ in people}
     owner_id = next((pid for pid, _, is_owner in people if is_owner), None)
-    messages = load_messages(session_id, with_senders=bool(names))
+    # A side chat's line is no reply to follow up on, and its owner's alone.
+    messages = [m for m in load_messages(session_id, with_senders=bool(names)) if not m.get("note")]
     last = messages[-1] if messages else None
     if last is None or last.get("role") != "assistant" or not last.get("id"):
         return {"suggestion": None}
