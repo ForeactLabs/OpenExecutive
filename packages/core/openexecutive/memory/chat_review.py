@@ -1493,17 +1493,22 @@ def _reply_sources(message_ids: dict[int, int], *, db_path: Path | None) -> dict
     return out
 
 
-def _ran_a_tool(row: sqlite3.Row) -> bool:
-    """Whether the turn read something with a tool that went through: a call
-    that failed, or only opening a tool group, read nothing."""
-    from openexecutive.orchestrator.tool_groups import OPEN_TOOLS
+# Tools that read a live record in a connected app (the MCP gateway's
+# ``call_tool``). Only a read that went through by one of these, or a company
+# document, shows a later reply answered a question rather than echoed the
+# asker: a specialist, a web search or a memory lookup can only restate or
+# guess. A deployment that adds its own app-reading tool adds its name here.
+LIVE_READ_TOOLS: set[str] = {"call_tool"}
 
+
+def _read_an_app(row: sqlite3.Row) -> bool:
+    """Whether the turn read a connected app with a call that went through."""
     try:
         calls = json.loads(row["calls"] or "[]")
     except ValueError:
         return False
     return isinstance(calls, list) and any(
-        isinstance(c, dict) and c.get("tool") and c.get("tool") != OPEN_TOOLS
+        isinstance(c, dict) and c.get("tool") in LIVE_READ_TOOLS
         and not _FAILED_RE.search(str(c.get("result") or ""))
         for c in calls
     )
@@ -1514,7 +1519,7 @@ def _covered_at(
 ) -> list[tuple[int, str]]:
     """``(turn index, question)`` for each turn the grader says answered a
     question and whose reply read something to answer it (a company document,
-    or an app or tool it ran), so a reply that only echoed the asker doesn't
+    or a connected app, ``LIVE_READ_TOOLS``), so a reply that only echoed the asker doesn't
     count. Its wording isn't held to the person's own words here (a "check
     again" turn carries the question it repeats): it is only ever used to take
     an ask from this chat off the list, never shown. The first grade per turn,
@@ -1532,7 +1537,7 @@ def _covered_at(
         question = str(g.get("question") or "").strip()
         if g.get("answer") != "covered" or not question:
             continue
-        if has_company_source(sources.get(int(row["id"]))) or _ran_a_tool(row):
+        if has_company_source(sources.get(int(row["id"]))) or _read_an_app(row):
             out.append((i, question))
     return out
 

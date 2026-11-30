@@ -32,7 +32,7 @@ NOW = datetime(2026, 10, 15, 15, 0, tzinfo=UTC)
 OWNER = {"x-caller-email": "olivia@co.example"}
 TEAMMATE = {"x-caller-email": "ben@co.example"}
 REFUND = "What is our refund policy for annual plans?"
-APP_READ = [("read_app", "2 paid subscriptions")]
+APP_READ = [("consult_specialist", "billing analysis"), ("call_tool", "2 paid subscriptions")]
 
 
 @pytest.fixture(autouse=True)
@@ -318,7 +318,8 @@ def test_a_later_reply_that_only_echoed_the_asker_leaves_it_listed(
     pid = roster.principal.id
     cr.record_turn(REFUND, "I don't know.", session=_web(pid), person_id=pid, calls=[], now=NOW)
     cr.record_turn("it's 30 days, right?", "Yes, 30 days.", session=_web(pid), person_id=pid,
-                   calls=[], now=NOW + timedelta(minutes=1))
+                   calls=[("consult_specialist", "Most plans refund within 30 days."), ("web_search", "30 days")],
+                   now=NOW + timedelta(minutes=1))
     _review(db, [
         {"turn": 1, "verdict": "fine", "question": REFUND, "answer": "not_known"},
         {"turn": 2, "verdict": "fine", "question": REFUND, "answer": "covered"},
@@ -335,7 +336,7 @@ def test_a_later_reply_whose_app_call_failed_leaves_it_listed(
     cr.record_turn(subs, "I can't reach the billing app right now.", session=_web(pid),
                    person_id=pid, calls=[], now=NOW)
     cr.record_turn("check again, I think it's 2", "Yes, 2.", session=_web(pid), person_id=pid,
-                   calls=[("open_tools", '{"group": "apps"}'), ("read_app", '{"error": "connection refused"}')],
+                   calls=[("load_mcp_server", "ok"), ("call_tool", '{"error": "connection refused"}')],
                    now=NOW + timedelta(minutes=1))
     _review(db, [
         {"turn": 1, "verdict": "fine", "question": subs, "answer": "not_known"},
