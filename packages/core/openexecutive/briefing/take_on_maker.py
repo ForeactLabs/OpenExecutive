@@ -572,7 +572,7 @@ def check(
     me = [(_clean_name(n).casefold(), e) for n, e in inputs.me if _clean_name(n) or e]
     # Everyone named with an address in what the pass read (a meeting's
     # guests, a stuck thread), so a namesake there isn't taken for the reader.
-    read_people = _named_before_addresses(inputs.text)
+    read_people = _named_before_addresses(inputs.text) + _other_full_names(inputs.text, inputs.me)
     # Only what the offer being changed already was: a rewrite that turns to
     # something else on its own (another sender, another kind) still drops.
     was_own = (changing.kind, runs_on_its_own(
@@ -688,6 +688,22 @@ def _asks_someone_else(title: str, to: str, team: list[tuple[str, str]]) -> bool
         if word in names or (ask and ask != "know"):
             return True
     return False
+
+
+def _other_full_names(text: str, me: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Anyone the pass read by the reader's first name and another surname
+    ("Slack, Dana Smith at 10:00" for the reader Dana Ross), with no
+    address: a namesake, so the first name alone isn't the reader."""
+    out: list[tuple[str, str]] = []
+    for full, _ in me:
+        parts = _clean_name(full).split()
+        if not parts:
+            continue
+        rest = " ".join(parts[1:])
+        for m in re.finditer(rf"\b{re.escape(parts[0])}[ \t]+([A-Z][\w'’-]*)", text):
+            if not rest or not rest.startswith(m.group(1)):
+                out.append((f"{parts[0]} {m.group(1)}", ""))
+    return out
 
 
 _NAME_WORD_RE = re.compile(r"[A-Z][\w'’.-]*")
