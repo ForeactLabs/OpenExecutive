@@ -80,4 +80,9 @@ test("move to a new chat names the reply after the message, never in the first t
   assert.equal(moveFrom(msgs, 1), null);
   // Not answered yet: nothing to move from.
   assert.equal(moveFrom(msgs, 6), null);
+  // Only from the first message of a turn: one after an unanswered message
+  // would take that one along.
+  const unanswered = [user("a"), reply("A", 1), user("b"), user("c"), reply("C", 3)];
+  assert.equal(moveFrom(unanswered, 3), null);
+  assert.equal(moveFrom(unanswered, 2), 3);
 });

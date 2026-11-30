@@ -69,10 +69,13 @@ export function confirmRedoText(actions: { summary: string; failed?: boolean }[]
 }
 
 /** The reply a Move to a new chat on the user message at `index` names:
- * the first saved reply after it. Null when there is none yet, or when the
- * message is in the chat's first turn (moving it would take the whole chat). */
+ * the first saved reply after it. Null when there is none yet, when the
+ * message is in the chat's first turn (moving it would take the whole chat),
+ * or when it isn't the first message of its turn (the move starts at the
+ * turn, so an earlier unanswered message would go too). */
 export function moveFrom(messages: ChatMessage[], index: number): number | null {
   if (messages[index]?.role !== "user") return null;
+  if (messages[index - 1]?.role === "user") return null;
   if (!messages.slice(0, index).some((m) => m.role === "assistant")) return null;
   for (let i = index + 1; i < messages.length; i++) {
     const m = messages[i];
