@@ -149,9 +149,9 @@ test("the teammates row tells apart two people who share a first name", () => {
 });
 
 test("the headline doesn't say all clear while something is off track", () => {
-  assert.deepEqual(homeHeadline(0, 0, 0, true), { lead: "Nothing urgent needs you.", rest: "", clear: false });
+  assert.deepEqual(homeHeadline(0, 0, 0, true), { lead: "Nothing waiting on your OK.", rest: "", clear: false });
   assert.deepEqual(homeHeadline(0, 3, 1, true), {
-    lead: "Nothing urgent needs you.",
+    lead: "Nothing waiting on your OK.",
     rest: "I handled 3 since yesterday and I'm watching 1 for you.",
     clear: false,
   });

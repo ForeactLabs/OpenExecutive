@@ -122,7 +122,7 @@ export function homeHeadline(
   const lead = clear
     ? "All clear."
     : none
-      ? "Nothing urgent needs you."
+      ? "Nothing waiting on your OK."
       : needsYou === 1
         ? "One thing needs you."
         : `${needsYou} things need you.`;
