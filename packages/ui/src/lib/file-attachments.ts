@@ -7,6 +7,8 @@ export const MAX_BYTES_PER_FILE = 20 * 1024 * 1024;
 export interface FileSelection<T> {
   files: T[];
   rejected: string[];
+  // How many were left out because the message already had the most files.
+  capped?: number;
 }
 
 type AttachmentFile = {
@@ -20,6 +22,7 @@ export function mergePickedFiles<T extends AttachmentFile>(
 ): FileSelection<T> {
   const files = [...current];
   const rejected: string[] = [];
+  let capped = 0;
 
   for (const file of picked) {
     if (file.size > MAX_BYTES_PER_FILE) {
@@ -27,14 +30,17 @@ export function mergePickedFiles<T extends AttachmentFile>(
       rejected.push(`${file.name} is too large (max ${maxSizeMb} MB)`);
       continue;
     }
-    if (files.length >= MAX_FILES_PER_TURN) break;
     if (files.some((existing) => existing.name === file.name && existing.size === file.size)) {
+      continue;
+    }
+    if (files.length >= MAX_FILES_PER_TURN) {
+      capped += 1;
       continue;
     }
     files.push(file);
   }
 
-  return { files, rejected };
+  return { files, rejected, capped };
 }
 
 // What the chat's file picker takes (its `accept`), so a file dropped or

@@ -71,3 +71,13 @@ test("only a drag that carries files counts", () => {
   assert.equal(dragHasFiles(["text/plain", "text/uri-list"]), false);
   assert.equal(dragHasFiles(undefined), false);
 });
+
+test("counts files cut at the cap, but not a file already added", () => {
+  const current = ["a", "b", "c", "d"].map((n) => ({ name: `${n}.png`, size: 1 }));
+  const again = { name: "a.png", size: 1 };
+  const e = { name: "e.png", size: 1 };
+  const f = { name: "f.png", size: 1 };
+
+  assert.equal(mergePickedFiles(current, [again, e]).capped, 0);
+  assert.equal(mergePickedFiles(current, [again, e, f]).capped, 1);
+});

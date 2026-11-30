@@ -1225,10 +1225,8 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
       return;
     }
     const result = mergePickedFiles(pendingFiles, picked);
-    const full = result.files.length >= MAX_FILES_PER_TURN
-      && pendingFiles.length + picked.length - result.rejected.length > MAX_FILES_PER_TURN;
     const lines = [...notTaken, ...result.rejected];
-    if (full) lines.push(`Up to ${MAX_FILES_PER_TURN} files go with one message.`);
+    if (result.capped) lines.push(`Up to ${MAX_FILES_PER_TURN} files go with one message.`);
     setPendingFiles(result.files);
     setFileError(lines.length > 0 ? lines.join(" ") : null);
     textareaRef.current?.focus();

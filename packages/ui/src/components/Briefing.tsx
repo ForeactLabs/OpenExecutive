@@ -387,9 +387,9 @@ export default function Briefing({ onContinue, onOpenChat, onAttach, showHeader 
   const attachToAsk = (files: File[], types: readonly string[] | DOMStringList, paste = false): boolean => {
     const got = filesFromTransfer(files, types, { paste });
     if (got.files.length === 0 && got.rejected.length === 0) return false;
-    const { files: kept, rejected } = mergePickedFiles([], got.files);
+    const { files: kept, rejected, capped } = mergePickedFiles([], got.files);
     const lines = [...got.rejected, ...rejected];
-    if (got.files.length - rejected.length > MAX_FILES_PER_TURN) {
+    if (capped) {
       lines.push(`Up to ${MAX_FILES_PER_TURN} files go with one message.`);
     }
     if (kept.length > 0 && onAttach) {
