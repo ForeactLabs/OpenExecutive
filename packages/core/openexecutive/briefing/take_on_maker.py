@@ -572,10 +572,7 @@ def check(
     me = [(_clean_name(n).casefold(), e) for n, e in inputs.me if _clean_name(n) or e]
     # Everyone named with an address in what the pass read (a meeting's
     # guests, a stuck thread), so a namesake there isn't taken for the reader.
-    read_people = [
-        (word, e.lower()) for words, e in _NAMED_RE.findall(inputs.text)
-        for word in words.split()[-3:] if word[:1].isupper()
-    ]
+    read_people = _named_before_addresses(inputs.text)
     # Only what the offer being changed already was: a rewrite that turns to
     # something else on its own (another sender, another kind) still drops.
     was_own = (changing.kind, runs_on_its_own(
@@ -693,8 +690,17 @@ def _asks_someone_else(title: str, to: str, team: list[tuple[str, str]]) -> bool
     return False
 
 
-# The words just before an address the pass read ("Renewal call Dana <...>").
-_NAMED_RE = re.compile(r"((?:[^\s<>]+[ \t]+){0,2}[^\s<>]+)[ \t]*<([^<>\s@]+@[^<>\s]+)>")
+_BRACKETED_RE = re.compile(r"<([^<>\s@]{1,64}@[^<>\s]{1,253})>")
+
+
+def _named_before_addresses(text: str) -> list[tuple[str, str]]:
+    """Each capitalised word among the three just before an address the
+    pass read ("Renewal call Dana <dana@...>"), with that address."""
+    out: list[tuple[str, str]] = []
+    for m in _BRACKETED_RE.finditer(text):
+        line = text[text.rfind("\n", 0, m.start()) + 1 : m.start()]
+        out += [(w, m.group(1).lower()) for w in line.split()[-3:] if w[:1].isupper()]
+    return out
 
 
 def _clean_name(name: str) -> str:
