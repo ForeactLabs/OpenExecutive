@@ -2,13 +2,14 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 
-import { AS_YOU_ANCHOR, tabForClick, tabFromHash, type DelegateTab } from "@/lib/reach";
+import { HOME_VIEW, tabForClick, tabFromHash, type DelegateTab } from "@/lib/reach";
 
-// Which Delegate tab is open. A link's #hash picks it (AS_YOU_HREF,
-// AS_ME_HREF, APPROVALS_HREF), including a link clicked while the page is
-// already open: the app's own links change the address without a
-// hashchange, so a click on one is read here too. Picking a tab puts its
-// #hash in the address, so a reload or a shared link opens the same tab.
+// Which Delegate view is open: the page itself (no #hash) or one job's view.
+// A link's #hash picks it (AS_YOU_HREF, AS_ME_HREF, APPROVALS_HREF, …),
+// including a link clicked while the page is already open: the app's own
+// links change the address without a hashchange, so a click on one is read
+// here too. Opening a view from the page adds it to history, so Back returns
+// to the page; a reload or a shared link opens the same view.
 
 let current: DelegateTab | null = null;
 const listeners = new Set<() => void>();
@@ -61,9 +62,12 @@ function snapshot(): DelegateTab {
 }
 
 export function useDelegateTab(): [DelegateTab, (tab: DelegateTab) => void] {
-  const tab = useSyncExternalStore<DelegateTab>(subscribe, snapshot, () => AS_YOU_ANCHOR);
+  const tab = useSyncExternalStore<DelegateTab>(subscribe, snapshot, () => HOME_VIEW);
   const pick = useCallback((next: DelegateTab) => {
-    window.history.replaceState(window.history.state, "", `#${next}`);
+    const url = next === HOME_VIEW ? window.location.pathname + window.location.search : `#${next}`;
+    const from = tabFromHash(window.location.hash);
+    if (from === HOME_VIEW && next !== HOME_VIEW) window.history.pushState(window.history.state, "", url);
+    else window.history.replaceState(window.history.state, "", url);
     set(next);
   }, []);
   return [tab, pick];

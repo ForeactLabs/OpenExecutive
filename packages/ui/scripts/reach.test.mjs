@@ -59,13 +59,16 @@ test("each block of the Delegate page has its own link", () => {
   assert.equal(sentTodayLine(3), "Sent 3 replies on its own today.");
 });
 
-test("a link's #hash opens its tab, and anything else opens As you", () => {
+test("a link's #hash opens its view, and anything else opens the page itself", () => {
   assert.equal(tabFromHash(new URL(APPROVALS_HREF, "http://x").hash), "approvals");
   assert.equal(tabFromHash("#before-anything-goes-out"), "approvals"); // the tab's earlier address
   assert.equal(tabFromHash(new URL(AS_ME_HREF, "http://x").hash), "as-me");
   assert.equal(tabFromHash(new URL(AS_YOU_HREF, "http://x").hash), "as-you");
-  assert.equal(tabFromHash(""), "as-you");
-  assert.equal(tabFromHash("#nothing-here"), "as-you");
+  assert.equal(tabFromHash("#texts"), "texts");
+  assert.equal(tabFromHash("#standing"), "standing");
+  assert.equal(tabFromHash(""), "home");
+  assert.equal(tabFromHash("#home"), "home");
+  assert.equal(tabFromHash("#nothing-here"), "home");
   assert.deepEqual(REACH_ORDER.map((step) => REACH_LABEL[step]), ["Off", "When you ask", "Your inbox"]);
 });
 
@@ -73,7 +76,7 @@ test("only a plain click on a Delegate link switches the tab", () => {
   const origin = "https://app.example.com";
   const click = (over = {}) => ({ button: 0, modified: false, target: "", href: `${origin}${AS_ME_HREF}`, origin, ...over });
   assert.equal(tabForClick(click()), "as-me");
-  assert.equal(tabForClick(click({ href: `${origin}/delegate` })), "as-you");
+  assert.equal(tabForClick(click({ href: `${origin}/delegate` })), "home");
   assert.equal(tabForClick(click({ target: "_self" })), "as-me");
   assert.equal(tabForClick(click({ modified: true })), null);
   assert.equal(tabForClick(click({ button: 1 })), null);
