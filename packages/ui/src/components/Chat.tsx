@@ -1596,7 +1596,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
               {branch?.carried && (
                 <CarriedCard
                   carried={branch.carried}
-                  onOpen={branch.carried.session_id ? () => onOpenChat?.(branch.carried?.session_id as string) : undefined}
+                  onOpen={branch.carried.session_id && !member ? () => onOpenChat?.(branch.carried?.session_id as string) : undefined}
                 />
               )}
               {branch?.moved
@@ -1607,7 +1607,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                     moved={m}
                     busy={branchBusy}
                     onOpen={() => onOpenChat?.(m.session_id)}
-                    onUndo={() => void handleUndoMove(m.move_id)}
+                    onUndo={member ? undefined : () => void handleUndoMove(m.move_id)}
                   />
                 ))}
               {messages.map((msg, i) => (
@@ -1695,7 +1695,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                         moved={m}
                         busy={branchBusy}
                         onOpen={() => onOpenChat?.(m.session_id)}
-                        onUndo={() => void handleUndoMove(m.move_id)}
+                        onUndo={member ? undefined : () => void handleUndoMove(m.move_id)}
                       />
                     ))}
                 {!member &&

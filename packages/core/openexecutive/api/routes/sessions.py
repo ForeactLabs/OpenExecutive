@@ -897,7 +897,7 @@ async def get_branch_offer(session_id: str, request: Request) -> BranchOfferResp
     _require_owner(request, session_id)
     if _is_channel_namespaced(session_id) or chat_route.turn_running(session_id):
         return BranchOfferResponse()
-    messages = load_messages(session_id)
+    messages = await asyncio.to_thread(load_messages, session_id)
     if not messages or messages[-1].get("role") != "assistant" or not messages[-1].get("id"):
         return BranchOfferResponse()
     reply_id = int(messages[-1]["id"])
@@ -905,7 +905,7 @@ async def get_branch_offer(session_id: str, request: Request) -> BranchOfferResp
     earlier = [m for m in messages[:start] if m.get("role") in ("user", "assistant")]
     if not any(m.get("role") == "assistant" for m in earlier):
         return BranchOfferResponse()
-    saved = chat_branch.saved_offer(session_id, reply_id)
+    saved = await asyncio.to_thread(chat_branch.saved_offer, session_id, reply_id)
     if saved is not None:
         return BranchOfferResponse(offer=BranchOffer(**saved))
     key = (session_id, reply_id)
@@ -914,7 +914,7 @@ async def get_branch_offer(session_id: str, request: Request) -> BranchOfferResp
     if hit is not None and (now - hit[0]) < _BRANCH_TTL_S:
         return BranchOfferResponse(offer=BranchOffer(**hit[1]) if hit[1] else None)
 
-    offered = chat_branch.branch_topics(session_id)
+    offered = await asyncio.to_thread(chat_branch.branch_topics, session_id)
     prompt = (
         f"EARLIER:\n{_branch_lines(earlier[-_BRANCH_MAX_EARLIER:])}\n\n"
         f"LATEST:\n{_branch_lines(messages[start:])}\n\n"
@@ -935,7 +935,7 @@ async def get_branch_offer(session_id: str, request: Request) -> BranchOfferResp
         and topic.lower() != from_topic.lower()
     ):
         offer = {"reply_id": reply_id, "topic": topic, "from_topic": from_topic}
-        chat_branch.note_offer(session_id, offer)
+        await asyncio.to_thread(chat_branch.note_offer, session_id, offer)
     if len(_branch_cache) >= 512:
         _branch_cache.clear()
     _branch_cache[key] = (now, offer)
@@ -948,9 +948,15 @@ def keep_branch_offer(session_id: str, request: Request) -> Response:
     this chat."""
     _require_owner(request, session_id)
     chat_branch.close_offer(session_id)
+    _drop_offer_cache(session_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _drop_offer_cache(session_id: str) -> None:
+    """Forget the chat's cached offers, once it was answered (kept, moved,
+    or a move taken back), so a closed offer never comes back from it."""
     for key in [k for k in _branch_cache if k[0] == session_id]:
         _branch_cache.pop(key, None)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 def _carry_turn_marks(from_id: str, to_id: str | None) -> None:
@@ -1003,7 +1009,7 @@ async def move_to_new_chat(session_id: str, body: MoveRequest, request: Request)
     owner = _require_owner(request, session_id)
     if _is_channel_namespaced(session_id):
         raise HTTPException(status_code=409, detail="Only a chat started here can be moved.")
-    messages = load_messages(session_id)
+    messages = await asyncio.to_thread(load_messages, session_id)
     index = next(
         (i for i, m in enumerate(messages) if m.get("role") == "assistant" and m.get("id") == body.from_reply_id),
         None,
@@ -1038,9 +1044,12 @@ async def move_to_new_chat(session_id: str, body: MoveRequest, request: Request)
 
     new_id = str(uuid.uuid4())
     try:
-        moved = chat_branch.move_turns(session_id, body.from_reply_id, new_id, title, summary, owner)
+        moved = await asyncio.to_thread(
+            chat_branch.move_turns, session_id, body.from_reply_id, new_id, title, summary, owner
+        )
         if moved is not None:
-            chat_branch.close_offer(session_id)
+            await asyncio.to_thread(chat_branch.close_offer, session_id)
+            _drop_offer_cache(session_id)
             _carry_turn_marks(session_id, new_id)
             forget_session(session_id)
             forget_session(new_id)
@@ -1094,8 +1103,8 @@ async def undo_move_route(move_id: int, request: Request) -> UndoMoveResponse:
             # The moved turn's held steps go back only while it would be the
             # old chat's last turn again; once that chat moved on, a go
             # there is about its own last turn, so they are dropped.
-            moved_on = chat_branch.source_moved_on(move)
-            back = chat_branch.undo_move(move_id)
+            moved_on = await asyncio.to_thread(chat_branch.source_moved_on, move)
+            back = await asyncio.to_thread(chat_branch.undo_move, move_id)
             if back is not None:
                 if moved_on:
                     _carry_turn_marks(to_id, None)
@@ -1105,7 +1114,8 @@ async def undo_move_route(move_id: int, request: Request) -> UndoMoveResponse:
                 forget_session(back)
                 # The rest of what a delete clears (files, reviews, repeat
                 # asks kept for the new chat); its rows are already gone.
-                delete_session(to_id)
+                await asyncio.to_thread(delete_session, to_id)
+                _drop_offer_cache(back)
         finally:
             _release_session_turn(from_id, back_lock)
     finally:

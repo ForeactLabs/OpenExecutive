@@ -62,7 +62,8 @@ export function MovedNote({
   moved: MovedOut;
   busy: boolean;
   onOpen: () => void;
-  onUndo: () => void;
+  /** Whoever made the move; absent for someone the chat is shared with. */
+  onUndo?: () => void;
 }) {
   const count = moved.message_count;
   return (
@@ -73,10 +74,15 @@ export function MovedNote({
       <div className="min-w-0 flex-1">
         <div className="truncate font-semibold text-fg">Moved to “{moved.title}”</div>
         <div className="text-xs text-fg-muted">
-          {count} message{count === 1 ? "" : "s"} ·{" "}
-          <button type="button" onClick={onUndo} disabled={busy} className="underline hover:text-fg disabled:opacity-50">
-            Undo
-          </button>
+          {count} message{count === 1 ? "" : "s"}
+          {onUndo && (
+            <>
+              {" · "}
+              <button type="button" onClick={onUndo} disabled={busy} className="underline hover:text-fg disabled:opacity-50">
+                Undo
+              </button>
+            </>
+          )}
         </div>
       </div>
       <button type="button" onClick={onOpen} className="flex-shrink-0 text-sm font-semibold text-accent hover:underline">

@@ -192,6 +192,7 @@ def test_move_route_makes_the_new_chat_and_undo_takes_it_back(
 ) -> None:
     sid = _sentry_then_stripe(people["alex"])
     second = _reply_ids(sid)[1]
+    assert client.get(f"/sessions/{sid}/branch-offer", headers=ALEX).json()["offer"] is not None
     resp = client.post(f"/sessions/{sid}/move", json={"from_reply_id": second}, headers=ALEX)
     assert resp.status_code == 200
     body = resp.json()
@@ -215,6 +216,8 @@ def test_move_route_makes_the_new_chat_and_undo_takes_it_back(
     undo = client.post(f"/sessions/moves/{body['move_id']}/undo", headers=ALEX)
     assert undo.status_code == 200 and undo.json() == {"session_id": sid}
     assert len(session_store.load_messages(sid)) == 6
+    # The offer was answered by the move: Undo doesn't bring it back.
+    assert client.get(f"/sessions/{sid}/branch-offer", headers=ALEX).json() == {"offer": None}
 
 
 def test_move_falls_back_to_a_plain_title_when_the_model_fails(
