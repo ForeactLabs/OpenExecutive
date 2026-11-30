@@ -1935,9 +1935,14 @@ async def _run_chat_turn(
                 )
                 # The asker watched this reply arrive, so it isn't new to
                 # them. One a turn wrote on the server (``background``: a
-                # card's go, a report back) is, until they open the chat.
-                if not background and caller_person_id is not None:
-                    mark_seen(session.session_id, caller_person_id, persisted["assistant_message_id"])
+                # card's go, a report back), or one they left before it
+                # ended, is, until they open the chat. Best-effort: a failed
+                # mark leaves it new and never fails the turn.
+                if not background and not client_disconnected and caller_person_id is not None:
+                    try:
+                        mark_seen(session.session_id, caller_person_id, persisted["assistant_message_id"])
+                    except Exception:
+                        logger.exception("chat: couldn't mark %s read", session.session_id)
                 # The Executive's own post-turn block (executive.py, after its
                 # `async for`) is what normally mirrors the turn into the live
                 # in-memory Session. On every broken-out path it is skipped,
