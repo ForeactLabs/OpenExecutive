@@ -327,6 +327,23 @@ def test_a_later_reply_that_only_echoed_the_asker_leaves_it_listed(
     assert len(kg.list_open(db_path=db)) == 1
 
 
+def test_a_later_reply_whose_app_call_failed_leaves_it_listed(
+    db: Path, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid = roster.principal.id
+    subs = "How many paid subscriptions do we have according to the billing app?"
+    cr.record_turn(subs, "I can't reach the billing app right now.", session=_web(pid),
+                   person_id=pid, calls=[], now=NOW)
+    cr.record_turn("check again, I think it's 2", "Yes, 2.", session=_web(pid), person_id=pid,
+                   calls=[("open_tools", '{"group": "apps"}'), ("read_app", '{"error": "connection refused"}')],
+                   now=NOW + timedelta(minutes=1))
+    _review(db, [
+        {"turn": 1, "verdict": "fine", "question": subs, "answer": "not_known"},
+        {"turn": 2, "verdict": "fine", "question": subs, "answer": "covered"},
+    ], monkeypatch)
+    assert len(kg.list_open(db_path=db)) == 1
+
+
 def test_an_answer_given_before_the_question_was_missed_still_lists_it(
     db: Path, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:

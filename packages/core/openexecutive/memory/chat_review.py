@@ -1494,11 +1494,19 @@ def _reply_sources(message_ids: dict[int, int], *, db_path: Path | None) -> dict
 
 
 def _ran_a_tool(row: sqlite3.Row) -> bool:
+    """Whether the turn read something with a tool that went through: a call
+    that failed, or only opening a tool group, read nothing."""
+    from openexecutive.orchestrator.tool_groups import OPEN_TOOLS
+
     try:
         calls = json.loads(row["calls"] or "[]")
     except ValueError:
         return False
-    return isinstance(calls, list) and any(isinstance(c, dict) and c.get("tool") for c in calls)
+    return isinstance(calls, list) and any(
+        isinstance(c, dict) and c.get("tool") and c.get("tool") != OPEN_TOOLS
+        and not _FAILED_RE.search(str(c.get("result") or ""))
+        for c in calls
+    )
 
 
 def _covered_at(
