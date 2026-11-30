@@ -310,3 +310,16 @@ def test_an_edit_saved_mid_merge_is_kept() -> None:
     assert person is not None
     assert (person.role, person.email) == ("Engineer", "quinton@example.com")
     assert person.email_aliases == ["q117@home.example"]
+
+
+def test_a_held_merge_says_who_gets_the_address() -> None:
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    wrong = _contact("q117", email="q117@home.example")
+    right = _contact("Quinton", email="quinton@example.com")
+    merge = {"person_id": wrong, "merge_into_person_id": right}
+    assert ttl.summarize("archive_person", merge) == "Merge q117 into Quinton"
+    assert ttl.summarize("archive_person", {"person_id": wrong}) == "Delete q117 from People"
+    # A rule naming the person who gains the address sees the merge.
+    addresses, names = ttl._rule_targets("archive_person", merge)
+    assert "quinton@example.com" in addresses and "Quinton" in names
