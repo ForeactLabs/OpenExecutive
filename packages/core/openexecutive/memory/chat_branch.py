@@ -334,19 +334,38 @@ def note_checked(session_id: str, reply_id: int, db_path: Path = DB_PATH) -> Non
         _save_branch_state(session_id, state, db_path)
 
 
-def note_offer(session_id: str, offer: dict[str, Any], db_path: Path = DB_PATH) -> None:
+def note_offer(session_id: str, offer: dict[str, Any], db_path: Path = DB_PATH) -> bool:
     """Remember the offer made under a reply (``reply_id``, ``topic``,
     ``from_topic``): its topic is never offered again in this chat, and the
-    same reply shows it again when the chat is reopened."""
-    state = _branch_state(session_id, db_path)
-    topics = branch_topics(session_id, db_path)
+    same reply shows it again when the chat is reopened. False, saving
+    nothing, when that reply was judged meanwhile or the topic offered
+    already (two asks at once: the later one never brings back an offer
+    answered in between)."""
     key = _topic_key(str(offer.get("topic") or ""))
-    if key and key not in topics:
-        topics = [*topics, key][-20:]
-    state["topics"] = topics
-    state["offer"] = offer
-    state["checked"] = max(int(state.get("checked") or 0), int(offer.get("reply_id") or 0))
-    _save_branch_state(session_id, state, db_path)
+    reply_id = int(offer.get("reply_id") or 0)
+    with _get_conn(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT branch_topics FROM sessions WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        try:
+            state = json.loads(row["branch_topics"]) if row is not None and row["branch_topics"] else {}
+        except (ValueError, TypeError):
+            state = {}
+        if not isinstance(state, dict):
+            state = {}
+        topics = [str(t) for t in state.get("topics") or [] if isinstance(t, str)]
+        if int(state.get("checked") or 0) >= reply_id or (key and key in topics):
+            return False
+        if key:
+            topics = [*topics, key][-20:]
+        state["topics"] = topics
+        state["offer"] = offer
+        state["checked"] = reply_id
+        conn.execute(
+            "UPDATE sessions SET branch_topics = ? WHERE session_id = ?", (json.dumps(state), session_id)
+        )
+    return True
 
 
 def close_offer(session_id: str, db_path: Path = DB_PATH) -> None:

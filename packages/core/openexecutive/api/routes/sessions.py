@@ -956,7 +956,8 @@ async def get_branch_offer(session_id: str, request: Request) -> BranchOfferResp
         and topic.lower() != from_topic.lower()
     ):
         offer = {"reply_id": reply_id, "topic": topic, "from_topic": from_topic}
-        await asyncio.to_thread(chat_branch.note_offer, session_id, offer)
+        if not await asyncio.to_thread(chat_branch.note_offer, session_id, offer):
+            offer = None  # answered meanwhile (another tab asked too)
     else:
         await asyncio.to_thread(chat_branch.note_checked, session_id, reply_id)
     if len(_branch_cache) >= 512:

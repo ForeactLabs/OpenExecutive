@@ -493,3 +493,14 @@ async def test_a_moved_chat_picks_its_background_up_when_reopened(
     monkeypatch.setattr(chat_branch, "carried", _boom)
     session = await chat_route._get_or_create_session(new_id, None)  # type: ignore[arg-type]
     assert session.carried_background == ""
+
+
+def test_a_late_second_ask_never_brings_back_a_kept_offer(people: dict[str, int]) -> None:
+    sid = _sentry_then_stripe(people["alex"])
+    last = _reply_ids(sid)[-1]
+    offer = {"reply_id": last, "topic": "Stripe", "from_topic": "Sentry"}
+    assert chat_branch.note_offer(sid, offer)
+    chat_branch.close_offer(sid)  # Keep here
+    # The other tab's ask for the same reply comes back now.
+    assert not chat_branch.note_offer(sid, dict(offer))
+    assert chat_branch.saved_offer(sid, last) is None
