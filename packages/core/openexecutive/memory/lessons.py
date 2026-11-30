@@ -187,8 +187,14 @@ def _connect(db_path: Path | None) -> sqlite3.Connection:
     if "verdict" not in {str(r["name"]) for r in conn.execute(f"PRAGMA table_info({USES_TABLE})")}:
         # How the turn was then graded (``note_outcome``), kept here because
         # the review prunes fine turns after a week: ``went_right`` counts it.
-        conn.execute(f"ALTER TABLE {USES_TABLE} ADD COLUMN verdict TEXT")  # noqa: S608
-        _backfill_verdicts(conn)
+        try:
+            conn.execute(f"ALTER TABLE {USES_TABLE} ADD COLUMN verdict TEXT")  # noqa: S608
+        except sqlite3.OperationalError as exc:
+            # Another connection added it first.
+            if "duplicate column" not in str(exc).lower():
+                raise
+        else:
+            _backfill_verdicts(conn)
     conn.execute(
         f"CREATE TABLE IF NOT EXISTS {SURFACES_TABLE} ("
         "  lesson_id INTEGER NOT NULL,"
