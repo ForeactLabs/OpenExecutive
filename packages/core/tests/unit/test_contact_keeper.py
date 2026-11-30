@@ -1237,3 +1237,11 @@ def test_the_principal_edits_or_removes_a_note_and_the_keeper_keeps_their_words(
     box.sent.append(new)
     _run(box)
     assert len(written) == asked + 1
+
+
+def test_a_name_that_is_only_the_address_is_no_name() -> None:
+    """A mail app that writes "q117" for q117@me.com gives no name, so no
+    contact called q117 is added (Quinton was, from his own number)."""
+    assert keeper.Seen(names=["q117"]).name("q117@me.com") == ""
+    assert keeper.Seen(names=["q117", "Quinton Johnson"]).name("q117@me.com") == "Quinton Johnson"
+    assert keeper.Seen(names=["Priya Shah"]).name("priya.shah@example.com") == "Priya Shah"

@@ -1,0 +1,174 @@
+"""Delete a wrong People entry, or fold it into the right one.
+
+The Executive sometimes keeps the same person twice: "q117" from an address
+when "Quinton" is who wrote from it. ``merge_into`` moves what the wrong
+entry knows onto the right one, then deletes the wrong entry the way
+``store.archive_person`` does (it leaves People and is never added again):
+
+- **Addresses:** its address and other addresses become the right person's
+  (the address, when they have none yet; otherwise other addresses), so
+  mail from it reaches them from now on.
+- **Contact details:** each phone, website or profile they don't have yet.
+- **Role, company, relationship:** only where the right person's is empty.
+
+Nothing else moves (chat app ids, approvals, the Executive's notes): those
+are about how someone signs in or is chased, and a wrong entry has none
+worth keeping. Who may do this is who may archive (the People write rules
+in ``api.routes.people``); nothing here decides it.
+
+``likely_same`` finds who an entry is probably a duplicate of, for the card
+to offer Merge: someone sharing a name word, or, for an entry named like an
+address ("q117"), someone whose name starts with the same letter.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from openexecutive.people import store
+from openexecutive.people.models import Person
+
+# At most this many people offered as "probably the same".
+MAX_LIKELY = 3
+
+_WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
+
+
+class MergeError(ValueError):
+    """A merge that cannot be done as asked (the message says why)."""
+
+
+def handle_name(name: str, address: str | None) -> bool:
+    """Whether ``name`` is only the start of ``address`` ("q117" for
+    q117@me.com), not a name. A ``first.last`` address whose words make a
+    name ("priya.shah@" as "Priya Shah") is a real name, so it is not one."""
+    if not name or not address or "@" not in address:
+        return False
+    from openexecutive.people.contact_keeper import name_from_address
+
+    local = address.strip().partition("@")[0].split("+", 1)[0]
+    squash = re.sub(r"[\s._\-]", "", name).casefold()
+    if not squash or squash != re.sub(r"[._\-]", "", local).casefold():
+        return False
+    return not name_from_address(address)
+
+
+def _looks_like_handle(person: Person) -> bool:
+    name = person.full_name.strip()
+    return any(ch.isdigit() for ch in name) or any(
+        handle_name(name, a) for a in [person.email or "", *person.email_aliases]
+    )
+
+
+def _words(name: str) -> set[str]:
+    return {w.casefold() for w in _WORD.findall(name) if len(w) > 1}
+
+
+def likely_same(person_id: int, db_path: Path | None = None) -> list[Person]:
+    """Up to ``MAX_LIKELY`` people ``person_id`` is probably a duplicate of,
+    best first. Empty for an unknown or deleted entry."""
+    person = store.get_person(person_id, db_path)
+    if person is None or person.archived:
+        return []
+    others = [
+        p for p in store.list_people(include_contacts=True, db_path=db_path)
+        if p.id is not None and p.id != person_id
+    ]
+    words = _words(person.full_name)
+    shared = [p for p in others if words & _words(p.full_name)]
+    picked = sorted(shared, key=lambda p: (-len(words & _words(p.full_name)), p.full_name.casefold()))
+    if _looks_like_handle(person):
+        first = next((ch.casefold() for ch in person.full_name if ch.isalpha()), "")
+        if first:
+            initial = [
+                p for p in others
+                if p not in picked and not _looks_like_handle(p)
+                and p.full_name.strip()[:1].casefold() == first
+            ]
+            picked += sorted(initial, key=lambda p: p.full_name.casefold())
+    return picked[:MAX_LIKELY]
+
+
+def merge_into(source_id: int, target_id: int, db_path: Path | None = None) -> Person:
+    """Move ``source_id``'s addresses, details and empty fields onto
+    ``target_id``, then delete ``source_id``. Returns the target as it is
+    now. Raises ``MergeError`` when it cannot (same person, unknown or
+    deleted, the owner as the one deleted, an address someone else holds)."""
+    if source_id == target_id:
+        raise MergeError("Pick someone else to merge into")
+    source = store.get_person(source_id, db_path)
+    target = store.get_person(target_id, db_path)
+    if source is None or source.archived:
+        raise MergeError("That person is no longer on People")
+    if target is None or target.archived:
+        raise MergeError("The person to merge into is no longer on People")
+    if source.is_principal:
+        raise MergeError("Merge the other entry into the owner instead")
+
+    have = {store.normalize_email(a) for a in [target.email or "", *target.email_aliases] if a}
+    moving: list[str] = []
+    for address in [source.email or "", *source.email_aliases]:
+        norm = store.normalize_email(address)
+        if not norm or norm in have or norm in {store.normalize_email(m) for m in moving}:
+            continue
+        holder = store.address_holder(address, db_path, exclude_person_id=source_id)
+        if holder is not None and holder != target_id:
+            raise MergeError("One of their addresses is already on someone else")
+        moving.append(address.strip())
+    primary = None if target.email else (moving[0] if moving else None)
+    aliases = [a for a in moving if a != primary]
+    try:
+        store.clean_aliases([*target.email_aliases, *aliases], primary=primary or target.email)
+    except ValueError as exc:
+        raise MergeError(str(exc).capitalize()) from exc
+
+    now = store._now()
+    with store._get_conn(db_path) as conn:
+        # The wrong entry first: deleted, and its addresses freed, so the
+        # right person can take them (an address is one person's).
+        cursor = conn.execute(
+            "UPDATE people SET archived = 1, email = NULL, updated_at = ? WHERE id = ? AND archived = 0",
+            (now, source_id),
+        )
+        if cursor.rowcount == 0:
+            raise MergeError("That person is no longer on People")
+        conn.execute("DELETE FROM person_emails WHERE person_id = ?", (source_id,))
+        if primary:
+            conn.execute("UPDATE people SET email = ? WHERE id = ?", (primary, target_id))
+        for address in aliases:
+            conn.execute(
+                "INSERT INTO person_emails (person_id, email, email_norm, source, created_at)"
+                " VALUES (?, ?, ?, 'merged', ?)",
+                (target_id, address, store.normalize_email(address), now),
+            )
+        count = conn.execute(
+            "SELECT COUNT(*) FROM person_details WHERE person_id = ?", (target_id,)
+        ).fetchone()[0]
+        for row in conn.execute(
+            "SELECT kind, value, source FROM person_details WHERE person_id = ? ORDER BY id", (source_id,)
+        ).fetchall():
+            if count >= store.MAX_DETAILS:
+                break
+            added = conn.execute(
+                "INSERT OR IGNORE INTO person_details (person_id, kind, value, source, created_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (target_id, row["kind"], row["value"], row["source"], now),
+            )
+            count += added.rowcount
+        fill = [
+            (column, value) for column, value, current in (
+                ("role", source.role, target.role),
+                ("company", source.company, target.company),
+                ("relationship", source.relationship, target.relationship),
+            ) if value.strip() and not current.strip()
+        ]
+        sets = ", ".join(f"{column} = ?" for column, _ in fill)
+        conn.execute(
+            f"UPDATE people SET {sets + ', ' if sets else ''}updated_at = ? WHERE id = ?",  # noqa: S608 — fixed column names
+            [*(value for _, value in fill), now, target_id],
+        )
+    if db_path is None:
+        store.after_archive(source_id)
+    merged = store.get_person(target_id, db_path)
+    assert merged is not None  # it was there a moment ago and nothing deletes rows
+    return merged

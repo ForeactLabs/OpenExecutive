@@ -318,9 +318,12 @@ class Seen:
     meetings: list[tuple[str, str, str]] = field(default_factory=list)
 
     def name(self, address: str = "") -> str:
+        from openexecutive.people.merge import handle_name
+
         for raw in [*self.names, *self.from_names, name_from_address(address)]:
             cleaned = clean_name(raw)
-            if cleaned:
+            # A mail app that writes "q117" for q117@ has no name for them.
+            if cleaned and not handle_name(cleaned, address):
                 return cleaned
         return ""
 
@@ -760,6 +763,10 @@ def _keep_address(who: str, email: str, *, number: str = "") -> bool:
     address = changes.norm(email)
     name = clean_call_name(who)
     if mode == "off" or not name or _skip(address, set(), set()):
+        return False
+    from openexecutive.people.merge import handle_name
+
+    if handle_name(name, address):
         return False
     if people_store.find_person_by_address(address, include_contacts=True) is not None:
         return False

@@ -1,0 +1,128 @@
+"""Deleting a wrong People entry by folding it into the right one
+(``people.merge``) and the card's routes for it."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from openexecutive.api.routes import people as people_route
+from openexecutive.people import registry as people_registry
+from openexecutive.people import store as people_store
+from openexecutive.people.merge import MergeError, handle_name, likely_same, merge_into
+from openexecutive.people.models import ContactDetail
+
+
+@pytest.fixture(autouse=True)
+def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "people.db"
+    monkeypatch.setattr(people_store, "DB_PATH", path)
+    # Deleting closes open loops and drops notes in the episodic DB: none here.
+    monkeypatch.setattr(people_store, "after_archive", lambda person_id: None)
+    people_registry.invalidate()
+    people_store.initialize_db()
+    return path
+
+
+@pytest.fixture()
+def client() -> TestClient:
+    app = FastAPI()
+    app.include_router(people_route.router)
+    return TestClient(app)
+
+
+def _contact(name: str, **kwargs: Any) -> int:
+    return people_store.upsert_person(full_name=name, kind="contact", **kwargs)
+
+
+def test_handle_name() -> None:
+    assert handle_name("q117", "q117@me.com")
+    assert handle_name("Q117", "Q117+news@me.com")
+    assert not handle_name("Quinton", "q117@me.com")
+    assert not handle_name("Priya Shah", "priya.shah@example.com")
+    assert not handle_name("q117", None)
+
+
+def test_merge_moves_addresses_details_and_empty_fields() -> None:
+    wrong = _contact("q117", email="q117@me.com", role="Student")
+    people_store.set_person_emails(wrong, ["quinton@school.edu"])
+    people_store.set_person_details(wrong, [ContactDetail(kind="website", value="https://q.example.com")])
+    right = _contact("Quinton", relationship="Son")
+    people_store.set_person_details(right, [ContactDetail(kind="mobile", value="407-864-4114")])
+
+    merged = merge_into(wrong, right)
+
+    assert merged.email == "q117@me.com"
+    assert merged.email_aliases == ["quinton@school.edu"]
+    assert {d.kind for d in merged.details} == {"mobile", "website"}
+    assert merged.role == "Student"
+    assert merged.relationship == "Son"
+    gone = people_store.get_person(wrong)
+    assert gone is not None and gone.archived and gone.email is None
+    # Mail from the old address now reaches the right person.
+    found = people_store.find_person_by_address("q117@me.com", include_contacts=True)
+    assert found is not None and found.id == right
+
+
+def test_merge_keeps_the_right_persons_own_address_and_fields() -> None:
+    wrong = _contact("q117", email="q117@me.com", role="Student")
+    right = _contact("Quinton", email="quinton@example.com", role="Engineer")
+    merged = merge_into(wrong, right)
+    assert merged.email == "quinton@example.com"
+    assert merged.email_aliases == ["q117@me.com"]
+    assert merged.role == "Engineer"
+
+
+def test_merge_refuses_the_impossible() -> None:
+    owner = people_store.upsert_person(full_name="Owner", is_principal=True)
+    a = _contact("Quinton")
+    b = _contact("Quin", email="q@example.com")
+    with pytest.raises(MergeError):
+        merge_into(a, a)
+    with pytest.raises(MergeError):
+        merge_into(owner, a)
+    with pytest.raises(MergeError):
+        merge_into(a, 9999)
+    people_store.archive_person(b)
+    with pytest.raises(MergeError):
+        merge_into(b, a)
+
+
+def test_likely_same() -> None:
+    wrong = _contact("q117", email="q117@me.com")
+    quinton = _contact("Quinton")
+    _contact("Casey Lee")
+    quinn = _contact("Quinn Lee")
+    assert [p.id for p in likely_same(wrong)] == [quinn, quinton]
+    casey_two = _contact("Casey")
+    assert [p.id for p in likely_same(casey_two)] == [p.id for p in people_store.list_people(include_contacts=True) if p.full_name == "Casey Lee"]
+    # A real name is never matched on its first letter alone.
+    assert likely_same(quinton) == []
+
+
+OWNER = "owner@example.com"
+MINE = {"x-caller-email": OWNER}
+
+
+def test_merge_route(client: TestClient) -> None:
+    people_store.upsert_person(full_name="Olivia Owner", is_principal=True, email=OWNER)
+    wrong = _contact("q117", email="q117@me.com")
+    right = _contact("Quinton")
+    assert client.get(f"/people/{wrong}/likely-same", headers=MINE).json() == [{"id": right, "full_name": "Quinton"}]
+
+    resp = client.post(f"/people/{wrong}/merge", headers=MINE, json={"into_person_id": right})
+    assert resp.status_code == 200
+    assert resp.json()["email"] == "q117@me.com"
+    assert client.get(f"/people/{wrong}", headers=MINE).json()["archived"] is True
+    names = [p["full_name"] for p in client.get("/people?include_contacts=true", headers=MINE).json()]
+    assert "q117" not in names
+
+
+def test_merge_route_bad_target(client: TestClient) -> None:
+    people_store.upsert_person(full_name="Olivia Owner", is_principal=True, email=OWNER)
+    wrong = _contact("q117", email="q117@me.com")
+    assert client.post(f"/people/{wrong}/merge", headers=MINE, json={"into_person_id": wrong}).status_code == 400
+    assert client.post(f"/people/{wrong}/merge", headers=MINE, json={"into_person_id": 9999}).status_code == 404
