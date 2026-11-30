@@ -111,6 +111,9 @@ def undo_move(move_id: int, db_path: Path = DB_PATH) -> str | None:
         if move is None:
             return None
         to_id, from_id = move["to_session_id"], move["from_session_id"]
+        if not from_id:
+            # The chat it came from was deleted: nowhere to put them back.
+            return None
         span = conn.execute(
             "SELECT COUNT(*) AS n, MIN(id) AS lo, MAX(id) AS hi FROM chat_messages WHERE session_id = ?",
             (to_id,),
@@ -134,12 +137,13 @@ def undo_move(move_id: int, db_path: Path = DB_PATH) -> str | None:
 
 
 def forget_chat(session_id: str, conn: Any) -> None:
-    """A chat is being deleted: the moves into or out of it go with it, so
-    a new chat that later takes its id (any web chat id is free once
-    deleted) never inherits its background, its notes or its Undo."""
+    """A chat is being deleted. A move into it goes with it. A move out of
+    it stays, so the chat its messages went to keeps its background, but no
+    longer names the deleted chat: a new chat that later takes the id (any
+    web chat id is free once deleted) never inherits the note or the Undo."""
+    conn.execute("DELETE FROM chat_moves WHERE to_session_id = ?", (session_id,))
     conn.execute(
-        "DELETE FROM chat_moves WHERE from_session_id = ? OR to_session_id = ?",
-        (session_id, session_id),
+        "UPDATE chat_moves SET from_session_id = '' WHERE from_session_id = ?", (session_id,)
     )
 
 

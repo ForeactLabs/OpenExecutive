@@ -953,15 +953,18 @@ def keep_branch_offer(session_id: str, request: Request) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-def _forget_turn_marks(session_id: str) -> None:
-    """What the chat's last turn left waiting on a go, and its flags, were
-    the moved turn's: the old chat's new last reply never shows them."""
+def _carry_turn_marks(from_id: str, to_id: str) -> None:
+    """What the chat's last turn left waiting on a go, and its flags, belong
+    to the moved turn, which is now the other chat's last: they go with it,
+    so Approve there still runs them and the old chat never shows them."""
     from openexecutive.orchestrator import outside_content
 
-    prefix = f"{session_id}|"
+    prefix = f"{from_id}|"
     for store in (outside_content._HELD, outside_content._FLAGS):
         for key in [k for k in store if k.startswith(prefix)]:
-            store.pop(key, None)
+            value = store.pop(key, None)
+            if value is not None:
+                store[f"{to_id}|{key[len(prefix):]}"] = value  # type: ignore[assignment]
 
 
 class MoveRequest(BaseModel):
@@ -1038,7 +1041,7 @@ async def move_to_new_chat(session_id: str, body: MoveRequest, request: Request)
         moved = chat_branch.move_turns(session_id, body.from_reply_id, new_id, title, summary, owner)
         if moved is not None:
             chat_branch.close_offer(session_id)
-            _forget_turn_marks(session_id)
+            _carry_turn_marks(session_id, new_id)
             forget_session(session_id)
             forget_session(new_id)
     finally:
@@ -1090,8 +1093,12 @@ async def undo_move_route(move_id: int, request: Request) -> UndoMoveResponse:
         try:
             back = chat_branch.undo_move(move_id)
             if back is not None:
+                _carry_turn_marks(to_id, back)
                 forget_session(to_id)
                 forget_session(back)
+                # The rest of what a delete clears (files, reviews, repeat
+                # asks kept for the new chat); its rows are already gone.
+                delete_session(to_id)
         finally:
             _release_session_turn(from_id, back_lock)
     finally:

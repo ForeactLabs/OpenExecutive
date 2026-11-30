@@ -250,15 +250,26 @@ def test_a_chat_that_read_mail_stays_private_after_the_move(people: dict[str, in
     assert session_store.mail_read_at("web-2") is None
 
 
-def test_deleting_either_chat_drops_its_moves(people: dict[str, int]) -> None:
+def test_deleting_the_old_chat_keeps_the_background_but_forgets_the_old_id(people: dict[str, int]) -> None:
     sid = _sentry_then_stripe(people["alex"])
     moved = chat_branch.move_turns(sid, _reply_ids(sid)[1], "web-2", "Stripe", "- bg", people["alex"])
     assert moved is not None
     session_store.delete_session(sid)
+    assert chat_branch.carried("web-2") == {"move_id": moved["move_id"], "session_id": None, "title": None, "summary": "- bg"}
+    assert chat_branch.undo_move(moved["move_id"]) is None
     # A chat that later takes the deleted id inherits nothing from it.
-    assert chat_branch.carried("web-2") is None and chat_branch.get_move(moved["move_id"]) is None
     session_store.create_session(sid, "Someone's new chat", "2026-11-30T19:00:00+00:00", caller_person_id=people["sabin"])
     assert chat_branch.moves_out(sid) == []
+    assert chat_branch.carried("web-2")["session_id"] is None  # type: ignore[index]
+
+
+def test_deleting_the_new_chat_drops_the_note_in_the_old_one(people: dict[str, int]) -> None:
+    sid = _sentry_then_stripe(people["alex"])
+    chat_branch.move_turns(sid, _reply_ids(sid)[1], "web-2", "Stripe", "- bg", people["alex"])
+    session_store.delete_session("web-2")
+    assert chat_branch.moves_out(sid) == []
+    session_store.create_session("web-2", "Reused", "2026-11-30T19:00:00+00:00", caller_person_id=people["sabin"])
+    assert chat_branch.carried("web-2") is None
 
 
 def test_only_whoever_made_the_move_can_undo_it(
@@ -279,6 +290,8 @@ def test_a_move_takes_the_held_steps_of_the_moved_turn_with_it(
     from openexecutive.orchestrator import outside_content
 
     sid = _sentry_then_stripe(people["alex"])
-    outside_content._HELD[f"{sid}|{people['alex']}"] = (("Send the email",), 0.0, frozenset())
-    client.post(f"/sessions/{sid}/move", json={"from_reply_id": _reply_ids(sid)[1]}, headers=ALEX)
+    held = (("Send the email",), 0.0, frozenset())
+    outside_content._HELD[f"{sid}|{people['alex']}"] = held
+    body = client.post(f"/sessions/{sid}/move", json={"from_reply_id": _reply_ids(sid)[1]}, headers=ALEX).json()
     assert f"{sid}|{people['alex']}" not in outside_content._HELD
+    assert outside_content._HELD.pop(f"{body['session_id']}|{people['alex']}") == held
