@@ -570,6 +570,9 @@ def check(
     senders = [(n.casefold(), e) for n, e in inputs.senders] if inputs.own.inbox else []
     unanswered = [(n.casefold(), e) for n, e in inputs.unanswered] if inputs.own.inbox else []
     me = [(_clean_name(n).casefold(), e) for n, e in inputs.me if _clean_name(n) or e]
+    # Everyone named with an address in what the pass read (a meeting's
+    # guests, a stuck thread), so a namesake there isn't taken for the reader.
+    read_people = [(n, e.lower()) for n, e in _NAMED_RE.findall(inputs.text)]
     # Only what the offer being changed already was: a rewrite that turns to
     # something else on its own (another sender, another kind) still drops.
     was_own = (changing.kind, runs_on_its_own(
@@ -603,7 +606,9 @@ def check(
         if own and not (kind == was_own[0] and own <= was_own[1]):
             drop("already on its own")
             continue
-        if me and _to_themself(title, values.get("to", ""), me, [*team, *((n.casefold(), e) for n, e in [*inputs.senders, *inputs.unanswered])]):
+        if me and _to_themself(title, values.get("to", ""), me, [
+            *team, *((n.casefold(), e) for n, e in [*inputs.senders, *inputs.unanswered, *read_people]),
+        ]):
             # "I can ask Rufus whether..." with To: Rufus, on Rufus's own
             # list (11-30): a step to the person reading it does nothing.
             drop("to the person themself")
@@ -682,6 +687,9 @@ def _asks_someone_else(title: str, to: str, team: list[tuple[str, str]]) -> bool
         if word in names or (ask and ask != "know"):
             return True
     return False
+
+
+_NAMED_RE = re.compile(r"([A-Z][\w'’-]*(?:[ \t]+[A-Z][\w'’-]*)+)[ \t]*<([^<>\s@]+@[^<>\s]+)>")
 
 
 def _clean_name(name: str) -> str:
