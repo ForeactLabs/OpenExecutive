@@ -1493,17 +1493,39 @@ def _reply_sources(message_ids: dict[int, int], *, db_path: Path | None) -> dict
     return out
 
 
-def _covered_at(payload: dict[str, Any]) -> list[tuple[int, str]]:
+def _ran_a_tool(row: sqlite3.Row) -> bool:
+    try:
+        calls = json.loads(row["calls"] or "[]")
+    except ValueError:
+        return False
+    return isinstance(calls, list) and any(isinstance(c, dict) and c.get("tool") for c in calls)
+
+
+def _covered_at(
+    payload: dict[str, Any], turns: list[sqlite3.Row], sources: dict[int, Any]
+) -> list[tuple[int, str]]:
     """``(turn index, question)`` for each turn the grader says answered a
-    question. Its wording isn't held to the person's own words here (a "check
-    again" turn carries the question it repeats): it is only ever used to keep
-    an earlier ask off the list, never shown."""
+    question and whose reply read something to answer it (a company document,
+    or an app or tool it ran), so a reply that only echoed the asker doesn't
+    count. Its wording isn't held to the person's own words here (a "check
+    again" turn carries the question it repeats): it is only ever used to take
+    an ask from this chat off the list, never shown. The first grade per turn,
+    and only turns that exist, as ``accept_grades`` takes them."""
+    from openexecutive.memory.knowledge_gaps import has_company_source
+
     given = payload.get("grades") if isinstance(payload, dict) else None
-    out: list[tuple[int, str]] = []
+    by_turn: dict[int, dict[str, Any]] = {}
     for g in given if isinstance(given, list) else []:
-        if (isinstance(g, dict) and isinstance(g.get("turn"), int)
-                and g.get("answer") == "covered" and str(g.get("question") or "").strip()):
-            out.append((int(g["turn"]) - 1, str(g["question"])))
+        if isinstance(g, dict) and isinstance(g.get("turn"), int):
+            by_turn.setdefault(int(g["turn"]), g)
+    out: list[tuple[int, str]] = []
+    for i, row in enumerate(turns):
+        g = by_turn.get(i + 1) or {}
+        question = str(g.get("question") or "").strip()
+        if g.get("answer") != "covered" or not question:
+            continue
+        if has_company_source(sources.get(int(row["id"]))) or _ran_a_tool(row):
+            out.append((i, question))
     return out
 
 
@@ -1532,19 +1554,19 @@ def _note_questions(
         if mail_private_turns(turns, db_path=db_path):
             return
         found = accept_questions(payload, turns)
-        covered = _covered_at(payload)
+        sources = _reply_sources(message_ids, db_path=db_path)
+        covered = _covered_at(payload, turns, sources)
         # A turn here that answered a question asked earlier in this chat
         # (graded in an earlier pass, before the app came back) takes that
         # ask off: the person got the answer where they asked it.
         for i, question in covered:
-            if 0 <= i < len(turns) and knowledge_gaps.note_answered(
+            if knowledge_gaps.note_answered(
                 question, person_id=int(turns[i]["person_id"]), session_id=session_id, db_path=db_path
             ):
                 _audit(session_id, "a question it couldn't answer was answered later in the chat",
                        {"op": "knowledge_question", "closed": "answered", "turn_row_id": int(turns[i]["id"])})
         if not found:
             return
-        sources = _reply_sources(message_ids, db_path=db_path)
         order = {int(row["id"]): i for i, row in enumerate(turns)}
         for row in turns:
             rid = int(row["id"])
