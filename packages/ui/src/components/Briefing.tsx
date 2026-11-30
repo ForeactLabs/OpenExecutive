@@ -834,7 +834,10 @@ export default function Briefing({ onContinue, onOpenChat, onAttach, showHeader 
                 ref={askInputRef}
                 type="text"
                 value={askDictating ? joinDictation(askText, askHeardPending) : askText}
-                onChange={(e) => setAskText(e.target.value)}
+                onChange={(e) => {
+                  setAskText(e.target.value);
+                  setAskFileError(null);
+                }}
                 onPaste={(e) => {
                   if (!onAttach) return;
                   if (attachToAsk(Array.from(e.clipboardData.files), e.clipboardData.types, true)) e.preventDefault();
