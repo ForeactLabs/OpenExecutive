@@ -165,3 +165,39 @@ def test_move_loops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert open_loops.move_loops(7, 9, db_path=path) == 1
     with episodic._get_conn(path) as conn:
         assert conn.execute("SELECT assigned_to_person_id FROM scheduled_actions").fetchone()[0] == 9
+
+
+def test_a_teammate_sees_no_contacts_among_likely_same_and_cannot_merge(client: TestClient) -> None:
+    people_store.upsert_person(full_name="Olivia Owner", is_principal=True, email=OWNER)
+    people_store.upsert_person(full_name="Tia Mate", email="tia@example.com")
+    sam = people_store.upsert_person(full_name="Sam")
+    _contact("Sam Lee")
+    rivers = people_store.upsert_person(full_name="Sam Rivers")
+    theirs = {"x-caller-email": "tia@example.com"}
+    assert client.get(f"/people/{sam}/likely-same", headers=theirs).json() == [{"id": rivers, "full_name": "Sam Rivers"}]
+    assert len(client.get(f"/people/{sam}/likely-same", headers=MINE).json()) == 2
+    assert client.post(f"/people/{sam}/merge", headers=theirs, json={"into_person_id": rivers}).status_code == 403
+    assert people_store.get_person(sam).archived is False  # type: ignore[union-attr]
+
+
+def test_an_address_taken_mid_merge_is_a_merge_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    wrong = _contact("q117", email="q117@home.example")
+    people_store.set_person_emails(wrong, ["q@home.example"])
+    right = _contact("Quinton", email="quinton@home.example")
+    other = _contact("Someone")
+    real = people_store.address_holder
+
+    def _late(address: str, *args: Any, **kwargs: Any) -> int | None:
+        found = real(address, *args, **kwargs)
+        if address == "q@home.example":
+            # Another writer takes it between the check and the write.
+            people_store.add_person_email(other, "q2@home.example")
+            with people_store._get_conn() as conn:
+                conn.execute("UPDATE person_emails SET email_norm = 'q@home.example-x' WHERE person_id = ?", (wrong,))
+                conn.execute("UPDATE person_emails SET email_norm = 'q@home.example' WHERE person_id = ?", (other,))
+        return found
+
+    monkeypatch.setattr(people_store, "address_holder", _late)
+    with pytest.raises(MergeError):
+        merge_into(wrong, right)
+    assert people_store.get_person(wrong).archived is False  # type: ignore[union-attr]

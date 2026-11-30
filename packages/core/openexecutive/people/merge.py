@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import logging
 import re
+import sqlite3
 from pathlib import Path
 
 from openexecutive.people import store
@@ -134,6 +135,32 @@ def merge_into(source_id: int, target_id: int, db_path: Path | None = None) -> P
         raise MergeError(str(exc).capitalize()) from exc
 
     now = store._now()
+    try:
+        _write(source, target, primary, aliases, now, db_path)
+    except sqlite3.IntegrityError as exc:
+        # Someone else took one of the addresses since it was checked above.
+        raise MergeError("One of their addresses is already on someone else") from exc
+    if db_path is None:
+        # What they owe stays owed, by the right person: only a team member
+        # is chased, so a contact's loops close with the wrong entry.
+        if target.kind == "team":
+            try:
+                from openexecutive.attunement.open_loops import move_loops
+
+                move_loops(source_id, target_id)
+            except Exception:
+                logger.warning("merge: moving open loops failed", exc_info=True)
+        store.after_archive(source_id)
+    merged = store.get_person(target_id, db_path)
+    assert merged is not None  # it was there a moment ago and nothing deletes rows
+    return merged
+
+
+def _write(
+    source: Person, target: Person, primary: str | None, aliases: list[str], now: str, db_path: Path | None,
+) -> None:
+    """The merge's writes, in one transaction (``merge_into``)."""
+    source_id, target_id = int(source.id or 0), int(target.id or 0)
     with store._get_conn(db_path) as conn:
         # The wrong entry first: deleted, and its addresses freed, so the
         # right person can take them (an address is one person's).
@@ -178,17 +205,3 @@ def merge_into(source_id: int, target_id: int, db_path: Path | None = None) -> P
             f"UPDATE people SET {sets + ', ' if sets else ''}updated_at = ? WHERE id = ?",  # noqa: S608 — fixed column names
             [*(value for _, value in fill), now, target_id],
         )
-    if db_path is None:
-        # What they owe stays owed, by the right person: only a team member
-        # is chased, so a contact's loops close with the wrong entry.
-        if target.kind == "team":
-            try:
-                from openexecutive.attunement.open_loops import move_loops
-
-                move_loops(source_id, target_id)
-            except Exception:
-                logger.warning("merge: moving open loops failed", exc_info=True)
-        store.after_archive(source_id)
-    merged = store.get_person(target_id, db_path)
-    assert merged is not None  # it was there a moment ago and nothing deletes rows
-    return merged
