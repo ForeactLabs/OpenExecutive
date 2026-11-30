@@ -159,6 +159,8 @@ async def _hand_on(request: Request, session: Any, queue: list[dict[str, Any]]) 
                     side_chats.create_side_chat,
                     item["side_chat"], main_id, person, item["title"], item["lead"], item["background"],
                 )
+                if not await asyncio.to_thread(_inherit_mail_privacy, main_id, item["side_chat"], person):
+                    continue
                 await asyncio.to_thread(
                     side_chats.post_note, main_id, _started_line(item["title"], item["lead"]),
                     item["side_chat"], side_chats.WORKING, item["lead"],
@@ -176,6 +178,27 @@ async def _hand_on(request: Request, session: Any, queue: list[dict[str, Any]]) 
         except Exception:
             logger.exception("side chats: couldn't hand on %s", item.get("side_chat"))
     chat_live.publish(main_id, {"type": "turn_ended", "turn_key": "side_chat"})
+
+
+def _inherit_mail_privacy(main_id: str, side_id: str, person: int) -> bool:
+    """A side chat started from a main chat that read the person's mail is
+    as private before its first turn: its ask and background came from
+    there. False, with the side chat taken back, when that couldn't be done."""
+    from openexecutive.memory.session_store import (
+        delete_session,
+        mark_mail_private,
+        session_mail_private,
+    )
+
+    if not session_mail_private(main_id):
+        return True
+    try:
+        mark_mail_private(side_id, person)
+        return True
+    except Exception:
+        logger.exception("side chats: couldn't keep %s private; not started", side_id)
+        delete_session(side_id)
+        return False
 
 
 async def _run_in_side_chat(request: Request, side_id: str, message: str, title: str | None) -> None:

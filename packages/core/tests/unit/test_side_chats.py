@@ -699,3 +699,31 @@ def test_a_shared_main_chat_folds_nothing_into_so_far(
     turn(people["sabin"])
     turn(alex)
     assert folded == [main]
+
+
+def test_a_side_chat_started_from_a_private_main_chat_is_private(
+    people: dict[str, int], db: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alex = people["alex"]
+    main = client.get("/sessions/main", headers=ALEX).json()["session_id"]
+    session_store.mark_mail_private(main, alex)
+
+    async def fake_start(request: Any, **kw: Any) -> str:
+        return "x"
+
+    monkeypatch.setattr(chat_route, "start_background_turn", fake_start)
+    monkeypatch.setattr(chat_route, "_resolve_caller_person_id", lambda _r: alex)
+    session = _session(main, alex)
+    session.side_chat_queue = [
+        {"kind": "start", "side_chat": "s5", "title": "Dana's offer", "ask": "Reply to Dana",
+         "lead": "", "background": "From her mail", "person": alex},
+    ]
+
+    async def go() -> None:
+        side_chat_runs.after_turn(SimpleNamespace(), session)
+        while side_chat_runs._tasks:
+            await asyncio.gather(*list(side_chat_runs._tasks))
+
+    asyncio.run(go())
+    assert session_store.session_mail_private("s5")
+    assert client.put("/sessions/s5/shares", headers=ALEX, json={"person_ids": [people["sabin"]]}).status_code == 409
