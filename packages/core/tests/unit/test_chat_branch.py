@@ -172,9 +172,31 @@ def test_the_offer_shows_once_per_topic_and_keep_here_closes_it(
     assert [tag for tag, _ in llm] == ["branch_offer"]
 
     assert client.post(f"/sessions/{sid}/branch-offer/keep", headers=ALEX).status_code == 204
-    # The model still says Stripe, but Stripe was offered already.
+    # That reply was answered: reopening never asks about it again.
+    assert client.get(f"/sessions/{sid}/branch-offer", headers=ALEX).json() == {"offer": None}
+    assert len(llm) == 1
+    # On the next reply the model still says Stripe, but Stripe was offered already.
+    session_store.save_message(sid, "user", "And refunds this month?", sender_person_id=people["alex"])
+    session_store.save_message(sid, "assistant", "One refund, $20.")
     assert client.get(f"/sessions/{sid}/branch-offer", headers=ALEX).json() == {"offer": None}
     assert "ALREADY OFFERED: stripe" in llm[-1][1]
+
+
+def test_a_reply_with_no_new_topic_is_judged_once(
+    client: TestClient, people: dict[str, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    async def _same(_s: str, _p: str, _m: int, tag: str) -> dict[str, Any]:
+        calls.append(tag)
+        return {"new_topic": False}
+
+    monkeypatch.setattr(chat_route, "_fast_json_call", _same)
+    sid = _sentry_then_stripe(people["alex"])
+    assert client.get(f"/sessions/{sid}/branch-offer", headers=ALEX).json() == {"offer": None}
+    sessions_route._branch_cache.clear()  # a restart, or another worker
+    assert client.get(f"/sessions/{sid}/branch-offer", headers=ALEX).json() == {"offer": None}
+    assert calls == ["branch_offer"]
 
 
 def test_no_offer_on_a_chats_first_turn_or_to_someone_else(

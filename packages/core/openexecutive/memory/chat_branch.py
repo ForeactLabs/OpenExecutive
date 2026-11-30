@@ -280,6 +280,21 @@ def saved_offer(session_id: str, reply_id: int, db_path: Path = DB_PATH) -> dict
     return None
 
 
+def checked_reply(session_id: str, db_path: Path = DB_PATH) -> int:
+    """The latest reply already judged for a new topic (offered or not), so
+    reopening the chat never asks again about it; 0 if none."""
+    checked = _branch_state(session_id, db_path).get("checked")
+    return checked if isinstance(checked, int) else 0
+
+
+def note_checked(session_id: str, reply_id: int, db_path: Path = DB_PATH) -> None:
+    """Remember that reply ``reply_id`` was judged and needs no offer."""
+    state = _branch_state(session_id, db_path)
+    if reply_id > int(state.get("checked") or 0):
+        state["checked"] = reply_id
+        _save_branch_state(session_id, state, db_path)
+
+
 def note_offer(session_id: str, offer: dict[str, Any], db_path: Path = DB_PATH) -> None:
     """Remember the offer made under a reply (``reply_id``, ``topic``,
     ``from_topic``): its topic is never offered again in this chat, and the
@@ -291,6 +306,7 @@ def note_offer(session_id: str, offer: dict[str, Any], db_path: Path = DB_PATH) 
         topics = [*topics, key][-20:]
     state["topics"] = topics
     state["offer"] = offer
+    state["checked"] = max(int(state.get("checked") or 0), int(offer.get("reply_id") or 0))
     _save_branch_state(session_id, state, db_path)
 
 

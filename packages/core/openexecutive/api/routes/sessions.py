@@ -921,6 +921,10 @@ async def get_branch_offer(session_id: str, request: Request) -> BranchOfferResp
     saved = await asyncio.to_thread(chat_branch.saved_offer, session_id, reply_id)
     if saved is not None:
         return BranchOfferResponse(offer=BranchOffer(**saved))
+    if await asyncio.to_thread(chat_branch.checked_reply, session_id) >= reply_id:
+        # Already judged (offered and answered, or no new topic): an old
+        # reply is never asked about again, nor offered weeks later.
+        return BranchOfferResponse()
     key = (session_id, reply_id)
     now = time.monotonic()
     hit = _branch_cache.get(key)
@@ -949,6 +953,8 @@ async def get_branch_offer(session_id: str, request: Request) -> BranchOfferResp
     ):
         offer = {"reply_id": reply_id, "topic": topic, "from_topic": from_topic}
         await asyncio.to_thread(chat_branch.note_offer, session_id, offer)
+    else:
+        await asyncio.to_thread(chat_branch.note_checked, session_id, reply_id)
     if len(_branch_cache) >= 512:
         _branch_cache.clear()
     _branch_cache[key] = (now, offer)
