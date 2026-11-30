@@ -163,14 +163,15 @@ def undo_move(move_id: int, db_path: Path = DB_PATH) -> str | None:
 # column naming the chat, when the row was written): texts booked from it
 # (delegation.texts: the chat told how one went, and the one whose person
 # asked), its turns kept for the nightly review (memory.chat_review), the
-# questions it couldn't answer (memory.knowledge_gaps) and asks it noticed
-# repeating (workflows.repeat_asks). They follow the turns they came from.
+# questions it couldn't answer (memory.knowledge_gaps), and asks it noticed
+# repeating and the schedule offers made of them (workflows.repeat_asks). They follow the turns they came from.
 _TURN_ROWS = (
     ("delegation_text_sends", "tell_session", "created_at"),
     ("delegation_text_sends", "asked_in", "created_at"),
     ("chat_review_turns", "session_id", "created_at"),
     ("knowledge_gap_asks", "session_id", "asked_at"),
     ("repeat_asks", "session_id", "created_at"),
+    ("repeat_ask_offers", "session_id", "created_at"),
 )
 
 

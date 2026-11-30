@@ -529,14 +529,21 @@ def test_what_was_kept_of_the_moved_turns_goes_with_them(people: dict[str, int])
             "INSERT INTO chat_review_turns (session_id, message, created_at) VALUES (?, 'stripe?', '2999-01-01T00:00:00+00:00')",
             (sid,),
         )
+        conn.execute("CREATE TABLE repeat_ask_offers (id INTEGER PRIMARY KEY, session_id TEXT, ask TEXT, created_at TEXT)")
+        conn.execute(
+            "INSERT INTO repeat_ask_offers (session_id, ask, created_at) VALUES (?, 'stripe weekly', '2999-01-01T00:00:00+00:00')",
+            (sid,),
+        )
     moved = chat_branch.move_turns(sid, _reply_ids(sid)[1], "web-2", "Stripe", "", people["alex"])
     assert moved is not None
 
     def kept() -> dict[str, str]:
         with sqlite3.connect(path) as conn:
-            return dict(conn.execute("SELECT message, session_id FROM chat_review_turns").fetchall())
+            rows = conn.execute("SELECT message, session_id FROM chat_review_turns").fetchall()
+            rows += conn.execute("SELECT ask, session_id FROM repeat_ask_offers").fetchall()
+            return dict(rows)
 
-    # Deleting the new chat now deletes what the nightly review kept of it.
-    assert kept() == {"sentry?": sid, "stripe?": "web-2"}
+    # Deleting the new chat now deletes what was kept of its turns.
+    assert kept() == {"sentry?": sid, "stripe?": "web-2", "stripe weekly": "web-2"}
     assert chat_branch.undo_move(moved["move_id"]) == sid
-    assert kept() == {"sentry?": sid, "stripe?": sid}
+    assert kept() == {"sentry?": sid, "stripe?": sid, "stripe weekly": sid}
