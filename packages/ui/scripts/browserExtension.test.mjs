@@ -358,6 +358,41 @@ test("a tab picked in another window is where that chat's next steps go, never a
   assert.equal(pinned.ok, false);
 });
 
+test("from the window beside the chat, a picked tab takes the next steps and the chat keeps the focus", async () => {
+  const { bg, wins, store } = withTabs(fakeBrowser());
+  wins.set(4, { id: 4, state: "normal", focused: false, tabs: [{ id: 41, active: true, windowId: 4, title: "Side", url: "https://example.com/" }] });
+  store.sideWindowId = 4;
+  assert.equal((await bg.targetTab(false, true, "c1")).id, 41);
+  const moved = await bg.run({ action: "switch_tab", args: { window: "side", every_window: true, chat: "c1", tab_id: 21 } }, null);
+  assert.equal(moved.ok, true);
+  assert.equal((await bg.targetTab(false, true, "c1")).id, 21);
+  assert.equal(wins.get(2).focused, false);
+  // Switching back to a tab of the side window ends the pick.
+  await bg.run({ action: "switch_tab", args: { window: "side", every_window: true, chat: "c1", tab_id: 41 } }, null);
+  assert.equal((await bg.targetTab(false, true, "c1")).id, 41);
+});
+
+test("opening a page ends the chat's pick and marks the page as opened by the Executive", async () => {
+  const { bg, wins } = withTabs(fakeBrowser());
+  let next = 90;
+  bg.chrome.tabs.create = async ({ url, windowId, active }) => {
+    const tab = { id: next++, url, windowId, active: !!active, status: "complete", title: "New" };
+    if (active) for (const t of wins.get(windowId).tabs) t.active = false;
+    wins.get(windowId).tabs.push(tab);
+    return { ...tab };
+  };
+  await bg.run({ action: "switch_tab", args: { window: "own", every_window: true, chat: "c1", tab_id: 21 } }, null);
+  assert.equal((await bg.targetTab(true, false, "c1")).id, 21);
+  const opened = await bg.run({ action: "open_tab", args: { window: "own", chat: "c1", url: "https://example.com/next" } }, null);
+  assert.equal(opened.ok, true);
+  assert.equal((await bg.targetTab(true, false, "c1")).id, 90);
+  const out = await bg.run({ action: "tabs", args: { window: "own", every_window: true, chat: "c1" } }, null);
+  const mine = out.tabs.find((t) => t.id === 90);
+  assert.equal(mine.opened_by_executive, true);
+  assert.equal(mine.working, true);
+  assert.equal(mine.window, "its own");
+});
+
 test("the site lists come from site-rules.js, so an operator can change them", () => {
   const box = { URL };
   box.globalThis = box;
