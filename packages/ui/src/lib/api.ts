@@ -1242,8 +1242,6 @@ export interface SessionSummary {
   /** Read by id only: whether a turn is answering in it now. Nothing saved
    *  and not answering means its turn was lost before it was saved. */
   answering?: boolean;
-  /** List: the chat this one was moved out of, by title. */
-  carried_from_title?: string;
   /** Read by id: where this chat came from, and where its messages went. */
   carried_from?: CarriedFrom;
   moved_out?: MovedOut[];

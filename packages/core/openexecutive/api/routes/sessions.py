@@ -70,11 +70,7 @@ def get_sessions(request: Request, q: str = "") -> list[SessionSummary]:
     query = q.strip()[:_MAX_QUERY_CHARS]
     if query:
         return [SessionSummary(**s) for s in search_sessions(caller_person_id, query)]
-    chats = [SessionSummary(**s) for s in list_sessions(caller_person_id)]
-    came_from = chat_branch.carried_titles([c.session_id for c in chats])
-    for chat in chats:
-        chat.carried_from_title = came_from.get(chat.session_id)
-    return chats
+    return [SessionSummary(**s) for s in list_sessions(caller_person_id)]
 
 
 def _require_session_access(request: Request, session_id: str) -> int | None:
@@ -1048,6 +1044,9 @@ async def move_to_new_chat(session_id: str, body: MoveRequest, request: Request)
     if not earlier:
         raise HTTPException(status_code=409, detail="That's the start of the chat, so there's nothing to move it from.")
 
+    if chat_route.turn_running(session_id):
+        # Checked again under the lock; this only spares the model call.
+        raise HTTPException(status_code=409, detail="The Executive is still answering in this chat.")
     offer = (
         await asyncio.to_thread(chat_branch.saved_offer, session_id, int(messages[-1].get("id") or 0))
         if messages

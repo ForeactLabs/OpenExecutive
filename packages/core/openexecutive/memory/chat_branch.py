@@ -261,22 +261,6 @@ def carried(session_id: str, db_path: Path = DB_PATH) -> dict[str, Any] | None:
     }
 
 
-def carried_titles(session_ids: list[str], db_path: Path = DB_PATH) -> dict[str, str]:
-    """For a chat list: each listed chat that was moved out of another, by
-    id, with that other chat's title (still there only)."""
-    if not session_ids or not db_path.exists():
-        return {}
-    marks = ",".join("?" * len(session_ids))
-    with _get_conn(db_path) as conn:
-        rows = conn.execute(
-            f"SELECT m.to_session_id, s.title FROM chat_moves m "  # noqa: S608 - placeholders only
-            f"JOIN sessions s ON s.session_id = m.from_session_id "
-            f"WHERE m.undone_at IS NULL AND m.to_session_id IN ({marks})",
-            session_ids,
-        ).fetchall()
-    return {str(r["to_session_id"]): str(r["title"]) for r in rows}
-
-
 def _branch_state(session_id: str, db_path: Path) -> dict[str, Any]:
     if not db_path.exists():
         return {}

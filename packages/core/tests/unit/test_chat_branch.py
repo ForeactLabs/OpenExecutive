@@ -109,7 +109,6 @@ def test_a_move_takes_the_turn_and_everything_after_and_leaves_a_note(people: di
     ]
     came = chat_branch.carried("web-2")
     assert came == {"move_id": moved["move_id"], "session_id": sid, "title": "Recent Sentry issues review", "summary": "- bg"}
-    assert chat_branch.carried_titles(["web-2", sid]) == {"web-2": "Recent Sentry issues review"}
 
 
 def test_the_whole_chat_or_a_foreign_reply_moves_nothing(people: dict[str, int]) -> None:
@@ -236,8 +235,6 @@ def test_move_route_makes_the_new_chat_and_undo_takes_it_back(
     )
     old = client.get(f"/sessions/{sid}", headers=ALEX).json()
     assert old["moved_out"][0]["session_id"] == new_id
-    listed = {c["session_id"]: c for c in client.get("/sessions", headers=ALEX).json()}
-    assert listed[new_id]["carried_from_title"] == "Recent Sentry issues review"
     assert "session_moved" in [e for e, _ in _reset]
 
     # The chat's files go along, still marked when they came from mail.
@@ -467,3 +464,32 @@ def test_a_manual_move_from_another_turn_isnt_named_after_the_offer(
     monkeypatch.setattr(chat_route, "_fast_json_call", _fail)
     resp = client.post(f"/sessions/{sid}/move", json={"from_reply_id": _reply_ids(sid)[1]}, headers=ALEX)
     assert resp.json()["title"] == "How many paid subscriptions do we"
+
+
+async def test_a_moved_chat_picks_its_background_up_when_reopened(
+    people: dict[str, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Empty:
+        def is_empty(self) -> bool:
+            return True
+
+    monkeypatch.setattr("openexecutive.onboarding.profile_builder.load_or_create_profile", lambda: _Empty())
+    sid = _sentry_then_stripe(people["alex"])
+    new_id = "3f2c9a1e-7d1b-4b8e-9a0c-1f2e3d4c5b6a"
+    chat_branch.move_turns(sid, _reply_ids(sid)[1], new_id, "Stripe", "- 15 Sentry issues", people["alex"])
+    session = await chat_route._get_or_create_session(new_id, None)  # type: ignore[arg-type]
+    assert session.carried_background == "Earlier chat: Recent Sentry issues review\n- 15 Sentry issues"
+    # Once the old chat is gone the background stays, without its name.
+    chat_route._sessions.clear()
+    session_store.delete_session(sid)
+    session = await chat_route._get_or_create_session(new_id, None)  # type: ignore[arg-type]
+    assert session.carried_background == "Earlier chat: an earlier chat\n- 15 Sentry issues"
+    # A read that fails leaves it out rather than failing the turn.
+    chat_route._sessions.clear()
+
+    def _boom(_sid: str) -> None:
+        raise RuntimeError("db gone")
+
+    monkeypatch.setattr(chat_branch, "carried", _boom)
+    session = await chat_route._get_or_create_session(new_id, None)  # type: ignore[arg-type]
+    assert session.carried_background == ""

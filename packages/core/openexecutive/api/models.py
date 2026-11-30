@@ -334,11 +334,9 @@ class SessionSummary(BaseModel):
     # is answering in it now. A chat with nothing saved and no turn running
     # lost its turn before it was saved (a restart), so it isn't still working.
     answering: bool | None = None
-    # A chat moved out of another when the talk changed topic
-    # (memory.chat_branch): that chat's title, on the list. Read by id, the
-    # chat also says where it came from (`carried_from`) and where any of
-    # its own messages went (`moved_out`).
-    carried_from_title: str | None = None
+    # Read by id, a chat moved out of another when the talk changed topic
+    # (memory.chat_branch) says where it came from (`carried_from`), and one
+    # whose messages went elsewhere says where (`moved_out`).
     carried_from: CarriedFrom | None = None
     moved_out: list[MovedOut] | None = None
 
