@@ -1463,6 +1463,11 @@ def test_no_step_goes_to_the_person_it_is_offered_to() -> None:
               "preview": [{"label": "To", "value": "rufus@co.example"}, {"label": "Subject", "value": "Proposal"}]}]
     assert maker.check(to_me, inputs, set()) == []
     assert len(maker.check(to_me, inputs, set(), changing=_offer())) == 1
+    to_both = [{"kind": "email", "title": "I can send Sam the signed proposal", "source": "x",
+                "preview": [{"label": "To", "value": "sam@co.example, rufus@co.example"}]}]
+    both_inputs = maker.Inputs("INBOUND\n- Sam <sam@co.example> cc Rufus <rufus@co.example>", calendar=False, apps=[],
+                               team=[], me=[("Rufus", "rufus@co.example")])
+    assert len(maker.check(to_both, both_inputs, set())) == 1
     guest = maker.Inputs("MEETINGS THAT ENDED TODAY\n- Renewal call Dana <dana@cust.example>", calendar=False,
                          apps=[], team=[], me=[("Dana Ross", "dana@co.example")])
     assert len(maker.check(renewal, guest, set())) == 1

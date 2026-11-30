@@ -747,7 +747,7 @@ def _to_themself(title: str, to: str, me: list[tuple[str, str]], others: list[tu
     to = to.strip()
     addresses = {a.lower() for a in _EMAIL_RE.findall(to)}
     if addresses:
-        return bool(addresses & mine)
+        return addresses <= mine  # only to them: one also to Kim goes to Kim
     if to:
         # A To decides, by name as by address; a title is read only for a
         # step with no To (a doc).
