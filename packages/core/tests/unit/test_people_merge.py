@@ -100,8 +100,10 @@ def test_likely_same() -> None:
     wrong = _contact("q117", email="q117@home.example")
     quinton = _contact("Quinton")
     _contact("Casey Lee")
-    quinn = _contact("Quinn Lee")
-    assert [p.id for p in likely_same(wrong)] == [quinn, quinton]
+    assert [p.id for p in likely_same(wrong)] == [quinton]
+    # Two Q names: a letter alone can't tell which, so neither is offered.
+    _contact("Quinn Lee")
+    assert likely_same(wrong) == []
     casey_two = _contact("Casey")
     assert [p.id for p in likely_same(casey_two)] == [p.id for p in people_store.list_people(include_contacts=True) if p.full_name == "Casey Lee"]
     # Two people who only share a first name are not the same.
