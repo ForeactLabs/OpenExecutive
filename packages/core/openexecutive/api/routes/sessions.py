@@ -844,6 +844,8 @@ async def get_followup_suggestion(session_id: str, request: Request) -> dict[str
 _BRANCH_MAX_EARLIER = 8
 _BRANCH_MAX_CHARS = 600
 _BRANCH_TTL_S = 3600
+# A reply is judged for a new topic only this soon after it was written.
+_BRANCH_FRESH_S = 6 * 3600
 _branch_cache: dict[tuple[str, int], tuple[float, dict[str, Any] | None]] = {}
 
 _BRANCH_OFFER_SYSTEM = """You read the end of a chat between a person and their executive assistant and decide whether the person's LATEST message started a clearly new topic, one that would be better in a chat of its own.
@@ -924,6 +926,12 @@ async def get_branch_offer(session_id: str, request: Request) -> BranchOfferResp
     if await asyncio.to_thread(chat_branch.checked_reply, session_id) >= reply_id:
         # Already judged (offered and answered, or no new topic): an old
         # reply is never asked about again, nor offered weeks later.
+        return BranchOfferResponse()
+    written = await asyncio.to_thread(chat_branch.reply_written_at, reply_id)
+    if written is None or (datetime.now(UTC) - written).total_seconds() > _BRANCH_FRESH_S:
+        # Only a reply from just now: an old chat opened for the first time
+        # since moves existed never gets an offer under a months-old reply.
+        await asyncio.to_thread(chat_branch.note_checked, session_id, reply_id)
         return BranchOfferResponse()
     key = (session_id, reply_id)
     now = time.monotonic()

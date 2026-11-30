@@ -292,6 +292,21 @@ def saved_offer(session_id: str, reply_id: int, db_path: Path = DB_PATH) -> dict
     return None
 
 
+def reply_written_at(reply_id: int, db_path: Path = DB_PATH) -> datetime | None:
+    """When a message was written, or None if unknown."""
+    if not db_path.exists():
+        return None
+    with _get_conn(db_path) as conn:
+        row = conn.execute("SELECT created_at FROM chat_messages WHERE id = ?", (reply_id,)).fetchone()
+    try:
+        at = datetime.fromisoformat(str(row["created_at"])) if row is not None else None
+    except ValueError:
+        return None
+    if at is not None and at.tzinfo is None:
+        at = at.replace(tzinfo=UTC)
+    return at
+
+
 def checked_reply(session_id: str, db_path: Path = DB_PATH) -> int:
     """The latest reply already judged for a new topic (offered or not), so
     reopening the chat never asks again about it; 0 if none."""

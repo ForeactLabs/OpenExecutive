@@ -402,3 +402,15 @@ def test_undo_brings_back_the_notes_of_moves_made_from_the_new_chat(people: dict
     assert [(m["session_id"], m["after_message_id"]) for m in chat_branch.moves_out(sid)] == [("web-d", second)]
     assert chat_branch.undo_move(nested["move_id"]) == sid
     assert _reply_ids(sid) == [_reply_ids(sid)[0], second, third]
+
+
+def test_an_old_reply_is_never_offered(
+    client: TestClient, people: dict[str, int], llm: list[tuple[str, str]]
+) -> None:
+    import sqlite3
+
+    sid = _sentry_then_stripe(people["alex"])
+    with sqlite3.connect(episodic.DB_PATH) as conn:
+        conn.execute("UPDATE chat_messages SET created_at = '2026-03-01T10:00:00+00:00'")
+    assert client.get(f"/sessions/{sid}/branch-offer", headers=ALEX).json() == {"offer": None}
+    assert llm == []
