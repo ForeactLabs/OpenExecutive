@@ -20,6 +20,7 @@ import OverflowMenu from "./ui/OverflowMenu";
 import { SharePanel } from "./sessions/ChatHistory";
 import { MemoryUpdatedChip } from "./memories/MemoryChanges";
 import { BranchOfferCard, CarriedCard, MovedNote } from "./ChatBranch";
+import { SideChatBar, SideChatLine, WhereThingsStand } from "./SideChats";
 import {
   ACCEPTED_FILE_TYPES,
   MAX_FILES_PER_TURN,
@@ -44,6 +45,7 @@ import {
   undoChatMove,
   type BranchOffer,
   type CarriedFrom,
+  type SideChatState,
   type MovedOut,
   getSessionMessages,
   getSessionPeople,
@@ -364,6 +366,9 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     offer: BranchOffer | null;
     carried?: CarriedFrom;
     moved: MovedOut[];
+    // The person's main chat, or a side chat it started (components/SideChats).
+    main?: boolean;
+    side?: SideChatState;
   } | null>(null);
   const [branchBusy, setBranchBusy] = useState(false);
   const branchCtrlRef = useRef<AbortController | null>(null);
@@ -379,7 +384,14 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
       offer && !member && !id.includes(":") ? getBranchOffer(id, ctrl.signal).catch(() => null) : null,
     ]).then(([meta, found]) => {
       if (branchCtrlRef.current !== ctrl) return;
-      setBranchOf({ sessionId: id, offer: found, carried: meta?.carried_from, moved: meta?.moved_out ?? [] });
+      setBranchOf({
+        sessionId: id,
+        offer: found,
+        carried: meta?.carried_from,
+        moved: meta?.moved_out ?? [],
+        main: meta?.main,
+        side: meta?.side,
+      });
     });
   }
 
@@ -558,7 +570,8 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     if (watching && (event.type === "turn_ended" || step.closed)) setWatchDone(sessionId ?? null);
     else if (step.closed) setClosed(step.closed);
   };
-  useLiveChat(sessionId, (shared || watching || live.turn !== null) && !closed, onLiveEvent);
+  // A main chat also follows its side chats' lines as they come back.
+  useLiveChat(sessionId, (shared || watching || live.turn !== null || Boolean(branch?.main)) && !closed, onLiveEvent);
 
   // "Is typing" fades on its own: tick while anyone is.
   useEffect(() => {
@@ -1600,6 +1613,20 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
             </div>
           ) : (
             <>
+              {branch?.main && !member && (
+                <WhereThingsStand version={messages.length} executive={executiveName} onOpenChat={onOpenChat} />
+              )}
+              {branch?.side && !member && (
+                <SideChatBar
+                  side={branch.side}
+                  executive={executiveName}
+                  onBack={
+                    branch.side.main_session_id && onOpenChat
+                      ? () => onOpenChat(branch.side?.main_session_id as string)
+                      : undefined
+                  }
+                />
+              )}
               {branch?.carried && (
                 <CarriedCard
                   carried={branch.carried}
@@ -1627,6 +1654,13 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                       : undefined
                   }
                 >
+                {msg.note ? (
+                  <SideChatLine
+                    text={msg.content}
+                    status={msg.note.status}
+                    onOpen={onOpenChat && !member ? () => onOpenChat(msg.note?.side_chat as string) : undefined}
+                  />
+                ) : (
                 <Message
                   role={msg.role}
                   content={msg.content}
@@ -1678,6 +1712,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                     ) : undefined
                   }
                 />
+                )}
                 {!member &&
                   msg.role === "assistant" &&
                   i === messages.length - 1 &&

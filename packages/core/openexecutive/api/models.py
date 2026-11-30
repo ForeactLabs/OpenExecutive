@@ -310,8 +310,12 @@ class SideChatState(BaseModel):
 
     status: str
     lead: str = ""
+    # The lead's plain name ("Finance"), "" for a regular chat.
+    lead_name: str = ""
     line: str = ""
     done_at: str | None = None
+    # The main chat it reports back to.
+    main_session_id: str | None = None
 
 
 class SessionSummary(BaseModel):

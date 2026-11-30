@@ -305,7 +305,8 @@ def list_sessions(
             SELECT s.session_id, s.title, s.created_at, s.updated_at, s.pinned_at,
                    s.topic_id, COUNT(m.id) AS message_count, MAX(m.id) AS last_id,
                    mc.person_id AS main_of, sc.status AS side_status, sc.lead AS side_lead,
-                   sc.line AS side_line, sc.done_at AS side_done_at
+                   sc.line AS side_line, sc.done_at AS side_done_at,
+                   sc.main_session_id AS side_main
             FROM sessions s
             LEFT JOIN chat_messages m ON m.session_id = s.session_id
             LEFT JOIN main_chats mc ON mc.session_id = s.session_id
@@ -354,11 +355,15 @@ def list_sessions(
         if row["main_of"] is not None:
             item["main"] = True
         if row["side_status"] is not None:
+            from openexecutive.memory.side_chats import lead_name
+
             item["side"] = {
                 "status": row["side_status"],
                 "lead": row["side_lead"] or "",
+                "lead_name": lead_name(row["side_lead"] or ""),
                 "line": row["side_line"] or "",
                 "done_at": row["side_done_at"],
+                "main_session_id": row["side_main"],
             }
         out.append(item)
     return out

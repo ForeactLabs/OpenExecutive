@@ -437,6 +437,20 @@ def get_session(session_id: str, request: Request) -> SessionSummary:
     moved = [m for m in chat_branch.moves_out(session_id) if _can_open(m.get("session_id"))]
     if moved:
         summary.moved_out = [MovedOut(**m) for m in moved]
+    if not member:
+        # The owner's main chat, or a side chat it started
+        # (memory.side_chats): the page shows its lead and the way back.
+        from openexecutive.api.models import SideChatState
+        from openexecutive.memory import side_chats
+
+        if side_chats.main_chat_owner(session_id) is not None:
+            summary.main = True
+        side = side_chats.get_side_chat(session_id)
+        if side is not None:
+            summary.side = SideChatState(
+                status=side["status"], lead=side["lead"], lead_name=side_chats.lead_name(side["lead"]),
+                line=side["line"], done_at=side["done_at"], main_session_id=side["main_session_id"],
+            )
     if member:
         # Only the owner pins, so a member never sees the owner's pin.
         _, owner = get_session_owner(session_id)

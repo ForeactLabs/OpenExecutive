@@ -393,3 +393,14 @@ def test_put_so_far_corrects_the_summary(people: dict[str, int], client: TestCli
     assert res.status_code == 200
     assert res.json()["so_far"] == "Quinton flies Dec 12, mornings."
     assert side_chats.summary_of(main["session_id"])[0] == "Quinton flies Dec 12, mornings."
+
+
+def test_reading_a_chat_says_main_or_side(people: dict[str, int], client: TestClient) -> None:
+    main = client.get("/sessions/main", headers=ALEX).json()
+    side_chats.create_side_chat("side-x", main["session_id"], people["alex"], "Board deck", "cfo")
+    got_main = client.get(f"/sessions/{main['session_id']}", headers=ALEX).json()
+    assert got_main["main"] is True and got_main.get("side") is None
+    got_side = client.get("/sessions/side-x", headers=ALEX).json()
+    assert got_side["side"]["lead_name"] == "Finance"
+    assert got_side["side"]["main_session_id"] == main["session_id"]
+    assert got_side["side"]["status"] == "working"
