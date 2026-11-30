@@ -601,7 +601,7 @@ def check(
         if own and not (kind == was_own[0] and own <= was_own[1]):
             drop("already on its own")
             continue
-        if me and _to_themself(title, values.get("to", ""), me, team):
+        if me and _to_themself(title, values.get("to", ""), me, [*team, *((n.casefold(), e) for n, e in [*inputs.senders, *inputs.unanswered])]):
             # "I can ask Rufus whether..." with To: Rufus, on Rufus's own
             # list (11-30): a step to the person reading it does nothing.
             drop("to the person themself")
@@ -686,21 +686,38 @@ def _clean_name(name: str) -> str:
     return " ".join((name or "").split())
 
 
-def _to_themself(title: str, to: str, me: list[tuple[str, str]], team: list[tuple[str, str]]) -> bool:
-    """Whether a step goes to the person it is offered to: its To names
-    them, or its title asks, tells or reminds them ("I can ask Rufus
-    whether..."). ``me`` and ``team`` are (casefolded name, email). A name
-    a teammate shares ("Sam" for Sam Lee when the reader is Sam Cole) is
-    the teammate."""
-    to = to.casefold()
-    if to and _names_any(to, me) and not _names_any(to, team):
+# "ask Rufus", "remind Rufus Smith": who a title says it asks or tells.
+# Not "get"/"let" or a possessive ("get Rufus's travel booked" is for them).
+_TELLS_RE = re.compile(
+    r"\b(?i:ask|asking|tell|telling|remind|reminding|ping|nudge|message|messaging)\s+"
+    r"([A-Z][\w-]*)((?:\s+[A-Z][\w-]*)?)(?!['’]s\b|[\w-])"
+)
+
+
+def _to_themself(title: str, to: str, me: list[tuple[str, str]], others: list[tuple[str, str]]) -> bool:
+    """Whether a step goes to the person it is offered to: its To is them,
+    or its title asks, tells or reminds them ("I can ask Rufus
+    whether..."). ``me`` and ``others`` (the team, inbox senders, the
+    unanswered) are (casefolded name, email). A To with an address is them
+    only by their own address; a name is them only when it is their whole
+    name, or their first name alone that no one in ``others`` shares (Dana
+    Smith the customer is not Dana Ross the reader)."""
+    mine = {e for _, e in me if e}
+    fulls = {n for n, _ in me if n}
+    firsts = {n.split()[0] for n in fulls} - {o.split()[0] for o, _ in others if o}
+
+    def is_me(name: str) -> bool:
+        name = " ".join(name.casefold().split())
+        return name in fulls or name in firsts
+
+    to = to.strip()
+    addresses = {a.lower() for a in _EMAIL_RE.findall(to)}
+    if addresses:
+        if addresses & mine:
+            return True
+    elif to and is_me(to):
         return True
-    mine = {part for n, _ in me for part in n.split() if len(part) > 2}
-    theirs = {part for n, _ in team for part in n.split()}
-    return any(
-        name.casefold() in mine and name.casefold() not in theirs
-        for name, _ask in _ASKED_RE.findall(title)
-    )
+    return any(is_me(first + rest) for first, rest in _TELLS_RE.findall(title))
 
 
 def _names_any(text: str, people: list[tuple[str, str]]) -> bool:

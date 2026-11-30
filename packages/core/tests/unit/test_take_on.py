@@ -1432,6 +1432,23 @@ def test_no_step_goes_to_the_person_it_is_offered_to() -> None:
                           me=[("Sam Cole", "cole@co.example")])
     to_sam = [{"kind": "message", "title": "I can ask Sam for the deck", "preview": [{"label": "To", "value": "Sam Lee"}]}]
     assert [o.title for o in maker.check(to_sam, shared, set())] == ["I can ask Sam for the deck"]
+    # Someone else with the reader's first name (a customer) is someone else,
+    # by address or by whole name, and a step for the reader is kept.
+    dana = maker.Inputs("INBOUND\n- Dana Smith <dana@cust.example> asked about the invoice", calendar=False, apps=[],
+                        team=[], senders=[("Dana Smith", "dana@cust.example")], me=[("Dana Ross", "dana@co.example")])
+    namesakes = [
+        {"kind": "followup", "title": "I can remind Dana Smith about the unpaid invoice",
+         "preview": [{"label": "To", "value": "dana@cust.example"}]},
+        {"kind": "followup", "title": "I can chase the invoice", "preview": [{"label": "To", "value": "Dana Smith"}]},
+        {"kind": "doc", "title": "I can get Dana's travel booked", "preview": [{"label": "Doc", "value": "Trip plan"}]},
+        {"kind": "followup", "title": "I can ask Dana whether it's still on", "preview": [{"label": "To", "value": "Dana"}]},
+    ]
+    assert [o.title for o in maker.check(namesakes, dana, set())] == [
+        "I can remind Dana Smith about the unpaid invoice", "I can chase the invoice",
+        "I can get Dana's travel booked", "I can ask Dana whether it's still on",
+    ]
+    alone = maker.Inputs("INBOUND\n- x", calendar=False, apps=[], team=[], me=[("Dana Ross", "dana@co.example")])
+    assert [o.title for o in maker.check(namesakes[2:], alone, set())] == ["I can get Dana's travel booked"]
 
 
 def test_the_pass_knows_who_it_is_for(monkeypatch: pytest.MonkeyPatch) -> None:
