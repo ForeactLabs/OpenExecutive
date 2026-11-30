@@ -414,3 +414,36 @@ def test_an_old_reply_is_never_offered(
         conn.execute("UPDATE chat_messages SET created_at = '2026-03-01T10:00:00+00:00'")
     assert client.get(f"/sessions/{sid}/branch-offer", headers=ALEX).json() == {"offer": None}
     assert llm == []
+
+
+def test_texts_booked_in_the_moved_turns_go_with_them(people: dict[str, int]) -> None:
+    import sqlite3
+
+    from openexecutive.delegation import texts
+
+    sid = _sentry_then_stripe(people["alex"])
+    path = episodic.DB_PATH
+    earlier = texts.queue_send(people["alex"], "Sentry recap", to_number="+15550100", asked_in=sid, db_path=path)
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "UPDATE delegation_text_sends SET created_at = '2026-01-01T00:00:00+00:00' WHERE id = ?", (earlier.id,)
+        )
+    later = texts.queue_send(
+        people["alex"], "The Stripe invoice is paid", to_number="+15550100", asked_in=sid, db_path=path
+    )
+    texts.tell_later(later.id, sid, db_path=path)
+
+    def where(send_id: int) -> tuple[str, str]:
+        with sqlite3.connect(path) as conn:
+            row = conn.execute(
+                "SELECT tell_session, asked_in FROM delegation_text_sends WHERE id = ?", (send_id,)
+            ).fetchone()
+        return row[0], row[1]
+
+    moved = chat_branch.move_turns(sid, _reply_ids(sid)[1], "web-2", "Stripe", "", people["alex"])
+    assert moved is not None
+    # A Try again in the new chat takes the booking back, and it reports there.
+    assert where(later.id) == ("web-2", "web-2")
+    assert where(earlier.id)[1] == sid
+    assert chat_branch.undo_move(moved["move_id"]) == sid
+    assert where(later.id) == (sid, sid)

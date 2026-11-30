@@ -82,6 +82,12 @@ def move_turns(
             "UPDATE chat_messages SET session_id = ? WHERE session_id = ? AND id > ?",
             (new_session_id, session_id, since),
         )
+        # What the moved turns booked to go later is the new chat's: a Try
+        # again there takes it back, and how it went is told there.
+        first_at = conn.execute(
+            "SELECT created_at FROM chat_messages WHERE id = ?", (ids[0],)
+        ).fetchone()
+        _repoint_bookings(conn, session_id, new_session_id, str(first_at["created_at"]))
         # An earlier move out of the part that moved now leaves its note
         # (and its Undo) in the new chat, under the reply it follows.
         conn.execute(
@@ -136,6 +142,7 @@ def undo_move(move_id: int, db_path: Path = DB_PATH) -> str | None:
         conn.execute(
             "UPDATE chat_messages SET session_id = ? WHERE session_id = ?", (from_id, to_id)
         )
+        _repoint_bookings(conn, to_id, str(from_id), None)
         # Notes of moves made out of the new chat come back with its messages.
         conn.execute(
             "UPDATE chat_moves SET from_session_id = ? WHERE from_session_id = ? AND undone_at IS NULL",
@@ -146,6 +153,25 @@ def undo_move(move_id: int, db_path: Path = DB_PATH) -> str | None:
         conn.execute("UPDATE chat_moves SET undone_at = ? WHERE id = ?", (now, move_id))
         conn.execute("UPDATE sessions SET updated_at = ? WHERE session_id = ?", (now, from_id))
         return str(from_id)
+
+
+# Texts booked from a chat (delegation.texts): the chat told how one went,
+# and the chat whose person asked for it.
+_TEXT_SENDS = "delegation_text_sends"
+
+
+def _repoint_bookings(conn: Any, from_id: str, to_id: str, since: str | None) -> None:
+    """Texts booked from ``from_id`` since ``since`` (an ISO time; None: any)
+    now belong to ``to_id``."""
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (_TEXT_SENDS,)
+    ).fetchone() is None:
+        return
+    for column in ("tell_session", "asked_in"):
+        conn.execute(
+            f"UPDATE {_TEXT_SENDS} SET {column} = ? WHERE {column} = ? AND (? IS NULL OR created_at >= ?)",
+            (to_id, from_id, since, since),
+        )
 
 
 def forget_chat(session_id: str, conn: Any) -> None:
