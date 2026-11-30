@@ -727,3 +727,15 @@ def test_a_side_chat_started_from_a_private_main_chat_is_private(
     asyncio.run(go())
     assert session_store.session_mail_private("s5")
     assert client.put("/sessions/s5/shares", headers=ALEX, json={"person_ids": [people["sabin"]]}).status_code == 409
+
+
+def test_a_thumbs_down_is_read_from_the_reply_not_a_line_after_it(db: Path) -> None:
+    from openexecutive.orchestrator import pushback
+
+    main = _main(1, db)
+    save_message(main, "user", "plan it", db_path=db)
+    reply = save_message(main, "assistant", "Handing it to Finance", db_path=db)
+    session_store.set_message_feedback(main, reply, "down", db_path=db)
+    side_chats.post_note(main, "Finance started Quotes", "s1", side_chats.WORKING, "cfo", db_path=db)
+    last, _ = pushback._last_exchange(main, db)
+    assert last["id"] == reply and last["feedback"] == "down"

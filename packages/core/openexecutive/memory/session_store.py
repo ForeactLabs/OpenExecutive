@@ -811,7 +811,7 @@ def own_messages_since(
             except ValueError:
                 turn_end = since
             reply = conn.execute(
-                "SELECT id FROM chat_messages WHERE session_id = ? AND role = 'assistant' "
+                "SELECT id FROM chat_messages WHERE session_id = ? AND role = 'assistant' AND note IS NULL "
                 "AND created_at > ? AND created_at <= ? ORDER BY created_at, id LIMIT 1",
                 (after_turn_in, since, turn_end),
             ).fetchone()
