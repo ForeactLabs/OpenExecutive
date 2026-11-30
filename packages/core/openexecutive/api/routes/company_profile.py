@@ -28,7 +28,8 @@ async def update_company_profile(
     # setup's saves, which write it too (``people.require_people_admin``).
     from openexecutive.api.routes.people import require_people_admin
 
-    require_people_admin(request)
+    # Off the event loop, like the save: the check reads People from sqlite.
+    await asyncio.to_thread(require_people_admin, request)
     # A worker thread: the edit holds PROFILE_EDIT_LOCK (shared with the
     # update_company_profile chat tool) around blocking file I/O, which must
     # never wait on the event loop every SSE stream shares.
