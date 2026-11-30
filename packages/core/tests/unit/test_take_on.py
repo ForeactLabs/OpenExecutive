@@ -1447,6 +1447,12 @@ def test_no_step_goes_to_the_person_it_is_offered_to() -> None:
         "I can remind Dana Smith about the unpaid invoice", "I can chase the invoice",
         "I can get Dana's travel booked", "I can ask Dana whether it's still on",
     ]
+    # The reader in their own inbox (a note to self) is not a namesake.
+    self_note = maker.Inputs("INBOUND\n- x", calendar=False, apps=[], team=[], me=[("Rufus Smith", "rufus@co.example")],
+                             senders=[("Rufus Smith", "rufus@co.example")])
+    ask_me = [{"kind": "followup", "title": "I can ask Rufus whether the stats still need a next step",
+               "preview": [{"label": "To", "value": "Rufus"}]}]
+    assert maker.check(ask_me, self_note, set()) == []
     alone = maker.Inputs("INBOUND\n- x", calendar=False, apps=[], team=[], me=[("Dana Ross", "dana@co.example")])
     assert [o.title for o in maker.check(namesakes[2:], alone, set())] == ["I can get Dana's travel booked"]
 

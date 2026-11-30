@@ -704,6 +704,9 @@ def _to_themself(title: str, to: str, me: list[tuple[str, str]], others: list[tu
     Smith the customer is not Dana Ross the reader)."""
     mine = {e for _, e in me if e}
     fulls = {n for n, _ in me if n}
+    # The reader in their own inbox (a note to self, copied on a waiting
+    # email) is not a namesake.
+    others = [(o, e) for o, e in others if not ((e and e in mine) or o in fulls)]
     firsts = {n.split()[0] for n in fulls} - {o.split()[0] for o, _ in others if o}
 
     def is_me(name: str) -> bool:
