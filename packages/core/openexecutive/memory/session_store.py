@@ -394,15 +394,16 @@ def _unread_by_session(conn: Any, caller_person_id: int) -> dict[str, int]:
     came after what they last read (``mark_seen``). A chat app's conversation
     is left out: it is read in that app."""
     rows = conn.execute(
-        """
+        f"""
         SELECT m.session_id, COUNT(*) AS n
         FROM chat_messages m
         JOIN sessions s ON s.session_id = m.session_id
         LEFT JOIN chat_seen c ON c.session_id = m.session_id AND c.person_id = ?
         WHERE s.caller_person_id = ? AND m.role = 'assistant' AND m.id > COALESCE(c.up_to, 0)
+          AND {_NOT_CHAT_APP}
         GROUP BY m.session_id
         """,
-        (caller_person_id, caller_person_id),
+        (caller_person_id, caller_person_id, *(f"{p}%" for p in _CHAT_APP_PREFIXES)),
     ).fetchall()
     return {
         str(r["session_id"]): int(r["n"])
@@ -414,6 +415,9 @@ def _unread_by_session(conn: Any, caller_person_id: int) -> dict[str, int]:
 # The chat apps' namespaces (the web's `sessionChannel` reads the same ones):
 # their conversations, threads and email threads included, are read there.
 _CHAT_APP_PREFIXES = ("slack:", "telegram:", "discord:", "email:", "google_chat:")
+# The same, in SQL, so the count never reads those conversations' messages
+# (static text; the prefixes are bound as parameters).
+_NOT_CHAT_APP = " AND ".join("m.session_id NOT LIKE ?" for _ in _CHAT_APP_PREFIXES)
 
 
 def _read_in_chat_app(session_id: str) -> bool:
