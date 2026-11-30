@@ -65,17 +65,32 @@ async function openedTabIds() {
   return new Set(Array.isArray(openedTabs) ? openedTabs : []);
 }
 
+// One pick per chat (the last few chats), so one chat's pick or page never
+// ends another's.
+const PICKS_MAX = 20;
+
+async function picks() {
+  const { pickedTabs } = await chrome.storage.session.get("pickedTabs");
+  return pickedTabs && typeof pickedTabs === "object" ? pickedTabs : {};
+}
+
 async function pickedTab(mode, chat) {
   if (!chat) return null;
-  const { pickedTab: picked } = await chrome.storage.session.get("pickedTab");
-  if (!picked || typeof picked.id !== "number" || picked.window !== mode || picked.chat !== chat) return null;
+  const all = await picks();
+  const picked = all[chat];
+  if (!picked || typeof picked.id !== "number" || picked.window !== mode) return null;
   const tab = await chrome.tabs.get(picked.id).catch(() => null);
-  if (!tab) await chrome.storage.session.set({ pickedTab: null });
+  if (!tab) await pick(null, mode, chat);
   return tab;
 }
 
 async function pick(tab, mode, chat) {
-  await chrome.storage.session.set({ pickedTab: tab && chat ? { id: tab.id, window: mode, chat } : null });
+  if (!chat) return;
+  const all = await picks();
+  delete all[chat];
+  if (tab) all[chat] = { id: tab.id, window: mode };
+  const kept = Object.fromEntries(Object.entries(all).slice(-PICKS_MAX));
+  await chrome.storage.session.set({ pickedTabs: kept });
 }
 
 // The tabs open in every browser window: the person's, the one beside the
@@ -1154,7 +1169,7 @@ async function run(step, relayTab, late = { on: false }) {
         await chrome.tabs.update(tab.id, { active: true });
         return { ok: true, done: true, url: tab.url, title: tab.title };
       }
-      if (chat) await pick(null);
+      await pick(null, "", chat);
       await chrome.tabs.update(tab.id, { active: true });
       return { ok: true, done: true, url: tab.url, title: tab.title };
     }
@@ -1165,7 +1180,7 @@ async function run(step, relayTab, late = { on: false }) {
       await chrome.tabs.update(tab.id, { active: true });
       return { ok: true, done: true, url: tab.url, title: tab.title };
     }
-    if (chat) await pick(null);
+    await pick(null, "", chat);
     await chrome.tabs.update(tab.id, { active: true });
     // In the window beside the chat, the chat keeps the focus.
     if (!(side && tab.windowId === (await sideWindowId()))) await chrome.windows.update(tab.windowId, { focused: true });
@@ -1175,7 +1190,7 @@ async function run(step, relayTab, late = { on: false }) {
     if (own) return { ok: false, error: "Open Executive's own pages can't be opened in its own window." };
     return await showPage(relayTab, args.path, args.new_window === true);
   }
-  if (chat && (action === "open_tab" || action === "navigate")) await pick(null);
+  if (action === "open_tab" || action === "navigate") await pick(null, "", chat);
   if (own && (action === "open_tab" || action === "navigate")) {
     if (!OE.openableUrl(args.url) || OE.onConnected(args.url, origins)) {
       return { ok: false, error: "That address can't be opened from here." };

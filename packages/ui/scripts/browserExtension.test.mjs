@@ -346,7 +346,12 @@ test("a tab picked in another window is where that chat's next steps go, never a
   assert.equal((await bg.targetTab(true, false, "c2")).id, 32);
   // Only for steps in that same window.
   assert.equal((await bg.targetTab(false, true, "c1")).id, 11);
-  await bg.pick(null);
+  // Another chat's pick never ends this one's.
+  await bg.pick({ id: 11 }, "side", "c2");
+  assert.equal((await bg.targetTab(true, false, "c1")).id, 21);
+  await bg.pick(null, "", "c2");
+  assert.equal((await bg.targetTab(true, false, "c1")).id, 21);
+  await bg.pick(null, "", "c1");
   assert.equal((await bg.targetTab(true, false, "c1")).id, 32);
   // The pinned Open Executive tab is never one to work on.
   const pinned = await bg.run({ action: "switch_tab", args: { window: "own", every_window: true, chat: "c1", tab_id: 31 } }, null);

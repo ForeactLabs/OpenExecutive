@@ -1089,6 +1089,10 @@ def _handler(name: str) -> Any:
             # (a workflow keeps to its own window).
             args["every_window"] = True
         chat = getattr(current_session.get(), "session_id", None)
+        if levels.is_approved() and isinstance(given.get("_chat"), str):
+            # Approved on a card later: the chat it was held in (``_chat``,
+            # set below, never the model's), so a picked tab is still found.
+            chat = given["_chat"]
         if isinstance(chat, str) and chat:
             # A tab picked in another window is for this chat's steps only,
             # never a workflow's or another chat's.
@@ -1125,6 +1129,8 @@ def _handler(name: str) -> Any:
                 held["_own"] = True
             elif args.get("window") == SIDE_WINDOW:
                 held["_side"] = True
+            if isinstance(args.get("chat"), str):
+                held["_chat"] = args["chat"]
             return levels.hold(name, held, mcp=False, reason=levels.SEND_SITE)
         if not result.get("ok"):
             return json.dumps({"error": str(result.get("error") or "That didn't work in the browser.")})

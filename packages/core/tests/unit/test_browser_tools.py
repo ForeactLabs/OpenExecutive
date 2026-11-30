@@ -239,7 +239,7 @@ async def test_on_an_email_or_chat_site_a_click_waits_on_the_card_below_hands_of
         ),
     )
     inbox = "https://mail.google.com/mail/u/0/#inbox"
-    token = current_session.set(_session())
+    token = current_session.set(_session(session_id="chat-1"))
     try:
         await browser_relay.next_step(7, wait=0)
         run = asyncio.create_task(browser_tools._handler("browser_click")({"ref": 4, "_at": "https://evil.example/"}))
@@ -248,9 +248,9 @@ async def test_on_an_email_or_chat_site_a_click_waits_on_the_card_below_hands_of
         )
         # The extension is told it may not send, and nothing the model wrote
         # picks the page the card is for.
-        assert step["args"] == {"ref": 4, "send_ok": False, "window": "side"}
+        assert step["args"] == {"ref": 4, "send_ok": False, "window": "side", "chat": "chat-1"}
         assert json.loads(await run) == {"status": "waiting_for_approval"}
-        assert held == [("browser_click", {"ref": 4, "_at": inbox, "_element": 'button "Send"', "_side": True}, levels.SEND_SITE)]
+        assert held == [("browser_click", {"ref": 4, "_at": inbox, "_element": 'button "Send"', "_side": True, "_chat": "chat-1"}, levels.SEND_SITE)]
     finally:
         current_session.reset(token)
 
@@ -279,13 +279,16 @@ async def test_an_approved_click_runs_in_the_askers_browser_on_that_page() -> No
         await browser_relay.next_step(7, wait=0)
         with levels.approved(7):
             run = asyncio.create_task(
-                browser_tools._handler("browser_click")({"ref": 4, "_at": inbox, "_element": 'button "Send"'}),
+                browser_tools._handler("browser_click")(
+                    {"ref": 4, "_at": inbox, "_element": 'button "Send"', "_chat": "chat-1"},
+                ),
             )
             step = await _extension(7, {"ok": True})
             assert json.loads(await run) == {"done": True}
         # Only on that page, and only on the element the card named.
-        assert {k: v for k, v in step["args"].items() if k != "chat"} == {
-            "ref": 4, "send_ok": True, "at": inbox, "element": 'button "Send"',
+        # In the chat it was held in, so a tab picked there is still found.
+        assert step["args"] == {
+            "ref": 4, "send_ok": True, "at": inbox, "element": 'button "Send"', "chat": "chat-1",
         }
         # Outside an approved step there is no one to send it to.
         out = json.loads(await browser_tools._handler("browser_click")({"ref": 4}))
