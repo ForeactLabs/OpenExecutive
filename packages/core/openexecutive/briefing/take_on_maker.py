@@ -572,7 +572,10 @@ def check(
     me = [(_clean_name(n).casefold(), e) for n, e in inputs.me if _clean_name(n) or e]
     # Everyone named with an address in what the pass read (a meeting's
     # guests, a stuck thread), so a namesake there isn't taken for the reader.
-    read_people = [(n, e.lower()) for n, e in _NAMED_RE.findall(inputs.text)]
+    read_people = [
+        (word, e.lower()) for words, e in _NAMED_RE.findall(inputs.text)
+        for word in words.split()[-3:] if word[:1].isupper()
+    ]
     # Only what the offer being changed already was: a rewrite that turns to
     # something else on its own (another sender, another kind) still drops.
     was_own = (changing.kind, runs_on_its_own(
@@ -689,7 +692,8 @@ def _asks_someone_else(title: str, to: str, team: list[tuple[str, str]]) -> bool
     return False
 
 
-_NAMED_RE = re.compile(r"([A-Z][\w'’-]*(?:[ \t]+[A-Z][\w'’-]*)+)[ \t]*<([^<>\s@]+@[^<>\s]+)>")
+# The words just before an address the pass read ("Renewal call Dana <...>").
+_NAMED_RE = re.compile(r"((?:[^\s<>]+[ \t]+){0,2}[^\s<>]+)[ \t]*<([^<>\s@]+@[^<>\s]+)>")
 
 
 def _clean_name(name: str) -> str:
