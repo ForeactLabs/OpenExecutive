@@ -336,7 +336,9 @@ def test_a_later_reply_whose_app_call_failed_leaves_it_listed(
     cr.record_turn(subs, "I can't reach the billing app right now.", session=_web(pid),
                    person_id=pid, calls=[], now=NOW)
     cr.record_turn("check again, I think it's 2", "Yes, 2.", session=_web(pid), person_id=pid,
-                   calls=[("load_mcp_server", "ok"), ("call_tool", '{"error": "connection refused"}')],
+                   calls=[("load_mcp_server", "ok"), ("call_tool", '{"error": "connection refused"}'),
+                          ("call_tool", '{"status": "waiting_for_approval", "card": 4}'),
+                          ("call_tool", '{"isError": true, "content": []}')],
                    now=NOW + timedelta(minutes=1))
     _review(db, [
         {"turn": 1, "verdict": "fine", "question": subs, "answer": "not_known"},

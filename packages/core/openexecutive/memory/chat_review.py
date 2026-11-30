@@ -1500,6 +1500,8 @@ def _reply_sources(message_ids: dict[int, int], *, db_path: Path | None) -> dict
 # asker: a specialist, a web search or a memory lookup can only restate or
 # guess. A deployment that adds its own app-reading tool adds its name here.
 LIVE_READ_TOOLS: set[str] = {"call_tool"}
+# A call that waits on a card, or an app's own in-band error, read nothing.
+_NOT_READ_RE = re.compile(r'"status"\s*:\s*"waiting_for_approval"|"isError"\s*:\s*true', re.IGNORECASE)
 
 
 def _read_an_app(row: sqlite3.Row) -> bool:
@@ -1511,6 +1513,7 @@ def _read_an_app(row: sqlite3.Row) -> bool:
     return isinstance(calls, list) and any(
         isinstance(c, dict) and c.get("tool") in LIVE_READ_TOOLS
         and not _FAILED_RE.search(str(c.get("result") or ""))
+        and not _NOT_READ_RE.search(str(c.get("result") or ""))
         for c in calls
     )
 
