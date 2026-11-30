@@ -178,6 +178,30 @@ def test_move_loops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert row[2] == open_loops._scope_key(9, "reply")
 
 
+def test_a_task_the_right_person_already_owes_is_not_moved_twice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.attunement import open_loops
+    from openexecutive.memory import episodic
+
+    path = tmp_path / "episodic.db"
+    monkeypatch.setattr(episodic, "DB_PATH", path)
+    episodic.initialize_db()
+    with episodic._get_conn(path) as conn:
+        for owner, text in ((7, "send the deck"), (7, "book the room"), (9, "send the deck")):
+            conn.execute(
+                "INSERT INTO scheduled_actions (kind, assigned_to_person_id, awaiting_response_since, channel,"
+                " channel_ref, intent_text, scope_key, run_at, status, created_at) VALUES (?, ?,"
+                " '2026-11-30T00:00:00Z', 'email', 'x', ?, ?, '2026-12-01T00:00:00Z', 'pending', '2026-11-30T00:00:00Z')",
+                (open_loops.OPEN_LOOP_KIND, owner, text, open_loops._scope_key(owner, text)),
+            )
+    # The duplicate stays behind (it closes with the deleted entry); the rest moves.
+    assert open_loops.move_loops(7, 9, db_path=path) == 1
+    with episodic._get_conn(path) as conn:
+        left = conn.execute(
+            "SELECT intent_text FROM scheduled_actions WHERE assigned_to_person_id = 7"
+        ).fetchall()
+    assert [r[0] for r in left] == ["send the deck"]
+
+
 def test_a_moved_task_reads_with_the_right_name() -> None:
     from openexecutive.attunement.open_loops import _renamed
 

@@ -1008,18 +1008,25 @@ def move_loops(from_person_id: int, to_person_id: int, *, db_path: Path | None =
         # As a reassignment does (update_open_loop): the owner, where nudges
         # go, the name the task reads with, and the key that keeps the same
         # task from being added twice.
+        moved = 0
         for row in rows:
             text = _renamed(row["intent_text"] or "", old_name, new_name)
+            key = _scope_key(to_person_id, text, row["private_to_person_id"])
+            # They already owe the same task: this one is its duplicate and
+            # closes with the deleted entry (one open task per key).
+            if conn.execute(
+                "SELECT 1 FROM scheduled_actions WHERE kind = ? AND awaiting_response_since IS NOT NULL"
+                " AND scope_key = ? AND id != ?",
+                (OPEN_LOOP_KIND, key, row["id"]),
+            ).fetchone() is not None:
+                continue
             conn.execute(
                 "UPDATE scheduled_actions SET assigned_to_person_id = ?, channel_ref = ?, intent_text = ?,"
                 " scope_key = ? WHERE id = ?",
-                (
-                    to_person_id, f"person:{to_person_id}", text,
-                    _scope_key(to_person_id, text, row["private_to_person_id"]),
-                    row["id"],
-                ),
+                (to_person_id, f"person:{to_person_id}", text, key, row["id"]),
             )
-        return len(rows)
+            moved += 1
+        return moved
 
 
 def _renamed(description: str, old: str, new: str) -> str:
