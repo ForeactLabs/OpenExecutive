@@ -345,6 +345,15 @@ async def _to_themselves(person_id: int, text: str, *, booked: bool) -> str:
     result = json.loads(await message_person({"person_id": person_id, "text": text}))
     if "error" in result:
         return json.dumps({"error": f"It didn't reach them: {result['error']}. Nothing was texted."})
+    if result.get("status") == "held":
+        return json.dumps({
+            "status": "held",
+            "message": (
+                "Not texted: a text from their own phone to their own number never alerts them, so it goes to "
+                f"them as a message from you. {result.get('reason') or 'It is saved and will be delivered later.'} "
+                "Say that: never that you texted them or that it reached them now."
+            ),
+        })
     return json.dumps({
         "status": "sent_to_them",
         "message": (

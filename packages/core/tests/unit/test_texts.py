@@ -1954,3 +1954,22 @@ def test_a_text_to_their_own_number_reaches_them_as_a_message(
     # Someone else's number still goes from their phone.
     other = json.loads(asyncio.run(text_tools.handle_send_text({"to": "555 201 3344", "text": "Ok"})))
     assert other["status"] == "on_its_way"
+
+
+def test_a_text_to_themselves_held_for_quiet_hours_says_so(
+    ids: dict[str, int], as_turn_for: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner = ids["principal"]
+    people_store.add_person_detail(owner, "mobile", "+1 (407) 555-4111")
+    people_registry.invalidate()
+    as_turn_for(owner)
+
+    async def message_person(tool_input: dict[str, Any], **_: Any) -> str:
+        return json.dumps({"status": "held", "reason": "Not sent now: quiet hours until 07:00. It is saved."})
+
+    from openexecutive.orchestrator import schedule_tools
+
+    monkeypatch.setattr(schedule_tools, "message_person", message_person)
+    out = json.loads(asyncio.run(text_tools.handle_send_text({"to": "4075554111", "text": "stats"})))
+    assert out["status"] == "held" and "quiet hours" in out["message"]
+    assert "reached them now" in out["message"] and "It reached them" not in out["message"]
