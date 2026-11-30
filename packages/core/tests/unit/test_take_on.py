@@ -1463,6 +1463,10 @@ def test_no_step_goes_to_the_person_it_is_offered_to() -> None:
     alone = maker.Inputs("INBOUND\n- x", calendar=False, apps=[], team=[], me=[("Dana Ross", "dana@co.example")])
     assistant = [{"kind": "doc", "title": "I can ask Dana Lee's assistant to book it",
                   "preview": [{"label": "Doc", "value": "Booking note"}]}]
+    james = maker.Inputs("INBOUND\n- x", calendar=False, apps=[], team=[], me=[("James Ross", "james@co.example")])
+    flight = [{"kind": "doc", "title": "I can ask James' assistant to book the flight",
+               "preview": [{"label": "Doc", "value": "Flight note"}]}]
+    assert len(maker.check(flight, james, set())) == 1
     assert [o.title for o in maker.check(namesakes[2:] + assistant, alone, set())] == [
         "I can get Dana's travel booked", "I can ask Dana Lee's assistant to book it",
     ]
