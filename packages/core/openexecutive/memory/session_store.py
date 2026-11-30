@@ -814,19 +814,28 @@ def session_mail_private(session_id: str, db_path: Path = DB_PATH) -> bool:
     return bool(row is not None and row["mail_private"])
 
 
-def last_turn_since(session_id: str, last_message_id: int, db_path: Path = DB_PATH) -> str | None:
-    """When the turn ending in reply ``last_message_id`` began: the time of
-    the reply before it (ISO), or None when it is the chat's first turn.
-    What that turn did is what happened after it."""
+def last_turn_span(
+    session_id: str, last_message_id: int, db_path: Path = DB_PATH
+) -> tuple[str | None, str | None]:
+    """When the turn ending in reply ``last_message_id`` began and ended
+    (ISO): the time of the reply before it (None for the chat's first turn)
+    and of that reply (None when it isn't there). What that turn did is what
+    happened between them."""
     if not db_path.exists():
-        return None
+        return None, None
     with _get_conn(db_path) as conn:
-        row = conn.execute(
+        before = conn.execute(
             "SELECT created_at FROM chat_messages WHERE session_id = ? AND role = 'assistant' AND id < ? "
             "ORDER BY id DESC LIMIT 1",
             (session_id, last_message_id),
         ).fetchone()
-    return str(row["created_at"]) if row is not None and row["created_at"] else None
+        end = conn.execute(
+            "SELECT created_at FROM chat_messages WHERE session_id = ? AND id = ?", (session_id, last_message_id),
+        ).fetchone()
+    return (
+        str(before["created_at"]) if before is not None and before["created_at"] else None,
+        str(end["created_at"]) if end is not None and end["created_at"] else None,
+    )
 
 
 def rewind_last_turn(

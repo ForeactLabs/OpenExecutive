@@ -125,11 +125,14 @@ def _moment(iso: str) -> datetime | None:
     return when if when.tzinfo is not None else when.replace(tzinfo=UTC)
 
 
-async def take_back(person_id: int, session_id: str, since: datetime | None) -> list[Booking]:
+async def take_back(
+    person_id: int, session_id: str, since: datetime | None, until: datetime | None = None,
+) -> list[Booking]:
     """A chat turn was taken back (the person edited their message, or asked
-    again): cancel what ``person_id`` booked from chat ``session_id`` since
-    ``since`` (the turn's start; None for the whole chat) that hasn't gone,
-    so the turn that replaces it books it once. Never raises."""
+    again): cancel what ``person_id`` booked from chat ``session_id`` between
+    ``since`` (the turn's start; None for the whole chat) and ``until`` (its
+    reply; None: up to now) that hasn't gone, so the turn that replaces it
+    books it once. Never raises."""
     try:
         found = await asyncio.to_thread(mine, person_id)
     except Exception:
@@ -138,7 +141,10 @@ async def take_back(person_id: int, session_id: str, since: datetime | None) -> 
     taken: list[Booking] = []
     for b in found:
         made = _moment(b.created_at)
-        if b.session_id != session_id or made is None or (since is not None and made < since):
+        if (
+            b.session_id != session_id or made is None
+            or (since is not None and made < since) or (until is not None and made > until)
+        ):
             continue
         try:
             done = await cancel(person_id, b.booking)
@@ -212,6 +218,14 @@ async def _texts_cancel(person_id: int, raw: str) -> Booking | None:
         return None
     texts.forget_looks(send_id)
     return before
+
+
+def plain(text: str, limit: int = 80) -> str:
+    """``text`` safe to put in a turn's context: one line, no angle brackets
+    (a conversation's name is whatever its members called it), cut at
+    ``limit``."""
+    flat = " ".join(str(text or "").replace("<", "(").replace(">", ")").split())
+    return flat if len(flat) <= limit else flat[: limit - 1] + "…"
 
 
 def _register_texts() -> None:

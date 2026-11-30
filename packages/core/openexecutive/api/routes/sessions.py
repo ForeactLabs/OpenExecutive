@@ -35,7 +35,7 @@ from openexecutive.memory.session_store import (
     get_session_metadata,
     get_session_owner,
     last_turn_sender,
-    last_turn_since,
+    last_turn_span,
     leave_share,
     list_sessions,
     list_shared_with_person,
@@ -660,7 +660,7 @@ async def rewind_session(session_id: str, body: RewindRequest, request: Request)
     if lock is None:
         raise HTTPException(status_code=409, detail="The Executive is still answering in this chat.")
     try:
-        since = last_turn_since(session_id, body.last_message_id)
+        since, until = last_turn_span(session_id, body.last_message_id)
         asked = rewind_last_turn(session_id, body.last_message_id)
     finally:
         _release_session_turn(session_id, lock)
@@ -670,7 +670,7 @@ async def rewind_session(session_id: str, body: RewindRequest, request: Request)
     # back with it, so the edited message (or asking again) books it once.
     from openexecutive.orchestrator import booked
 
-    took_back = await booked.take_back(owner, session_id, _since(since))
+    took_back = await booked.take_back(owner, session_id, _since(since), _since(until))
     from openexecutive.audit import log_event
 
     with _owner_rows(session_id, owner):

@@ -247,6 +247,7 @@ def pending_followups_block(session: Any) -> str:
     """
     from openexecutive.memory.episodic import list_scheduled_actions
     from openexecutive.memory.workspace_settings import get_user_timezone
+    from openexecutive.orchestrator import booked
 
     try:
         person = _speaker(session)
@@ -262,7 +263,10 @@ def pending_followups_block(session: Any) -> str:
             again = f" (repeats {a.repeat} until cancelled)" if a.repeat else ""
             lines.append(f"- #{a.id}, {_local(a.run_at, zone)}{again}: {' '.join(a.intent_text.split())[:200]}")
         bookings = _bookings(person)[:_BLOCK_MAX]
-        booked_lines = [f"- {b.booking}, {_local(b.at, zone)}: {b.doing()}: {b.says}" for b in bookings]
+        booked_lines = [
+            f"- {b.booking}, {_local(b.at, zone)}: {booked.plain(b.doing(), 90)}: {booked.plain(b.says, 160)}"
+            for b in bookings
+        ]
     except Exception:
         logger.warning("correction_tools: pending follow-ups lookup failed", exc_info=True)
         return ""
@@ -313,7 +317,11 @@ def _bookings(person: Any) -> list[Any]:
 
 
 def _booking_out(b: Any) -> dict[str, Any]:
-    return {"booking": b.booking, "kind": b.kind, "to": b.who, "at": b.at, "says": b.says}
+    from openexecutive.orchestrator import booked
+
+    # Who a text goes to is its conversation's name, which its members set.
+    return {"booking": b.booking, "kind": b.kind, "to": booked.plain(b.who, 80), "at": b.at,
+            "says": booked.plain(b.says, 200)}
 
 
 async def handle_list_followups(tool_input: dict[str, Any]) -> str:
