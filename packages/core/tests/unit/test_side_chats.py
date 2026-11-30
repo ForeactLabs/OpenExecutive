@@ -546,6 +546,9 @@ def test_a_stopped_turn_starts_no_side_chats(
 
     asyncio.run(go())
     assert session.side_chat_queue == [] and side_chats.get_side_chat("s7", db_path=db) is None
+    assert [m["content"] for m in load_messages(main, db_path=db) if m.get("note")] == [
+        "Not started: Book flights (the reply was stopped)"
+    ]
 
 
 def test_a_fold_never_overwrites_a_correction(db: Path) -> None:

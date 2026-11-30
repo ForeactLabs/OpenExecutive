@@ -1656,7 +1656,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                   <SideChatLine
                     text={msg.content}
                     status={msg.note.status}
-                    onOpen={onOpenChat && !member ? () => onOpenChat(msg.note?.side_chat as string) : undefined}
+                    onOpen={onOpenChat && !member && msg.note.side_chat ? () => onOpenChat(msg.note?.side_chat as string) : undefined}
                   />
                 ) : (
                 <Message

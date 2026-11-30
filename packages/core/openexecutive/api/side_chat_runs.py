@@ -83,10 +83,29 @@ def after_turn(request: Request, session: Any, *, hand_on: bool = True) -> None:
         if not session_id:
             return
         if not hand_on:
+            dropped = [item for item in queue if item.get("kind") == "start"]
             queue = []
+            if dropped:
+                _spawn(_not_started(session_id, dropped))
         _spawn(_after(request, session, session_id, queue, steps_held))
     except Exception:
         logger.exception("side chats: after-turn work failed")
+
+
+async def _not_started(main_id: str, dropped: list[dict[str, Any]]) -> None:
+    """The reply that was stopped may already say the work was handed on:
+    a line says it wasn't, so the person and the Executive both see that."""
+    from openexecutive.api import chat_live
+
+    try:
+        for item in dropped:
+            await asyncio.to_thread(
+                side_chats.post_note, main_id, f"Not started: {item['title']} (the reply was stopped)",
+                "", side_chats.NEEDS_YOU, item.get("lead") or "",
+            )
+        chat_live.publish(main_id, {"type": "turn_ended", "turn_key": "side_chat"})
+    except Exception:
+        logger.exception("side chats: couldn't note what %s didn't start", main_id)
 
 
 async def _after(
