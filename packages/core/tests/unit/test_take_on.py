@@ -1472,6 +1472,10 @@ def test_no_step_goes_to_the_person_it_is_offered_to() -> None:
     ask_me = [{"kind": "followup", "title": "I can ask Rufus whether the stats still need a next step",
                "preview": [{"label": "To", "value": "Rufus"}]}]
     assert maker.check(ask_me, self_note, set()) == []
+    # Nor is the reader named on one line with someone else.
+    for line in ("- Cc: Rufus <rufus@co.example>, Kim <kim@x.example>", "- Rufus asked Kim <kim@x.example>"):
+        both = maker.Inputs(f"INBOUND\n{line}", calendar=False, apps=[], team=[], me=[("Rufus Smith", "rufus@co.example")])
+        assert maker.check(ask_me, both, set()) == []
     alone = maker.Inputs("INBOUND\n- x", calendar=False, apps=[], team=[], me=[("Dana Ross", "dana@co.example")])
     assistant = [{"kind": "doc", "title": "I can ask Dana Lee's assistant to book it",
                   "preview": [{"label": "Doc", "value": "Booking note"}]}]

@@ -694,12 +694,19 @@ _BRACKETED_RE = re.compile(r"<([^<>\s@]{1,64}@[^<>\s]{1,253})>")
 
 
 def _named_before_addresses(text: str) -> list[tuple[str, str]]:
-    """Each capitalised word among the three just before an address the
-    pass read ("Renewal call Dana <dana@...>"), with that address."""
+    """The name just before an address the pass read ("Renewal call Dana
+    <dana@...>" gives Dana), with that address: the capitalised words right
+    before it, back to the last address or comma on its line."""
     out: list[tuple[str, str]] = []
     for m in _BRACKETED_RE.finditer(text):
-        line = text[text.rfind("\n", 0, m.start()) + 1 : m.start()]
-        out += [(w, m.group(1).lower()) for w in line.split()[-3:] if w[:1].isupper()]
+        start = max(text.rfind(c, 0, m.start()) for c in "\n>,") + 1
+        name: list[str] = []
+        for w in reversed(text[start : m.start()].split()[-3:]):
+            if not w[:1].isupper():
+                break
+            name.insert(0, w)
+        if name:
+            out.append((" ".join(name), m.group(1).lower()))
     return out
 
 
