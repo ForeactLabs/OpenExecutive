@@ -12,6 +12,7 @@ A move can be taken back (``undo_move``) until the new chat has moved on.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -277,12 +278,33 @@ def _branch_state(session_id: str, db_path: Path) -> dict[str, Any]:
     return state if isinstance(state, dict) else {}
 
 
-def _save_branch_state(session_id: str, state: dict[str, Any], db_path: Path) -> None:
+def _change_state(
+    session_id: str, change: Callable[[dict[str, Any]], bool], db_path: Path
+) -> bool:
+    """Read the chat's branch state, let ``change`` edit it, and save it if
+    ``change`` says so, all in one transaction: two asks at once never
+    write over each other. Returns whether it saved."""
+    if not db_path.exists():
+        return False
     with _get_conn(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT branch_topics FROM sessions WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        if row is None:
+            return False
+        try:
+            state = json.loads(row["branch_topics"]) if row["branch_topics"] else {}
+        except (ValueError, TypeError):
+            state = {}
+        if not isinstance(state, dict):
+            state = {}
+        if not change(state):
+            return False
         conn.execute(
-            "UPDATE sessions SET branch_topics = ? WHERE session_id = ?",
-            (json.dumps(state), session_id),
+            "UPDATE sessions SET branch_topics = ? WHERE session_id = ?", (json.dumps(state), session_id)
         )
+    return True
 
 
 def _topic_key(topic: str) -> str:
@@ -328,10 +350,14 @@ def checked_reply(session_id: str, db_path: Path = DB_PATH) -> int:
 
 def note_checked(session_id: str, reply_id: int, db_path: Path = DB_PATH) -> None:
     """Remember that reply ``reply_id`` was judged and needs no offer."""
-    state = _branch_state(session_id, db_path)
-    if reply_id > int(state.get("checked") or 0):
+
+    def change(state: dict[str, Any]) -> bool:
+        if reply_id <= int(state.get("checked") or 0):
+            return False
         state["checked"] = reply_id
-        _save_branch_state(session_id, state, db_path)
+        return True
+
+    _change_state(session_id, change, db_path)
 
 
 def note_offer(session_id: str, offer: dict[str, Any], db_path: Path = DB_PATH) -> bool:
@@ -343,34 +369,20 @@ def note_offer(session_id: str, offer: dict[str, Any], db_path: Path = DB_PATH) 
     answered in between)."""
     key = _topic_key(str(offer.get("topic") or ""))
     reply_id = int(offer.get("reply_id") or 0)
-    with _get_conn(db_path) as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(
-            "SELECT branch_topics FROM sessions WHERE session_id = ?", (session_id,)
-        ).fetchone()
-        try:
-            state = json.loads(row["branch_topics"]) if row is not None and row["branch_topics"] else {}
-        except (ValueError, TypeError):
-            state = {}
-        if not isinstance(state, dict):
-            state = {}
+
+    def change(state: dict[str, Any]) -> bool:
         topics = [str(t) for t in state.get("topics") or [] if isinstance(t, str)]
         if int(state.get("checked") or 0) >= reply_id or (key and key in topics):
             return False
-        if key:
-            topics = [*topics, key][-20:]
-        state["topics"] = topics
+        state["topics"] = [*topics, key][-20:] if key else topics
         state["offer"] = offer
         state["checked"] = reply_id
-        conn.execute(
-            "UPDATE sessions SET branch_topics = ? WHERE session_id = ?", (json.dumps(state), session_id)
-        )
-    return True
+        return True
+
+    return _change_state(session_id, change, db_path)
 
 
 def close_offer(session_id: str, db_path: Path = DB_PATH) -> None:
     """The person kept the talk here (or moved it): the offer goes away and
     its topic stays offered."""
-    state = _branch_state(session_id, db_path)
-    if state.pop("offer", None) is not None:
-        _save_branch_state(session_id, state, db_path)
+    _change_state(session_id, lambda state: state.pop("offer", None) is not None, db_path)

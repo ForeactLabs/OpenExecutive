@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -49,6 +50,8 @@ from openexecutive.memory.session_store import (
     set_shares,
     shared_with,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -1081,15 +1084,20 @@ async def move_to_new_chat(session_id: str, body: MoveRequest, request: Request)
             chat_branch.move_turns, session_id, body.from_reply_id, new_id, title, summary, owner
         )
         if moved is not None:
-            await asyncio.to_thread(chat_branch.close_offer, session_id)
-            # A file sent or made earlier is still "the PDF I sent" there.
-            from openexecutive.orchestrator import conversation_files
-
-            await asyncio.to_thread(conversation_files.copy, session_id, new_id)
-            _drop_offer_cache(session_id)
-            _carry_turn_marks(session_id, new_id)
+            # The move is saved: the cached chats and held steps follow it
+            # first, so nothing best-effort below can leave them behind.
             forget_session(session_id)
             forget_session(new_id)
+            _carry_turn_marks(session_id, new_id)
+            _drop_offer_cache(session_id)
+            try:
+                await asyncio.to_thread(chat_branch.close_offer, session_id)
+                # A file sent or made earlier is still "the PDF I sent" there.
+                from openexecutive.orchestrator import conversation_files
+
+                await asyncio.to_thread(conversation_files.copy, session_id, new_id)
+            except Exception:
+                logger.warning("sessions.move_followup_failed session_id=%s", session_id, exc_info=True)
     finally:
         _release_session_turn(session_id, lock)
     if moved is None:
