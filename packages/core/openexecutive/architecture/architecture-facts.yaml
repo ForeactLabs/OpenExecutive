@@ -5990,8 +5990,10 @@ chat:
     and whether the reply knew it (covered / not_known). Questions it could
     not answer (memory/knowledge_gaps.py): a not_known question backed by
     half its content words in their message, whose reply's saved sources name
-    no company document, from a turn not private to its person, goes on
-    knowledge_gaps; a matching question from the same person is kept as
+    no company document, from a turn not private to its person, and that no
+    later turn of the same chat answered (covered), goes on knowledge_gaps
+    (a figure in a connected app, e.g. payments or a CRM, is a live record,
+    not a question); a matching question from the same person is kept as
     another ask on their line (knowledge_gap_asks); a covered answer to that person that drew on a company document,
     a document added, a taught answer (a standing fact) or a dismiss closes
     it. The principal sees each open line built only from its asks in chats
@@ -6022,7 +6024,9 @@ chat:
     (_LESSON_DENY) or non-Latin letters, re-checked with its length (8-240 chars) on every render. The review's audit row lists each refused learn/fix and why
     (refused: tool + check wording or reason code, never their text).
     Stored in chat_review_lessons (shared is legacy, always 0); chat_review_lesson_uses
-    records which turn id, and whose, saw which lesson. Reaches a turn by keyword match (two shared content words
+    records which turn id, and whose, saw which lesson, and the verdict that turn was
+    then graded (kept there for lessons.went_right, the Learning card's "replies that went right
+    with a lesson", since the review prunes fine turns after a week). Reaches a turn by keyword match (two shared content words
     between lesson+quote and the message, or the name the lesson defines, like
     "Atlas means ..." or "your name is R2", written mid-sentence in the message;
     no vector index): the Executive's
