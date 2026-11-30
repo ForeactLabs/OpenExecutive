@@ -313,10 +313,23 @@ def get_session(session_id: str, request: Request) -> SessionSummary:
         raise HTTPException(status_code=404, detail="Session not found")
     summary = SessionSummary(**meta)
     summary.answering = chat_route.turn_running(session_id)
+    # The other chat of a move is named only to someone who can open it; a
+    # member shared on one side keeps just the background, which lives here.
+    caller = _resolve_caller_person_id(request) if member else None
+
+    def _can_open(other: str | None) -> bool:
+        if not member:
+            return True
+        return bool(other) and (
+            _session_access(request, str(other), caller) == "allowed" or _shared_member(str(other), caller)
+        )
+
     came = chat_branch.carried(session_id)
     if came is not None:
+        if not _can_open(came.get("session_id")):
+            came = {**came, "session_id": None, "title": None}
         summary.carried_from = CarriedFrom(**came)
-    moved = chat_branch.moves_out(session_id)
+    moved = [m for m in chat_branch.moves_out(session_id) if _can_open(m.get("session_id"))]
     if moved:
         summary.moved_out = [MovedOut(**m) for m in moved]
     if member:
@@ -1021,7 +1034,11 @@ async def move_to_new_chat(session_id: str, body: MoveRequest, request: Request)
     if not earlier:
         raise HTTPException(status_code=409, detail="That's the start of the chat, so there's nothing to move it from.")
 
-    offer = chat_branch.saved_offer(session_id, int(messages[-1].get("id") or 0)) if messages else None
+    offer = (
+        await asyncio.to_thread(chat_branch.saved_offer, session_id, int(messages[-1].get("id") or 0))
+        if messages
+        else None
+    )
     prompt = (
         f"EARLIER:\n{_branch_lines(earlier[-_BRANCH_MAX_EARLIER:])}\n\n"
         f"MOVED:\n{_branch_lines(moving[:_BRANCH_MAX_EARLIER])}"
@@ -1049,6 +1066,10 @@ async def move_to_new_chat(session_id: str, body: MoveRequest, request: Request)
         )
         if moved is not None:
             await asyncio.to_thread(chat_branch.close_offer, session_id)
+            # A file sent or made earlier is still "the PDF I sent" there.
+            from openexecutive.orchestrator import conversation_files
+
+            await asyncio.to_thread(conversation_files.copy, session_id, new_id)
             _drop_offer_cache(session_id)
             _carry_turn_marks(session_id, new_id)
             forget_session(session_id)
@@ -1060,14 +1081,17 @@ async def move_to_new_chat(session_id: str, body: MoveRequest, request: Request)
 
     from openexecutive.audit import log_event
 
-    with _owner_rows(session_id, owner):
-        log_event(
-            "session_moved",
-            f"Moved {moved['message_count']} messages to a new chat",
-            session_id=session_id,
-            actor="user",
-            details={"to_session_id": new_id, "from_reply_id": body.from_reply_id, **moved},
-        )
+    def _log_move() -> None:
+        with _owner_rows(session_id, owner):
+            log_event(
+                "session_moved",
+                f"Moved {moved['message_count']} messages to a new chat",
+                session_id=session_id,
+                actor="user",
+                details={"to_session_id": new_id, "from_reply_id": body.from_reply_id, **moved},
+            )
+
+    await asyncio.to_thread(_log_move)
     chat_live.publish(session_id, {"type": "turn_ended", "turn_key": "move"})
     return MoveResponse(session_id=new_id, title=title, move_id=moved["move_id"], message_count=moved["message_count"])
 
@@ -1085,11 +1109,11 @@ async def undo_move_route(move_id: int, request: Request) -> UndoMoveResponse:
     from; anyone else gets the same 404 as for an unknown move. 409 while
     either chat is answering, and once the new chat has moved on (a new
     message there)."""
-    move = chat_branch.get_move(move_id)
+    move = await asyncio.to_thread(chat_branch.get_move, move_id)
     caller = _resolve_caller_person_id(request)
     if move is None or caller is None or move.get("moved_by") != caller:
         raise HTTPException(status_code=404, detail="Session not found")
-    owner = _require_owner(request, str(move["from_session_id"]))
+    owner = await asyncio.to_thread(_require_owner, request, str(move["from_session_id"]))
     to_id = str(move["to_session_id"])
     from_id = str(move["from_session_id"])
     lock = await _acquire_session_turn(to_id, 0.5)
@@ -1124,14 +1148,17 @@ async def undo_move_route(move_id: int, request: Request) -> UndoMoveResponse:
         raise HTTPException(status_code=409, detail="That chat has moved on since, so its messages stay there.")
     from openexecutive.audit import log_event
 
-    with _owner_rows(back, owner):
-        log_event(
-            "session_move_undone",
-            f"Put moved messages back (move {move_id})",
-            session_id=back,
-            actor="user",
-            details={"move_id": move_id, "to_session_id": to_id},
-        )
+    def _log_undo() -> None:
+        with _owner_rows(back, owner):
+            log_event(
+                "session_move_undone",
+                f"Put moved messages back (move {move_id})",
+                session_id=back,
+                actor="user",
+                details={"move_id": move_id, "to_session_id": to_id},
+            )
+
+    await asyncio.to_thread(_log_undo)
     chat_live.end_for(to_id, None, "deleted")
     chat_live.publish(back, {"type": "turn_ended", "turn_key": "move"})
     return UndoMoveResponse(session_id=back)

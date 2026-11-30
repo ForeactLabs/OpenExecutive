@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from openexecutive.api.routes import chat as chat_route
 from openexecutive.api.routes import sessions as sessions_route
 from openexecutive.memory import chat_branch, episodic, session_store
+from openexecutive.orchestrator import conversation_files
 from openexecutive.orchestrator.session import Session
 from openexecutive.people import store as people_store
 
@@ -41,6 +42,7 @@ def people(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
     monkeypatch.setattr(people_store, "DB_PATH", tmp_path / "people.db")
     episodic.initialize_db(db_path)
     people_store.initialize_db()
+    monkeypatch.setattr(conversation_files, "root", lambda: tmp_path / "conversation_files")
     return {
         "alex": people_store.upsert_person(full_name="Alex", is_principal=True, email="alex@example.com"),
         "sabin": people_store.upsert_person(full_name="Sabin", email="sabin@example.com"),
@@ -191,6 +193,8 @@ def test_move_route_makes_the_new_chat_and_undo_takes_it_back(
     client: TestClient, people: dict[str, int], llm: list[tuple[str, str]], _reset: list[tuple[str, dict[str, Any]]]
 ) -> None:
     sid = _sentry_then_stripe(people["alex"])
+    conversation_files.keep(sid, {"q3.pdf": b"%PDF"})
+    conversation_files.keep(sid, {"inv.pdf": b"%PDF"}, from_mail=True)
     second = _reply_ids(sid)[1]
     assert client.get(f"/sessions/{sid}/branch-offer", headers=ALEX).json()["offer"] is not None
     resp = client.post(f"/sessions/{sid}/move", json={"from_reply_id": second}, headers=ALEX)
@@ -209,6 +213,10 @@ def test_move_route_makes_the_new_chat_and_undo_takes_it_back(
     listed = {c["session_id"]: c for c in client.get("/sessions", headers=ALEX).json()}
     assert listed[new_id]["carried_from_title"] == "Recent Sentry issues review"
     assert "session_moved" in [e for e, _ in _reset]
+
+    # The chat's files go along, still marked when they came from mail.
+    assert conversation_files.get(new_id, "q3.pdf") == b"%PDF"
+    assert conversation_files.from_mail(new_id, "inv.pdf") and not conversation_files.from_mail(new_id, "q3.pdf")
 
     # The Executive picks the background up when the new chat is next used.
     assert "Recent Sentry issues review" in chat_route._carried_background(new_id)
@@ -317,3 +325,22 @@ def test_undo_after_the_old_chat_moved_on_drops_the_moved_turns_held_steps(
     assert client.post(f"/sessions/moves/{body['move_id']}/undo", headers=ALEX).status_code == 200
     assert outside_content._HELD.pop(key) == own
     assert f"{body['session_id']}|{people['alex']}" not in outside_content._HELD
+
+
+def test_a_member_shared_on_one_side_sees_the_background_but_not_the_other_chat(
+    client: TestClient, people: dict[str, int], llm: list[tuple[str, str]]
+) -> None:
+    sid = _sentry_then_stripe(people["alex"])
+    body = client.post(f"/sessions/{sid}/move", json={"from_reply_id": _reply_ids(sid)[1]}, headers=ALEX).json()
+    new_id = body["session_id"]
+    session_store.set_shares(new_id, [people["sabin"]], people["alex"])
+    came = client.get(f"/sessions/{new_id}", headers=SABIN).json()["carried_from"]
+    assert came.get("title") is None and came.get("session_id") is None
+    assert came["summary"].startswith("- 15 Sentry issues")
+    session_store.set_shares(new_id, [], people["alex"])
+    session_store.set_shares(sid, [people["sabin"]], people["alex"])
+    assert "moved_out" not in client.get(f"/sessions/{sid}", headers=SABIN).json()
+    # Shared on both sides, both names show.
+    session_store.set_shares(new_id, [people["sabin"]], people["alex"])
+    assert client.get(f"/sessions/{sid}", headers=SABIN).json()["moved_out"][0]["session_id"] == new_id
+    assert client.get(f"/sessions/{new_id}", headers=SABIN).json()["carried_from"]["title"] == "Recent Sentry issues review"
