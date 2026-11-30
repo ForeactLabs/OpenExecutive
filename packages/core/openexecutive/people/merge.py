@@ -82,7 +82,8 @@ def likely_same(person_id: int, db_path: Path | None = None) -> list[Person]:
         return []
     others = [
         p for p in store.list_people(include_contacts=True, db_path=db_path)
-        if p.id is not None and p.id != person_id
+        # Never the owner on a guess: an address merged into them counts as them.
+        if p.id is not None and p.id != person_id and not p.is_principal
     ]
     words = _words(person.full_name)
     # One name inside the other ("Quinton" and "Quinton Reyes"); two people

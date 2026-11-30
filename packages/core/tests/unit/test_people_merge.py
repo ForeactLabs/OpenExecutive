@@ -109,6 +109,8 @@ def test_likely_same() -> None:
     studio = _contact("Studio 54")
     _contact("Sarah Lee")
     assert likely_same(studio) == []
+    people_store.upsert_person(full_name="Olivia Owner", is_principal=True)
+    assert likely_same(_contact("Olivia")) == []
     # A real name is never matched on its first letter alone.
     assert likely_same(quinton) == []
 
