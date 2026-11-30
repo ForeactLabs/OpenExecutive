@@ -83,3 +83,14 @@ export function moveFrom(messages: ChatMessage[], index: number): number | null 
   }
   return null;
 }
+
+/** The reply a Moved to note shows under: the one the moved messages
+ * followed, or, once that reply is gone (taken back with Try again), the
+ * nearest earlier one; 0 for the top of the chat. */
+export function movedAnchor(messages: ChatMessage[], afterId: number): number {
+  let anchor = 0;
+  for (const m of messages) {
+    if (m.role === "assistant" && typeof m.id === "number" && m.id <= afterId && m.id > anchor) anchor = m.id;
+  }
+  return anchor;
+}

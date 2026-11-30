@@ -453,3 +453,17 @@ def test_texts_booked_in_the_moved_turns_go_with_them(people: dict[str, int]) ->
     assert where(earlier.id)[1] == sid
     assert chat_branch.undo_move(moved["move_id"]) == sid
     assert where(later.id) == (sid, sid)
+
+
+def test_a_manual_move_from_another_turn_isnt_named_after_the_offer(
+    client: TestClient, people: dict[str, int], llm: list[tuple[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sid = _sentry_then_stripe(people["alex"])
+    assert client.get(f"/sessions/{sid}/branch-offer", headers=ALEX).json()["offer"]["topic"] == "Stripe"
+
+    async def _fail(*_a: Any, **_k: Any) -> None:
+        return None
+
+    monkeypatch.setattr(chat_route, "_fast_json_call", _fail)
+    resp = client.post(f"/sessions/{sid}/move", json={"from_reply_id": _reply_ids(sid)[1]}, headers=ALEX)
+    assert resp.json()["title"] == "How many paid subscriptions do we"

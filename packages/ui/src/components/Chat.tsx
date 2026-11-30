@@ -69,7 +69,7 @@ import {
 } from "@/lib/liveChat";
 import { useLiveChat } from "@/lib/useLiveChat";
 import { useExecutiveName } from "@/components/executive/ExecutiveStatusContext";
-import { confirmRedoText, dropLastTurn, lastTurn, moveFrom } from "@/lib/chatTurns";
+import { confirmRedoText, dropLastTurn, lastTurn, moveFrom, movedAnchor } from "@/lib/chatTurns";
 import { answerSourcesFrom, type AnswerSources } from "@/lib/answerSources";
 import { matchingMessages } from "@/lib/chatSearch";
 import { isAbortError, useStoppableTurn } from "@/lib/use-stoppable-turn";
@@ -1600,7 +1600,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                 />
               )}
               {branch?.moved
-                .filter((m) => m.after_message_id === 0)
+                .filter((m) => movedAnchor(messages, m.after_message_id) === 0)
                 .map((m) => (
                   <MovedNote
                     key={m.move_id}
@@ -1688,7 +1688,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                 {msg.role === "assistant" &&
                   msg.id !== undefined &&
                   branch?.moved
-                    .filter((m) => m.after_message_id === msg.id)
+                    .filter((m) => movedAnchor(messages, m.after_message_id) === msg.id)
                     .map((m) => (
                       <MovedNote
                         key={m.move_id}

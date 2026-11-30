@@ -1059,7 +1059,9 @@ async def move_to_new_chat(session_id: str, body: MoveRequest, request: Request)
     )
     data = await chat_route._fast_json_call(_BRANCH_MOVE_SYSTEM, prompt, 300, "branch_move") or {}
     title = " ".join(str(data.get("title") or "").split()).strip(" .\"'")[:80]
-    title = title or _fallback_title(moving, offer.get("topic") if offer else None)
+    # The offer's topic names only a move from the reply it was made under.
+    topic = offer.get("topic") if offer and offer.get("reply_id") == body.from_reply_id else None
+    title = title or _fallback_title(moving, topic)
     lines = data.get("background")
     background = [
         " ".join(str(line).split())[:200]
