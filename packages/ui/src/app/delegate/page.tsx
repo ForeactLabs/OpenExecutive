@@ -329,6 +329,11 @@ export default function DelegatePage() {
             </div>
 
             <div hidden={view !== TEXTS_ANCHOR}>
+              {texts && !texts.available && (
+                <SettingsCard>
+                  <p className="text-[15px] text-fg-muted leading-relaxed">Texts aren&apos;t available here.</p>
+                </SettingsCard>
+              )}
               <TextsCard />
             </div>
 

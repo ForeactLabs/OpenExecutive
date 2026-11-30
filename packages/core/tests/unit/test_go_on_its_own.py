@@ -198,6 +198,10 @@ def test_the_route_lists_and_answers_offers(client: TestClient, owner: Any) -> N
     body = client.get("/approvals/summary").json()
     [offer] = body["offers"]
     assert offer["side"] == "as_you" and offer["address"] == KENJI and body["week"]["waited"] == 3
+    week = body["week"]
+    # The job cards read the week split by side, and the split adds up.
+    assert (week["waited_as_you"], week["waited_as_me"]) == (3, 0)
+    assert week["went"] == week["went_as_you"] + week["went_as_me"]
     assert client.post("/approvals/offers/let-go", json={"key": "act_as_me|person:999|person|x@y.example"}).status_code == 404
     assert client.post("/approvals/offers/let-go", json={"key": "nonsense"}).status_code == 404
     after = client.post("/approvals/offers/let-go", json={"key": offer["key"]}).json()
