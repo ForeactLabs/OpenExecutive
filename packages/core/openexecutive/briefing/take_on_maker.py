@@ -740,6 +740,10 @@ def _clean_name(name: str) -> str:
 
 # "ask Rufus", "remind Rufus Smith": who a title says it asks or tells.
 # Not "get"/"let" or a possessive ("get Rufus's travel booked" is for them).
+_NOT_SURNAME_RE = re.compile(
+    r"[A-Z0-9]{2,}|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|January|February|March|April|May|June|July"
+    r"|August|September|October|November|December|Today|Tomorrow|Tonight"
+)
 _TELLS_RE = re.compile(
     # Verbs only ("the welcome message Rufus asked for" names no one asked),
     # and never after "a", "an" or "the" ("a ping Rufus can send").
@@ -775,7 +779,12 @@ def _to_themself(title: str, to: str, me: list[tuple[str, str]], others: list[tu
         # A To decides, by name as by address; a title is read only for a
         # step with no To (a doc).
         return is_me(to)
-    return any(is_me(first + rest) for first, rest in _TELLS_RE.findall(title))
+    # "remind Rufus Friday", "ask Rufus ASAP": a day, month or acronym after
+    # the name isn't a surname.
+    return any(
+        is_me(first + rest) or (_NOT_SURNAME_RE.fullmatch(rest.strip()) is not None and is_me(first))
+        for first, rest in _TELLS_RE.findall(title)
+    )
 
 
 def _names_any(text: str, people: list[tuple[str, str]]) -> bool:
