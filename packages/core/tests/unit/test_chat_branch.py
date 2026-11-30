@@ -421,17 +421,23 @@ def test_texts_booked_in_the_moved_turns_go_with_them(people: dict[str, int]) ->
 
     from openexecutive.delegation import texts
 
-    sid = _sentry_then_stripe(people["alex"])
+    sid = "web-1"
     path = episodic.DB_PATH
+    session_store.create_session(sid, "Sentry review", "2026-11-30T17:47:00+00:00", caller_person_id=people["alex"])
+    session_store.save_message(sid, "user", "any sentry issues?", sender_person_id=people["alex"])
+    session_store.save_message(sid, "assistant", "15, none assigned.")
     earlier = texts.queue_send(people["alex"], "Sentry recap", to_number="+15550100", asked_in=sid, db_path=path)
     with sqlite3.connect(path) as conn:
         conn.execute(
             "UPDATE delegation_text_sends SET created_at = '2026-01-01T00:00:00+00:00' WHERE id = ?", (earlier.id,)
         )
+    # The turn books the text while it runs; its messages are saved when it ends.
     later = texts.queue_send(
         people["alex"], "The Stripe invoice is paid", to_number="+15550100", asked_in=sid, db_path=path
     )
     texts.tell_later(later.id, sid, db_path=path)
+    session_store.save_message(sid, "user", "text Sam the Stripe invoice is paid at 5", sender_person_id=people["alex"])
+    session_store.save_message(sid, "assistant", "Booked for 5pm.")
 
     def where(send_id: int) -> tuple[str, str]:
         with sqlite3.connect(path) as conn:
