@@ -697,12 +697,17 @@ def _other_full_names(text: str, me: list[tuple[str, str]]) -> list[tuple[str, s
     out: list[tuple[str, str]] = []
     for full, _ in me:
         parts = _clean_name(full).split()
-        if not parts:
+        # Only a reader with a surname: after a one-word name ("Rufus Q3
+        # numbers") a capital is anything.
+        if len(parts) < 2:
             continue
-        rest = " ".join(parts[1:])
-        for m in re.finditer(rf"\b{re.escape(parts[0])}[ \t]+([A-Z][\w'’-]*)", text):
-            if not rest or not rest.startswith(m.group(1)):
-                out.append((f"{parts[0]} {m.group(1)}", ""))
+        own = {p.casefold().rstrip(".") for p in parts[1:]}
+        for m in re.finditer(rf"\b{re.escape(parts[0])}[ \t]+([A-Z][\w-]*)", text):
+            word = m.group(1)
+            # Their own surname (also "Smith's") or a middle initial is them.
+            if len(word) < 3 or word.casefold() in own:
+                continue
+            out.append((f"{parts[0]} {word}", ""))
     return out
 
 

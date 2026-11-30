@@ -1474,6 +1474,13 @@ def test_no_step_goes_to_the_person_it_is_offered_to() -> None:
     chat = maker.Inputs("YOUR RECENT CHATS\n- Slack, Dana Smith at 10:00: can you send the deck?", calendar=False,
                         apps=[], team=[], me=[("Dana Ross", "dana@co.example")])
     assert len(maker.check(renewal, chat, set())) == 1
+    # The reader's own name before another capital is still them.
+    for text, who in (("INBOUND\n- Rufus Q3 numbers came in", ("Rufus", "rufus@co.example")),
+                      ("INBOUND\n- Rufus Smith's deck is late", ("Rufus Smith", "rufus@co.example")),
+                      ("INBOUND\n- Rufus J. Smith sent it", ("Rufus Smith", "rufus@co.example"))):
+        own_name = maker.Inputs(text, calendar=False, apps=[], team=[], me=[who])
+        assert maker.check([{"kind": "followup", "title": "I can ask Rufus whether the stats still need a next step",
+                             "preview": [{"label": "To", "value": "Rufus"}]}], own_name, set()) == []
     cc = maker.Inputs("INBOUND\n- Cc: Dana <dana@cust.example>", calendar=False, apps=[], team=[],
                       me=[("Dana Ross", "dana@co.example")])
     assert len(maker.check(renewal, cc, set())) == 1
