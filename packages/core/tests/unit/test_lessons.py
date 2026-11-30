@@ -270,6 +270,34 @@ def test_a_lesson_is_counted_against_the_turns_it_reached_and_retires(roster: Si
     assert lessons.build_lessons_block(roster.principal.id, "update the board deck") == ""
 
 
+def test_went_right_counts_each_fine_reply_once_however_many_lessons_reached_it(
+    db: Path, roster: SimpleNamespace
+) -> None:
+    from openexecutive.memory import chat_review
+
+    first = _add(roster.principal.id, "The board deck means the Q4 board workflow.")
+    second = _add(roster.principal.id, "Send the board deck as a PDF.", quote="send the board deck as a pdf")
+    for n in range(3):
+        with audit_context.set_turn(session_id="s-1", turn_id=f"turn-{n}"):
+            block = lessons.build_lessons_block(roster.principal.id, "send the board deck as a pdf")
+        assert "Q4 board workflow" in block and "PDF" in block
+    conn = chat_review._connect(db)
+    try:
+        for n, verdict in enumerate(["fine", "fine", "miss"]):
+            conn.execute(
+                f"INSERT INTO {chat_review.TURNS_TABLE} (session_id, person_id, surface, message, reply, calls, "
+                "created_at, turn_id, verdict) VALUES ('s-1', ?, 'web', 'm', 'r', '[]', '2026-11-30', ?, ?)",
+                (roster.principal.id, f"turn-{n}", verdict),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    # Two lessons reached each reply: two fine replies, not four.
+    assert lessons.went_right([first["id"], second["id"]]) == 2
+    assert lessons.went_right([second["id"]]) == 2
+    assert lessons.went_right([]) == 0
+
+
 def test_only_its_own_persons_turns_count_for_a_lesson(roster: SimpleNamespace) -> None:
     """A teammate's turns never see the principal's lesson, so they can't
     retire it by going badly."""

@@ -10,7 +10,8 @@ export interface LearningStats {
   uses: number;
   /** Misses the nightly recheck says it now gets right. */
   nowRight: number;
-  /** Replies a live lesson reached that were then graded fine. */
+  /** Replies a live lesson reached that were then graded fine, each once
+   * however many lessons reached it (the API's `went_right`). */
   wentRight: number;
 }
 
@@ -29,15 +30,16 @@ export function thirdStat(stats: LearningStats): { value: number; kind: "now_rig
  * counted: what fell short feeds the lessons and the nightly recheck, and
  * isn't shown. */
 export function learningStats(
-  lessons: { retired_at: string | null; shown: number; fine_after?: number }[],
+  lessons: { retired_at: string | null; shown: number }[],
   misses: { replay_state: string }[],
+  wentRight = 0,
 ): LearningStats {
   const live = lessons.filter((l) => l.retired_at === null);
   return {
     lessons: live.length,
     uses: live.reduce((n, l) => n + l.shown, 0),
     nowRight: nowRight(misses).length,
-    wentRight: live.reduce((n, l) => n + (l.fine_after ?? 0), 0),
+    wentRight,
   };
 }
 

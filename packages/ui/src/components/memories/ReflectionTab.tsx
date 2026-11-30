@@ -179,7 +179,7 @@ export default function ReflectionTab() {
 
   return (
     <div className="space-y-5">
-      <GettingBetter lessons={lessons} misses={misses} replay={replay} />
+      <GettingBetter lessons={lessons} misses={misses} replay={replay} wentRight={state.went_right ?? 0} />
 
       {hasFixed && (
         <SectionTabs<View>
@@ -367,13 +367,15 @@ function GettingBetter({
   lessons,
   misses,
   replay,
+  wentRight,
 }: {
   lessons: ReflectionLesson[];
   misses: ReflectionMiss[];
   replay: ReflectionReplay;
+  wentRight: number;
 }) {
   const [how, setHow] = useState(false);
-  const stats = learningStats(lessons, misses);
+  const stats = learningStats(lessons, misses, wentRight);
   const lastRun = replay.last_run_at ? formatRunAt(replay.last_run_at).absolute : null;
   const numbers: { value: string; label: string; tone: StatTone }[] = [
     { value: String(stats.lessons), label: stats.lessons === 1 ? "lesson in use" : "lessons in use", tone: "accent" },

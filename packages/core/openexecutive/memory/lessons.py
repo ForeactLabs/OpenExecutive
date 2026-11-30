@@ -732,6 +732,33 @@ def with_owner_lessons(
     )
 
 
+def went_right(lesson_ids: list[int], *, db_path: Path | None = None) -> int:
+    """How many replies one of ``lesson_ids`` reached were then graded
+    fine: each reply once, however many of the lessons reached it, and only
+    the lesson's own person's replies (as ``note_outcome`` counts them).
+    0 when the count can't be read. Never raises."""
+    if not lesson_ids:
+        return 0
+    try:
+        from openexecutive.memory.chat_review import TURNS_TABLE
+
+        conn = _connect(db_path)
+        try:
+            row = conn.execute(
+                f"SELECT COUNT(DISTINCT u.turn_id) AS n FROM {USES_TABLE} u "  # noqa: S608
+                f"JOIN {TABLE} l ON l.id = u.lesson_id AND u.person_id = l.person_id "
+                f"JOIN {TURNS_TABLE} t ON t.turn_id = u.turn_id AND t.verdict = 'fine' "
+                f"WHERE u.lesson_id IN ({','.join('?' * len(lesson_ids))})",
+                [int(i) for i in lesson_ids],
+            ).fetchone()
+        finally:
+            conn.close()
+        return int(row["n"] or 0) if row is not None else 0
+    except Exception:
+        logger.debug("lessons: couldn't count replies that went right", exc_info=True)
+        return 0
+
+
 def used_since(
     since: str, *, lesson_ids: list[int] | None = None, db_path: Path | None = None
 ) -> dict[str, int]:

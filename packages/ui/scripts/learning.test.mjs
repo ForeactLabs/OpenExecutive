@@ -4,12 +4,12 @@ import { DeferredForget, learningStats, nowRight, thirdStat, toggleAll, unhelpfu
 
 test("the card counts only what went right: live lessons, times used, misses now right", () => {
   const lessons = [
-    { retired_at: null, shown: 3, fine_after: 2 },
-    { retired_at: null, shown: 2, fine_after: 1 },
-    { retired_at: "2026-10-20T00:00:00Z", shown: 9, fine_after: 5 },
+    { retired_at: null, shown: 3 },
+    { retired_at: null, shown: 2 },
+    { retired_at: "2026-10-20T00:00:00Z", shown: 9 },
   ];
   const misses = [{ replay_state: "closed" }, { replay_state: "open" }, { replay_state: "evidence" }];
-  assert.deepEqual(learningStats(lessons, misses), { lessons: 2, uses: 5, nowRight: 1, wentRight: 3 });
+  assert.deepEqual(learningStats(lessons, misses, 3), { lessons: 2, uses: 5, nowRight: 1, wentRight: 3 });
   assert.deepEqual(learningStats([], []), { lessons: 0, uses: 0, nowRight: 0, wentRight: 0 });
 });
 
