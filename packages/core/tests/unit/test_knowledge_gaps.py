@@ -362,7 +362,10 @@ def test_an_answer_given_before_the_question_was_missed_still_lists_it(
 
 
 def test_the_grader_leaves_connected_app_records_out() -> None:
-    assert "connected app" in cr._GRADE_SYSTEM and "an app or tool it read" in cr._GRADE_SYSTEM
+    assert "connected app" in cr._GRADE_SYSTEM and "a connected app it read" in cr._GRADE_SYSTEM
+    # A specialist's general answer is no source: it stays a guess.
+    assert "playbook's general answer (what most companies do) is still a guess" in " ".join(
+        cr._GRADE_SYSTEM.split())
 
 
 def test_the_grader_is_asked_for_the_question_and_document_cause() -> None:
