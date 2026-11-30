@@ -284,7 +284,9 @@ async def test_an_approved_click_runs_in_the_askers_browser_on_that_page() -> No
             step = await _extension(7, {"ok": True})
             assert json.loads(await run) == {"done": True}
         # Only on that page, and only on the element the card named.
-        assert step["args"] == {"ref": 4, "send_ok": True, "at": inbox, "element": 'button "Send"'}
+        assert {k: v for k, v in step["args"].items() if k != "chat"} == {
+            "ref": 4, "send_ok": True, "at": inbox, "element": 'button "Send"',
+        }
         # Outside an approved step there is no one to send it to.
         out = json.loads(await browser_tools._handler("browser_click")({"ref": 4}))
         assert "isn't connected" in out["error"]
@@ -810,7 +812,9 @@ async def test_an_ask_from_away_works_in_the_extensions_own_window_and_brings_a_
         await browser_relay.next_step(7, wait=0)
         run = asyncio.create_task(browser_tools._handler("browser_look")({}))
         step = await _extension(7, {"ok": True, "url": "https://example.com/", "title": "Example"})
-        assert step["args"] == {"window": "own", "shot": True}
+        # The chat goes with it: a tab picked in another window is for its steps only.
+        assert step["args"] == {"window": "own", "shot": True, "chat": step["args"]["chat"]}
+        assert step["args"]["chat"]
         await run
         run = asyncio.create_task(browser_tools._handler("browser_click")({"ref": 3}))
         step = await _extension(7, {"ok": True})

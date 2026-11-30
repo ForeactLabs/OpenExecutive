@@ -1050,6 +1050,7 @@ def _handler(name: str) -> Any:
 
     async def handle(tool_input: dict[str, Any]) -> str:
         from openexecutive.orchestrator import extensions, levels
+        from openexecutive.orchestrator.schedule_tools import current_session
 
         if not browser_relay.on():
             return json.dumps({"error": OFF})
@@ -1087,6 +1088,11 @@ def _handler(name: str) -> Any:
             # page it opened earlier is found after they moved to another
             # (a workflow keeps to its own window).
             args["every_window"] = True
+        chat = getattr(current_session.get(), "session_id", None)
+        if isinstance(chat, str) and chat:
+            # A tab picked in another window is for this chat's steps only,
+            # never a workflow's or another chat's.
+            args["chat"] = chat[:100]
         if name == "browser_hand_over":
             return await _hand_over(person_id, given, args.get("window"))
         if name in ACTS:

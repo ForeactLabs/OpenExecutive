@@ -329,22 +329,27 @@ test("a chat lists the tabs in every window and marks the ones it opened", async
   assert.deepEqual(own.tabs.map((t) => t.id), [32]);
 });
 
-test("a tab picked in another window is where the next steps go, until it opens a page", async () => {
+test("a tab picked in another window is where that chat's next steps go, never a workflow's", async () => {
   const { bg, wins } = withTabs(fakeBrowser());
   // A workflow can't reach their windows.
   const refused = await bg.run({ action: "switch_tab", args: { window: "own", tab_id: 21 } }, null);
   assert.equal(refused.ok, false);
-  const moved = await bg.run({ action: "switch_tab", args: { window: "own", every_window: true, tab_id: 21 } }, null);
+  const moved = await bg.run({ action: "switch_tab", args: { window: "own", every_window: true, chat: "c1", tab_id: 21 } }, null);
   assert.equal(moved.ok, true);
-  assert.equal((await bg.targetTab(true)).id, 21);
-  // Their view stays where it is.
+  assert.equal((await bg.targetTab(true, false, "c1")).id, 21);
+  // In front in its window, so a look can show it; their window keeps the focus.
+  assert.equal(wins.get(2).tabs[0].active, true);
   assert.equal(wins.get(1).focused, true);
-  // Only for steps in that same window.
-  assert.equal((await bg.targetTab(false, true)).id, 11);
-  await bg.pick(null);
+  assert.equal(wins.get(2).focused, false);
+  // A workflow's steps (no chat) and another chat's keep to their own window.
   assert.equal((await bg.targetTab(true)).id, 32);
+  assert.equal((await bg.targetTab(true, false, "c2")).id, 32);
+  // Only for steps in that same window.
+  assert.equal((await bg.targetTab(false, true, "c1")).id, 11);
+  await bg.pick(null);
+  assert.equal((await bg.targetTab(true, false, "c1")).id, 32);
   // The pinned Open Executive tab is never one to work on.
-  const pinned = await bg.run({ action: "switch_tab", args: { window: "own", every_window: true, tab_id: 31 } }, null);
+  const pinned = await bg.run({ action: "switch_tab", args: { window: "own", every_window: true, chat: "c1", tab_id: 31 } }, null);
   assert.equal(pinned.ok, false);
 });
 

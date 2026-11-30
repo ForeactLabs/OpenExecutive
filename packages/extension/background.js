@@ -29,8 +29,8 @@ async function connectedOrigins() {
 // they used last (a popup window is not a browser window). A saved
 // workflow's step (`window: "own"`) works in the extension's own window
 // instead, so it never takes over their screen.
-async function targetTab(own = false, side = false) {
-  const picked = await pickedTab(own ? "own" : side ? "side" : "");
+async function targetTab(own = false, side = false, chat = "") {
+  const picked = await pickedTab(own ? "own" : side ? "side" : "", chat);
   if (picked) return picked;
   if (own) return await ownTab();
   if (side) {
@@ -47,8 +47,8 @@ async function targetTab(own = false, side = false) {
 // lists the tabs, so it finds its own pages again after the person moved to
 // another window. A tab picked with switch_tab in another window than the
 // one its steps work in (its own, or the one beside the chat) is where the
-// next steps go, until it opens a page or the tab closes: the person's view
-// stays where it is.
+// next steps of that same chat go, until it opens a page or the tab closes:
+// never a workflow's or another chat's steps.
 
 const OPENED_MAX = 200;
 
@@ -65,16 +65,17 @@ async function openedTabIds() {
   return new Set(Array.isArray(openedTabs) ? openedTabs : []);
 }
 
-async function pickedTab(mode) {
+async function pickedTab(mode, chat) {
+  if (!chat) return null;
   const { pickedTab: picked } = await chrome.storage.session.get("pickedTab");
-  if (!picked || typeof picked.id !== "number" || picked.window !== mode) return null;
+  if (!picked || typeof picked.id !== "number" || picked.window !== mode || picked.chat !== chat) return null;
   const tab = await chrome.tabs.get(picked.id).catch(() => null);
   if (!tab) await chrome.storage.session.set({ pickedTab: null });
   return tab;
 }
 
-async function pick(tab, mode) {
-  await chrome.storage.session.set({ pickedTab: tab ? { id: tab.id, window: mode } : null });
+async function pick(tab, mode, chat) {
+  await chrome.storage.session.set({ pickedTab: tab && chat ? { id: tab.id, window: mode, chat } : null });
 }
 
 // The tabs open in every browser window: the person's, the one beside the
@@ -1000,12 +1001,12 @@ async function saveHandovers(all) {
   await chrome.storage.session.set({ handovers: all });
 }
 
-async function handOver(args, relayTab, own, side, origins) {
+async function handOver(args, relayTab, own, side, origins, chat = "") {
   const id = String(args.id || "").slice(0, 64);
   const need = OE.squeeze(String(args.need || ""), 140);
   if (!/^[0-9a-f]{8,64}$/.test(id) || !need) return { ok: false, error: "Say what they need to do." };
   if (!relayTab) return { ok: false, error: "The Open Executive tab isn't open." };
-  const tab = await targetTab(own, side);
+  const tab = await targetTab(own, side, chat);
   if (!tab) return { ok: false, error: "No page is open to hand over. Open it first." };
   if (OE.onConnected(tab.url, origins)) {
     return { ok: false, error: "That's Open Executive itself: tell them in chat what to do there." };
@@ -1111,11 +1112,14 @@ async function run(step, relayTab, late = { on: false }) {
   const origins = await connectedOrigins();
   const own = args.window === "own";
   const side = !own && args.window === "side";
+  // The chat a step comes from (never set on a workflow's): a tab picked in
+  // another window is only for that chat's steps.
+  const chat = typeof args.chat === "string" ? args.chat.slice(0, 100) : "";
   const NO_PAGE = "Nothing is open in its own window yet. Open a page first (browser_open_tab).";
-  if (action === "hand_over") return await handOver(args, relayTab, own, side, origins);
+  if (action === "hand_over") return await handOver(args, relayTab, own, side, origins, chat);
   if (action === "hand_over_end") return await endHandover(String(args.id || ""));
   if (action === "tabs") {
-    const tab = await targetTab(own, side);
+    const tab = await targetTab(own, side, chat);
     // From a chat: every window, so a page it opened (or one they point to)
     // is found after they moved to another window.
     if (args.every_window === true) return { ok: true, tabs: await everyTab(tab, origins) };
@@ -1144,22 +1148,24 @@ async function run(step, relayTab, late = { on: false }) {
       // The person's view stays where it is.
       if (tab.windowId !== ownId) {
         // Only a chat's step reaches their windows (a workflow keeps to its own).
-        if (args.every_window !== true) return { ok: false, error: "No tab with that id. List the tabs again." };
-        await pick(tab, "own");
+        if (args.every_window !== true || !chat) return { ok: false, error: "No tab with that id. List the tabs again." };
+        await pick(tab, "own", chat);
+        // In front in its window (never focused), so a look can show it.
+        await chrome.tabs.update(tab.id, { active: true });
         return { ok: true, done: true, url: tab.url, title: tab.title };
       }
-      await pick(null);
+      if (chat) await pick(null);
       await chrome.tabs.update(tab.id, { active: true });
       return { ok: true, done: true, url: tab.url, title: tab.title };
     }
     if (side && tab.windowId !== (await sideWindowId())) {
       // A tab in another window: the next steps go there, and the chat
       // keeps the focus.
-      await pick(tab, "side");
+      await pick(tab, "side", chat);
       await chrome.tabs.update(tab.id, { active: true });
       return { ok: true, done: true, url: tab.url, title: tab.title };
     }
-    await pick(null);
+    if (chat) await pick(null);
     await chrome.tabs.update(tab.id, { active: true });
     // In the window beside the chat, the chat keeps the focus.
     if (!(side && tab.windowId === (await sideWindowId()))) await chrome.windows.update(tab.windowId, { focused: true });
@@ -1169,7 +1175,7 @@ async function run(step, relayTab, late = { on: false }) {
     if (own) return { ok: false, error: "Open Executive's own pages can't be opened in its own window." };
     return await showPage(relayTab, args.path, args.new_window === true);
   }
-  if (action === "open_tab" || action === "navigate") await pick(null);
+  if (chat && (action === "open_tab" || action === "navigate")) await pick(null);
   if (own && (action === "open_tab" || action === "navigate")) {
     if (!OE.openableUrl(args.url) || OE.onConnected(args.url, origins)) {
       return { ok: false, error: "That address can't be opened from here." };
@@ -1250,7 +1256,7 @@ async function run(step, relayTab, late = { on: false }) {
     const tab = await chrome.tabs.get(tabId);
     return { ok: true, done: true, url: tab.url, title: tab.title };
   }
-  const tab = await targetTab(own, side);
+  const tab = await targetTab(own, side, chat);
   if (!tab) return { ok: false, error: own ? NO_PAGE : "No browser window is open." };
   if (OE.onConnected(tab.url, origins)) {
     // Only its own site, the one asking: never another connected company's.
