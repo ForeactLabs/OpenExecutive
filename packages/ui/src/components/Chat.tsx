@@ -71,7 +71,7 @@ import {
 } from "@/lib/liveChat";
 import { useLiveChat } from "@/lib/useLiveChat";
 import { useExecutiveName } from "@/components/executive/ExecutiveStatusContext";
-import { confirmRedoText, dropLastTurn, lastTurn, moveFrom, movedAnchor } from "@/lib/chatTurns";
+import { confirmRedoText, dropLastTurn, lastMessageIndex, lastTurn, lastTurnWords, moveFrom, movedAnchor } from "@/lib/chatTurns";
 import { answerSourcesFrom, type AnswerSources } from "@/lib/answerSources";
 import { matchingMessages } from "@/lib/chatSearch";
 import { isAbortError, useStoppableTurn } from "@/lib/use-stoppable-turn";
@@ -164,7 +164,7 @@ const WORKING_PLACEHOLDER = "Add something while it works…";
 // A follow-up is only worth suggesting when the conversation ends on a
 // persisted reply — the backend keys its suggestion on that reply's id.
 function endsOnReply(messages: ChatMessage[] | undefined): boolean {
-  const last = messages?.[messages.length - 1];
+  const last = messages ? messages[lastMessageIndex(messages)] : undefined;
   return last?.role === "assistant" && Boolean(last.id);
 }
 
@@ -1080,6 +1080,9 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   // What the last turn allows. Not while anything is in flight, never in
   // someone else's chat, and in a shared one only on the viewer's own words.
   const turn = lastTurn(messages, sessionId);
+  // The last message that isn't a side chat's line: the cards that belong
+  // under the latest reply stay there when a line lands after it.
+  const lastIndex = lastMessageIndex(messages);
   const lastAsker = turn.userIndex !== null ? messages[turn.userIndex].sender_person_id : undefined;
   const ownLastTurn = !shared || lastAsker === undefined || lastAsker === chatPeople?.you;
   const othersTurn = live.turn ?? settling;
@@ -1124,12 +1127,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   // and its answer.
   function startEdit() {
     if (turn.replyIndex === null || turn.userIndex === null) return;
-    const words = dropLastTurn(messages).length;
-    const text = messages
-      .slice(words, turn.replyIndex)
-      .filter((m) => m.role === "user")
-      .map((m) => m.content)
-      .join("\n\n");
+    const text = lastTurnWords(messages).join("\n\n");
     setRedoError(null);
     setEditingReplyId(turn.replyId);
     setInput(text);
@@ -1715,7 +1713,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                 )}
                 {!member &&
                   msg.role === "assistant" &&
-                  i === messages.length - 1 &&
+                  i === lastIndex &&
                   heldDismissed !== i &&
                   msg.held_steps &&
                   msg.held_steps.length > 0 && (
@@ -1744,7 +1742,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                   !isLoading &&
                   onOpenChat &&
                   msg.role === "assistant" &&
-                  i === messages.length - 1 &&
+                  i === lastIndex &&
                   branch?.offer &&
                   branch.offer.reply_id === msg.id && (
                     <BranchOfferCard
@@ -1757,7 +1755,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                       }}
                     />
                   )}
-                {msg.role === "assistant" && i === messages.length - 1 && browserDismissed !== i && msg.browser_needed && (
+                {msg.role === "assistant" && i === lastIndex && browserDismissed !== i && msg.browser_needed && (
                   <BrowserExtensionCard
                     storeUrl={msg.browser_needed.store_url}
                     onDismiss={() => setBrowserDismissed(i)}

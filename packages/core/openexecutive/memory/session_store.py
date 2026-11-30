@@ -969,7 +969,8 @@ def last_turn_span(
         return None, None
     with _get_conn(db_path) as conn:
         rows = conn.execute(
-            "SELECT role, created_at FROM chat_messages WHERE session_id = ? AND id < ? ORDER BY id DESC LIMIT 500",
+            "SELECT role, created_at FROM chat_messages WHERE session_id = ? AND id < ? AND note IS NULL "
+            "ORDER BY id DESC LIMIT 500",
             (session_id, last_message_id),
         ).fetchall()
         end = conn.execute(
@@ -1000,14 +1001,15 @@ def rewind_last_turn(
     with _get_conn(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         last = conn.execute(
-            "SELECT id, role FROM chat_messages WHERE session_id = ? ORDER BY id DESC LIMIT 1",
+            # A side chat's line (``note``) never ends a turn: it stays.
+            "SELECT id, role FROM chat_messages WHERE session_id = ? AND note IS NULL ORDER BY id DESC LIMIT 1",
             (session_id,),
         ).fetchone()
         if last is None or last["id"] != last_message_id or last["role"] != "assistant":
             return None
         before = conn.execute(
             "SELECT MAX(id) AS id FROM chat_messages "
-            "WHERE session_id = ? AND role = 'assistant' AND id < ?",
+            "WHERE session_id = ? AND role = 'assistant' AND note IS NULL AND id < ?",
             (session_id, last_message_id),
         ).fetchone()
         since = int(before["id"]) if before is not None and before["id"] is not None else 0
@@ -1017,7 +1019,7 @@ def rewind_last_turn(
             (session_id, since, last_message_id),
         ).fetchall()
         conn.execute(
-            "DELETE FROM chat_messages WHERE session_id = ? AND id > ? AND id <= ?",
+            "DELETE FROM chat_messages WHERE session_id = ? AND note IS NULL AND id > ? AND id <= ?",
             (session_id, since, last_message_id),
         )
     return [str(row["content"]) for row in asked]

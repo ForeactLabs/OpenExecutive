@@ -82,20 +82,32 @@ def after_turn(request: Request, session: Any, *, hand_on: bool = True) -> None:
         session_id = str(getattr(session, "session_id", "") or "")
         if not session_id:
             return
-        if queue and hand_on:
-            # Only what this caller asked for in their own main chat runs, as them.
-            from openexecutive.api.routes.chat import _resolve_caller_person_id
+        if not hand_on:
+            queue = []
+        _spawn(_after(request, session, session_id, queue, steps_held))
+    except Exception:
+        logger.exception("side chats: after-turn work failed")
 
+
+async def _after(
+    request: Request, session: Any, session_id: str, queue: list[dict[str, Any]], steps_held: int
+) -> None:
+    """The after-turn work, its database reads off the event loop."""
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+
+    try:
+        owner = await asyncio.to_thread(side_chats.main_chat_owner, session_id)
+        if queue:
+            # Only what this caller asked for in their own main chat runs, as them.
             caller = _resolve_caller_person_id(request)
-            owner = side_chats.main_chat_owner(session_id)
             queue = [item for item in queue if caller is not None and item.get("person") == caller == owner]
             if queue:
                 _spawn(_hand_on(request, session, queue))
-        chat = side_chats.get_side_chat(session_id)
+        chat = await asyncio.to_thread(side_chats.get_side_chat, session_id)
         if chat is not None:
-            _spawn(_report(chat, steps_held))
-        elif side_chats.main_chat_owner(session_id) is not None:
-            _spawn(_fold_summary(session_id))
+            await _report(chat, steps_held)
+        elif owner is not None:
+            await _fold_summary(session_id)
     except Exception:
         logger.exception("side chats: after-turn work failed")
 

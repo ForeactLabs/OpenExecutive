@@ -577,3 +577,17 @@ def test_a_side_chat_deleted_while_waiting_never_runs_elsewhere(
     monkeypatch.setattr(side_chat_runs.asyncio, "sleep", delete_while_waiting)
     asyncio.run(side_chat_runs._run_in_side_chat(SimpleNamespace(), "s1", "go", None))  # type: ignore[arg-type]
     assert calls == 1
+
+
+def test_redo_takes_back_the_reply_and_leaves_side_chat_lines(db: Path) -> None:
+    main = _main(1, db)
+    save_message(main, "user", "hi", db_path=db)
+    save_message(main, "assistant", "hello", db_path=db)
+    side_chats.post_note(main, "Finance: Quotes: 2 in", "s1", side_chats.WORKING, "cfo", db_path=db)
+    save_message(main, "user", "move it", db_path=db)
+    reply = save_message(main, "assistant", "Started Quotes", db_path=db)
+    side_chats.post_note(main, "Finance started Quotes", "s1", side_chats.WORKING, "cfo", db_path=db)
+    assert session_store.rewind_last_turn(main, reply, db_path=db) == ["move it"]
+    assert [m["content"] for m in load_messages(main, db_path=db)] == [
+        "hi", "hello", "Finance: Quotes: 2 in", "Finance started Quotes",
+    ]
