@@ -510,3 +510,48 @@ def test_side_chat_lines_reach_the_model_only_in_the_owners_own_chat(people: dic
     assert "<side_chat_update>People: Jane" in own
     shared = texts(_session("m", people["sabin"], shared_chat=True))
     assert "Jane's exit terms" not in shared and "Not yet." in shared
+
+
+def test_starting_a_side_chat_leaves_a_chip_so_redo_asks_first() -> None:
+    from openexecutive.orchestrator.action_chips import summarize_action
+
+    chip = summarize_action(
+        tool_name="start_side_chat",
+        tool_input={"title": "Book flights", "ask": "x"},
+        tool_result=json.dumps({"started": True, "side_chat": "s1", "title": "Book flights"}),
+    )
+    assert chip is not None and chip["summary"] == "Started Book flights" and chip["link"] == "/?session=s1"
+    refused = summarize_action(
+        tool_name="message_side_chat", tool_input={}, tool_result=json.dumps({"error": "no", "status": "unavailable"})
+    )
+    assert refused is None
+
+
+def test_a_stopped_turn_starts_no_side_chats(
+    people: dict[str, int], db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alex = people["alex"]
+    main = _main(alex, db)
+    monkeypatch.setattr(chat_route, "_resolve_caller_person_id", lambda _r: alex)
+    session = _session(main, alex)
+    session.side_chat_queue = [
+        {"kind": "start", "side_chat": "s7", "title": "Book flights", "ask": "Book them",
+         "lead": "", "background": "", "person": alex},
+    ]
+
+    async def go() -> None:
+        side_chat_runs.after_turn(SimpleNamespace(), session, hand_on=False)
+        while side_chat_runs._tasks:
+            await asyncio.gather(*list(side_chat_runs._tasks))
+
+    asyncio.run(go())
+    assert session.side_chat_queue == [] and side_chats.get_side_chat("s7", db_path=db) is None
+
+
+def test_a_fold_never_overwrites_a_correction(db: Path) -> None:
+    main = _main(1, db)
+    side_chats.set_summary(main, "Chose Bekins.", db_path=db)
+    side_chats.set_summary(main, "Actually chose Atlas.", db_path=db)  # the person's correction
+    assert not side_chats.set_summary(main, "Chose Bekins; flights open.", 9, db_path=db, was="Chose Bekins.")
+    assert side_chats.summary_of(main, db_path=db) == ("Actually chose Atlas.", 0)
+    assert side_chats.set_summary(main, "Chose Atlas; flights open.", 9, db_path=db, was="Actually chose Atlas.")

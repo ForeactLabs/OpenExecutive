@@ -1970,7 +1970,9 @@ async def _run_chat_turn(
                 # reports back to its main chat (memory.side_chats).
                 from openexecutive.api import side_chat_runs
 
-                side_chat_runs.after_turn(request, session)
+                # A turn the person stopped, or one that ran out of time, hands
+                # nothing on: its side chats never start.
+                side_chat_runs.after_turn(request, session, hand_on=not (stopped or timed_out))
 
                 # First-turn rename: replace the truncated-message
                 # placeholder set by create_session() with a Haiku-generated

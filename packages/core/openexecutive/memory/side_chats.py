@@ -283,21 +283,26 @@ def summary_of(main_session_id: str, db_path: Path = DB_PATH) -> tuple[str, int]
 
 
 def set_summary(
-    main_session_id: str, summary: str, through: int | None = None, db_path: Path = DB_PATH
+    main_session_id: str,
+    summary: str,
+    through: int | None = None,
+    db_path: Path = DB_PATH,
+    *,
+    was: str | None = None,
 ) -> bool:
     """Save the main chat's summary, and how far it reaches when ``through``
-    is given (a person's own correction leaves that as it was)."""
+    is given (a person's own correction leaves that as it was). With ``was``,
+    only while the summary is still that: a fold never overwrites a
+    correction the person saved while it was being written."""
+    sets = "summary = ?" if through is None else "summary = ?, summary_through = ?"
+    params: list[Any] = [_clip(summary, SUMMARY_MAX)] + ([] if through is None else [int(through)])
+    where = "session_id = ?"
+    params.append(main_session_id)
+    if was is not None:
+        where += " AND COALESCE(summary, '') = ?"
+        params.append(was)
     with _get_conn(db_path) as conn:
-        if through is None:
-            cur = conn.execute(
-                "UPDATE main_chats SET summary = ? WHERE session_id = ?",
-                (_clip(summary, SUMMARY_MAX), main_session_id),
-            )
-        else:
-            cur = conn.execute(
-                "UPDATE main_chats SET summary = ?, summary_through = ? WHERE session_id = ?",
-                (_clip(summary, SUMMARY_MAX), int(through), main_session_id),
-            )
+        cur = conn.execute(f"UPDATE main_chats SET {sets} WHERE {where}", params)  # noqa: S608 - fixed column names
         return cur.rowcount > 0
 
 

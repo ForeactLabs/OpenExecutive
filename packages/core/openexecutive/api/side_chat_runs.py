@@ -19,6 +19,7 @@ logged and never touches the turn that ran.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 from typing import Any
 
@@ -66,9 +67,10 @@ def _spawn(coro: Any) -> None:
     task.add_done_callback(_tasks.discard)
 
 
-def after_turn(request: Request, session: Any) -> None:
+def after_turn(request: Request, session: Any, *, hand_on: bool = True) -> None:
     """Run what follows a saved turn in a main chat or a side chat. Never
-    raises."""
+    raises. ``hand_on`` False (a turn the person stopped, or one that timed
+    out) drops what the turn queued instead of starting it."""
     try:
         # Steps this turn put on a card: the session counts them for as long
         # as it lives, so the turn's own are what came since the last one.
@@ -80,7 +82,7 @@ def after_turn(request: Request, session: Any) -> None:
         session_id = str(getattr(session, "session_id", "") or "")
         if not session_id:
             return
-        if queue:
+        if queue and hand_on:
             # Only what this caller asked for in their own main chat runs, as them.
             from openexecutive.api.routes.chat import _resolve_caller_person_id
 
@@ -251,4 +253,8 @@ async def _fold_summary(main_id: str) -> None:
     new = str((data or {}).get("summary") or "").strip()
     if not new:
         return
-    await asyncio.to_thread(side_chats.set_summary, main_id, new, folding[-1]["id"])
+    # Only over the summary it read: a correction saved meanwhile stands, and
+    # the next turn folds again from it.
+    await asyncio.to_thread(
+        functools.partial(side_chats.set_summary, main_id, new, folding[-1]["id"], was=summary)
+    )

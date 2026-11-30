@@ -228,6 +228,8 @@ async def handle_message_side_chat(tool_input: dict[str, Any]) -> str:
     })
     return json.dumps({
         "passed": True,
+        "side_chat": chat["session_id"],
+        "title": chat["title"],
         "result": f"'{chat['title']}' gets this as soon as your reply is sent. Say you passed it on.",
     })
 
