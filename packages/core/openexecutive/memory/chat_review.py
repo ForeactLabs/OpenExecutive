@@ -1532,11 +1532,20 @@ def _note_questions(
         if mail_private_turns(turns, db_path=db_path):
             return
         found = accept_questions(payload, turns)
+        covered = _covered_at(payload)
+        # A turn here that answered a question asked earlier in this chat
+        # (graded in an earlier pass, before the app came back) takes that
+        # ask off: the person got the answer where they asked it.
+        for i, question in covered:
+            if 0 <= i < len(turns) and knowledge_gaps.note_answered(
+                question, person_id=int(turns[i]["person_id"]), session_id=session_id, db_path=db_path
+            ):
+                _audit(session_id, "a question it couldn't answer was answered later in the chat",
+                       {"op": "knowledge_question", "closed": "answered", "turn_row_id": int(turns[i]["id"])})
         if not found:
             return
         sources = _reply_sources(message_ids, db_path=db_path)
         order = {int(row["id"]): i for i, row in enumerate(turns)}
-        covered = _covered_at(payload)
         for row in turns:
             rid = int(row["id"])
             if rid not in found:

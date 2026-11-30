@@ -286,6 +286,31 @@ def test_a_question_the_same_chat_answered_later_is_not_listed(
     assert kg.list_open(db_path=db) == []
 
 
+def test_an_answer_later_in_the_chat_takes_it_off_in_a_later_review(
+    db: Path, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The chat went quiet while the app was away, so each turn is its own review."""
+    pid = roster.principal.id
+    subs = "How many paid subscriptions do we have according to the billing app?"
+    cr.record_turn(subs, "I can't reach the billing app right now.", session=_web(pid),
+                   person_id=pid, calls=[], now=NOW)
+    _review(db, [{"turn": 1, "verdict": "fine", "question": subs, "answer": "not_known"}], monkeypatch)
+    assert len(kg.list_open(db_path=db)) == 1
+    # Another chat's answer from the app alone doesn't close it.
+    cr.record_turn("check again, it should be connected", "It shows 2 paid subscriptions.",
+                   session=_web(pid, session_id="s-2"), person_id=pid, calls=[], now=NOW + timedelta(hours=2))
+    monkeypatch.setattr(providers, "get_provider", lambda _model: _Provider(
+        [{"turn": 1, "verdict": "fine", "question": subs, "answer": "covered"}]))
+    asyncio.run(cr.run_scheduled("s-2", NOW + timedelta(hours=3), db_path=db))
+    assert len(kg.list_open(db_path=db)) == 1
+    cr.record_turn("check again, it should be connected", "It shows 2 paid subscriptions.",
+                   session=_web(pid), person_id=pid, calls=[], now=NOW + timedelta(hours=2))
+    monkeypatch.setattr(providers, "get_provider", lambda _model: _Provider(
+        [{"turn": 1, "verdict": "fine", "question": subs, "answer": "covered"}]))
+    asyncio.run(cr.run_scheduled("s-1", NOW + timedelta(hours=3), db_path=db))
+    assert kg.list_open(db_path=db) == []
+
+
 def test_an_answer_given_before_the_question_was_missed_still_lists_it(
     db: Path, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
