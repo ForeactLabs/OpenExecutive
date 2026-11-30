@@ -103,3 +103,12 @@ def test_initiatives_are_changed_by_the_principal(client: TestClient) -> None:
     ).status_code == 200
     assert client.delete(f"/memories/initiatives/{iid}", headers=PRINCIPAL).status_code == 204
     assert client.get("/memories/initiatives").json() == []
+
+
+def test_rollback_with_another_agents_entry_changes_nothing(client: TestClient) -> None:
+    _roster()
+    client.patch("/agents/cfo", json={"role": "v1"}, headers=PRINCIPAL)
+    client.patch("/agents/cfo", json={"role": "v2"}, headers=PRINCIPAL)
+    target = next(h for h in client.get("/agents/cfo/history").json() if h["role"] == "v1")
+    assert client.post(f"/agents/cso/rollback/{target['id']}", headers=PRINCIPAL).status_code == 404
+    assert client.get("/agents/cfo").json()["role"] == "v2"

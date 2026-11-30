@@ -14,6 +14,7 @@ from openexecutive.agents.overrides import (
     AgentHistoryEntry,
     append_instructions,
     clear_override,
+    get_history_entry,
     get_override,
     list_history,
     rollback_to,
@@ -671,9 +672,11 @@ def rollback_agent(agent_id: str, history_id: int, request: Request) -> AgentDet
     _require_company_admin(request)
     if not _is_known_agent(agent_id):
         raise HTTPException(status_code=404, detail="Unknown agent")
-    restored = rollback_to(history_id)
-    if restored is None or restored.agent_id != agent_id:
+    # Checked before restoring: another agent's entry must not be written.
+    entry = get_history_entry(history_id)
+    if entry is None or entry.agent_id != agent_id:
         raise HTTPException(status_code=404, detail="Unknown history entry")
+    rollback_to(history_id)
     return (
         _build_executive_detail()
         if agent_id == EXECUTIVE_ID
