@@ -1373,7 +1373,17 @@ async def handle_archive_person(tool_input: dict[str, Any]) -> str:
         except (TypeError, ValueError, MergeError) as exc:
             _audit("archive_person", "write", False, f"archive_person merge id={person_id}: {exc}", {"error": str(exc)[:300]})
             return json.dumps({"error": str(exc)})
+        except Exception as exc:
+            logger.exception("archive_person: merge failed")
+            _audit("archive_person", "write", False, f"archive_person merge FAILED id={person_id}: {exc}", {"error": str(exc)[:300]})
+            return json.dumps({"error": str(exc)})
         people_registry.invalidate()
+        # As for a new address on upsert: nothing reaches it until the next turn.
+        _hold_until_next_turn(into_id)
+        # An address it moved may answer a pending roster request.
+        from openexecutive.integrations.roster_intake import after_roster_write
+
+        after_roster_write()
         _audit(
             "archive_person", "write", True,
             f"archive_person id={person_id} merged into {into_id}",
