@@ -1468,6 +1468,9 @@ def test_no_step_goes_to_the_person_it_is_offered_to() -> None:
     both_inputs = maker.Inputs("INBOUND\n- Sam <sam@co.example> cc Rufus <rufus@co.example>", calendar=False, apps=[],
                                team=[], me=[("Rufus", "rufus@co.example")])
     assert len(maker.check(to_both, both_inputs, set())) == 1
+    to_named = [{"kind": "email", "title": "I can send Kim the deck", "source": "x",
+                 "preview": [{"label": "To", "value": "Kim, rufus@co.example"}]}]
+    assert len(maker.check(to_named, both_inputs, set())) == 1
     guest = maker.Inputs("MEETINGS THAT ENDED TODAY\n- Renewal call Dana <dana@cust.example>", calendar=False,
                          apps=[], team=[], me=[("Dana Ross", "dana@co.example")])
     assert len(maker.check(renewal, guest, set())) == 1
@@ -1506,6 +1509,10 @@ def test_no_step_goes_to_the_person_it_is_offered_to() -> None:
     days = [{"kind": "doc", "title": t, "preview": [{"label": "Doc", "value": "Stats"}]}
             for t in ("I can remind Dana Friday about the TikTok stats", "I can ask Dana ASAP whether it landed")]
     assert maker.check(days, alone, set()) == []
+    passed_on = [{"kind": "doc", "title": "I can ask Sam to remind Dana", "preview": [{"label": "Doc", "value": "Note"}]}]
+    assert len(maker.check(passed_on, alone, set())) == 1
+    nudge = [{"kind": "doc", "title": "I can nudge Dana about the stats", "preview": [{"label": "Doc", "value": "Stats"}]}]
+    assert maker.check(nudge, alone, set()) == []
     nouns = [{"kind": "doc", "title": t, "preview": [{"label": "Doc", "value": "Note"}]}
              for t in ("I can draft the welcome message Dana asked for", "I can write a nudge Dana can send the board",
                        "I can draft a ping Dana can send")]

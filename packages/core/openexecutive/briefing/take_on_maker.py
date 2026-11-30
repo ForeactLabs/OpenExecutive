@@ -747,7 +747,7 @@ _NOT_SURNAME_RE = re.compile(
 _TELLS_RE = re.compile(
     # Verbs only ("the welcome message Rufus asked for" names no one asked),
     # and never after "a", "an" or "the" ("a ping Rufus can send").
-    r"(?<!\ba\s)(?<!\ban\s)(?<!\bthe\s)\b(?i:ask|asking|tell|telling|remind|reminding|ping|pinging|messaging)\s+"
+    r"(?<!\ba\s)(?<!\ban\s)(?<!\bthe\s)\b(?i:ask|asking|tell|telling|remind|reminding|ping|pinging|nudge|nudging|chase|chasing|messaging)\s+"
     r"([A-Z][\w-]*)((?:\s+[A-Z][\w-]*)?)(?!['’]|[\w-]|\s+[A-Z])"
 )
 
@@ -772,19 +772,22 @@ def _to_themself(title: str, to: str, me: list[tuple[str, str]], others: list[tu
         return name in fulls or name in firsts
 
     to = to.strip()
-    addresses = {a.lower() for a in _EMAIL_RE.findall(to)}
-    if addresses:
-        return addresses <= mine  # only to them: one also to Kim goes to Kim
     if to:
-        # A To decides, by name as by address; a title is read only for a
-        # step with no To (a doc).
-        return is_me(to)
-    # "remind Rufus Friday", "ask Rufus ASAP": a day, month or acronym after
-    # the name isn't a surname.
-    return any(
-        is_me(first + rest) or (_NOT_SURNAME_RE.fullmatch(rest.strip()) is not None and is_me(first))
-        for first, rest in _TELLS_RE.findall(title)
-    )
+        # A To decides, by name as by address, and only when everyone in it
+        # is them ("Kim, dana@co.example" goes to Kim too). A title is read
+        # only for a step with no To (a doc).
+        addresses = {a.lower() for a in _EMAIL_RE.findall(to)}
+        names = [n.strip(" <>()\"'") for n in re.split(r"[,;]|\band\b", _EMAIL_RE.sub("", to))]
+        names = [n for n in names if n]
+        return (not addresses or addresses <= mine) and all(is_me(n) for n in names)
+    # The first one asked is who it goes to ("ask Sam to remind Dana" asks
+    # Sam). "remind Rufus Friday", "ask Rufus ASAP": a day, month or acronym
+    # after the name isn't a surname.
+    asked = _TELLS_RE.search(title)
+    if asked is None:
+        return False
+    first, rest = asked.group(1), asked.group(2)
+    return is_me(first + rest) or (_NOT_SURNAME_RE.fullmatch(rest.strip()) is not None and is_me(first))
 
 
 def _names_any(text: str, people: list[tuple[str, str]]) -> bool:
