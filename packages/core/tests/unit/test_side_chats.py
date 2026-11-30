@@ -491,3 +491,22 @@ def test_a_side_chat_that_read_mail_makes_the_main_chat_private(
     session_store.mark_mail_private("s1", alex, db_path=db)
     assert side_chat_runs._carry_mail_privacy(chat)
     assert session_store.session_mail_private(main, db_path=db)
+
+
+def test_side_chat_lines_reach_the_model_only_in_the_owners_own_chat(people: dict[str, int], db: Path) -> None:
+    from openexecutive.orchestrator.executive import Executive
+
+    history = [
+        {"role": "user", "content": "Any news?"},
+        {"role": "assistant", "content": "People: Jane's exit terms: Two options", "note": {"side_chat": "s1"}},
+        {"role": "assistant", "content": "Not yet."},
+    ]
+
+    def texts(session: Session) -> str:
+        session.conversation_history = list(history)
+        return json.dumps(Executive.__new__(Executive)._build_messages(session, "and Jane?"))
+
+    own = texts(_session("m", people["alex"]))
+    assert "<side_chat_update>People: Jane" in own
+    shared = texts(_session("m", people["sabin"], shared_chat=True))
+    assert "Jane's exit terms" not in shared and "Not yet." in shared
