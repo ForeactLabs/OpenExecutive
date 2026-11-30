@@ -93,6 +93,11 @@ def likely_same(person_id: int, db_path: Path | None = None, *, include_contacts
         if words and _words(p.full_name) and (words <= _words(p.full_name) or _words(p.full_name) <= words)
     ]
     picked = sorted(shared, key=lambda p: (-len(words & _words(p.full_name)), p.full_name.casefold()))
+    # Only a single best fit is a guess worth offering: "Sam" with Sam Lee
+    # and Sam Adams on People could be either (Merge into… picks one).
+    overlap = [len(words & _words(p.full_name)) for p in picked]
+    if len(overlap) > 1 and overlap[0] == overlap[1]:
+        picked = []
     if _looks_like_handle(person):
         first = next((ch.casefold() for ch in person.full_name if ch.isalpha()), "")
         if first:

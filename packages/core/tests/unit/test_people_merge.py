@@ -194,7 +194,8 @@ def test_a_teammate_sees_no_contacts_among_likely_same_and_cannot_merge(client: 
     rivers = people_store.upsert_person(full_name="Sam Rivers")
     theirs = {"x-caller-email": "tia@example.com"}
     assert client.get(f"/people/{sam}/likely-same", headers=theirs).json() == [{"id": rivers, "full_name": "Sam Rivers"}]
-    assert len(client.get(f"/people/{sam}/likely-same", headers=MINE).json()) == 2
+    # The owner sees Sam Lee too, so "Sam" could be either: no guess.
+    assert client.get(f"/people/{sam}/likely-same", headers=MINE).json() == []
     _contact("Sam Adams")
     _contact("Sam Brown")
     _contact("Sam Cole")
