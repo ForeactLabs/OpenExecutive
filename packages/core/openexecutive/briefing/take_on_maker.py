@@ -15,6 +15,8 @@ be done:
 - a meeting needs a calendar this person has connected;
 - a change in an app names an app that is connected;
 - a message to a teammate names someone on the team;
+- no step goes to the person it is offered to: no To naming them, no title
+  asking them something ("I can ask Rufus..." on Rufus's own list);
 - any email address an offer names was in what the pass read;
 - a kind this person turned down twice lately is not offered;
 - nothing about the same thing as an offer already turned down, done, set
@@ -49,7 +51,7 @@ from openexecutive.briefing import take_on
 logger = logging.getLogger(__name__)
 
 # Bump when the prompt changes, so the next pass runs over the same inputs.
-PROMPT_VERSION = "5"
+PROMPT_VERSION = "6"
 # At most one pass a day per person.
 PASS_EVERY = timedelta(hours=20)
 # When fewer than Home's few are left to offer, a pass tops the list up,
@@ -112,6 +114,8 @@ SYSTEM = (
     'and name it in the preview with the label "App". "message" only to someone under TEAM, '
     'named in the preview with the label "To", and the title names that same person: someone not under '
     'TEAM gets no message (ask a teammate to pass it on, naming that teammate).\n'
+    "- Never a step to the person themself (PERSON): no email, follow-up or message to them, and never "
+    "ask them about their own unanswered check-in or card; they are the one reading the offer.\n"
     "- Email addresses only as written in the data.\n\n"
     "Reply with a JSON array, best first, at most 4 items, of objects with these keys:\n"
     '- "kind": one of the kinds above\n'
@@ -459,9 +463,12 @@ class Inputs:
         self, text: str, *, calendar: bool, apps: list[str], team: list[tuple[str, str]],
         listed: list[str] | None = None, own: OnItsOwn | None = None,
         senders: list[tuple[str, str]] | None = None, unanswered: list[tuple[str, str]] | None = None,
-        already: list[str] | None = None,
+        already: list[str] | None = None, me: list[tuple[str, str]] | None = None,
     ) -> None:
         self.text = text
+        # The person the offers are for ((name, email)): a step is never to
+        # them ("I can ask Rufus..." on Rufus's own list).
+        self.me = me or []
         # What each offer already turned down, done, set aside or listed is
         # about, for ``check``.
         self.already = already or []
@@ -516,6 +523,7 @@ def gather(email: str, person_id: int | None, *, principal: bool, now: datetime 
         _cut("\n\n".join(parts), _INPUT_MAX), calendar=calendar, apps=apps, team=team,
         listed=[kind for kind, _ in listed], own=own, senders=senders,
         unanswered=unanswered, already=take_on.about_already(email),
+        me=[(getattr(person, "full_name", "") or "", (getattr(person, "email", "") or email).lower())],
     )
 
 
@@ -559,6 +567,7 @@ def check(
     team = [(n.casefold(), e) for n, e in inputs.team]
     senders = [(n.casefold(), e) for n, e in inputs.senders] if inputs.own.inbox else []
     unanswered = [(n.casefold(), e) for n, e in inputs.unanswered] if inputs.own.inbox else []
+    me = [(_clean_name(n).casefold(), e) for n, e in inputs.me if _clean_name(n) or e]
     # Only what the offer being changed already was: a rewrite that turns to
     # something else on its own (another sender, another kind) still drops.
     was_own = (changing.kind, runs_on_its_own(
@@ -591,6 +600,11 @@ def check(
         own = runs_on_its_own(kind, values, said)
         if own and not (kind == was_own[0] and own <= was_own[1]):
             drop("already on its own")
+            continue
+        if me and _to_themself(title, values.get("to", ""), me, team):
+            # "I can ask Rufus whether..." with To: Rufus, on Rufus's own
+            # list (11-30): a step to the person reading it does nothing.
+            drop("to the person themself")
             continue
         if kind == "meeting" and not inputs.calendar:
             drop("meeting without a calendar")
@@ -666,6 +680,27 @@ def _asks_someone_else(title: str, to: str, team: list[tuple[str, str]]) -> bool
         if word in names or (ask and ask != "know"):
             return True
     return False
+
+
+def _clean_name(name: str) -> str:
+    return " ".join((name or "").split())
+
+
+def _to_themself(title: str, to: str, me: list[tuple[str, str]], team: list[tuple[str, str]]) -> bool:
+    """Whether a step goes to the person it is offered to: its To names
+    them, or its title asks, tells or reminds them ("I can ask Rufus
+    whether..."). ``me`` and ``team`` are (casefolded name, email). A name
+    a teammate shares ("Sam" for Sam Lee when the reader is Sam Cole) is
+    the teammate."""
+    to = to.casefold()
+    if to and _names_any(to, me) and not _names_any(to, team):
+        return True
+    mine = {part for n, _ in me for part in n.split() if len(part) > 2}
+    theirs = {part for n, _ in team for part in n.split()}
+    return any(
+        name.casefold() in mine and name.casefold() not in theirs
+        for name, _ask in _ASKED_RE.findall(title)
+    )
 
 
 def _names_any(text: str, people: list[tuple[str, str]]) -> bool:

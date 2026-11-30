@@ -1407,6 +1407,41 @@ def test_a_message_step_is_never_a_note_to_the_person_themself(monkeypatch: pyte
     assert [o.title for o in maker.check([to_part, to_first], inputs, set())] == ["I can ping Sam"]
 
 
+def test_no_step_goes_to_the_person_it_is_offered_to() -> None:
+    # 11-30: Rufus was offered "I can ask Rufus whether the TikTok stats still
+    # need a next step" (a follow-up, To: Rufus) on his own list.
+    inputs = maker.Inputs("INBOUND\n- x\n\nPERSON: Rufus <rufus@co.example>", calendar=False, apps=[],
+                          team=[("Sam Lee", "sam@co.example")], me=[("Rufus", "rufus@co.example")])
+    items = [
+        {"kind": "followup", "title": "I can ask Rufus whether the stats still need a next step",
+         "preview": [{"label": "To", "value": "Rufus"}, {"label": "Says", "value": "Checking in"}]},
+        {"kind": "followup", "title": "I can check whether the stats still need a next step",
+         "preview": [{"label": "To", "value": "rufus@co.example"}]},
+        {"kind": "doc", "title": "I can remind Rufus about the TikTok numbers in a summary",
+         "preview": [{"label": "Doc", "value": "TikTok numbers"}]},
+        {"kind": "followup", "title": "I can chase Dana about the signed proposal",
+         "preview": [{"label": "To", "value": "Dana"}]},
+        {"kind": "message", "title": "I can ask Sam for the deck", "preview": [{"label": "To", "value": "Sam Lee"}]},
+    ]
+    dropped: dict[str, int] = {}
+    kept = maker.check(items, inputs, set(), dropped)
+    assert [o.title for o in kept] == ["I can chase Dana about the signed proposal", "I can ask Sam for the deck"]
+    assert dropped == {"to the person themself": 3}
+    # A first name a teammate shares is the teammate.
+    shared = maker.Inputs("INBOUND\n- x", calendar=False, apps=[], team=[("Sam Lee", "sam@co.example")],
+                          me=[("Sam Cole", "cole@co.example")])
+    to_sam = [{"kind": "message", "title": "I can ask Sam for the deck", "preview": [{"label": "To", "value": "Sam Lee"}]}]
+    assert [o.title for o in maker.check(to_sam, shared, set())] == ["I can ask Sam for the deck"]
+
+
+def test_the_pass_knows_who_it_is_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(maker, "_live", lambda *_a: ([], False, [], []))
+    monkeypatch.setattr(maker, "_goals", lambda: [])
+    monkeypatch.setattr(maker, "_team", lambda: [])
+    monkeypatch.setattr(maker, "person_for", lambda *_a: SimpleNamespace(id=1, full_name="Rufus", email=ME, role="", kind="team"))
+    assert maker.gather(ME, 1, principal=True).me == [("Rufus", ME.lower())]
+
+
 def test_a_run_left_working_can_be_started_again(monkeypatch: pytest.MonkeyPatch) -> None:
     o = _offer()
     take_on.put_made(ME, [o])
