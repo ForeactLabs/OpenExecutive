@@ -983,6 +983,23 @@ def close_loops_for_person(person_id: int, *, reason: str, db_path: Path | None 
     return sum(1 for loop_id in ids if close_open_loop(loop_id, reason=reason, db_path=db_path))
 
 
+def move_loops(from_person_id: int, to_person_id: int, *, db_path: Path | None = None) -> int:
+    """Give every open loop ``from_person_id`` owns to ``to_person_id``
+    (used when one People entry is merged into another). Returns how many."""
+    from openexecutive.memory.episodic import _get_conn
+
+    resolved = _db(db_path)
+    if not resolved.exists():
+        return 0
+    with _get_conn(resolved) as conn:
+        cursor = conn.execute(
+            "UPDATE scheduled_actions SET assigned_to_person_id = ? WHERE kind = ? "
+            "AND awaiting_response_since IS NOT NULL AND assigned_to_person_id = ?",
+            (to_person_id, OPEN_LOOP_KIND, from_person_id),
+        )
+        return cursor.rowcount
+
+
 def expire_open_loops(
     now: datetime | None = None,
     *,

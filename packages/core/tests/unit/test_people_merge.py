@@ -133,3 +133,35 @@ def test_merge_route_bad_target(client: TestClient) -> None:
     wrong = _contact("q117", email="q117@home.example")
     assert client.post(f"/people/{wrong}/merge", headers=MINE, json={"into_person_id": wrong}).status_code == 400
     assert client.post(f"/people/{wrong}/merge", headers=MINE, json={"into_person_id": 9999}).status_code == 404
+
+
+def test_merge_into_a_team_member_moves_what_they_owe(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.attunement import open_loops
+
+    moved: list[tuple[int, int]] = []
+    monkeypatch.setattr(open_loops, "move_loops", lambda a, b, **_: moved.append((a, b)) or 1)
+    wrong = people_store.upsert_person(full_name="Sam", email="sam@old.example")
+    right = people_store.upsert_person(full_name="Sam Lee")
+    merge_into(wrong, right)
+    contact = _contact("Pat", email="pat@old.example")
+    merge_into(contact, _contact("Pat Lee"))
+    assert moved == [(wrong, right)]
+
+
+def test_move_loops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.attunement import open_loops
+    from openexecutive.memory import episodic
+
+    path = tmp_path / "episodic.db"
+    monkeypatch.setattr(episodic, "DB_PATH", path)
+    episodic.initialize_db()
+    with episodic._get_conn(path) as conn:
+        conn.execute(
+            "INSERT INTO scheduled_actions (kind, assigned_to_person_id, awaiting_response_since, channel,"
+            " channel_ref, intent_text, run_at, status, created_at) VALUES (?, 7, '2026-11-30T00:00:00Z',"
+            " 'email', 'x', 'reply', '2026-12-01T00:00:00Z', 'pending', '2026-11-30T00:00:00Z')",
+            (open_loops.OPEN_LOOP_KIND,),
+        )
+    assert open_loops.move_loops(7, 9, db_path=path) == 1
+    with episodic._get_conn(path) as conn:
+        assert conn.execute("SELECT assigned_to_person_id FROM scheduled_actions").fetchone()[0] == 9

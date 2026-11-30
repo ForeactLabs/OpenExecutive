@@ -11,6 +11,9 @@ entry knows onto the right one, then deletes the wrong entry the way
 - **Contact details:** each phone, website or profile they don't have yet.
 - **Role, company, relationship:** only where the right person's is empty.
 
+- **Open loops:** what they owe, onto a team member (a contact is never
+  chased, so a contact's close with the wrong entry).
+
 Nothing else moves (chat app ids, approvals, the Executive's notes): those
 are about how someone signs in or is chased, and a wrong entry has none
 worth keeping. Who may do this is who may archive (the People write rules
@@ -23,11 +26,14 @@ address ("q117"), someone whose name starts with the same letter.
 """
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 
 from openexecutive.people import store
 from openexecutive.people.models import Person
+
+logger = logging.getLogger(__name__)
 
 # At most this many people offered as "probably the same".
 MAX_LIKELY = 3
@@ -173,6 +179,15 @@ def merge_into(source_id: int, target_id: int, db_path: Path | None = None) -> P
             [*(value for _, value in fill), now, target_id],
         )
     if db_path is None:
+        # What they owe stays owed, by the right person: only a team member
+        # is chased, so a contact's loops close with the wrong entry.
+        if target.kind == "team":
+            try:
+                from openexecutive.attunement.open_loops import move_loops
+
+                move_loops(source_id, target_id)
+            except Exception:
+                logger.warning("merge: moving open loops failed", exc_info=True)
         store.after_archive(source_id)
     merged = store.get_person(target_id, db_path)
     assert merged is not None  # it was there a moment ago and nothing deletes rows
