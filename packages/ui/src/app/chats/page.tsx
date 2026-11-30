@@ -228,10 +228,12 @@ export default function ChatsPage() {
     );
   }, [shown, sessions, activeChannel, query, topicHits]);
   const searching = trimmed.length > 0;
-  // The main chat and its side chats show on top, not again in the list.
+  // The main chat and its side chats show on top, not again in the list:
+  // only while that top section shows (all chats, not searching).
+  const topShown = !searching && activeChannel === "all" && onTop.size > 0;
   const listed = useMemo(
-    () => (searching || onTop.size === 0 ? visible : visible.filter((s) => !onTop.has(s.session_id))),
-    [searching, onTop, visible],
+    () => (topShown ? visible.filter((s) => !onTop.has(s.session_id)) : visible),
+    [topShown, onTop, visible],
   );
   const sideRows = (title: string, rows: MainChat["side_chats"]) =>
     rows.length === 0 ? null : (
