@@ -446,3 +446,37 @@ def test_chat_endpoint_survives_title_gen_exception(
     assert len(rows) == 1
     assert rows[0]["title"] == "what is the meaning of life?"  # fallback held
     assert rows[0]["message_count"] == 2  # user + assistant both persisted
+
+
+def test_a_reply_the_asker_watched_is_not_new_to_them(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Chats badge counts what landed while the person wasn't looking,
+    not the answer they just read as it streamed."""
+    from openexecutive.orchestrator import executive as exec_mod
+
+    class _RealExecutive:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def stream_chat(self, **_kwargs: Any) -> AsyncIterator[str]:
+            yield "Calling him now."
+
+    monkeypatch.setattr(exec_mod, "Executive", _RealExecutive)
+    monkeypatch.setattr(chat_route, "_resolve_caller_person_id", lambda _req: 7)
+
+    app = FastAPI()
+    app.include_router(chat_route.router)
+    client = TestClient(app)
+
+    resp = client.post("/chat", json={"message": "Call Quentin"})
+    assert '"type": "done"' in resp.text
+    (row,) = _all_sessions(temp_db)
+    assert row["caller_person_id"] == 7
+    assert session_store.unread_chat_count(7) == 0
+
+    # The report back that lands later is new until they open the chat.
+    session_store.save_message(row["session_id"], "assistant", "Quentin answered.")
+    assert session_store.unread_chat_count(7) == 1

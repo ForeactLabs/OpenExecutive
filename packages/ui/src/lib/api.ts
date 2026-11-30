@@ -1230,6 +1230,9 @@ export interface SessionSummary {
   snippet?: string;
   /** Set only while the owner has it pinned; pinned chats list first. */
   pinned_at?: string;
+  /** Plain list only: how many of the Executive's messages came since the
+   *  caller last opened it (a report back); absent when none. */
+  unread?: number;
   /** A chat someone else shared with the caller: they write in it with its
    * owner, who alone renames, pins, shares or deletes it. */
   shared_with_you?: boolean;
@@ -1324,6 +1327,18 @@ export async function listSessions(): Promise<SessionSummary[]> {
   return res.json();
 }
 
+/** How many of the caller's own chats have a reply they haven't opened:
+ * the Chats badge. Opening a chat (`getSessionMessages`) clears it. */
+export async function getUnreadChats(): Promise<number> {
+  const res = await fetch(`${API_BASE}/sessions/unread`);
+  if (!res.ok) throw new Error("Failed to load unread chats");
+  const body = (await res.json()) as { chats?: number };
+  return typeof body.chats === "number" ? body.chats : 0;
+}
+
+/** Fired after a chat is opened, so the Chats badge reads again now. */
+export const CHATS_READ_EVENT = "oe:chats-read";
+
 /** The caller's own chats whose title or messages contain `query`. */
 export async function searchSessions(query: string, signal?: AbortSignal): Promise<SessionSummary[]> {
   const res = await fetch(`${API_BASE}/sessions?q=${encodeURIComponent(query)}`, { signal });
@@ -1359,7 +1374,10 @@ export async function startBackgroundChat(message: string, sessionId?: string): 
 export async function getSessionMessages(sessionId: string): Promise<ChatMessage[]> {
   const res = await fetch(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/messages`);
   if (!res.ok) throw new Error("Failed to load session messages");
-  return res.json();
+  const messages = (await res.json()) as ChatMessage[];
+  // Reading the chat marked it read on the server: the badge reads again.
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(CHATS_READ_EVENT));
+  return messages;
 }
 
 export async function deleteSession(sessionId: string): Promise<void> {

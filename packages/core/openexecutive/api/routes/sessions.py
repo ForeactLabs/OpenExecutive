@@ -41,6 +41,7 @@ from openexecutive.memory.session_store import (
     list_sessions,
     list_shared_with_person,
     load_messages,
+    mark_seen,
     rename_session,
     rewind_last_turn,
     search_sessions,
@@ -49,6 +50,7 @@ from openexecutive.memory.session_store import (
     set_pinned,
     set_shares,
     shared_with,
+    unread_chat_count,
 )
 
 logger = logging.getLogger(__name__)
@@ -198,6 +200,23 @@ def _topic_name(raw: str) -> str:
     if not name:
         raise HTTPException(status_code=422, detail="A topic needs a name")
     return name
+
+
+class UnreadChats(BaseModel):
+    """How many of the caller's own chats have a reply they haven't read."""
+
+    chats: int
+
+
+@router.get("/sessions/unread", response_model=UnreadChats)
+def get_unread(request: Request) -> UnreadChats:
+    """The Chats badge: how many of the caller's own chats the Executive
+    wrote in since they last opened them (a report back, a background turn).
+    Only their own chats count."""
+    caller = _resolve_caller_person_id(request)
+    if caller is None:
+        return UnreadChats(chats=0)
+    return UnreadChats(chats=unread_chat_count(caller))
 
 
 @router.get("/sessions/topics", response_model=ChatTopics, response_model_exclude_none=True)
@@ -357,6 +376,11 @@ def get_session_messages(session_id: str, request: Request) -> list[dict]:
     names = {pid: name for pid, name, _ in people}
     owner_id = next((pid for pid, _, is_owner in people if is_owner), None)
     messages = load_messages(session_id, with_senders=bool(names))
+    # Reading the chat is reading what it says: what was new to the caller
+    # here no longer is (``mark_seen``), up to what this read returned.
+    if caller is not None:
+        newest = max((m["id"] for m in messages if isinstance(m.get("id"), int)), default=0)
+        mark_seen(session_id, caller, newest)
     # A reply's steps that name the reader say "you" to them; they are saved
     # with names, so each person in a shared chat reads their own wording.
     from openexecutive.orchestrator.turn_timeline import for_reader

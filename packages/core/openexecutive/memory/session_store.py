@@ -284,7 +284,9 @@ def list_sessions(
     SQLite. Only the principal can still open them by id (see
     `api.routes.chat._session_access`).
 
-    Each row adds ``preview``: the last message as one line (``_preview``).
+    Each row adds ``preview``: the last message as one line (``_preview``),
+    and ``unread`` when the Executive wrote in it since the caller last read
+    it (``mark_seen``).
     """
     if not db_path.exists():
         return []
@@ -314,6 +316,7 @@ def list_sessions(
                 [_PREVIEW_READ_CHARS, *batch],
             ):
                 last[msg["id"]] = msg
+        unread = _unread_by_session(conn, caller_person_id)
     # A chat-app conversation started with /new has a row before it has a
     # word in it; it shows once the first turn lands.
     out: list[dict[str, Any]] = []
@@ -332,8 +335,54 @@ def list_sessions(
         # In a shared chat the last message may be a teammate's: no "You: ".
         mine = msg is not None and msg["sender_person_id"] in (None, caller_person_id)
         item["preview"] = _preview(msg["role"], msg["content"], mine=mine) if msg is not None else None
+        if unread.get(row["session_id"]):
+            item["unread"] = unread[row["session_id"]]
         out.append(item)
     return out
+
+
+def mark_seen(session_id: str, person_id: int, up_to: int, db_path: Path = DB_PATH) -> None:
+    """Note that ``person_id`` has read ``session_id`` up to message id
+    ``up_to``. Never moves back, so a slow page can't make a newer reply new
+    again."""
+    if up_to <= 0:
+        return
+    with _get_conn(db_path) as conn:
+        conn.execute(
+            "INSERT INTO chat_seen (session_id, person_id, up_to) VALUES (?, ?, ?) "
+            "ON CONFLICT(session_id, person_id) DO UPDATE SET up_to = MAX(up_to, excluded.up_to)",
+            (session_id, person_id, up_to),
+        )
+
+
+def _unread_by_session(conn: Any, caller_person_id: int) -> dict[str, int]:
+    """How many of the Executive's messages in each of the caller's own chats
+    came after what they last read (``mark_seen``). A chat app's conversation
+    is left out: it is read in that app."""
+    rows = conn.execute(
+        """
+        SELECT m.session_id, COUNT(*) AS n
+        FROM chat_messages m
+        JOIN sessions s ON s.session_id = m.session_id
+        LEFT JOIN chat_seen c ON c.session_id = m.session_id AND c.person_id = ?
+        WHERE s.caller_person_id = ? AND m.role = 'assistant' AND m.id > COALESCE(c.up_to, 0)
+        GROUP BY m.session_id
+        """,
+        (caller_person_id, caller_person_id),
+    ).fetchall()
+    return {
+        str(r["session_id"]): int(r["n"])
+        for r in rows
+        if not is_rolling(str(r["session_id"]))
+    }
+
+
+def unread_chat_count(caller_person_id: int, db_path: Path = DB_PATH) -> int:
+    """How many of the caller's own chats have a reply they haven't read."""
+    if not db_path.exists():
+        return 0
+    with _get_conn(db_path) as conn:
+        return len(_unread_by_session(conn, caller_person_id))
 
 
 _PREVIEW_CHARS = 120
