@@ -69,15 +69,24 @@ def move_turns(
             "VALUES (?, ?, ?, ?, ?, 1)",
             (new_session_id, title, now, now, owner_person_id),
         )
+        # What the old chat is marked as goes with its messages: a chat that
+        # read its owner's mail stays theirs alone (the moved messages may
+        # quote it; when it read is left unknown, which keeps it so for
+        # good), and one a host page wrote in stays marked so.
+        conn.execute(
+            "UPDATE sessions SET mail_private = (SELECT mail_private FROM sessions WHERE session_id = ?), "
+            "host_wrote = (SELECT host_wrote FROM sessions WHERE session_id = ?) WHERE session_id = ?",
+            (session_id, session_id, new_session_id),
+        )
         conn.execute(
             "UPDATE chat_messages SET session_id = ? WHERE session_id = ? AND id > ?",
             (new_session_id, session_id, since),
         )
         cur = conn.execute(
             "INSERT INTO chat_moves (from_session_id, to_session_id, after_message_id, "
-            "first_message_id, last_message_id, message_count, summary, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (session_id, new_session_id, since, ids[0], ids[-1], len(ids), summary, now),
+            "first_message_id, last_message_id, message_count, summary, moved_by, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (session_id, new_session_id, since, ids[0], ids[-1], len(ids), summary, owner_person_id, now),
         )
         conn.execute(
             "INSERT OR IGNORE INTO session_shares (session_id, person_id, shared_by_person_id, created_at) "
@@ -122,6 +131,16 @@ def undo_move(move_id: int, db_path: Path = DB_PATH) -> str | None:
         conn.execute("UPDATE chat_moves SET undone_at = ? WHERE id = ?", (now, move_id))
         conn.execute("UPDATE sessions SET updated_at = ? WHERE session_id = ?", (now, from_id))
         return str(from_id)
+
+
+def forget_chat(session_id: str, conn: Any) -> None:
+    """A chat is being deleted: the moves into or out of it go with it, so
+    a new chat that later takes its id (any web chat id is free once
+    deleted) never inherits its background, its notes or its Undo."""
+    conn.execute(
+        "DELETE FROM chat_moves WHERE from_session_id = ? OR to_session_id = ?",
+        (session_id, session_id),
+    )
 
 
 def get_move(move_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:

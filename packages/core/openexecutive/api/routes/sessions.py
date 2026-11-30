@@ -953,6 +953,17 @@ def keep_branch_offer(session_id: str, request: Request) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+def _forget_turn_marks(session_id: str) -> None:
+    """What the chat's last turn left waiting on a go, and its flags, were
+    the moved turn's: the old chat's new last reply never shows them."""
+    from openexecutive.orchestrator import outside_content
+
+    prefix = f"{session_id}|"
+    for store in (outside_content._HELD, outside_content._FLAGS):
+        for key in [k for k in store if k.startswith(prefix)]:
+            store.pop(key, None)
+
+
 class MoveRequest(BaseModel):
     """The reply whose turn the move starts at: that turn (the person's
     message and its answer) and everything after it go to the new chat."""
@@ -1027,6 +1038,7 @@ async def move_to_new_chat(session_id: str, body: MoveRequest, request: Request)
         moved = chat_branch.move_turns(session_id, body.from_reply_id, new_id, title, summary, owner)
         if moved is not None:
             chat_branch.close_offer(session_id)
+            _forget_turn_marks(session_id)
             forget_session(session_id)
             forget_session(new_id)
     finally:
@@ -1056,21 +1068,32 @@ class UndoMoveResponse(BaseModel):
 
 @router.post("/sessions/moves/{move_id}/undo", response_model=UndoMoveResponse)
 async def undo_move_route(move_id: int, request: Request) -> UndoMoveResponse:
-    """Put moved messages back where they were and remove the new chat. 409
-    once the new chat has moved on (a new message there)."""
+    """Put moved messages back where they were and remove the new chat. Only
+    the person who made the move, while they still own the chat it came
+    from; anyone else gets the same 404 as for an unknown move. 409 while
+    either chat is answering, and once the new chat has moved on (a new
+    message there)."""
     move = chat_branch.get_move(move_id)
-    if move is None:
-        raise HTTPException(status_code=404, detail="Move not found")
+    caller = _resolve_caller_person_id(request)
+    if move is None or caller is None or move.get("moved_by") != caller:
+        raise HTTPException(status_code=404, detail="Session not found")
     owner = _require_owner(request, str(move["from_session_id"]))
     to_id = str(move["to_session_id"])
+    from_id = str(move["from_session_id"])
     lock = await _acquire_session_turn(to_id, 0.5)
     if lock is None:
         raise HTTPException(status_code=409, detail="The Executive is still answering in that chat.")
     try:
-        back = chat_branch.undo_move(move_id)
-        if back is not None:
-            forget_session(to_id)
-            forget_session(back)
+        back_lock = await _acquire_session_turn(from_id, 0.5)
+        if back_lock is None:
+            raise HTTPException(status_code=409, detail="The Executive is still answering in this chat.")
+        try:
+            back = chat_branch.undo_move(move_id)
+            if back is not None:
+                forget_session(to_id)
+                forget_session(back)
+        finally:
+            _release_session_turn(from_id, back_lock)
     finally:
         _release_session_turn(to_id, lock)
     if back is None:

@@ -655,6 +655,7 @@ def initialize_db(db_path: Path | None = None) -> None:
                 last_message_id  INTEGER NOT NULL,
                 message_count    INTEGER NOT NULL,
                 summary          TEXT NOT NULL DEFAULT '',
+                moved_by         INTEGER,
                 created_at       TEXT NOT NULL,
                 undone_at        TEXT
             )

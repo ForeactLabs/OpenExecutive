@@ -240,3 +240,45 @@ def test_move_is_for_the_owners_web_chats(
     assert client.post(f"/sessions/{sid}/move", json={"from_reply_id": _reply_ids(sid)[0]}, headers=ALEX).status_code == 409
     tg = _sentry_then_stripe(people["alex"], "telegram:42")
     assert client.post(f"/sessions/{tg}/move", json={"from_reply_id": _reply_ids(tg)[1]}, headers=ALEX).status_code == 409
+
+
+def test_a_chat_that_read_mail_stays_private_after_the_move(people: dict[str, int]) -> None:
+    sid = _sentry_then_stripe(people["alex"])
+    session_store.mark_mail_private(sid, people["alex"], history_len=4)
+    chat_branch.move_turns(sid, _reply_ids(sid)[1], "web-2", "Stripe", "", people["alex"])
+    assert session_store.session_mail_private("web-2")
+    assert session_store.mail_read_at("web-2") is None
+
+
+def test_deleting_either_chat_drops_its_moves(people: dict[str, int]) -> None:
+    sid = _sentry_then_stripe(people["alex"])
+    moved = chat_branch.move_turns(sid, _reply_ids(sid)[1], "web-2", "Stripe", "- bg", people["alex"])
+    assert moved is not None
+    session_store.delete_session(sid)
+    # A chat that later takes the deleted id inherits nothing from it.
+    assert chat_branch.carried("web-2") is None and chat_branch.get_move(moved["move_id"]) is None
+    session_store.create_session(sid, "Someone's new chat", "2026-11-30T19:00:00+00:00", caller_person_id=people["sabin"])
+    assert chat_branch.moves_out(sid) == []
+
+
+def test_only_whoever_made_the_move_can_undo_it(
+    client: TestClient, people: dict[str, int], llm: list[tuple[str, str]]
+) -> None:
+    sid = _sentry_then_stripe(people["alex"])
+    body = client.post(f"/sessions/{sid}/move", json={"from_reply_id": _reply_ids(sid)[1]}, headers=ALEX).json()
+    unknown = client.post("/sessions/moves/999/undo", headers=SABIN)
+    other = client.post(f"/sessions/moves/{body['move_id']}/undo", headers=SABIN)
+    assert unknown.status_code == other.status_code == 404
+    assert unknown.json() == other.json()
+    assert len(session_store.load_messages(body["session_id"])) == 4
+
+
+def test_a_move_takes_the_held_steps_of_the_moved_turn_with_it(
+    client: TestClient, people: dict[str, int], llm: list[tuple[str, str]]
+) -> None:
+    from openexecutive.orchestrator import outside_content
+
+    sid = _sentry_then_stripe(people["alex"])
+    outside_content._HELD[f"{sid}|{people['alex']}"] = (("Send the email",), 0.0, frozenset())
+    client.post(f"/sessions/{sid}/move", json={"from_reply_id": _reply_ids(sid)[1]}, headers=ALEX)
+    assert f"{sid}|{people['alex']}" not in outside_content._HELD
