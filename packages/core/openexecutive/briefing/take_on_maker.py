@@ -716,9 +716,9 @@ def _to_themself(title: str, to: str, me: list[tuple[str, str]], others: list[tu
     to = to.strip()
     addresses = {a.lower() for a in _EMAIL_RE.findall(to)}
     if addresses:
-        if addresses & mine:
-            return True
-    elif to and is_me(to):
+        # Addressed: the address decides, whatever the title says.
+        return bool(addresses & mine)
+    if to and is_me(to):
         return True
     return any(is_me(first + rest) for first, rest in _TELLS_RE.findall(title))
 

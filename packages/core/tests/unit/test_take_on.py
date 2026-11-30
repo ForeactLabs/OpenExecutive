@@ -1447,6 +1447,13 @@ def test_no_step_goes_to_the_person_it_is_offered_to() -> None:
         "I can remind Dana Smith about the unpaid invoice", "I can chase the invoice",
         "I can get Dana's travel booked", "I can ask Dana whether it's still on",
     ]
+    # A To with someone else's address goes to them, whatever the title says
+    # (Dana Smith only in a meeting the pass read).
+    met = maker.Inputs("MEETINGS THAT ENDED TODAY\n- Renewal call with Dana Smith <dana@cust.example>", calendar=False,
+                       apps=[], team=[], me=[("Dana Ross", "dana@co.example")])
+    renewal = [{"kind": "followup", "title": "I can ask Dana whether the renewal is signed",
+                "preview": [{"label": "To", "value": "dana@cust.example"}]}]
+    assert [o.title for o in maker.check(renewal, met, set())] == ["I can ask Dana whether the renewal is signed"]
     # The reader in their own inbox (a note to self) is not a namesake.
     self_note = maker.Inputs("INBOUND\n- x", calendar=False, apps=[], team=[], me=[("Rufus Smith", "rufus@co.example")],
                              senders=[("Rufus Smith", "rufus@co.example")])
