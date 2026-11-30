@@ -788,6 +788,10 @@ def _keep_address(who: str, email: str, *, number: str = "") -> bool:
 def _archived_address(address: str) -> bool:
     from openexecutive.people import store as people_store
 
+    # A merged entry keeps its address on the deleted row; when someone on
+    # People holds it now, it is theirs, not a removed one.
+    if people_store.find_person_by_address(address, include_contacts=True) is not None:
+        return False
     for person in people_store.list_people(include_archived=True, include_contacts=True):
         if person.archived and address in {changes.norm(a) for a in [person.email, *person.email_aliases] if a}:
             return True

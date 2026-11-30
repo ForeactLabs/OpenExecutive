@@ -240,3 +240,36 @@ def test_a_primary_address_taken_mid_merge_is_a_merge_error(monkeypatch: pytest.
         merge_into(wrong, right)
     assert people_store.get_person(right).email is None  # type: ignore[union-attr]
     assert people_store.get_person(wrong).archived is False  # type: ignore[union-attr]
+
+
+def test_a_merged_address_is_not_a_removed_one() -> None:
+    from openexecutive.people.contact_keeper import _archived_address
+
+    wrong = _contact("q117", email="q117@home.example")
+    right = _contact("Quinton")
+    merge_into(wrong, right)
+    # The deleted row keeps it, but Quinton holds it now.
+    assert not _archived_address("q117@home.example")
+    gone = _contact("Old Name", email="old@home.example")
+    people_store.archive_person(gone)
+    assert _archived_address("old@home.example")
+
+
+def test_merge_chip_names_the_right_person() -> None:
+    import json
+
+    from openexecutive.orchestrator.action_chips import summarize_action
+
+    chip = summarize_action(
+        tool_name="archive_person",
+        tool_input={"person_id": 7, "merge_into_person_id": 3},
+        tool_result=json.dumps({"status": "merged", "person_id": 7, "into": 3, "full_name": "Quinton"}),
+    )
+    assert chip is not None
+    assert chip["summary"] == "Merged #7 into Quinton"
+    assert chip["link"] == "/people/3"
+    deleted = summarize_action(
+        tool_name="archive_person", tool_input={"person_id": 7},
+        tool_result=json.dumps({"status": "archived", "person_id": 7}),
+    )
+    assert deleted is not None and deleted["summary"] == "Deleted person #7"
