@@ -1245,3 +1245,11 @@ def test_a_name_that_is_only_the_address_is_no_name() -> None:
     assert keeper.Seen(names=["q117"]).name("q117@home.example") == ""
     assert keeper.Seen(names=["q117", "Quinton Johnson"]).name("q117@home.example") == "Quinton Johnson"
     assert keeper.Seen(names=["Priya Shah"]).name("priya.shah@example.com") == "Priya Shah"
+
+
+def test_a_told_address_is_not_kept_under_a_name_that_only_spells_it(owner: int) -> None:
+    # "q117" for q117@ is the start of the address, not a name.
+    assert keeper._keep_address("q117", "q117@home.example") is False
+    assert people_store.find_person_by_address("q117@home.example", include_contacts=True) is None
+    # A real name for the same kind of address is kept.
+    assert keeper._keep_address("John", "john@x.example") is True

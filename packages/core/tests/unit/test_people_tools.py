@@ -285,6 +285,9 @@ def test_upsert_will_not_name_a_new_person_after_their_address() -> None:
     assert "q117@home.example" not in {p.email for p in people_store.list_people(include_contacts=True)}
     ok = _call(handle_upsert_person, {"full_name": "Quinton Johnson", "email": "q117@home.example", "kind": "contact"})
     assert ok["status"] == "ok"
+    # A first name that is also the address's start is still a name.
+    john = _call(handle_upsert_person, {"full_name": "John", "email": "john@x.example", "kind": "contact"})
+    assert john["status"] == "ok"
 
 
 # --------------------------------------------------------------------------- #
