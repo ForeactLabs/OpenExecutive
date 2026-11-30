@@ -33,7 +33,7 @@ test("texts card: a hidden tab waits, and coming back looks at once", () => {
 
 test("texts card: its own job on the Delegate page, only where Texts is available", () => {
   const page = readFileSync(new URL("../src/app/delegate/page.tsx", import.meta.url), "utf8");
-  assert.ok(page.includes("{view === TEXTS_ANCHOR && <TextsCard />}"));
+  assert.ok(/<div hidden=\{view !== TEXTS_ANCHOR\}>\s*<TextsCard \/>/.test(page));
   // No card at all while texts are off here.
   assert.ok(page.includes("{texts?.available && ("));
   // Your email no longer holds it.

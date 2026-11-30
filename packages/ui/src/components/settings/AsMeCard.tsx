@@ -202,6 +202,15 @@ export default function AsMeCard({
       </div>
 
       {standing && state === "loading" && <PageSpinner />}
+      {standing && !moving && (state === "error" || state === "hidden") && (
+        <SettingsCard>
+          <p className="text-[15px] text-fg-muted leading-relaxed">
+            {state === "error"
+              ? "Couldn't load your standing work. Reload the page to try again."
+              : "Standing work isn't available to you here."}
+          </p>
+        </SettingsCard>
+      )}
       {moving && (
       <div className="flex min-w-0 flex-col gap-4">
         {state === "loading" && <PageSpinner />}
