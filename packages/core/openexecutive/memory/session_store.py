@@ -373,8 +373,19 @@ def _unread_by_session(conn: Any, caller_person_id: int) -> dict[str, int]:
     return {
         str(r["session_id"]): int(r["n"])
         for r in rows
-        if not is_rolling(str(r["session_id"]))
+        if not _read_in_chat_app(str(r["session_id"]))
     }
+
+
+# The chat apps' namespaces (the web's `sessionChannel` reads the same ones):
+# their conversations, threads and email threads included, are read there.
+_CHAT_APP_PREFIXES = ("slack:", "telegram:", "discord:", "email:", "google_chat:")
+
+
+def _read_in_chat_app(session_id: str) -> bool:
+    """Whether a conversation is read in a chat app (or by email), not here:
+    any of the apps' namespaces, or a stream an adapter cuts (``is_rolling``)."""
+    return session_id.startswith(_CHAT_APP_PREFIXES) or is_rolling(session_id)
 
 
 def unread_chat_count(caller_person_id: int, db_path: Path = DB_PATH) -> int:

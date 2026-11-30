@@ -112,9 +112,13 @@ def test_the_persons_own_words_are_never_new(db: Path) -> None:
     assert unread_chat_count(1, db_path=db) == 0
 
 
-def test_a_chat_app_conversation_is_left_out(db: Path) -> None:
-    create_session("telegram:42", "Telegram", AT, caller_person_id=1, db_path=db)
-    save_message("telegram:42", "assistant", "Evening digest", db_path=db)
+@pytest.mark.parametrize(
+    "sid",
+    ["telegram:42", "slack:thread:C1:1700000000.1", "discord:thread:9", "email:thread-abc", "google_chat:spaces/AAA"],
+)
+def test_a_chat_app_conversation_is_left_out(db: Path, sid: str) -> None:
+    create_session(sid, "Elsewhere", AT, caller_person_id=1, db_path=db)
+    save_message(sid, "assistant", "Answered there", db_path=db)
     assert unread_chat_count(1, db_path=db) == 0
 
 
