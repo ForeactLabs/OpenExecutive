@@ -2692,7 +2692,7 @@ memory:
     in the old chat. The chat's kept files (conversation_files) are copied
     over, mail marks kept, what other stores keep per turn (booked texts, review
     turns, knowledge-gap and repeat asks) follows them (Drive-read memory
-    stays), and a member shared on one side only sees the
+    is copied), and a member shared on one side only sees the
     background, not the other chat's id or title.
     A move from an earlier point carries an earlier move's note along;
     Undo brings back the notes of moves made out of the chat it removes. The new chat keeps up to three lines of background

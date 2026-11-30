@@ -92,6 +92,7 @@ def move_turns(
             "SELECT created_at FROM chat_messages WHERE id = ?", (since,)
         ).fetchone()
         _repoint_turn_rows(conn, session_id, new_session_id, str(cut["created_at"]))
+        _copy_drive_memory(conn, session_id, new_session_id)
         # An earlier move out of the part that moved now leaves its note
         # (and its Undo) in the new chat, under the reply it follows.
         conn.execute(
@@ -196,6 +197,32 @@ def _repoint_turn_rows(conn: Any, from_id: str, to_id: str, since: str | None) -
             f"UPDATE {table} SET {column} = ? "  # noqa: S608 - constant names only
             f"WHERE {column} = ? AND (? IS NULL OR {written} > ?)",
             (to_id, from_id, since, since),
+        )
+
+
+_DRIVE_FILE_COLUMNS = (
+    "person_id, file_id, name, mime_type, link, summary, opened, found_by, first_seen_at, last_seen_at"
+)
+
+
+def _copy_drive_memory(conn: Any, from_id: str, to_id: str) -> None:
+    """The Drive files and searches the old chat remembers (memory.drive_reads)
+    are the new chat's too: "the file you opened" there still finds it. Copied,
+    not moved, since that memory is the whole chat's, not one turn's."""
+    present = {
+        str(r[0]) for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+    }
+    if "session_drive_files" in present:
+        conn.execute(
+            f"INSERT OR IGNORE INTO session_drive_files (session_id, {_DRIVE_FILE_COLUMNS}) "  # noqa: S608
+            f"SELECT ?, {_DRIVE_FILE_COLUMNS} FROM session_drive_files WHERE session_id = ?",
+            (to_id, from_id),
+        )
+    if "session_drive_searches" in present:
+        conn.execute(
+            "INSERT INTO session_drive_searches (session_id, person_id, query, result_count, searched_at) "
+            "SELECT ?, person_id, query, result_count, searched_at FROM session_drive_searches WHERE session_id = ?",
+            (to_id, from_id),
         )
 
 

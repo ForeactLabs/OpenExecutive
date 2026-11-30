@@ -562,3 +562,23 @@ def test_no_undo_once_the_reply_it_followed_was_redone(people: dict[str, int]) -
     session_store.save_message(sid, "assistant", "3 active paid subscriptions.")
     assert chat_branch.undo_move(moved["move_id"]) is None
     assert len(session_store.load_messages("web-2")) == 2
+
+
+def test_the_new_chat_remembers_the_drive_files_the_old_one_opened(people: dict[str, int]) -> None:
+    import sqlite3
+
+    from openexecutive.memory import drive_reads
+
+    sid = _sentry_then_stripe(people["alex"])
+    path = episodic.DB_PATH
+    with sqlite3.connect(path) as conn:
+        conn.executescript(drive_reads._SCHEMA)
+        conn.execute(
+            "INSERT INTO session_drive_files (session_id, person_id, file_id, name, first_seen_at, last_seen_at) "
+            "VALUES (?, ?, 'f1', 'Stripe pricing.docx', '2026-11-30T18:00:00+00:00', '2026-11-30T18:00:00+00:00')",
+            (sid, people["alex"]),
+        )
+    assert chat_branch.move_turns(sid, _reply_ids(sid)[1], "web-2", "Stripe", "", people["alex"]) is not None
+    with sqlite3.connect(path) as conn:
+        names = conn.execute("SELECT session_id, name FROM session_drive_files ORDER BY session_id").fetchall()
+    assert names == [(sid, "Stripe pricing.docx"), ("web-2", "Stripe pricing.docx")]
