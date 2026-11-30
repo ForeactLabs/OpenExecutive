@@ -147,6 +147,20 @@ def forget_chat(session_id: str, conn: Any) -> None:
     )
 
 
+def source_moved_on(move: dict[str, Any], db_path: Path = DB_PATH) -> bool:
+    """Whether the chat a move came out of has messages after the point it
+    was moved from, so the moved turn, put back, would no longer be its
+    last."""
+    if not move.get("from_session_id") or not db_path.exists():
+        return False
+    with _get_conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT 1 FROM chat_messages WHERE session_id = ? AND id > ? LIMIT 1",
+            (move["from_session_id"], move["after_message_id"]),
+        ).fetchone()
+    return row is not None
+
+
 def get_move(move_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
     """One move that still stands, or None."""
     if not db_path.exists():

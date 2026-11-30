@@ -953,17 +953,17 @@ def keep_branch_offer(session_id: str, request: Request) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-def _carry_turn_marks(from_id: str, to_id: str) -> None:
+def _carry_turn_marks(from_id: str, to_id: str | None) -> None:
     """What the chat's last turn left waiting on a go, and its flags, belong
     to the moved turn, which is now the other chat's last: they go with it,
-    so Approve there still runs them and the old chat never shows them."""
+    so Approve there still runs them and the old chat never shows them. ``to_id`` None drops them."""
     from openexecutive.orchestrator import outside_content
 
     prefix = f"{from_id}|"
     for store in (outside_content._HELD, outside_content._FLAGS):
         for key in [k for k in store if k.startswith(prefix)]:
             value = store.pop(key, None)
-            if value is not None:
+            if value is not None and to_id is not None:
                 store[f"{to_id}|{key[len(prefix):]}"] = value  # type: ignore[assignment]
 
 
@@ -1091,9 +1091,16 @@ async def undo_move_route(move_id: int, request: Request) -> UndoMoveResponse:
         if back_lock is None:
             raise HTTPException(status_code=409, detail="The Executive is still answering in this chat.")
         try:
+            # The moved turn's held steps go back only while it would be the
+            # old chat's last turn again; once that chat moved on, a go
+            # there is about its own last turn, so they are dropped.
+            moved_on = chat_branch.source_moved_on(move)
             back = chat_branch.undo_move(move_id)
             if back is not None:
-                _carry_turn_marks(to_id, back)
+                if moved_on:
+                    _carry_turn_marks(to_id, None)
+                else:
+                    _carry_turn_marks(to_id, back)
                 forget_session(to_id)
                 forget_session(back)
                 # The rest of what a delete clears (files, reviews, repeat

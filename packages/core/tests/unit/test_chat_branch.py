@@ -295,3 +295,22 @@ def test_a_move_takes_the_held_steps_of_the_moved_turn_with_it(
     body = client.post(f"/sessions/{sid}/move", json={"from_reply_id": _reply_ids(sid)[1]}, headers=ALEX).json()
     assert f"{sid}|{people['alex']}" not in outside_content._HELD
     assert outside_content._HELD.pop(f"{body['session_id']}|{people['alex']}") == held
+
+
+def test_undo_after_the_old_chat_moved_on_drops_the_moved_turns_held_steps(
+    client: TestClient, people: dict[str, int], llm: list[tuple[str, str]]
+) -> None:
+    from openexecutive.orchestrator import outside_content
+
+    sid = _sentry_then_stripe(people["alex"])
+    key = f"{sid}|{people['alex']}"
+    outside_content._HELD[key] = (("Send the email to Dana",), 0.0, frozenset())
+    body = client.post(f"/sessions/{sid}/move", json={"from_reply_id": _reply_ids(sid)[1]}, headers=ALEX).json()
+    # The old chat carries on and its new last turn holds something else.
+    session_store.save_message(sid, "user", "what about Sentry 2T?", sender_person_id=people["alex"])
+    session_store.save_message(sid, "assistant", "Looking at it.")
+    own = (("Assign 2T",), 0.0, frozenset())
+    outside_content._HELD[key] = own
+    assert client.post(f"/sessions/moves/{body['move_id']}/undo", headers=ALEX).status_code == 200
+    assert outside_content._HELD.pop(key) == own
+    assert f"{body['session_id']}|{people['alex']}" not in outside_content._HELD
