@@ -220,6 +220,92 @@ def get_unread(request: Request) -> UnreadChats:
     return UnreadChats(chats=unread_chat_count(caller))
 
 
+class SideChat(BaseModel):
+    """One side chat of the caller's main chat (``memory.side_chats``)."""
+
+    session_id: str
+    title: str
+    # The specialist leading it (``lead``, its registry name) and its plain
+    # name; both "" for a regular chat with the Executive.
+    lead: str
+    lead_name: str
+    status: Literal["working", "needs_you", "done"]
+    line: str
+    report: str
+    created_at: str
+    updated_at: str
+    done_at: str | None = None
+
+
+class MainChat(BaseModel):
+    """The caller's main chat: where they talk to the Executive, the side
+    chats it started there still shown (every one not done, then the ones
+    done this week), and its summary of older talk (``so_far``)."""
+
+    session_id: str
+    title: str
+    so_far: str
+    side_chats: list[SideChat]
+
+
+def _main_chat(caller: int) -> MainChat:
+    import uuid
+
+    from openexecutive.delegation.send_from import executive_name
+    from openexecutive.memory import side_chats
+
+    main_id = side_chats.ensure_main_chat(caller, executive_name(), str(uuid.uuid4()))
+    meta = get_session_metadata(main_id) or {}
+    so_far, _ = side_chats.summary_of(main_id)
+    rows = side_chats.side_chats_of(main_id)
+    return MainChat(
+        session_id=main_id,
+        title=str(meta.get("title") or executive_name()),
+        so_far=so_far,
+        side_chats=[
+            SideChat(
+                session_id=r["session_id"], title=r["title"], lead=r["lead"],
+                lead_name=side_chats.lead_name(r["lead"]), status=r["status"], line=r["line"],
+                report=r["report"], created_at=r["created_at"], updated_at=r["updated_at"],
+                done_at=r["done_at"],
+            )
+            for r in rows
+        ],
+    )
+
+
+@router.get("/sessions/main", response_model=MainChat)
+async def get_main_chat(request: Request) -> MainChat:
+    """The caller's main chat, made the first time they ask for it, named
+    after the Executive. 404 for a caller the roster doesn't know (they have
+    no chats to keep)."""
+    caller = _resolve_caller_person_id(request)
+    if caller is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return await asyncio.to_thread(_main_chat, caller)
+
+
+class SoFarRequest(BaseModel):
+    so_far: str = Field(max_length=2000)
+
+
+@router.put("/sessions/main/so-far", response_model=MainChat)
+async def put_main_chat_so_far(body: SoFarRequest, request: Request) -> MainChat:
+    """Correct the main chat's summary of older talk in the caller's own
+    words. It is what the Executive reads from then on, and later talk is
+    folded into it."""
+    from openexecutive.memory import side_chats
+
+    caller = _resolve_caller_person_id(request)
+    if caller is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    main_id = await asyncio.to_thread(side_chats.main_chat_of, caller)
+    if main_id is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    await asyncio.to_thread(side_chats.set_summary, main_id, body.so_far.strip())
+    return await asyncio.to_thread(_main_chat, caller)
+
+
 @router.get("/sessions/topics", response_model=ChatTopics, response_model_exclude_none=True)
 async def get_topics(request: Request) -> ChatTopics:
     """The caller's chat topics. The first time, and whenever chats are

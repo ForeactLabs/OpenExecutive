@@ -1962,6 +1962,11 @@ async def _run_chat_turn(
                     "chat.turn_persisted turn_id=%s is_first_turn=%s disconnected=%s stopped=%s",
                     turn_id, is_first_turn, client_disconnected, stopped,
                 )
+                # A main chat that handed work on, or a side chat whose turn
+                # reports back to its main chat (memory.side_chats).
+                from openexecutive.api import side_chat_runs
+
+                side_chat_runs.after_turn(request, session)
 
                 # First-turn rename: replace the truncated-message
                 # placeholder set by create_session() with a Haiku-generated

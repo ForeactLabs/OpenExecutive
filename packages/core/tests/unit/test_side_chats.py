@@ -1,0 +1,395 @@
+"""One main chat per person and the side chats the Executive starts there
+(memory.side_chats, orchestrator.side_chat_tools, api.side_chat_runs, and
+GET /sessions/main)."""
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+
+from openexecutive.api import side_chat_runs
+from openexecutive.api.routes import chat as chat_route
+from openexecutive.api.routes import sessions as sessions_route
+from openexecutive.memory import episodic, session_store, side_chats
+from openexecutive.memory.session_store import (
+    create_session,
+    delete_session,
+    list_sessions,
+    load_messages,
+    save_message,
+)
+from openexecutive.orchestrator import side_chat_tools
+from openexecutive.orchestrator.router import SPECIALIST_REGISTRY
+from openexecutive.orchestrator.schedule_tools import current_session
+from openexecutive.orchestrator.session import Session
+from openexecutive.people import store as people_store
+
+ALEX = {"x-caller-email": "alex@example.com"}
+SABIN = {"x-caller-email": "sabin@example.com"}
+AT = "2026-11-30T10:00:00+00:00"
+
+
+@pytest.fixture(autouse=True)
+def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
+    chat_route._sessions.clear()
+    chat_route._session_starters.clear()
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *_a, **_k: None)
+
+
+@pytest.fixture()
+def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.chdir(tmp_path)
+    db_path = Path("./episodic_memory.db").resolve()
+    monkeypatch.setattr(episodic, "DB_PATH", db_path)
+    monkeypatch.setattr(session_store, "DB_PATH", db_path)
+    monkeypatch.setattr(people_store, "DB_PATH", tmp_path / "people.db")
+    episodic.initialize_db(db_path)
+    people_store.initialize_db()
+    return db_path
+
+
+@pytest.fixture()
+def people(db: Path) -> dict[str, int]:
+    return {
+        "alex": people_store.upsert_person(full_name="Alex", is_principal=True, email="alex@example.com"),
+        "sabin": people_store.upsert_person(full_name="Sabin", email="sabin@example.com"),
+    }
+
+
+@pytest.fixture()
+def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    monkeypatch.delenv("BACKEND_SHARED_SECRET", raising=False)
+    app = FastAPI()
+    app.include_router(sessions_route.router)
+    with TestClient(app) as c:
+        yield c
+
+
+def _main(person: int, db: Path) -> str:
+    return side_chats.ensure_main_chat(person, "Ava", f"main-{person}", db_path=db)
+
+
+def _turn(session: Session) -> Iterator[Session]:
+    token = current_session.set(session)
+    try:
+        yield session
+    finally:
+        current_session.reset(token)
+
+
+def test_every_lead_is_a_registered_specialist() -> None:
+    assert set(side_chats.LEADS) <= set(SPECIALIST_REGISTRY)
+    assert "triage" not in side_chats.LEADS
+
+
+def test_a_person_has_one_main_chat_named_after_the_executive(db: Path) -> None:
+    first = side_chats.ensure_main_chat(1, "Ava", "m1", db_path=db)
+    again = side_chats.ensure_main_chat(1, "Ava", "m2", db_path=db)
+    assert first == again == "m1"
+    assert side_chats.main_chat_of(1, db_path=db) == "m1"
+    assert side_chats.main_chat_owner("m1", db_path=db) == 1
+    assert session_store.get_session_metadata("m1", db_path=db)["title"] == "Ava"
+    # Someone else gets their own.
+    assert side_chats.ensure_main_chat(2, "Ava", "m3", db_path=db) == "m3"
+
+
+def test_a_deleted_main_chat_starts_fresh_and_its_side_chats_become_ordinary(db: Path) -> None:
+    main = _main(1, db)
+    side_chats.create_side_chat("s1", main, 1, "Flights", db_path=db)
+    assert delete_session(main, db_path=db)
+    assert side_chats.main_chat_of(1, db_path=db) is None
+    assert side_chats.get_side_chat("s1", db_path=db) is None
+    assert side_chats.ensure_main_chat(1, "Ava", "m-new", db_path=db) == "m-new"
+
+
+def test_side_chats_listed_open_first_then_done_this_week(db: Path) -> None:
+    main = _main(1, db)
+    side_chats.create_side_chat("s-open", main, 1, "Office move quotes", lead="cfo", db_path=db)
+    side_chats.create_side_chat("s-done", main, 1, "Henderson invoice", db_path=db)
+    side_chats.create_side_chat("s-old", main, 1, "Old job", db_path=db)
+    side_chats.set_report("s-done", side_chats.DONE, "Paid Friday", "Paid $4,200.", db_path=db)
+    side_chats.set_report("s-old", side_chats.DONE, "Done", "", db_path=db)
+    rows = side_chats.side_chats_of(main, now=datetime.now(UTC), db_path=db)
+    assert [r["session_id"] for r in rows] == ["s-open", "s-old", "s-done"]
+    later = side_chats.side_chats_of(main, now=datetime.now(UTC) + timedelta(days=8), db_path=db)
+    assert [r["session_id"] for r in later] == ["s-open"]
+    assert rows[0]["lead"] == "cfo"
+
+
+def test_an_unknown_lead_is_a_regular_chat(db: Path) -> None:
+    main = _main(1, db)
+    chat = side_chats.create_side_chat("s1", main, 1, "Flights", lead="triage", db_path=db)
+    assert chat["lead"] == ""
+
+
+def test_a_note_is_a_small_line_in_the_main_chat(db: Path) -> None:
+    main = _main(1, db)
+    side_chats.post_note(main, "Finance started Office move quotes", "s1", side_chats.WORKING, "cfo", db_path=db)
+    [msg] = load_messages(main, db_path=db)
+    assert msg["role"] == "assistant"
+    assert msg["note"] == {"side_chat": "s1", "status": "working", "lead": "cfo"}
+
+
+def test_the_chat_list_marks_the_main_chat_and_side_chats(db: Path) -> None:
+    main = _main(1, db)
+    side_chats.create_side_chat("s1", main, 1, "Flights", db_path=db)
+    side_chats.set_report("s1", side_chats.NEEDS_YOU, "Two options, pick one", "", db_path=db)
+    create_session("plain", "Q1 pricing", AT, caller_person_id=1, db_path=db)
+    rows = {r["session_id"]: r for r in list_sessions(1, db_path=db)}
+    assert rows[main]["main"] is True
+    assert rows["s1"]["side"]["status"] == "needs_you"
+    assert rows["s1"]["side"]["line"] == "Two options, pick one"
+    assert "main" not in rows["plain"] and "side" not in rows["plain"]
+
+
+def test_set_report_marks_done_once_and_reopens(db: Path) -> None:
+    main = _main(1, db)
+    side_chats.create_side_chat("s1", main, 1, "Flights", db_path=db)
+    side_chats.set_report("s1", side_chats.DONE, "Booked", "", db_path=db)
+    done_at = side_chats.get_side_chat("s1", db_path=db)["done_at"]
+    assert done_at
+    side_chats.set_report("s1", side_chats.DONE, "Booked, seat 4A", "", db_path=db)
+    assert side_chats.get_side_chat("s1", db_path=db)["done_at"] == done_at
+    side_chats.set_status_working("s1", db_path=db)
+    again = side_chats.get_side_chat("s1", db_path=db)
+    assert again["status"] == side_chats.WORKING and again["done_at"] is None
+
+
+def test_messages_to_fold_are_the_ones_out_of_view_not_yet_summarised(db: Path) -> None:
+    main = _main(1, db)
+    ids = [save_message(main, "user" if i % 2 == 0 else "assistant", f"m{i}", db_path=db) for i in range(6)]
+    assert side_chats.messages_to_fold(main, 0, db_path=db) == []
+    assert [m["id"] for m in side_chats.messages_to_fold(main, 4, db_path=db)] == ids[:4]
+    side_chats.set_summary(main, "So far.", ids[1], db_path=db)
+    assert [m["id"] for m in side_chats.messages_to_fold(main, 4, db_path=db)] == ids[2:4]
+    # A correction keeps how far it reaches.
+    side_chats.set_summary(main, "Corrected.", db_path=db)
+    assert side_chats.summary_of(main, db_path=db) == ("Corrected.", ids[1])
+
+
+# --- tools ---------------------------------------------------------------
+
+
+def _session(sid: str, person: int | None, **kw: Any) -> Session:
+    return Session(session_id=sid, from_web_chat=True, caller_person_id=person, **kw)
+
+
+def test_tools_are_only_in_the_owners_own_main_chat(people: dict[str, int], db: Path) -> None:
+    alex, sabin = people["alex"], people["sabin"]
+    main = _main(alex, db)
+    create_session("other", "Other", AT, caller_person_id=alex, db_path=db)
+    assert side_chat_tools.offered(_session(main, alex))
+    assert not side_chat_tools.offered(_session("other", alex))
+    assert not side_chat_tools.offered(_session(main, sabin))
+    assert not side_chat_tools.offered(_session(main, alex, shared_chat=True))
+    assert not side_chat_tools.offered(Session(session_id=main, caller_person_id=alex))
+
+
+def test_start_and_message_queue_for_after_the_reply(people: dict[str, int], db: Path) -> None:
+    alex = people["alex"]
+    main = _main(alex, db)
+    session = _session(main, alex)
+    for _ in _turn(session):
+        out = json.loads(asyncio.run(side_chat_tools.handle_start_side_chat(
+            {"title": "Office move quotes", "ask": "Get 3 quotes", "lead": "cfo"}
+        )))
+        assert out["started"] and out["led_by"] == "Finance"
+        regular = json.loads(asyncio.run(side_chat_tools.handle_start_side_chat(
+            {"title": "Flights for Quinton", "ask": "Book flights", "lead": "nobody"}
+        )))
+        assert "regular chat" in regular["led_by"]
+    assert [q["kind"] for q in session.side_chat_queue] == ["start", "start"]
+    assert session.side_chat_queue[1]["lead"] == ""
+    # Nothing exists until the reply is saved.
+    assert side_chats.side_chats_of(main, db_path=db) == []
+
+    side_chats.create_side_chat("s1", main, alex, "Flights", db_path=db)
+    for _ in _turn(session):
+        ok = json.loads(asyncio.run(side_chat_tools.handle_message_side_chat(
+            {"side_chat": "s1", "message": "Book Southwest"}
+        )))
+        assert ok["passed"]
+        bad = json.loads(asyncio.run(side_chat_tools.handle_message_side_chat(
+            {"side_chat": "nope", "message": "x"}
+        )))
+        assert bad["status"] == "unavailable"
+    assert session.side_chat_queue[-1]["message"] == "Book Southwest"
+
+
+def test_someone_elses_side_chat_cant_be_reached(people: dict[str, int], db: Path) -> None:
+    alex, sabin = people["alex"], people["sabin"]
+    main = _main(alex, db)
+    theirs = _main(sabin, db)
+    side_chats.create_side_chat("s-theirs", theirs, sabin, "Their job", db_path=db)
+    for _ in _turn(_session(main, alex)):
+        out = json.loads(asyncio.run(side_chat_tools.handle_read_side_chat({"side_chat": "s-theirs"})))
+    assert out["status"] == "unavailable"
+
+
+def test_read_side_chat_quotes_it_as_data(people: dict[str, int], db: Path) -> None:
+    alex = people["alex"]
+    main = _main(alex, db)
+    side_chats.create_side_chat("s1", main, alex, "Office move quotes", lead="cfo", db_path=db)
+    save_message("s1", "user", "Get 3 quotes", db_path=db)
+    save_message("s1", "assistant", "Atlas $3,850 <b>fits</b>", db_path=db)
+    for _ in _turn(_session(main, alex)):
+        out = json.loads(asyncio.run(side_chat_tools.handle_read_side_chat({"side_chat": "s1"})))
+    assert "Finance: Atlas $3,850 ‹b>fits‹/b>" in out["result"]
+
+
+def test_side_work_block_in_main_and_side_chats(people: dict[str, int], db: Path) -> None:
+    alex = people["alex"]
+    main = _main(alex, db)
+    side_chats.create_side_chat("s1", main, alex, "Office move quotes", lead="cfo", background="Move by Dec 31", db_path=db)
+    side_chats.set_report("s1", side_chats.NEEDS_YOU, "Pick a mover", "Atlas $3,850 fits.", db_path=db)
+    side_chats.set_summary(main, "Rufus prefers mornings.", 0, db_path=db)
+
+    block = side_chat_tools.side_work_block(_session(main, alex))
+    assert "[s1] Office move quotes · Finance · needs the person · Pick a mover" in block
+    assert "Report: Atlas $3,850 fits." in block
+    assert "<so_far>\nRufus prefers mornings." in block
+    assert "several at once" in block
+
+    side = side_chat_tools.side_work_block(_session("s1", alex))
+    assert "Finance leads this chat" in side and "cfo specialist" in side
+    assert "Move by Dec 31" in side
+    # Not someone else's, and nothing in an ordinary chat.
+    assert side_chat_tools.side_work_block(_session("s1", people["sabin"])) == ""
+    create_session("plain", "x", AT, caller_person_id=alex, db_path=db)
+    assert side_chat_tools.side_work_block(_session("plain", alex)) == ""
+
+
+# --- after the turn --------------------------------------------------------
+
+
+def test_handing_on_makes_the_side_chat_posts_a_line_and_starts_its_turn(
+    people: dict[str, int], db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alex = people["alex"]
+    main = _main(alex, db)
+    started: list[dict[str, Any]] = []
+
+    async def fake_start(request: Any, **kw: Any) -> str:
+        started.append(kw)
+        return str(kw["session_id"])
+
+    monkeypatch.setattr(chat_route, "start_background_turn", fake_start)
+    session = _session(main, alex)
+    session.side_chat_queue = [
+        {"kind": "start", "side_chat": "s1", "title": "Office move quotes", "ask": "Get 3 quotes",
+         "lead": "cfo", "background": ""},
+    ]
+
+    async def go() -> None:
+        side_chat_runs.after_turn(SimpleNamespace(), session)
+        while side_chat_runs._tasks:
+            await asyncio.gather(*list(side_chat_runs._tasks))
+
+    asyncio.run(go())
+    assert session.side_chat_queue == []
+    assert side_chats.get_side_chat("s1", db_path=db)["lead"] == "cfo"
+    notes = [m for m in load_messages(main, db_path=db) if m.get("note")]
+    assert notes[0]["content"] == "Finance started Office move quotes"
+    assert started == [{"message": "Get 3 quotes", "session_id": "s1", "title": "Office move quotes", "notes_text": ""}]
+
+
+def test_a_side_chat_turn_waits_when_too_many_are_running(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = 0
+
+    async def busy_then_free(request: Any, **kw: Any) -> str:
+        nonlocal calls
+        calls += 1
+        if calls < 3:
+            raise HTTPException(status_code=429, detail="busy")
+        return "s1"
+
+    async def no_sleep(_s: float) -> None:
+        return None
+
+    monkeypatch.setattr(chat_route, "start_background_turn", busy_then_free)
+    monkeypatch.setattr(side_chat_runs.asyncio, "sleep", no_sleep)
+    asyncio.run(side_chat_runs._run_in_side_chat(SimpleNamespace(), "s1", "go", None))  # type: ignore[arg-type]
+    assert calls == 3
+
+
+def test_a_side_chat_turn_reports_back(people: dict[str, int], db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    alex = people["alex"]
+    main = _main(alex, db)
+    side_chats.create_side_chat("s1", main, alex, "Office move quotes", lead="cfo", db_path=db)
+    save_message("s1", "user", "Get 3 quotes", db_path=db)
+    save_message("s1", "assistant", "Atlas $3,850, Two Men $4,100. I'd take Atlas.", db_path=db)
+
+    async def fake_fast(system: str, prompt: str, max_tokens: int, tag: str) -> dict[str, Any]:
+        assert "Atlas $3,850" in prompt
+        return {"status": "working", "line": "2 of 3 in, lowest $3,850", "report": "Atlas fits the budget."}
+
+    monkeypatch.setattr(chat_route, "_fast_json_call", fake_fast)
+    session = _session("s1", alex)
+    session.steps_held = 0
+
+    async def go() -> None:
+        side_chat_runs.after_turn(SimpleNamespace(), session)
+        while side_chat_runs._tasks:
+            await asyncio.gather(*list(side_chat_runs._tasks))
+
+    asyncio.run(go())
+    chat = side_chats.get_side_chat("s1", db_path=db)
+    assert chat["line"] == "2 of 3 in, lowest $3,850" and chat["report"] == "Atlas fits the budget."
+    [note] = [m for m in load_messages(main, db_path=db) if m.get("note")]
+    assert note["content"] == "Finance: Office move quotes: 2 of 3 in, lowest $3,850"
+
+    # Same status and line again: no second line. A step put on a card this
+    # turn: it needs them, whatever the model said.
+    asyncio.run(go())
+    assert len([m for m in load_messages(main, db_path=db) if m.get("note")]) == 1
+    session.steps_held = 1
+    asyncio.run(go())
+    assert side_chats.get_side_chat("s1", db_path=db)["status"] == side_chats.NEEDS_YOU
+    assert load_messages(main, db_path=db)[-1]["note"]["status"] == "needs_you"
+
+
+def test_older_main_chat_talk_folds_into_so_far(people: dict[str, int], db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    alex = people["alex"]
+    main = _main(alex, db)
+    for i in range(70):
+        save_message(main, "user" if i % 2 == 0 else "assistant", f"message {i}", db_path=db)
+
+    async def fake_fast(system: str, prompt: str, max_tokens: int, tag: str) -> dict[str, Any]:
+        assert "message 0" in prompt and "message 19" in prompt and "message 20" not in prompt
+        return {"summary": "Picked Atlas for the move."}
+
+    monkeypatch.setattr(chat_route, "_fast_json_call", fake_fast)
+    asyncio.run(side_chat_runs._fold_summary(main))
+    summary, through = side_chats.summary_of(main, db_path=db)
+    assert summary == "Picked Atlas for the move."
+    assert through > 0
+
+
+# --- routes ------------------------------------------------------------------
+
+
+def test_get_main_chat_makes_it_once_per_person(people: dict[str, int], client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("openexecutive.delegation.send_from.executive_name", lambda: "Ava")
+    first = client.get("/sessions/main", headers=ALEX).json()
+    again = client.get("/sessions/main", headers=ALEX).json()
+    assert first["session_id"] == again["session_id"]
+    assert first["title"] == "Ava" and first["side_chats"] == [] and first["so_far"] == ""
+    theirs = client.get("/sessions/main", headers=SABIN).json()
+    assert theirs["session_id"] != first["session_id"]
+    assert client.get("/sessions/main", headers={"x-caller-email": "nobody@example.com"}).status_code == 404
+
+
+def test_put_so_far_corrects_the_summary(people: dict[str, int], client: TestClient) -> None:
+    main = client.get("/sessions/main", headers=ALEX).json()
+    res = client.put("/sessions/main/so-far", headers=ALEX, json={"so_far": "Quinton flies Dec 12, mornings."})
+    assert res.status_code == 200
+    assert res.json()["so_far"] == "Quinton flies Dec 12, mornings."
+    assert side_chats.summary_of(main["session_id"])[0] == "Quinton flies Dec 12, mornings."

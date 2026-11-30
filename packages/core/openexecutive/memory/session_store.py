@@ -189,7 +189,7 @@ def load_messages(
         return []
     with _get_conn(db_path) as conn:
         rows = conn.execute(
-            "SELECT id, role, content, action_chips, stopped, feedback, sources, sender_person_id, steps "
+            "SELECT id, role, content, action_chips, stopped, feedback, sources, sender_person_id, steps, note "
             "FROM chat_messages "
             "WHERE session_id = ? ORDER BY id",
             (session_id,),
@@ -232,6 +232,15 @@ def load_messages(
                 sources = None
             if isinstance(sources, dict):
                 msg["sources"] = sources
+        # A line about a side chat (memory.side_chats.post_note), which the
+        # main chat shows small, with an Open on that chat.
+        if row["role"] == "assistant" and row["note"]:
+            try:
+                note = json.loads(row["note"])
+            except (ValueError, TypeError):
+                note = None
+            if isinstance(note, dict):
+                msg["note"] = note
         # What the reply did, step by step, for its "What I did" timeline.
         if row["role"] == "assistant" and row["steps"]:
             from openexecutive.orchestrator.turn_timeline import from_saved
@@ -294,9 +303,13 @@ def list_sessions(
         rows = conn.execute(
             """
             SELECT s.session_id, s.title, s.created_at, s.updated_at, s.pinned_at,
-                   s.topic_id, COUNT(m.id) AS message_count, MAX(m.id) AS last_id
+                   s.topic_id, COUNT(m.id) AS message_count, MAX(m.id) AS last_id,
+                   mc.person_id AS main_of, sc.status AS side_status, sc.lead AS side_lead,
+                   sc.line AS side_line, sc.done_at AS side_done_at
             FROM sessions s
             LEFT JOIN chat_messages m ON m.session_id = s.session_id
+            LEFT JOIN main_chats mc ON mc.session_id = s.session_id
+            LEFT JOIN side_chats sc ON sc.session_id = s.session_id
             WHERE s.caller_person_id = ?
             GROUP BY s.session_id
             ORDER BY s.pinned_at IS NULL, s.pinned_at DESC, s.updated_at DESC
@@ -337,6 +350,16 @@ def list_sessions(
         item["preview"] = _preview(msg["role"], msg["content"], mine=mine) if msg is not None else None
         if unread.get(row["session_id"]):
             item["unread"] = unread[row["session_id"]]
+        # Their main chat, and the side chats it started (memory.side_chats).
+        if row["main_of"] is not None:
+            item["main"] = True
+        if row["side_status"] is not None:
+            item["side"] = {
+                "status": row["side_status"],
+                "lead": row["side_lead"] or "",
+                "line": row["side_line"] or "",
+                "done_at": row["side_done_at"],
+            }
         out.append(item)
     return out
 
@@ -693,6 +716,9 @@ def delete_session(session_id: str, db_path: Path = DB_PATH) -> bool:
         from openexecutive.memory.chat_branch import forget_chat
 
         forget_chat(session_id, conn)
+        from openexecutive.memory.side_chats import forget_chat as forget_side_chat
+
+        forget_side_chat(session_id, conn)
         cur = conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
         deleted = cur.rowcount > 0
     delete_session_drive_memory(session_id, db_path)
