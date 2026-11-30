@@ -279,7 +279,7 @@ export default function ChatsPage() {
               ) : null}
             </span>
             <span className="block truncate text-sm text-fg-muted">
-              {mainRow?.unread ? "New updates from your side chats." : "Your main chat. Ask for anything here."}
+              {mainRow?.preview || "Your main chat. Ask for anything here."}
             </span>
           </span>
           <Icon name="chevron-right" size="w-4 h-4" className="text-fg-subtle" />

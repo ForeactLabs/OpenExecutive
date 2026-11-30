@@ -1224,6 +1224,8 @@ export interface SessionSummary {
   created_at: string;
   updated_at: string;
   message_count: number;
+  /** List rows: the last message as one plain line. */
+  preview?: string | null;
   /** Search results only: messages containing the words (0 = title match). */
   match_count?: number;
   /** Search results only: the newest matching message around the match. */
