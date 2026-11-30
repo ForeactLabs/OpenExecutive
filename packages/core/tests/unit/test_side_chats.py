@@ -591,3 +591,12 @@ def test_redo_takes_back_the_reply_and_leaves_side_chat_lines(db: Path) -> None:
     assert [m["content"] for m in load_messages(main, db_path=db)] == [
         "hi", "hello", "Finance: Quotes: 2 in", "Finance started Quotes",
     ]
+
+
+def test_an_export_by_someone_else_leaves_side_chat_lines_out(people: dict[str, int], client: TestClient) -> None:
+    main = client.get("/sessions/main", headers=ALEX).json()["session_id"]
+    side_chats.post_note(main, "Legal: Severance for Carol: offer 3 months", "s1", "working", "gc")
+    assert "Severance for Carol" in client.get(f"/sessions/{main}/export", headers=ALEX).text
+    client.put(f"/sessions/{main}/shares", headers=ALEX, json={"person_ids": [people["sabin"]]})
+    theirs = client.get(f"/sessions/{main}/export", headers=SABIN)
+    assert theirs.status_code == 200 and "Severance for Carol" not in theirs.text

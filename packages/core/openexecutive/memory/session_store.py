@@ -1144,13 +1144,14 @@ def list_shared_with_person(person_id: int, db_path: Path = DB_PATH) -> list[dic
 def export_rows(session_id: str, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
     """Every message of ``session_id`` with who wrote it, for an export:
     ``role``, ``content``, ``created_at``, ``sender_person_id``, ``stopped``
-    and the reply's ``sources`` (decoded, or None), and ``sender_surface``
-    ("host" for a line a host origin's page sent)."""
+    and the reply's ``sources`` (decoded, or None), ``sender_surface``
+    ("host" for a line a host origin's page sent), and ``note`` (a side
+    chat's line)."""
     if not db_path.exists():
         return []
     with _get_conn(db_path) as conn:
         rows = conn.execute(
-            "SELECT role, content, created_at, sender_person_id, stopped, sources, sender_surface "
+            "SELECT role, content, created_at, sender_person_id, stopped, sources, sender_surface, note "
             "FROM chat_messages WHERE session_id = ? ORDER BY id",
             (session_id,),
         ).fetchall()
@@ -1170,5 +1171,7 @@ def export_rows(session_id: str, db_path: Path = DB_PATH) -> list[dict[str, Any]
             "sender_surface": row["sender_surface"],
             "stopped": bool(row["stopped"]),
             "sources": sources if isinstance(sources, dict) else None,
+            # A side chat's line (memory.side_chats): its owner's alone.
+            "note": bool(row["note"]),
         })
     return out

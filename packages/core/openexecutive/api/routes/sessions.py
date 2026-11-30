@@ -773,13 +773,14 @@ def leave_session(session_id: str, request: Request) -> Response:
 
 @router.get("/sessions/{session_id:session}/export")
 def export_session(session_id: str, request: Request) -> Response:
-    """The chat as a Markdown file, for anyone in it."""
-    _require_chat_access(request, session_id)
+    """The chat as a Markdown file, for anyone in it. A member's copy leaves
+    out the owner's side chat lines, as their page does."""
+    _, member = _require_chat_access(request, session_id)
     meta = get_session_metadata(session_id)
     if meta is None:
         raise HTTPException(status_code=404, detail="Session not found")
     _, owner = get_session_owner(session_id)
-    text = chat_export.to_markdown(meta, owner_person_id=owner)
+    text = chat_export.to_markdown(meta, owner_person_id=owner, with_notes=not member)
     return Response(
         content=text,
         media_type="text/markdown; charset=utf-8",
