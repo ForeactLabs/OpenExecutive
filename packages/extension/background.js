@@ -1319,7 +1319,10 @@ async function run(step, relayTab, late = { on: false }) {
   if (!out || typeof out !== "object") return { ok: false, error: "The page didn't answer. Look again." };
   if (action === "look" && out.ok) {
     // What is on screen, beside the text: never stops the look.
-    const shot = await (own && args.shot === true ? ownScreenshot(tab, out.view) : screenshot(tab, out.view)).catch(
+    // A tab picked in another window may be in a minimized one (its own,
+    // or theirs): lifted just for the capture, as for an ask from away.
+    const lift = (own && args.shot === true) || (side && tab.windowId !== (await sideWindowId()));
+    const shot = await (lift ? ownScreenshot(tab, out.view) : screenshot(tab, out.view)).catch(
       () => null,
     );
     if (shot) out.screenshot = shot;
