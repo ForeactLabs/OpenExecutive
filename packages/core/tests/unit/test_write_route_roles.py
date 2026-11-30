@@ -24,6 +24,7 @@ import pytest
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
+from openexecutive.agents import overrides as agent_overrides
 from openexecutive.memory import episodic
 from openexecutive.people import store as people_store
 
@@ -220,6 +221,8 @@ def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     db = tmp_path / "episodic.db"
     monkeypatch.setattr(episodic, "DB_PATH", db)
     monkeypatch.setattr(people_store, "DB_PATH", db)
+    monkeypatch.setattr(agent_overrides, "DB_PATH", tmp_path / "agents.db")
+    agent_overrides.invalidate_cache()
     monkeypatch.setenv("COMPANY_PROFILE_PATH", str(tmp_path / "company" / "profile.yaml"))
     monkeypatch.setenv("VECTOR_STORE_PATH", str(tmp_path / "chroma"))
     monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **k: None)
@@ -268,3 +271,12 @@ def test_a_teammate_is_refused_administration(app: Any, method: str, path: str) 
     # not exist (a new sender's request is the principal's alone).
     allowed = {403, 404} if path.startswith("/people/requests/") else {403}
     assert res.status_code in allowed, f"{method} {path} answered a teammate {res.status_code}: {res.text[:200]}"
+
+
+def test_the_principal_is_let_through(app: Any) -> None:
+    # The refusals above come from the routes, not from something that turns
+    # every request away: the principal gets through the same way.
+    client = TestClient(app)
+    principal = {"x-caller-email": "ceo@example.com"}
+    assert client.put("/workspace", json={}, headers=principal).status_code == 200
+    assert client.patch("/agents/cso", json={"role": "Strategy"}, headers=principal).status_code == 200
