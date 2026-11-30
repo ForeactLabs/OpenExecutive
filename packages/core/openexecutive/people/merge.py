@@ -109,7 +109,7 @@ def merge_into(source_id: int, target_id: int, db_path: Path | None = None) -> P
     """Move ``source_id``'s addresses, details and empty fields onto
     ``target_id``, then delete ``source_id``. Returns the target as it is
     now. Raises ``MergeError`` when it cannot (same person, unknown or
-    deleted, the owner as the one deleted, an address someone else holds)."""
+    deleted, the owner on either side, an address someone else holds)."""
     if source_id == target_id:
         raise MergeError("Pick someone else to merge into")
     source = store.get_person(source_id, db_path)
@@ -118,8 +118,10 @@ def merge_into(source_id: int, target_id: int, db_path: Path | None = None) -> P
         raise MergeError("That person is no longer on People")
     if target is None or target.archived:
         raise MergeError("The person to merge into is no longer on People")
-    if source.is_principal:
-        raise MergeError("Merge the other entry into the owner instead")
+    if source.is_principal or target.is_principal:
+        # The owner's row is how they sign in and approve: an address or chat
+        # account folded into it would count as them. Edit their card instead.
+        raise MergeError("The owner's own entry can't be merged; edit their card or delete the other entry")
 
     have = {store.normalize_email(a) for a in [target.email or "", *target.email_aliases] if a}
     moving: list[str] = []

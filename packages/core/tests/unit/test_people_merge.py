@@ -88,6 +88,8 @@ def test_merge_refuses_the_impossible() -> None:
     with pytest.raises(MergeError):
         merge_into(owner, a)
     with pytest.raises(MergeError):
+        merge_into(a, owner)
+    with pytest.raises(MergeError):
         merge_into(a, 9999)
     people_store.archive_person(b)
     with pytest.raises(MergeError):

@@ -128,7 +128,7 @@ export default function RemovePerson({
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (people ?? [])
-      .filter((p) => p.id !== person.id && !p.archived)
+      .filter((p) => p.id !== person.id && !p.archived && !p.is_principal)
       .filter((p) => !q || p.full_name.toLowerCase().includes(q) || (p.email ?? "").toLowerCase().includes(q))
       .slice(0, 8);
   }, [people, query, person.id]);
