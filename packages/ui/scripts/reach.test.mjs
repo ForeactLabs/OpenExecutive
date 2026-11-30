@@ -12,6 +12,7 @@ import {
   reachLine,
   reachOf,
   sentTodayLine,
+  stepsAfter,
   tabForClick,
   tabFromHash,
 } from "../src/lib/reach.ts";
@@ -93,4 +94,22 @@ test("asYouBadge adds In training beside the step while it is on", () => {
     "When you ask · In training",
   );
   assert.equal(asYouBadge(settings({ enabled: false, training: { training: true, drafts: false, learned: [] } })), "Off");
+});
+
+test("stepsAfter counts the entries a view is past the page", () => {
+  // Page → Your email (a card's link): one entry; ‹ Handled steps back one.
+  let steps = stepsAfter(0, "home", "as-you");
+  assert.equal(steps, 1);
+  // Your email → When it asks you first by a link: one more.
+  steps = stepsAfter(steps, "as-you", "approvals");
+  assert.equal(steps, 2);
+  // A view picked in place (the address replaced) adds none.
+  assert.equal(stepsAfter(2, "approvals", "as-me", true), 2);
+  // The same view again changes nothing.
+  assert.equal(stepsAfter(2, "as-me", "as-me"), 2);
+  // Back on the page: none.
+  assert.equal(stepsAfter(2, "as-me", "home"), 0);
+  // Opened by a reload or a shared link: unknown, so going back replaces.
+  assert.equal(stepsAfter(null, "as-you", "approvals"), null);
+  assert.equal(stepsAfter(0, "home", "as-you", true), null);
 });

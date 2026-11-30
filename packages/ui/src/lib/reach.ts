@@ -108,7 +108,7 @@ export function sentTodayLine(n: number): string {
 // The tab a click on a link opens on this page, or null when it leaves the
 // page alone: a click that opens a new tab or window (a modifier key, a
 // button other than the left one, a target other than this one), or a link
-// to somewhere other than Delegate. A plain /delegate link opens As you.
+// to somewhere other than Delegate. A plain /delegate link opens the page.
 export function tabForClick(click: {
   button: number;
   modified: boolean;
@@ -121,4 +121,22 @@ export function tabForClick(click: {
   const url = new URL(click.href, click.origin);
   if (url.origin !== click.origin || url.pathname !== "/delegate") return null;
   return tabFromHash(url.hash);
+}
+
+// How many history entries the open view is past the page, so going back to
+// the page can step back that far instead of adding the page again. A link
+// clicked from one view to another adds an entry; a pick that only replaces
+// the address (replaced) doesn't. Null when it isn't known (a reload, Back,
+// Forward or a typed address), and going back then replaces the address.
+export function stepsAfter(
+  steps: number | null,
+  from: DelegateTab,
+  to: DelegateTab,
+  replaced = false,
+): number | null {
+  if (to === HOME_VIEW) return 0;
+  if (from === to) return steps;
+  if (from === HOME_VIEW) return replaced ? null : 1;
+  if (replaced) return steps;
+  return steps === null ? null : steps + 1;
 }

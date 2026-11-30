@@ -2,7 +2,7 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 
-import { HOME_VIEW, tabForClick, tabFromHash, type DelegateTab } from "@/lib/reach";
+import { HOME_VIEW, stepsAfter, tabForClick, tabFromHash, type DelegateTab } from "@/lib/reach";
 
 // Which Delegate view is open: the page itself (no #hash) or one job's view.
 // A link's #hash picks it (AS_YOU_HREF, AS_ME_HREF, APPROVALS_HREF, …),
@@ -14,22 +14,22 @@ import { HOME_VIEW, tabForClick, tabFromHash, type DelegateTab } from "@/lib/rea
 // page isn't in history twice.
 
 let current: DelegateTab | null = null;
-// The open view was opened from the page in this visit, one entry after it.
-let openedFromHome = false;
+// How many history entries the open view is past the page (stepsAfter).
+let steps: number | null = null;
 const listeners = new Set<() => void>();
 
 function set(tab: DelegateTab) {
   if (tab === current) return;
-  if (tab !== HOME_VIEW) openedFromHome = current === HOME_VIEW;
   current = tab;
   listeners.forEach((fn) => fn());
 }
 
 function fromAddress() {
   const tab = tabFromHash(window.location.hash);
+  // The address a click just opened (onClick saw it first) changes nothing.
+  // Anything else (Back, Forward, a typed hash) leaves the count unknown.
+  if (tab !== current) steps = tab === HOME_VIEW ? 0 : null;
   set(tab);
-  // Back, Forward or a typed hash: history no longer matches a click from the page.
-  openedFromHome = false;
 }
 
 function onClick(event: MouseEvent) {
@@ -42,13 +42,17 @@ function onClick(event: MouseEvent) {
     href: link.href,
     origin: window.location.origin,
   });
-  if (tab) set(tab);
+  if (tab) {
+    steps = stepsAfter(steps, current ?? tabFromHash(window.location.hash), tab);
+    set(tab);
+  }
 }
 
 function subscribe(fn: () => void) {
   listeners.add(fn);
   if (listeners.size === 1) {
     current = tabFromHash(window.location.hash);
+    steps = current === HOME_VIEW ? 0 : null;
     window.addEventListener("hashchange", fromAddress);
     window.addEventListener("popstate", fromAddress);
     document.addEventListener("click", onClick, true);
@@ -58,7 +62,7 @@ function subscribe(fn: () => void) {
     listeners.delete(fn);
     if (listeners.size === 0) {
       current = null;
-      openedFromHome = false;
+      steps = null;
       window.removeEventListener("hashchange", fromAddress);
       window.removeEventListener("popstate", fromAddress);
       document.removeEventListener("click", onClick, true);
@@ -74,14 +78,16 @@ export function useDelegateTab(): [DelegateTab, (tab: DelegateTab) => void] {
   const tab = useSyncExternalStore<DelegateTab>(subscribe, snapshot, () => HOME_VIEW);
   const pick = useCallback((next: DelegateTab) => {
     const from = tabFromHash(window.location.hash);
-    if (next === HOME_VIEW && from !== HOME_VIEW && openedFromHome) {
-      // The page is the entry just before this one: go back to it.
-      window.history.back();
+    if (next === HOME_VIEW && from !== HOME_VIEW && steps) {
+      // The page is `steps` entries back: go back to it.
+      window.history.go(-steps);
       return;
     }
     const url = next === HOME_VIEW ? window.location.pathname + window.location.search : `#${next}`;
-    if (from === HOME_VIEW && next !== HOME_VIEW) window.history.pushState(window.history.state, "", url);
+    const push = from === HOME_VIEW && next !== HOME_VIEW;
+    if (push) window.history.pushState(window.history.state, "", url);
     else window.history.replaceState(window.history.state, "", url);
+    steps = stepsAfter(steps, from, next, !push);
     set(next);
   }, []);
   return [tab, pick];
