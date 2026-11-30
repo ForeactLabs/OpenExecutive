@@ -101,6 +101,10 @@ def test_likely_same() -> None:
     quinton = _contact("Quinton")
     _contact("Casey Lee")
     assert [p.id for p in likely_same(wrong)] == [quinton]
+    # Never a team member on a letter alone.
+    people_store.update_person(quinton, kind="team")
+    assert likely_same(wrong) == []
+    people_store.update_person(quinton, kind="contact")
     # Two Q names: a letter alone can't tell which, so neither is offered.
     _contact("Quinn Lee")
     assert likely_same(wrong) == []

@@ -21,7 +21,7 @@ in ``api.routes.people``); nothing here decides it.
 
 ``likely_same`` finds who an entry is probably a duplicate of, for the card
 to offer Merge: someone whose name holds all of its name words (or the
-reverse), or, for an entry named like an address ("q117"), the one person
+reverse), or, for an entry named like an address ("q117"), the one contact
 whose name starts with the same letter. Never the owner on a guess.
 """
 from __future__ import annotations
@@ -103,7 +103,9 @@ def likely_same(person_id: int, db_path: Path | None = None, *, include_contacts
         if first:
             initial = [
                 p for p in others
-                if p not in picked and not _looks_like_handle(p)
+                # Contacts only: a team member's addresses are how they sign
+                # in and approve, so a letter alone never offers one.
+                if p not in picked and p.kind == "contact" and not _looks_like_handle(p)
                 and p.full_name.strip()[:1].casefold() == first
             ]
             # A letter alone is a guess: offered only when one person fits,
