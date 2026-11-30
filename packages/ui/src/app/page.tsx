@@ -72,6 +72,7 @@ export default function HomePage() {
   // Files dropped or pasted on Home's ask box, added to the new chat's
   // message to send from there.
   const [pendingFiles, setPendingFiles] = useState<File[] | undefined>(undefined);
+  const [pendingFileNotes, setPendingFileNotes] = useState<string[]>([]);
 
   // Bumped by every navigation handler below. A session load that resolves
   // after the user has already moved on (new chat, briefing, a hand-off, or
@@ -141,11 +142,12 @@ export default function HomePage() {
 
   // A screenshot dropped or pasted on Home's ask box: a new chat with it
   // added and the words typed so far, not sent until the person sends it.
-  const handleAttachFromHome = useCallback((files: File[], text: string) => {
+  const handleAttachFromHome = useCallback((files: File[], text: string, notes: string[]) => {
     handleNewChat();
     setPendingPrompt(text || undefined);
     setAutoSubmitPending(false);
     setPendingFiles(files);
+    setPendingFileNotes(notes);
   }, [handleNewChat]);
 
   // Reset to the briefing view from anywhere. Used by the sidebar
@@ -445,6 +447,7 @@ export default function HomePage() {
               autoSubmitInitialInput={Boolean(pendingPrompt) && autoSubmitPending}
               initialMemoryText={pendingMemoryText}
               initialFiles={pendingFiles}
+              initialFileNotes={pendingFiles ? pendingFileNotes : undefined}
               onTurnComplete={handleTurnComplete}
               onTurnStart={() => setIsTurnInFlight(true)}
               shareRequest={shareRequest}

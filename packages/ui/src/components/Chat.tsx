@@ -111,6 +111,8 @@ interface ChatProps {
   // Files to start the composer with, to send with the first message (a
   // screenshot dropped or pasted on Home's ask box). Read on mount only.
   initialFiles?: File[];
+  // What was left out of `initialFiles` (not a kind it reads, over the cap).
+  initialFileNotes?: string[];
   onTurnComplete?: (sessionId: string) => void;
   onTurnStart?: () => void;
   // Words to find in the opened chat (it was opened from a search on the
@@ -155,7 +157,7 @@ function endsOnReply(messages: ChatMessage[] | undefined): boolean {
 const FALLBACK_SUBTITLE =
   "Pick up where we left off — decisions to revisit, drafts to push forward, people to pull in.";
 
-export default function Chat({ onDebugEvent, initialMessages, initialSessionId, initialInput, autoSubmitInitialInput, initialMemoryText, initialFiles, onTurnComplete, onTurnStart, initialFind, member, shareRequest, watch }: ChatProps) {
+export default function Chat({ onDebugEvent, initialMessages, initialSessionId, initialInput, autoSubmitInitialInput, initialMemoryText, initialFiles, initialFileNotes, onTurnComplete, onTurnStart, initialFind, member, shareRequest, watch }: ChatProps) {
   const { data: session } = useSession();
   const firstName = session?.user?.name?.trim().split(/\s+/)[0];
   const executiveName = useExecutiveName();
@@ -245,7 +247,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   // A file is being dragged over the chat: it shows where to let go.
   const [dragging, setDragging] = useState(false);
   const dragDepthRef = useRef(0);
-  const [fileError, setFileError] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<string | null>(() => initialFileNotes?.length ? initialFileNotes.join(" ") : null);
   // Suggested next message, shown as the composer's greyed placeholder and
   // accepted with Tab / → or the inline chip. Refreshed after every reply.
   const [followup, setFollowup] = useState<string | null>(null);

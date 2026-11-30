@@ -25,7 +25,7 @@ import {
   type RightNowRow,
   type Today,
 } from "@/lib/api";
-import { dragHasFiles, filesFromTransfer, mergePickedFiles } from "@/lib/file-attachments";
+import { MAX_FILES_PER_TURN, dragHasFiles, filesFromTransfer, mergePickedFiles } from "@/lib/file-attachments";
 import { greeting, homeHeadline, teamOffTrack, waitingNote, waitingOnTeam, watchingRow } from "@/lib/briefingSummary";
 import { ForYouRows } from "./briefing/ForYouRows";
 import { ForYouStack, type StackRow } from "./briefing/ForYouStack";
@@ -104,7 +104,8 @@ interface BriefingProps {
   onOpenChat?: (sessionId: string, watch?: boolean) => void;
   // A file dropped or pasted on the ask box: a new chat opens with the files
   // added and the words typed so far, to send from there.
-  onAttach?: (files: File[], text: string) => void;
+  // `notes`: a line for each file left out, shown in the new chat.
+  onAttach?: (files: File[], text: string, notes: string[]) => void;
   // Set to true when this Briefing is the root landing surface — adds the
   // greeting header.
   showHeader?: boolean;
@@ -388,8 +389,11 @@ export default function Briefing({ onContinue, onOpenChat, onAttach, showHeader 
     if (got.files.length === 0 && got.rejected.length === 0) return false;
     const { files: kept, rejected } = mergePickedFiles([], got.files);
     const lines = [...got.rejected, ...rejected];
+    if (got.files.length - rejected.length > MAX_FILES_PER_TURN) {
+      lines.push(`Up to ${MAX_FILES_PER_TURN} files go with one message.`);
+    }
     if (kept.length > 0 && onAttach) {
-      onAttach(kept, askText.trim());
+      onAttach(kept, askText.trim(), lines);
       return true;
     }
     setAskFileError(lines.join(" ") || null);
