@@ -142,7 +142,7 @@ def merge_into(source_id: int, target_id: int, db_path: Path | None = None) -> P
     try:
         _write(source, target, primary, aliases, now, db_path)
     except sqlite3.IntegrityError as exc:
-        # Someone else took one of the addresses since it was checked above.
+        # Someone else took one of the other addresses since the check above.
         raise MergeError("One of their addresses is already on someone else") from exc
     if db_path is None:
         # What they owe stays owed, by the right person: only a team member
@@ -176,6 +176,16 @@ def _write(
             raise MergeError("That person is no longer on People")
         conn.execute("DELETE FROM person_emails WHERE person_id = ?", (source_id,))
         if primary:
+            # people.email has no unique index, so look again inside the
+            # transaction: someone may have been given it since the check.
+            norm = store.normalize_email(primary)
+            taken = conn.execute(
+                "SELECT 1 FROM people WHERE archived = 0 AND id NOT IN (?, ?) AND LOWER(TRIM(email)) = ?"
+                " UNION SELECT 1 FROM person_emails WHERE email_norm = ? AND person_id != ?",
+                (source_id, target_id, norm, norm, target_id),
+            ).fetchone()
+            if taken is not None:
+                raise MergeError("One of their addresses is already on someone else")
             conn.execute("UPDATE people SET email = ? WHERE id = ?", (primary, target_id))
         for address in aliases:
             conn.execute(

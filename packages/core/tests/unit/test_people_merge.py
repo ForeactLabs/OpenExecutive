@@ -220,3 +220,21 @@ def test_merge_keeps_a_chat_app_id_the_right_person_lacks() -> None:
     assert merged.slack_user_id == "U123"
     found = people_store.find_person_by_slack_id("U123")
     assert found is not None and found.id == right
+
+
+def test_a_primary_address_taken_mid_merge_is_a_merge_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    wrong = _contact("q117", email="q117@home.example")
+    right = _contact("Quinton")
+    sam = _contact("Sam")
+    real = people_store.address_holder
+
+    def _late(address: str, *args: Any, **kwargs: Any) -> int | None:
+        found = real(address, *args, **kwargs)
+        people_store.update_person(sam, email="q117@home.example")
+        return found
+
+    monkeypatch.setattr(people_store, "address_holder", _late)
+    with pytest.raises(MergeError):
+        merge_into(wrong, right)
+    assert people_store.get_person(right).email is None  # type: ignore[union-attr]
+    assert people_store.get_person(wrong).archived is False  # type: ignore[union-attr]
