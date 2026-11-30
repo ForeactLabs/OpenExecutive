@@ -413,6 +413,31 @@ def test_a_paused_round_told_to_write_up_drops_its_unfinished_search(monkeypatch
     ]
 
 
+def test_a_paused_round_carried_on_sends_its_unfinished_search_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Carrying on a pause is how the API finishes the search, so it goes back.
+    monkeypatch.setenv("ENABLE_WEB_SEARCH", "true")
+    provider = StreamingProvider([
+        FinalMsg([TextBlock("USPS: Dec 17. "), _search("s1", "ups")[0]], "pause_turn"),
+        FinalMsg([_search("s1", "ups")[1], TextBlock("UPS: Dec 18.")], "end_turn"),
+    ])
+
+    async def go() -> None:
+        with (
+            patch("openexecutive.orchestrator.executive.get_provider", return_value=provider),
+            patch("openexecutive.orchestrator.executive.audit_log", lambda *_a, **_k: None),
+            set_session(Session()),
+        ):
+            async for _ in Executive()._stream_agent_loop(
+                system_blocks=[], messages=[{"role": "user", "content": "x"}],
+                model="claude-test", workspace_mode="team", principal_role_tag="", turn_id="t-1",
+            ):
+                pass
+
+    asyncio.run(go())
+    assert _sent_searches(provider) == [({"s1"}, set())]
+    assert provider.calls[1]["messages"][-1]["role"] == "assistant"
+
+
 def test_answered_drops_only_a_search_with_no_result() -> None:
     ws = web_search_tool
     blocks = [{"type": "server_tool_use", "id": "s1", "name": "web_search", "input": {}}]
