@@ -1454,6 +1454,8 @@ def test_no_step_goes_to_the_person_it_is_offered_to() -> None:
     renewal = [{"kind": "followup", "title": "I can ask Dana whether the renewal is signed",
                 "preview": [{"label": "To", "value": "dana@cust.example"}]}]
     assert [o.title for o in maker.check(renewal, met, set())] == ["I can ask Dana whether the renewal is signed"]
+    renewal[0]["preview"] = [{"label": "To", "value": "Dana Smith"}]
+    assert [o.title for o in maker.check(renewal, met, set())] == ["I can ask Dana whether the renewal is signed"]
     # The reader in their own inbox (a note to self) is not a namesake.
     self_note = maker.Inputs("INBOUND\n- x", calendar=False, apps=[], team=[], me=[("Rufus Smith", "rufus@co.example")],
                              senders=[("Rufus Smith", "rufus@co.example")])
