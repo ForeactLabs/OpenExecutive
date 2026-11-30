@@ -523,7 +523,9 @@ def gather(email: str, person_id: int | None, *, principal: bool, now: datetime 
         _cut("\n\n".join(parts), _INPUT_MAX), calendar=calendar, apps=apps, team=team,
         listed=[kind for kind, _ in listed], own=own, senders=senders,
         unanswered=unanswered, already=take_on.about_already(email),
-        me=[(getattr(person, "full_name", "") or "", (getattr(person, "email", "") or email).lower())],
+        me=[(getattr(person, "full_name", "") or "", a) for a in dict.fromkeys(
+            x for x in (email.lower(), (getattr(person, "email", "") or "").lower()) if x
+        )],
     )
 
 

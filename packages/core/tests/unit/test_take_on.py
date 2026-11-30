@@ -1480,6 +1480,9 @@ def test_the_pass_knows_who_it_is_for(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(maker, "_team", lambda: [])
     monkeypatch.setattr(maker, "person_for", lambda *_a: SimpleNamespace(id=1, full_name="Rufus", email=ME, role="", kind="team"))
     assert maker.gather(ME, 1, principal=True).me == [("Rufus", ME.lower())]
+    # Signed in with another address than People's: both are theirs.
+    monkeypatch.setattr(maker, "person_for", lambda *_a: SimpleNamespace(id=1, full_name="Rufus", email="r@co.example", role="", kind="team"))
+    assert maker.gather(ME, 1, principal=True).me == [("Rufus", ME.lower()), ("Rufus", "r@co.example")]
 
 
 def test_a_run_left_working_can_be_started_again(monkeypatch: pytest.MonkeyPatch) -> None:
