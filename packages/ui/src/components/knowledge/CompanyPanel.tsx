@@ -493,8 +493,8 @@ function SourcesLine({
         if (!s.last_error && !message && isBehind(s)) {
           return (
             <p key={s.id} className="text-sm text-amber-600 dark:text-amber-400">
-              {s.label} is behind: it should sync {formatInterval(s.interval_minutes)}, but the last
-              sync finished {formatRelativeTime(s.last_run ?? "")}. Sync now to catch up.
+              {s.label} is behind: it should sync {formatInterval(s.interval_minutes)}, but it last
+              synced {formatRelativeTime(s.last_run ?? "")}. Sync now to catch up.
             </p>
           );
         }
