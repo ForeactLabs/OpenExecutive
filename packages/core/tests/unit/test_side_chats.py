@@ -591,6 +591,8 @@ def test_a_stopped_turn_starts_no_side_chats(
     session.side_chat_queue = [
         {"kind": "start", "side_chat": "s7", "title": "Book flights", "ask": "Book them",
          "lead": "", "background": "", "person": alex},
+        {"kind": "message", "side_chat": "s8", "title": "Office move", "lead": "cfo",
+         "message": "Book Atlas", "person": alex},
     ]
 
     async def go() -> None:
@@ -601,7 +603,8 @@ def test_a_stopped_turn_starts_no_side_chats(
     asyncio.run(go())
     assert session.side_chat_queue == [] and side_chats.get_side_chat("s7", db_path=db) is None
     assert [m["content"] for m in load_messages(main, db_path=db) if m.get("note")] == [
-        "Not started: Book flights (the reply was stopped)"
+        "Not started: Book flights (the reply was stopped)",
+        "Not passed to Office move (the reply was stopped)",
     ]
 
 

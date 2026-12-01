@@ -85,7 +85,7 @@ def after_turn(request: Request, session: Any, *, hand_on: bool = True) -> None:
         if not session_id:
             return
         if not hand_on:
-            dropped = [item for item in queue if item.get("kind") == "start"]
+            dropped = [item for item in queue if item.get("kind") in ("start", "message")]
             queue = []
             if dropped:
                 _spawn(_not_started(session_id, dropped))
@@ -101,6 +101,14 @@ async def _not_started(main_id: str, dropped: list[dict[str, Any]]) -> None:
 
     try:
         for item in dropped:
+            if item.get("kind") == "message":
+                # The side chat itself carries on; only this didn't reach it.
+                await asyncio.to_thread(
+                    side_chats.post_note, main_id,
+                    f"Not passed to {item['title']} (the reply was stopped)",
+                    item.get("side_chat") or "", side_chats.NEEDS_YOU, item.get("lead") or "",
+                )
+                continue
             await asyncio.to_thread(
                 side_chats.post_note, main_id, f"Not started: {item['title']} (the reply was stopped)",
                 "", side_chats.NEEDS_YOU, item.get("lead") or "",
