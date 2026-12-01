@@ -117,6 +117,47 @@ def model_supports_deep_reasoning(model: str) -> bool:
     return not (is_claude_name and _HAIKU_FAMILY in lowered)
 
 
+# Claude Haiku 5.5 takes adaptive thinking and ``output_config.effort`` (and
+# thinks at ``medium`` unless told otherwise); the Haiku generations before
+# it are the ones ``model_supports_deep_reasoning`` keeps out.
+_THINKING_HAIKU_RE = re.compile(r"^(?:anthropic/)?claude-haiku-5[-.]5(?:-\d{8})?$")
+# Added to a smaller max_tokens when thinking is turned on, so the answer
+# still fits after the thinking (and the total stays under what a
+# non-streaming request may ask for).
+UNATTENDED_THINKING_ROOM = 16_000
+
+
+def thinking_for_unattended(model: str, kwargs: dict[str, Any]) -> dict[str, Any]:
+    """``kwargs`` with adaptive thinking at ``UNATTENDED_EFFORT`` for a run
+    nobody is watching (a scheduled Executive turn, a background pass).
+
+    Unchanged when the setting is off (the default), when the request already
+    says how to think, or when ``model`` can't take adaptive thinking. Returns
+    a copy when it adds the fields; the caller's dict is never mutated. The
+    loops that send it keep each round's thinking blocks for the next, as a
+    tool loop with thinking must.
+    """
+    effort = str(getattr(get_settings(), "unattended_effort", "") or "")
+    if not effort or "thinking" in kwargs:
+        return kwargs
+    if not (model_supports_deep_reasoning(model) or _THINKING_HAIKU_RE.match(model.lower())):
+        return kwargs
+    output_config = kwargs.get("output_config")
+    max_tokens = kwargs.get("max_tokens")
+    return {
+        **kwargs,
+        "thinking": {"type": "adaptive"},
+        "output_config": {**(output_config if isinstance(output_config, dict) else {}), "effort": effort},
+        # Thinking counts toward max_tokens: a pass sized for its answer alone
+        # (a few thousand tokens) gets room to think first.
+        **(
+            {"max_tokens": max_tokens + UNATTENDED_THINKING_ROOM}
+            if isinstance(max_tokens, int) and max_tokens < UNATTENDED_THINKING_ROOM
+            else {}
+        ),
+    }
+
+
 def openrouter_slug_for_claude(model: str) -> str | None:
     """``claude-sonnet-4-6`` → ``anthropic/claude-sonnet-4.6``; None if not a Claude id."""
     m = _CLAUDE_ID_RE.match(model)

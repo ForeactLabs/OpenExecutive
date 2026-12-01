@@ -80,6 +80,11 @@ def _block(block: Any) -> dict[str, Any] | None:
             "name": getattr(block, "name", ""),
             "input": getattr(block, "input", {}) or {},
         }
+    if kind in ("thinking", "redacted_thinking"):
+        # Sent back unchanged with the round's calls, as a tool loop with
+        # thinking on must.
+        dump = getattr(block, "model_dump", None)
+        return dump(exclude_none=True) if callable(dump) else None
     # OpenRouter reasoning continuity across rounds.
     return reasoning_replay_block(block)
 
@@ -124,6 +129,7 @@ async def run_rounds(
     enough: Callable[[], str | None] | None = None,
     sent: Callable[[list[dict[str, Any]]], list[dict[str, Any]]] | None = None,
     on_result: Callable[[dict[str, Any], Any], Any] | None = None,
+    unattended: bool = False,
 ) -> Rounds:
     """Run the model on ``messages`` until it answers without a call.
 
@@ -135,12 +141,15 @@ async def run_rounds(
     write-up). ``sent`` picks what of ``messages`` each request sends (a chat
     that keeps only its newest turns). ``on_result`` sees each call's result
     as the model was sent it: a part of a long one, never what it has not
-    read. After ``max_rounds`` rounds of calls it writes up. ``messages``
+    read. ``unattended`` (a pass nobody is watching) thinks as hard as
+    ``UNATTENDED_EFFORT`` says (``registry.thinking_for_unattended``), and
+    each round's thinking goes back with its calls. After ``max_rounds``
+    rounds of calls it writes up. ``messages``
     grows with each round. A
     provider error is raised to the caller.
     """
     from openexecutive.audit.usage import log_model_usage
-    from openexecutive.providers.registry import reading_limits_for
+    from openexecutive.providers.registry import reading_limits_for, thinking_for_unattended
 
     reading = TurnReadingBudget(reading_limits_for(model))
     # Only what this loop appends is marked: the caller's messages are its own.
@@ -163,6 +172,8 @@ async def run_rounds(
         if ending is not None:
             # Writing up: nothing more runs.
             kwargs["tool_choice"] = {"type": "none"}
+        if unattended:
+            kwargs = thinking_for_unattended(model, kwargs)
         response = await llm.messages_create(**kwargs)
         log_model_usage(response, model=model, actor=actor, iteration=rounds, session_id=session_id)
         if on_response is not None:

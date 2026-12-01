@@ -236,7 +236,11 @@ from openexecutive.orchestrator.workflow_run_tools import (
 from openexecutive.prompts.cache_manager import build_system_blocks
 from openexecutive.providers import get_provider
 from openexecutive.providers.feature_gate import MAX_OUTPUT_TOKENS
-from openexecutive.providers.registry import reading_limits_for, sees_images
+from openexecutive.providers.registry import (
+    reading_limits_for,
+    sees_images,
+    thinking_for_unattended,
+)
 from openexecutive.providers.translator import reasoning_replay_block
 from openexecutive.workflows import python_job, step_script, turn_files
 from openexecutive.workflows.action_step import looks_like_error
@@ -2794,13 +2798,17 @@ class Executive:
             if web_search_tool is not None:
                 tools_with_cache.append(web_search_tool)
             stream_model = model or self._settings.default_model
-            async with get_provider(stream_model).messages_stream(
-                model=stream_model,
-                max_tokens=MAX_OUTPUT_TOKENS,
-                system=system_blocks,  # type: ignore[arg-type]
-                tools=tools_with_cache,  # type: ignore[arg-type,list-item]
-                messages=current_messages,  # type: ignore[arg-type]
-            ) as stream:
+            round_kwargs: dict[str, Any] = {
+                "model": stream_model,
+                "max_tokens": MAX_OUTPUT_TOKENS,
+                "system": system_blocks,
+                "tools": tools_with_cache,
+                "messages": current_messages,
+            }
+            if bool(getattr(current_session.get(), "unattended", False)):
+                # Nobody is watching: think as hard as UNATTENDED_EFFORT says.
+                round_kwargs = thinking_for_unattended(stream_model, round_kwargs)
+            async with get_provider(stream_model).messages_stream(**round_kwargs) as stream:
                 async for event in stream:
                     if (
                         hasattr(event, "type")
@@ -2857,6 +2865,10 @@ class Executive:
                     # Results the model read before writing this round's
                     # tool calls (outside_content).
                     outside_content.mark(outside_content.WEB)
+                elif block.type in ("thinking", "redacted_thinking"):
+                    # Sent back unchanged with the round's calls: a tool loop
+                    # with thinking on must return each round's thinking.
+                    response_content.append(block.model_dump(exclude_none=True))
                 elif (replay := reasoning_replay_block(block)) is not None:
                     # OpenRouter reasoning continuity across tool iterations
                     # (replayed as ``reasoning_details`` by the translator).

@@ -325,3 +325,64 @@ def test_ids_and_times_are_left_out_of_a_call_key() -> None:
     two = call_key("t", {}, "busy; request 9e8d7c6b-5a4f-3e2d-1c0b-a9f8e7d6c5b4 at 2026-11-18T01:05:09Z, 7s")
     assert one == two
     assert call_key("t", {}, "20 of 40 done") != call_key("t", {}, "40 of 40 done")
+
+
+class _Thinking:
+    """A response's thinking block, as the SDK returns it."""
+
+    type = "thinking"
+
+    def model_dump(self, exclude_none: bool = False) -> dict[str, Any]:
+        return {"type": "thinking", "thinking": "", "signature": "sig-1"}
+
+
+def _effort(monkeypatch: pytest.MonkeyPatch, level: str) -> None:
+    monkeypatch.setattr(
+        registry, "get_settings", lambda: SimpleNamespace(unattended_effort=level)
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_unattended_pass_thinks_and_sends_each_rounds_thinking_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _effort(monkeypatch, "high")
+
+    async def run_call(use: dict[str, Any]) -> str:
+        return "row"
+
+    def reply(n: int, _kw: dict[str, Any]) -> Any:
+        if n == 1:
+            return SimpleNamespace(content=[_Thinking(), _use("read", {}, "t1")], stop_reason="tool_use")
+        return _answer("Done.")
+
+    model = _Model(reply)
+    done = await _run(model, run_call, unattended=True)
+    assert done.text == "Done."
+    first, second = model.requests
+    assert first["thinking"] == {"type": "adaptive"}
+    assert first["output_config"] == {"effort": "high"}
+    # Room to think before the answer the pass was sized for.
+    assert first["max_tokens"] == 1000 + registry.UNATTENDED_THINKING_ROOM
+    assistant = second["messages"][1]
+    assert assistant["role"] == "assistant"
+    assert assistant["content"][0] == {"type": "thinking", "thinking": "", "signature": "sig-1"}
+    assert assistant["content"][1]["type"] == "tool_use"
+
+
+@pytest.mark.asyncio
+async def test_a_pass_someone_waits_on_or_with_the_setting_off_sends_no_thinking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def run_call(use: dict[str, Any]) -> str:
+        return "row"
+
+    _effort(monkeypatch, "high")
+    watched = _Model(lambda _n, _kw: _answer("Done."))
+    await _run(watched, run_call)
+    _effort(monkeypatch, "")
+    off = _Model(lambda _n, _kw: _answer("Done."))
+    await _run(off, run_call, unattended=True)
+    for request in (*watched.requests, *off.requests):
+        assert "thinking" not in request and "output_config" not in request
+        assert request["max_tokens"] == 1000
