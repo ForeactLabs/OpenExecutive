@@ -161,7 +161,7 @@ def _owner_only(session_id: str, owner: int) -> bool:
     from openexecutive.api.routes.chat import _shared_space
 
     try:
-        return not _shared_space(session_id) and store.owner_only(session_id, owner)
+        return not _shared_space(session_id) and store.private_to_owner(session_id, owner)
     except Exception:
         logger.exception("name_chat: couldn't tell who wrote in the chat")
         return False
