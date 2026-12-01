@@ -483,7 +483,7 @@ STEP_WORDS: dict[str, str] = {
     "microsoft_365__update-calendar-event": "Change a calendar event",
     "microsoft_365__delete-calendar-event": "Delete a calendar event",
 }
-_APPSTEP_WORDS: dict[str, str] = {
+_APP_STEP_WORDS: dict[str, str] = {
     "google_workspace": "A Google Workspace step",
     "microsoft_365": "A Microsoft 365 step",
 }
@@ -498,7 +498,7 @@ def step_words(label: str) -> str:
         return STEP_WORDS[label]
     app, sep, _ = label.partition("__")
     if sep:
-        return _APPSTEP_WORDS.get(app, "A connected-app step")
+        return _APP_STEP_WORDS.get(app, "A connected-app step")
     return "A step"
 
 
