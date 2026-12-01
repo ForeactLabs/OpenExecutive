@@ -289,7 +289,8 @@ function KnowsPanel({
     try {
       const next = await onSave(patch);
       setSavedNotes(next.notes);
-      setNotes(next.notes);
+      // Only a notes save resets the box: adding a document keeps what they typed.
+      if (patch.notes !== undefined) setNotes(next.notes);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't save this focus area.");
     } finally {
