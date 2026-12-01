@@ -2158,6 +2158,13 @@ def _draft_label(tool: str, tool_input: dict[str, Any], *, recipient: bool) -> s
     if tool not in _DRAFT_TOOLS:
         return None
     to = tool_input.get("to")
+    if to is None:
+        # Outlook: [{"emailAddress": {"address": ...}}]
+        outlook = tool_input.get("toRecipients")
+        to = [
+            ((r.get("emailAddress") or {}).get("address") if isinstance(r.get("emailAddress"), dict) else None)
+            for r in (outlook if isinstance(outlook, list) else []) if isinstance(r, dict)
+        ]
     addresses = [a for a in (to if isinstance(to, list) else [to]) if isinstance(a, str) and "@" in a]
     if not recipient or len(addresses) != 1:
         return "Draft an email"

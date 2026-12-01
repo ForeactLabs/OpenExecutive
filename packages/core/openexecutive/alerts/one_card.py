@@ -623,11 +623,13 @@ def _place(alert_id: int, db_path: Path | None) -> int:
             # A newer send to the same people on the same thread, asked on a
             # turn with the same person, replaces the one waiting. For a step
             # to one person or number (``ONE_PER_RECIPIENT``), only when
-            # someone asked: two unattended runs are two asks.
+            # someone asked: two unattended runs (a watcher replying for
+            # someone included) are two asks.
+            asked = bool(card.person) and not getattr(session, "unattended", False)
             replaced = [
                 o for o in others
                 if o.approve and (o.thread, o.step, o.person) == (card.thread, card.step, card.person)
-            ] if card.person or not card.thread.startswith(_REACH) else []
+            ] if asked or not card.thread.startswith(_REACH) else []
         same = [o for o in others if o not in replaced and o.id not in put_away and _same_topic(card, o, joins)]
         into = card
         if card.approve:
@@ -704,7 +706,10 @@ _RE_PREFIX = re.compile(r"^\s*((re|fwd?|aw)\s*:\s*)+", re.IGNORECASE)
 
 # Mail sends: a newer one to the same people on the same thread replaces the
 # one still waiting.
-MAIL_SENDS = frozenset({"google_workspace__send_gmail_message", "ms365__send_mail"})
+# Microsoft tool names are matched with "-" read as "_".
+MAIL_SENDS = frozenset({
+    "google_workspace__send_gmail_message", "ms365__send_mail", "microsoft_365__send_mail",
+})
 # Steps that reach one person or number, by the input keys that say who
 # (the first one set): a newer one to the same place, asked by the same
 # person, replaces the one still waiting, as a newer mail on the same thread
@@ -723,16 +728,24 @@ def held_topic(tool: str, steps: list[Any], *, mcp: bool) -> tuple[str, str]:
     ``ONE_PER_RECIPIENT`` is about who it reaches. Anything else is about no
     thread."""
     if not mcp and tool in ONE_PER_RECIPIENT and len(steps) == 1 and isinstance(steps[0], dict):
-        who = next(
-            (" ".join(str(steps[0].get(k)).split()).lower() for k in ONE_PER_RECIPIENT[tool] if steps[0].get(k)), "",
-        )
+        who = next((_who(steps[0].get(k)) for k in ONE_PER_RECIPIENT[tool] if steps[0].get(k)), "")
         return (f"{_REACH}{tool}|{who}", f"{tool}|{who}") if who else ("", tool)
-    if not mcp or tool not in MAIL_SENDS or len(steps) != 1 or not isinstance(steps[0], dict):
+    if not mcp or tool.replace("-", "_") not in MAIL_SENDS or len(steps) != 1 or not isinstance(steps[0], dict):
         return "", tool
     to = steps[0].get("to")
     addresses = to if isinstance(to, list) else [to] if isinstance(to, str) else []
     recipients = ",".join(sorted({str(a).strip().lower() for a in addresses if str(a).strip()}))
     return step_thread(steps[0]), f"{tool}|{recipients}"
+
+
+def _who(value: Any) -> str:
+    """One way to write who a step reaches: a phone number as its digits
+    (with a leading +), so "+1 555 0100" and "+15550100" match; anything
+    else with its spaces collapsed, in lower case."""
+    text = " ".join(str(value).split()).lower()
+    if re.fullmatch(r"\+?[\d\s().-]{7,}", text):
+        return ("+" if text.startswith("+") else "") + re.sub(r"\D", "", text)
+    return text
 
 
 def step_thread(tool_input: Any) -> str:

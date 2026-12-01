@@ -3060,3 +3060,20 @@ def test_a_held_step_is_named_in_plain_words_never_by_its_tool() -> None:
     ) == "Draft an email"
     # A tool with no plain name yet still reads as words.
     assert ttl.summarize("microsoft_365__flag-mail-message", {}, mcp=True) == "Flag mail message"
+
+
+def test_a_draft_to_one_person_names_them(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With quote on, a draft to one person names them from People, else by
+    address, for Gmail's "to" and Outlook's "toRecipients" alike."""
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    monkeypatch.setattr(ttl, "_names_of", lambda emails: ["Leo Park"] if emails == ["leo@northpeak.example"] else [])
+    gmail = "google_workspace__draft_gmail_message"
+    outlook = "microsoft_365__create-draft-email"
+    assert ttl.summarize(gmail, {"to": "Leo@Northpeak.example"}, mcp=True) == "Draft an email to Leo Park"
+    assert ttl.summarize(gmail, {"to": ["ann@else.example"]}, mcp=True) == "Draft an email to ann@else.example"
+    assert ttl.summarize(gmail, {"to": ["a@x.example", "b@x.example"]}, mcp=True) == "Draft an email"
+    assert ttl.summarize(
+        outlook, {"toRecipients": [{"emailAddress": {"address": "leo@northpeak.example"}}]}, mcp=True,
+    ) == "Draft an email to Leo Park"
+    assert ttl.summarize(outlook, {"toRecipients": "nope"}, mcp=True) == "Draft an email"
