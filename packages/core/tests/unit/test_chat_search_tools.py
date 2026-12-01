@@ -214,7 +214,7 @@ def test_an_earlier_chats_files_come_along_to_be_reused(
     assert "reuse" not in out["result"] and "instead of building it again" in out["files_guidance"]
     # A name this chat has keeps its own file; a mail file stays marked.
     assert conversation_files.get("now", "recipients.csv") == b"this chat's own"
-    assert "not brought" in out["result"] and "is NOT the earlier chat's: recipients.csv" in out["result"]
+    assert "not brought" in out["result"] and "opens a different file already in this chat, or nothing (over the limit): recipients.csv" in out["result"]
     assert conversation_files.from_mail("now", "from_mail.pdf") is True
     # Never a teammate's chat's files.
     assert conversation_files.get("now", "bens.csv") is None
@@ -254,6 +254,20 @@ def test_searches_never_fill_more_than_half_the_chats_room(
     _search(_web(roster.principal), "alpha list")
     # 40 held, room up to 50: one of the two 8-byte files comes, not both.
     assert sum(n.startswith("a") for n in conversation_files.names("now")) == 1
+
+
+def test_a_second_search_still_names_the_file_the_first_brought(
+    roster: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator import conversation_files
+
+    monkeypatch.setattr(conversation_files, "root", lambda: tmp_path / "files")
+    _chat("merge", roster.principal, ("assistant", "The merge list has 256 recipients."), title="Mail merge")
+    conversation_files.keep("merge", {"recipients.csv": b"email\na@x.example\n"})
+    for _ in range(2):
+        out = _search(_web(roster.principal), "merge list")
+        assert "now in this chat: file:recipients.csv" in out["result"]
+        assert "not brought" not in out["result"] and "files_guidance" in out
 
 
 def test_a_hit_with_no_files_says_nothing_about_files(roster: SimpleNamespace) -> None:

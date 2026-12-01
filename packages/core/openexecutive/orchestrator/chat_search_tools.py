@@ -254,7 +254,13 @@ def bring_files(
             names: list[str] = []
             left: list[str] = []
             for name in conversation_files.names(sid, newest_first=True):
-                if name in have or brought >= _MAX_BROUGHT:
+                if name in have:
+                    # Brought by an earlier search (the same bytes) is that
+                    # chat's file; this chat's own of the name is not.
+                    same = conversation_files.get(sid, name) == conversation_files.get(session_id, name)
+                    (names if same else left).append(name)
+                    continue
+                if brought >= _MAX_BROUGHT:
                     left.append(name)
                     continue
                 data = conversation_files.get(sid, name)
@@ -294,8 +300,8 @@ def render_files(files: list[tuple[str, list[str], list[str]]]) -> str:
             line += ", now in this chat: " + ", ".join(f"file:{one_line(plain(n), 120)}" for n in names)
         if left:
             line += (
-                "; not brought (this chat already has a file of that name, or over the limit), "
-                "so a file: handle of that name is NOT the earlier chat's: " + listed(left)
+                "; not brought, so file: with one of these names opens a different file "
+                "already in this chat, or nothing (over the limit): " + listed(left)
             )
         lines.append(no_tags(line))
     return "\n<past_chat_files>\n" + "\n".join(lines) + "\n</past_chat_files>"
