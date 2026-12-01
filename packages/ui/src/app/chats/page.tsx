@@ -248,14 +248,14 @@ export default function ChatsPage() {
                 onClick={() => openChat(c.session_id)}
                 className="flex w-full items-start gap-3 rounded-xl border border-line bg-surface-elevated px-4 py-3 text-left hover:bg-surface-hover"
               >
-                <LeadBadge leadName={c.lead_name} executive={main?.title || executiveName} className="mt-0.5" />
+                <LeadBadge leadName={c.lead_name} executive={executiveName} className="mt-0.5" />
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-2">
                     <span className="min-w-0 truncate font-semibold text-fg">{c.title}</span>
                     <StatusChip status={c.status} />
                   </span>
                   <span className="block truncate text-sm text-fg-muted">
-                    {c.lead_name || main?.title || executiveName}
+                    {c.lead_name || executiveName}
                     {c.line ? ` · ${c.line}` : ""}
                   </span>
                 </span>

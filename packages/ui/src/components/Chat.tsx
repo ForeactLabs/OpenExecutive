@@ -1585,7 +1585,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
               <p className="text-fg-muted text-[15px] max-w-md mb-10">
                 {subtitle}
               </p>
-              {branch?.main && <MainChatIntro executive={mainChat?.title || executiveName} onTry={(text) => handleSend(text)} />}
+              {branch?.main && <MainChatIntro executive={executiveName} onTry={(text) => handleSend(text)} />}
 
               <div
                 className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-lg"
@@ -1636,7 +1636,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
           ) : (
             <>
               {branch?.main && !member && (
-                <WhereThingsStand main={mainChat} onSaved={setMainChat} executive={mainChat?.title || executiveName} onOpenChat={onOpenChat} />
+                <WhereThingsStand main={mainChat} onSaved={setMainChat} executive={executiveName} onOpenChat={onOpenChat} />
               )}
               {branch?.side && !member && (
                 <SideChatBar
@@ -1683,7 +1683,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                     lead={msg.note.lead}
                     chat={mainSides.get(msg.note.side_chat)}
                     latest={latestNote.get(msg.note.side_chat) === i}
-                    executive={mainChat?.title || executiveName}
+                    executive={executiveName}
                     onOpen={onOpenChat && !member && msg.note.side_chat ? () => onOpenChat(msg.note?.side_chat as string) : undefined}
                   />
                 ) : (
