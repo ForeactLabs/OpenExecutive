@@ -3053,7 +3053,9 @@ def test_a_held_step_is_named_in_plain_words_never_by_its_tool() -> None:
         "Label an email"
     )
     assert ttl.summarize("schedule_followup", {}, quote=False) == "Set a follow-up"
-    assert ttl.summarize("draft_artifact", {"title": "Q3 launch plan"}, quote=False) == "Draft Q3 launch plan"
+    assert ttl.summarize("draft_artifact", {"title": "Q3 launch plan"}) == "Draft Q3 launch plan"
+    # The plain line (shared lists) keeps the title out.
+    assert ttl.summarize("draft_artifact", {"title": "Q3 launch plan"}, quote=False) == "Save a draft"
     assert ttl.summarize("draft_artifact", {}, quote=False) == "Save a draft"
     assert ttl.summarize(
         "google_workspace__draft_gmail_message", {"to": "leo@northpeak.example"}, mcp=True, quote=False,
@@ -3078,3 +3080,7 @@ def test_a_draft_to_one_person_names_them(monkeypatch: pytest.MonkeyPatch) -> No
         "subject": "Q3", "toRecipients": [{"emailAddress": {"address": "leo@northpeak.example"}}],
     }}, mcp=True) == "Draft an email to Leo Park"
     assert ttl.summarize(outlook, {"body": {"subject": "Q3"}}, mcp=True) == "Draft an email"
+    # However a proxy spells the name.
+    assert ttl.summarize("microsoft_365__create_draft_email", {"body": {
+        "toRecipients": [{"emailAddress": {"address": "leo@northpeak.example"}}],
+    }}, mcp=True) == "Draft an email to Leo Park"

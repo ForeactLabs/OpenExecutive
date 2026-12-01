@@ -2148,14 +2148,16 @@ def _plain_step(tool: str) -> str:
 
 
 # Saving a draft email, which sends nothing: "Draft an email to Leo Park".
-_DRAFT_TOOLS = frozenset({"google_workspace__draft_gmail_message", "microsoft_365__create-draft-email"})
+_DRAFT_TOOLS = frozenset({"google_workspace__draft_gmail_message", "microsoft_365__create_draft_email"})
 
 
 def _draft_label(tool: str, tool_input: dict[str, Any], *, recipient: bool) -> str | None:
     """"Draft an email to Leo Park" for a draft to one person (their name
     from People, else the address) on the approval card, "Draft an email"
     otherwise. None when it isn't a draft."""
-    if tool not in _DRAFT_TOOLS:
+    from openexecutive.orchestrator.mcp_gateway import _normalize_tool_name
+
+    if _normalize_tool_name(str(tool or "")) not in _DRAFT_TOOLS:
         return None
     if not recipient:
         return "Draft an email"
@@ -2196,7 +2198,9 @@ def summarize(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, quote
             or _plain_step(tool)
             or bare.replace("_", " ").replace("-", " ").strip().capitalize()
         )
-    if tool == "draft_artifact" and isinstance(tool_input.get("title"), str) and tool_input["title"].strip():
+    # Its title only where the step is quoted (the approver's own card): the
+    # plain line shows on shared lists.
+    if quote and tool == "draft_artifact" and isinstance(tool_input.get("title"), str) and tool_input["title"].strip():
         label = f"Draft {' '.join(tool_input['title'].split())[:120]}"
     if tool == "message_person":
         try:
