@@ -240,6 +240,7 @@ async def _run_in_side_chat(
             # or a name in it never counts as one the person typed.
             await start_background_turn(
                 request, message=message, session_id=side_id, title=title, notes_text="", memory_text=said,
+                on_finished=lambda answered: None if answered else _spawn(_ended_unanswered(side_id)),
             )
             return
         except HTTPException as exc:
@@ -251,13 +252,25 @@ async def _run_in_side_chat(
         waited += _RETRY_EVERY_S
 
 
-async def _stalled(chat: dict[str, Any]) -> None:
-    """A side chat whose turn never started: it says so on the board and in
-    the main chat, so neither the person nor the Executive reads it as
-    still working."""
+async def _ended_unanswered(side_id: str) -> None:
+    """A side chat turn that started but ended without an answer (an error,
+    a crash, nothing saved): nothing else will report it, so it says so
+    rather than reading as still working."""
+    try:
+        chat = await asyncio.to_thread(side_chats.get_side_chat, side_id)
+    except Exception:
+        logger.exception("side chats: couldn't read %s after its turn ended", side_id)
+        return
+    if chat is not None and chat["status"] == side_chats.WORKING:
+        await _stalled(chat, "Stopped before it finished. Ask again")
+
+
+async def _stalled(chat: dict[str, Any], line: str = "Couldn't start. Ask again") -> None:
+    """A side chat whose turn never started or never finished: it says so on
+    the board and in the main chat, so neither the person nor the Executive
+    reads it as still working."""
     from openexecutive.api import chat_live
 
-    line = "Couldn't start. Ask again"
     try:
         before = await asyncio.to_thread(
             side_chats.set_report, chat["session_id"], side_chats.NEEDS_YOU, line, chat["report"]

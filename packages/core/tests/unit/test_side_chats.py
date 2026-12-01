@@ -297,6 +297,7 @@ def test_handing_on_makes_the_side_chat_posts_a_line_and_starts_its_turn(
     started: list[dict[str, Any]] = []
 
     async def fake_start(request: Any, **kw: Any) -> str:
+        assert callable(kw.pop("on_finished"))
         started.append(kw)
         return str(kw["session_id"])
 
@@ -673,6 +674,32 @@ def test_a_side_chat_that_never_starts_says_so(
     assert side_chats.get_side_chat("s1", db_path=db)["status"] == side_chats.NEEDS_YOU
     assert [m["content"] for m in load_messages(main, db_path=db) if m.get("note")] == [
         "Finance: Quotes: Couldn't start. Ask again"
+    ]
+
+
+def test_a_side_chat_turn_that_ends_unanswered_says_so(
+    people: dict[str, int], db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main = _main(people["alex"], db)
+    side_chats.create_side_chat("s1", main, people["alex"], "Quotes", "cfo", db_path=db)
+    monkeypatch.setattr(chat_route, "_resolve_caller_person_id", lambda _r: people["alex"])
+
+    async def started_then_failed(request: Any, **kw: Any) -> str:
+        # The turn started, then hit an error and saved nothing.
+        kw["on_finished"](False)
+        return "s1"
+
+    monkeypatch.setattr(chat_route, "start_background_turn", started_then_failed)
+
+    async def go() -> None:
+        await side_chat_runs._run_in_side_chat(SimpleNamespace(), "s1", "go", None)  # type: ignore[arg-type]
+        while side_chat_runs._tasks:
+            await asyncio.gather(*list(side_chat_runs._tasks))
+
+    asyncio.run(go())
+    assert side_chats.get_side_chat("s1", db_path=db)["status"] == side_chats.NEEDS_YOU
+    assert [m["content"] for m in load_messages(main, db_path=db) if m.get("note")] == [
+        "Finance: Quotes: Stopped before it finished. Ask again"
     ]
 
 
