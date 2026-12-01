@@ -8,6 +8,13 @@ import {
   resumeExecutive,
   type ExecutiveStatus,
 } from "@/lib/api";
+import {
+  readSharedStatus,
+  shouldAskStatus,
+  STATUS_RETURN_MS,
+  STATUS_TICK_MS,
+  statusChannelName,
+} from "@/lib/statusPoll";
 
 // App-wide pause state for the Executive's autonomous work. Lives in the root
 // layout so the sidebar switch, the paused banner, and the Settings card all
@@ -30,12 +37,14 @@ interface ExecutiveStatusContextValue {
 
 const ExecutiveStatusContext = createContext<ExecutiveStatusContextValue | null>(null);
 
-// Another tab, the API, or a teammate can flip the switch; poll so every
-// open page converges within this window.
-const POLL_MS = 30_000;
+// Another tab, the API, or a teammate can flip the switch, so a visible page
+// re-reads it every STATUS_POLL_MS. A hidden page doesn't ask (it catches up
+// when it comes back into view), and the tabs of one browser share each
+// answer, so the browser asks about once per interval (lib/statusPoll.ts).
 
 export function ExecutiveStatusProvider({ children }: { children: React.ReactNode }) {
-  const { status: authStatus } = useSession();
+  const { status: authStatus, data: session } = useSession();
+  const viewer = session?.user?.email ?? null;
   const [status, setStatus] = useState<ExecutiveStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,6 +54,22 @@ export function ExecutiveStatusProvider({ children }: { children: React.ReactNod
   // flight — its GET could be answered before the POST commits.
   const requestSeqRef = useRef(0);
   const mutatingRef = useRef(false);
+  // When the newest answer arrived, this tab's own or one another tab shared.
+  const lastAnswerAtRef = useRef(0);
+  const channelRef = useRef<BroadcastChannel | null>(null);
+
+  const accept = useCallback((s: ExecutiveStatus, share: boolean) => {
+    setStatus(s);
+    setUnknown(false);
+    lastAnswerAtRef.current = Date.now();
+    if (share) {
+      try {
+        channelRef.current?.postMessage({ status: s });
+      } catch {
+        // A closed channel only means the other tabs ask for themselves.
+      }
+    }
+  }, []);
 
   const refresh = useCallback(() => {
     if (mutatingRef.current) return;
@@ -52,25 +77,55 @@ export function ExecutiveStatusProvider({ children }: { children: React.ReactNod
     getExecutiveStatus()
       .then((s) => {
         if (seq !== requestSeqRef.current) return;
-        setStatus(s);
-        setUnknown(false);
+        accept(s, true);
       })
       .catch(() => {
         // Only flag once we have shown a state that may now be wrong; before
         // the first success (e.g. signed out) there is nothing to render.
         if (seq === requestSeqRef.current) setUnknown(true);
       });
-  }, []);
+  }, [accept]);
+
+  // Answers the other tabs of this person share. A pause or resume this tab
+  // has in flight wins over them.
+  useEffect(() => {
+    if (authStatus !== "authenticated") return;
+    const name = statusChannelName(viewer);
+    if (!name || typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel(name);
+    channelRef.current = channel;
+    channel.onmessage = (event: MessageEvent) => {
+      if (mutatingRef.current) return;
+      const shared = readSharedStatus<ExecutiveStatus>(event.data);
+      if (!shared) return;
+      // Drop this tab's own read in flight: the shared answer is as new.
+      ++requestSeqRef.current;
+      accept(shared, false);
+    };
+    return () => {
+      channelRef.current = null;
+      channel.close();
+    };
+  }, [authStatus, viewer, accept]);
 
   useEffect(() => {
     if (authStatus !== "authenticated") return;
+    const hidden = () => document.visibilityState === "hidden";
     refresh();
-    const id = window.setInterval(refresh, POLL_MS);
-    const onFocus = () => refresh();
-    window.addEventListener("focus", onFocus);
+    const id = window.setInterval(() => {
+      if (shouldAskStatus(hidden(), Date.now(), lastAnswerAtRef.current)) refresh();
+    }, STATUS_TICK_MS);
+    // Back in view: catch up now. Focus and visibility often fire together,
+    // so a second one within moments doesn't ask again.
+    const onReturn = () => {
+      if (shouldAskStatus(hidden(), Date.now(), lastAnswerAtRef.current, STATUS_RETURN_MS)) refresh();
+    };
+    window.addEventListener("focus", onReturn);
+    document.addEventListener("visibilitychange", onReturn);
     return () => {
       window.clearInterval(id);
-      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("focus", onReturn);
+      document.removeEventListener("visibilitychange", onReturn);
     };
   }, [authStatus, refresh]);
 
@@ -82,10 +137,8 @@ export function ExecutiveStatusProvider({ children }: { children: React.ReactNod
     let ok = false;
     try {
       const next = await op();
-      if (seq === requestSeqRef.current) {
-        setStatus(next);
-        setUnknown(false);
-      }
+      // Shared, so the other tabs show the pause or resume at once.
+      if (seq === requestSeqRef.current) accept(next, true);
       ok = true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Request failed");
@@ -96,7 +149,7 @@ export function ExecutiveStatusProvider({ children }: { children: React.ReactNod
     // A failed request also dropped any poll in flight — re-read the truth.
     if (!ok) refresh();
     return ok;
-  }, [refresh]);
+  }, [refresh, accept]);
 
   const pause = useCallback((reason?: string) => run(() => pauseExecutive(reason)), [run]);
   const resume = useCallback(() => run(resumeExecutive), [run]);

@@ -1,0 +1,44 @@
+// When an open page asks the API for the Executive's status
+// (components/executive/ExecutiveStatusContext.tsx). Every open page used to
+// ask every 30 seconds, hidden or not, so one person with a few tabs and a
+// phone kept the server busy all day. Now a page asks only while it is
+// visible, and the pages in one browser share each answer, so the browser
+// asks about once per interval however many tabs are open.
+
+/** How fresh the shown status must be: older than this, a visible page asks. */
+export const STATUS_POLL_MS = 30_000;
+/** How often a page looks at whether it should ask. Looking costs nothing;
+ *  only an actual ask reaches the server. */
+export const STATUS_TICK_MS = 5_000;
+/** A page coming back into view asks unless an answer is newer than this, so
+ *  the focus and visibility events that fire together ask once. */
+export const STATUS_RETURN_MS = 2_000;
+
+/** Whether a page should ask now: never while hidden, and only once the
+ *  newest answer it has (its own or one another tab shared) is `freshMs` old. */
+export function shouldAskStatus(
+  hidden: boolean,
+  now: number,
+  lastAnswerAt: number,
+  freshMs: number = STATUS_POLL_MS,
+): boolean {
+  if (hidden) return false;
+  return now - lastAnswerAt >= freshMs;
+}
+
+/** The channel the tabs of one signed-in person share answers on. The status
+ *  says whether that viewer may resume, so a different person signed in
+ *  later in the same browser never reads it. Null without a person. */
+export function statusChannelName(viewer: string | null | undefined): string | null {
+  const who = (viewer ?? "").trim().toLowerCase();
+  return who ? `oe-executive-status:${who}` : null;
+}
+
+/** A shared answer, or null for anything that is not one. */
+export function readSharedStatus<T extends { paused: boolean }>(data: unknown): T | null {
+  if (!data || typeof data !== "object") return null;
+  const status = (data as { status?: unknown }).status;
+  if (!status || typeof status !== "object") return null;
+  if (typeof (status as { paused?: unknown }).paused !== "boolean") return null;
+  return status as T;
+}
