@@ -785,6 +785,34 @@ def _suffix(name: str) -> str:
     return PurePath(name).suffix.lower()
 
 
+# Pictures the web chat reads when someone drops them in
+# (``ACCEPTED_FILE_TYPES`` in the UI's lib/file-attachments.ts).
+CHAT_PICTURE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
+
+
+def unreadable_attachment_detail(name: str, suffix: str) -> str:
+    """What the model is told about an attachment in their mailbox it can't
+    read, with the way that does work: the same file dropped into a chat."""
+    if suffix in CHAT_PICTURE_SUFFIXES:
+        return (
+            f"{name} is a picture, and pictures in their mailbox don't open here. Tell them to drop it "
+            "into a chat with you in the app, where you can see it."
+        )
+    return (
+        f"Can't read {name} here: only PDF, Word, Excel, CSV and text files open. Tell them they can "
+        "save it as a PDF, or take a screenshot of it, and drop that into a chat with you in the app."
+    )
+
+
+def too_large_attachment_detail(name: str) -> str:
+    """What the model is told about an attachment over the size it reads."""
+    mb = MAX_ATTACHMENT_BYTES // (1024 * 1024)
+    return (
+        f"{name} is over {mb} MB, too big to read here or in a chat. Tell them they can save the part "
+        f"you need as a smaller file (under {mb} MB) and drop it into a chat with you in the app."
+    )
+
+
 async def handle_read_my_email_attachment(tool_input: dict[str, Any]) -> str:
     from openexecutive.delegation.ghostwriter import one_line
     from openexecutive.integrations.attachments import _extract_text, format_attached_text
@@ -802,15 +830,12 @@ async def handle_read_my_email_attachment(tool_input: dict[str, Any]) -> str:
         name = one_line(meta.name, 120) or f"attachment {index}"
         suffix = _suffix(meta.name)
         if suffix not in READABLE_SUFFIXES:
-            return json.dumps({
-                "status": "unsupported",
-                "detail": f"Can't read {name}: only PDF, Word, Excel, CSV and text files.",
-            })
+            return json.dumps({"status": "unsupported", "detail": unreadable_attachment_detail(name, suffix)})
         if meta.size > MAX_ATTACHMENT_BYTES:
-            return json.dumps({"status": "too_large", "detail": f"{name} is over {MAX_ATTACHMENT_BYTES // (1024 * 1024)} MB."})
+            return json.dumps({"status": "too_large", "detail": too_large_attachment_detail(name)})
         meta, data = await writer.mailbox.attachment_bytes(message_id, index)
         if len(data) > MAX_ATTACHMENT_BYTES:
-            return json.dumps({"status": "too_large", "detail": f"{name} is over {MAX_ATTACHMENT_BYTES // (1024 * 1024)} MB."})
+            return json.dumps({"status": "too_large", "detail": too_large_attachment_detail(name)})
         # Text only: unlike a file someone sends the Executive, nothing from
         # their private mail is added to the company's knowledge.
         text, note, converted = await _extract_text(data, f"attachment{suffix}", inbound=True)
