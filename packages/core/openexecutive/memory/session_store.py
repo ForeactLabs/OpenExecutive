@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import re
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -699,6 +701,24 @@ def recent_own_chats(
     ]
 
 
+# What the main chat that was taken out left about a chat: its summary, its
+# side chats' titles and reports, and the notes set aside on start-up
+# (episodic.initialize_db). Nothing reads them, so a deleted chat takes them
+# with it. The tables exist only where the main chat once ran.
+_MAIN_CHAT_LEFTOVERS = (
+    "DELETE FROM side_chats WHERE session_id = ? OR main_session_id = ?",
+    "DELETE FROM main_chats WHERE session_id = ?",
+    "DELETE FROM chat_message_notes_set_aside WHERE session_id = ?",
+)
+
+
+def _forget_main_chat_leftovers(session_id: str, conn: sqlite3.Connection) -> None:
+    for sql in _MAIN_CHAT_LEFTOVERS:
+        # No such table: the main chat never ran here.
+        with contextlib.suppress(sqlite3.OperationalError):
+            conn.execute(sql, (session_id,) * sql.count("?"))
+
+
 def delete_session(session_id: str, db_path: Path = DB_PATH) -> bool:
     from openexecutive.orchestrator import conversation_files
 
@@ -712,6 +732,7 @@ def delete_session(session_id: str, db_path: Path = DB_PATH) -> bool:
         from openexecutive.memory.chat_branch import forget_chat
 
         forget_chat(session_id, conn)
+        _forget_main_chat_leftovers(session_id, conn)
         cur = conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
         deleted = cur.rowcount > 0
     delete_session_drive_memory(session_id, db_path)
