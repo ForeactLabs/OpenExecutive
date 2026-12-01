@@ -416,3 +416,21 @@ def test_a_merge_keeps_all_of_both_notes(people: dict[str, int]) -> None:
     b = store.make_focus_area(alex, "B", "b" * 3000)
     store.merge_topics(alex, a, b)
     assert store.focus_area(alex, b)["notes"] == "b" * 3000 + "\n\n" + "a" * 3000
+
+
+def test_a_document_gone_from_the_company_doesnt_block_changes(
+    people: dict[str, int], docs: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    area = client.post("/sessions/focus-areas", json={"name": "Lakeview"}, headers=ALEX).json()["id"]
+    assert client.patch(
+        f"/sessions/focus-areas/{area}", json={"files": ["listing.pdf"]}, headers=ALEX
+    ).status_code == 200
+    monkeypatch.setattr(sessions_route, "_company_doc_names", lambda: {"rent-roll.xlsx"})
+    got = client.patch(
+        f"/sessions/focus-areas/{area}", json={"files": ["listing.pdf", "rent-roll.xlsx"]}, headers=ALEX
+    )
+    assert got.status_code == 200, got.text
+    assert [(f["filename"], f["missing"]) for f in got.json()["files"]] == [
+        ("listing.pdf", True),
+        ("rent-roll.xlsx", False),
+    ]

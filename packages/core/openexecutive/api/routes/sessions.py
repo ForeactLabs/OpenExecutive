@@ -380,7 +380,11 @@ def update_focus_area(topic_id: int, body: FocusAreaUpdate, request: Request) ->
         raise HTTPException(status_code=404, detail="Focus area not found")
     if body.files is not None:
         docs = _company_doc_names()
-        unknown = [f for f in body.files if f not in docs]
+        # Only names being added: one already on the area may have left the
+        # company documents since, and the page sends it back as it is.
+        area = chat_topics.focus_area(caller, topic_id)
+        current = set(area["files"]) if area else set()
+        unknown = [f for f in body.files if f not in docs and f not in current]
         if unknown:
             raise HTTPException(status_code=422, detail=f"No company document named {unknown[0]}")
     if body.people is not None:
