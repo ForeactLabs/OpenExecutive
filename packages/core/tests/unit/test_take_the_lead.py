@@ -3073,7 +3073,8 @@ def test_a_draft_to_one_person_names_them(monkeypatch: pytest.MonkeyPatch) -> No
     assert ttl.summarize(gmail, {"to": "Leo@Northpeak.example"}, mcp=True) == "Draft an email to Leo Park"
     assert ttl.summarize(gmail, {"to": ["ann@else.example"]}, mcp=True) == "Draft an email to ann@else.example"
     assert ttl.summarize(gmail, {"to": ["a@x.example", "b@x.example"]}, mcp=True) == "Draft an email"
-    assert ttl.summarize(
-        outlook, {"toRecipients": [{"emailAddress": {"address": "leo@northpeak.example"}}]}, mcp=True,
-    ) == "Draft an email to Leo Park"
-    assert ttl.summarize(outlook, {"toRecipients": "nope"}, mcp=True) == "Draft an email"
+    # Outlook's create-draft-email nests the message under "body".
+    assert ttl.summarize(outlook, {"body": {
+        "subject": "Q3", "toRecipients": [{"emailAddress": {"address": "leo@northpeak.example"}}],
+    }}, mcp=True) == "Draft an email to Leo Park"
+    assert ttl.summarize(outlook, {"body": {"subject": "Q3"}}, mcp=True) == "Draft an email"

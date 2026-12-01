@@ -2157,22 +2157,20 @@ def _draft_label(tool: str, tool_input: dict[str, Any], *, recipient: bool) -> s
     otherwise. None when it isn't a draft."""
     if tool not in _DRAFT_TOOLS:
         return None
-    to = tool_input.get("to")
-    if to is None:
-        # Outlook: [{"emailAddress": {"address": ...}}]
-        outlook = tool_input.get("toRecipients")
-        to = [
-            ((r.get("emailAddress") or {}).get("address") if isinstance(r.get("emailAddress"), dict) else None)
-            for r in (outlook if isinstance(outlook, list) else []) if isinstance(r, dict)
-        ]
-    addresses = [a for a in (to if isinstance(to, list) else [to]) if isinstance(a, str) and "@" in a]
-    if not recipient or len(addresses) != 1:
+    if not recipient:
         return "Draft an email"
+    from openexecutive.orchestrator.mcp_gateway import _norm_key
+
+    # The same reading as a send's (Outlook nests its recipients under "body").
     try:
-        names = _names_of([addresses[0].strip().lower()])
+        parsed = _mail_addresses(tool_input, _norm_key)
+        found = sorted(parsed) if parsed is not None else []
+        names = _names_of(found) if len(found) == 1 else []
     except Exception:
-        names = []
-    return f"Draft an email to {names[0] if names else addresses[0].strip()}"
+        return "Draft an email"
+    if len(found) != 1:
+        return "Draft an email"
+    return f"Draft an email to {names[0] if names else found[0]}"
 
 
 _BROWSER_LABELS = {

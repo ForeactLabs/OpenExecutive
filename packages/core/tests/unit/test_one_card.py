@@ -194,61 +194,29 @@ def test_a_newer_reply_on_the_same_thread_replaces_the_one_waiting() -> None:
     assert _get(other_card).status == "unread"
 
 
-def _speaker_turn(person_id: int | None, *, unattended: bool = False) -> Any:
+def _speaker_turn(person_id: int | None) -> Any:
     session = Session(session_id="sms:1:+15550100", origin_channel="sms")
     session.caller_person_id = person_id
-    session.unattended = unattended
     return session
 
 
-def test_a_newer_text_to_the_same_number_asked_by_the_same_person_replaces_the_one_waiting() -> None:
+def test_two_texts_to_one_number_asked_by_one_person_stay_two_cards() -> None:
+    """Two texts to the same person are often two messages ("running late",
+    then the address): each keeps its own yes."""
     token = current_session.set(_speaker_turn(OWNER))
     try:
-        old_card, old = _approve("send_text", {"to": "+1 555 0100", "text": "On my way"}, mcp=False)
-        new_card, new = _approve("send_text", {"to": "+15550100", "text": "On my way, 10 min"}, mcp=False)
-        other_card, _ = _approve("send_text", {"to": "+1 555 0199", "text": "Hi"}, mcp=False)
-    finally:
-        current_session.reset(token)
-    assert ledger.get_decision_instance(old).status == ledger.STATUS_CLOSED_EXTERNALLY  # type: ignore[union-attr]
-    assert ledger.get_decision_instance(new).status == ledger.STATUS_PROPOSED  # type: ignore[union-attr]
-    assert _get(old_card).status == "dismissed" and _get(new_card).status == "unread"
-    # A text to someone else is its own yes.
-    assert _get(other_card).status == "unread"
-
-
-def test_two_unattended_texts_to_one_number_stay_two_cards() -> None:
-    token = current_session.set(_speaker_turn(None))
-    try:
-        first, _ = _approve("send_text", {"to": "+1 555 0100", "text": "Report A"}, mcp=False)
-        second, _ = _approve("send_text", {"to": "+1 555 0100", "text": "Report B"}, mcp=False)
+        first, _ = _approve("send_text", {"to": "+1 555 0100", "text": "Running late"}, mcp=False)
+        second, _ = _approve("send_text", {"to": "+15550100", "text": "12 Main St"}, mcp=False)
     finally:
         current_session.reset(token)
     assert _get(first).status == "unread" and _get(second).status == "unread"
 
 
-def test_two_replies_a_watcher_holds_for_one_person_stay_two_cards() -> None:
-    """The texts watcher runs unattended on someone's behalf: each held reply
-    to the same conversation is its own ask."""
-    token = current_session.set(_speaker_turn(OWNER, unattended=True))
-    try:
-        first, _ = _approve("send_text", {"conversation_id": "C1", "text": "Yes"}, mcp=False)
-        second, _ = _approve("send_text", {"conversation_id": "C1", "text": "Sure"}, mcp=False)
-    finally:
-        current_session.reset(token)
-    assert _get(first).status == "unread" and _get(second).status == "unread"
-
-
-def test_a_step_reaching_one_place_is_about_who_it_reaches() -> None:
-    assert one_card.held_topic("send_text", [{"conversation_id": "C1", "to": "+1"}], mcp=False) == (
-        "reach:send_text|c1", "send_text|c1",
-    )
-    assert one_card.held_topic("send_text", [{"to": "+1 (555) 010-0"}], mcp=False)[1] == "send_text|+15550100"
-    assert one_card.held_topic("send_text", [{}], mcp=False) == ("", "send_text")
-    # Outlook's send is a mail send too, however its name is spelled.
+def test_an_outlook_send_is_a_mail_send_however_its_name_is_spelled() -> None:
     assert one_card.held_topic("microsoft_365__send-mail", [{"to": "Dana@x.example"}], mcp=True)[1] == (
         "microsoft_365__send-mail|dana@x.example"
     )
-    assert one_card.held_topic("send_text", [{"to": "+1"}, {"to": "+2"}], mcp=False) == ("", "send_text")
+    assert one_card.held_topic("send_text", [{"to": "+1"}], mcp=False) == ("", "send_text")
 
 
 def test_two_different_steps_from_one_turn_are_two_approve_cards() -> None:
