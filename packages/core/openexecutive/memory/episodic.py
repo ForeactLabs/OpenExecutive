@@ -698,6 +698,22 @@ def initialize_db(db_path: Path | None = None) -> None:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_chat_moves_to ON chat_moves(to_session_id)"
         )
+        # A main chat's one-line notes about its side chats (chat_messages.note,
+        # from the main chat that was taken out) are set aside, not deleted:
+        # nothing reads them any more, and as ordinary rows they would show to
+        # whoever a chat is shared with and read as the Executive's own words.
+        if "note" in _cm_existing and conn.execute(
+            "SELECT 1 FROM chat_messages WHERE note IS NOT NULL LIMIT 1"
+        ).fetchone():
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS chat_message_notes_set_aside "
+                "AS SELECT * FROM chat_messages WHERE 0"
+            )
+            conn.execute(
+                "INSERT INTO chat_message_notes_set_aside "
+                "SELECT * FROM chat_messages WHERE note IS NOT NULL"
+            )
+            conn.execute("DELETE FROM chat_messages WHERE note IS NOT NULL")
         # The topics a chat was already offered a new chat for, or kept
         # (JSON list, lower case), so each is offered once.
         if "branch_topics" not in _sessions_existing:
