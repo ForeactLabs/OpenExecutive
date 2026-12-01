@@ -771,3 +771,20 @@ def test_a_look_past_the_turns_reading_leaves_the_last_page_in_place() -> None:
     budget.cap("browser_look", {}, "q" * 4_000, "t3")
     budget.drop_older_looks(messages, 1, ["t3"])
     assert messages[1]["content"][0]["content"] == "the page"
+
+
+def test_a_look_read_in_parts_keeps_its_parts_and_drops_them_all_at_the_next_look() -> None:
+    budget = TurnReadingBudget(ReadingLimits(per_read=5_000, per_turn=1_000_000))
+    part1 = budget.cap("browser_look", {}, "w" * 12_000, "t1")
+    assert "[PART" in part1
+    part2 = budget.replay({"id": "t2", "name": "browser_look", "input": {}})
+    assert part2 is not None
+    messages = [{"role": "user", "content": "go"}, _look_round("t1", part1)]
+    budget.drop_older_looks(messages, 1, ["t2"])  # reading on: part 1 stays
+    assert messages[1]["content"][0]["content"] == part1
+    messages.append(_look_round("t2", part2))
+    budget.cap("browser_look", {}, "fresh page", "t3")
+    budget.drop_older_looks(messages, 1, ["t3"])
+    assert messages[1]["content"][0]["content"] == OLDER_LOOK
+    assert messages[2]["content"][0]["content"] == OLDER_LOOK
+    assert budget.used == len("fresh page")

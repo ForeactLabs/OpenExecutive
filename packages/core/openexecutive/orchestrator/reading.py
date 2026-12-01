@@ -548,7 +548,11 @@ class TurnReadingBudget:
             self._parts[key] = (text, end, notice, reads)
             part = text[start:end] + _part_marker(name, start=start, end=end, total=len(text))
         self._replayed.add(tool_use["id"])
-        self.used += int(len(part) * weight)
+        counted = int(len(part) * weight)
+        self.used += counted
+        if tool_use["name"] in NEWEST_ONLY:
+            # A later part of a look goes with the rest of it.
+            self._looks[tool_use["id"]] = counted
         return notice + part
 
     @staticmethod
@@ -605,7 +609,8 @@ class TurnReadingBudget:
         the turn's earlier looks out of ``messages`` from index ``start`` on
         (each in place, a short line instead) and stop counting them as read.
         Messages before ``start`` belong to the caller and are never touched."""
-        fresh = {i for i in newest if i in self._looks}
+        # A part of a look read on (``replay``) is that same look: it drops nothing.
+        fresh = {i for i in newest if i in self._looks and i not in self._replayed}
         if not fresh:
             return
         for message in messages[start:]:
@@ -615,7 +620,7 @@ class TurnReadingBudget:
                 if not isinstance(block, dict) or block.get("type") != "tool_result":
                     continue
                 use_id = block.get("tool_use_id")
-                if use_id in fresh or use_id not in self._looks:
+                if use_id in newest or use_id not in self._looks:
                     continue
                 block["content"] = OLDER_LOOK
                 self.used = max(0, self.used - self._looks.pop(use_id))
