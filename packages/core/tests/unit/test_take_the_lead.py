@@ -3097,6 +3097,11 @@ def test_a_held_follow_up_says_what_and_when(monkeypatch: pytest.MonkeyPatch) ->
         "Follow up Dec 2, 8:30 AM: John's Atrium Health visit at 11am"
     )
     assert ttl.summarize("schedule_followup", {"intent": "Chase the invoice"}) == "Follow up: Chase the invoice"
+    weekly = {**step, "repeat": "weekly@wed@08:30"}
+    assert ttl.summarize("schedule_followup", weekly).startswith("Follow up weekly from Dec 2, 8:30 AM:")
+    assert ttl.summarize("schedule_followup", {"intent": "Check in", "repeat": "every@1h"}) == (
+        "Follow up repeating: Check in"
+    )
     # A time with an offset reads in the company's zone, as it will run.
     from zoneinfo import ZoneInfo
 

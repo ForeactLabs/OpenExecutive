@@ -2245,7 +2245,13 @@ def summarize(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, quote
         about = " ".join(str(tool_input.get("title") or tool_input.get("intent")).split())
         about = about if len(about) <= 120 else about[:119].rstrip() + "…"
         when = _when_words(tool_input.get("run_at"))
-        label = f"Follow up {when}: {about}" if when else f"Follow up: {about}"
+        # A repeating one says so: its run_at is only the first time.
+        kind = str(tool_input.get("repeat") or "").strip().lower().split("@", 1)[0]
+        often = {"daily": "daily", "weekly": "weekly", "monthly": "monthly"}.get(kind, "repeating" if kind else "")
+        if often:
+            label = f"Follow up {often} from {when}: {about}" if when else f"Follow up {often}: {about}"
+        else:
+            label = f"Follow up {when}: {about}" if when else f"Follow up: {about}"
     elif quote and tool == "assign_open_loop" and tool_input.get("task"):
         task = " ".join(str(tool_input.get("task")).split())
         label = f"Assign: {task if len(task) <= 120 else task[:119].rstrip() + '…'}"
