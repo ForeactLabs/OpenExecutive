@@ -34,13 +34,32 @@ export function statusChannelName(viewer: string | null | undefined): string | n
   return who ? `oe-executive-status:${who}` : null;
 }
 
+/** What a tab shares: the status, and how current it is (when its read was
+ *  sent, or when the pause or resume that returned it finished). */
+export interface SharedStatus<T> {
+  status: T;
+  asOf: number;
+}
+
+export function shareStatus<T>(status: T, asOf: number): SharedStatus<T> {
+  return { status, asOf };
+}
+
 /** A shared answer, or null for anything that is not one. */
-export function readSharedStatus<T extends { paused: boolean }>(data: unknown): T | null {
+export function readSharedStatus<T extends { paused: boolean }>(data: unknown): SharedStatus<T> | null {
   if (!data || typeof data !== "object") return null;
-  const status = (data as { status?: unknown }).status;
+  const { status, asOf } = data as { status?: unknown; asOf?: unknown };
   if (!status || typeof status !== "object") return null;
   if (typeof (status as { paused?: unknown }).paused !== "boolean") return null;
-  return status as T;
+  if (typeof asOf !== "number" || !Number.isFinite(asOf)) return null;
+  return { status: status as T, asOf };
+}
+
+/** Whether an answer as of `asOf` may replace one shown as of `shownAsOf`.
+ *  A read sent before a pause or resume finished may have seen the old
+ *  state, so it never replaces the result shown after it. */
+export function isAtLeastAsNew(asOf: number, shownAsOf: number): boolean {
+  return asOf >= shownAsOf;
 }
 
 /** The moment the interval counts from: the newest answer, or this tab's own

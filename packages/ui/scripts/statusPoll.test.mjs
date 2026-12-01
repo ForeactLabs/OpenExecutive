@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  isAtLeastAsNew,
   lastAskedOrAnswered,
   readSharedStatus,
+  shareStatus,
   shouldAskStatus,
   STATUS_POLL_MS,
   STATUS_RETURN_MS,
@@ -61,11 +63,25 @@ test("tabs share answers only with the same person", () => {
 
 test("only a status-shaped message is taken as a shared answer", () => {
   const status = { paused: false, paused_at: null, paused_by: null, reason: null, held_actions: 0, can_resume: true };
-  assert.deepEqual(readSharedStatus({ status }), status);
+  assert.deepEqual(readSharedStatus(shareStatus(status, 1234)), { status, asOf: 1234 });
   assert.equal(readSharedStatus(null), null);
   assert.equal(readSharedStatus("hi"), null);
   assert.equal(readSharedStatus({}), null);
-  assert.equal(readSharedStatus({ status: { paused: "no" } }), null);
+  assert.equal(readSharedStatus({ status: { paused: "no" }, asOf: 1 }), null);
+  // Without when it was read, an answer can't be ordered, so it isn't taken.
+  assert.equal(readSharedStatus({ status }), null);
+  assert.equal(readSharedStatus({ status, asOf: "1" }), null);
+  assert.equal(readSharedStatus({ status, asOf: Number.NaN }), null);
+});
+
+test("a read sent before a pause finished never shows over the pause", () => {
+  // Tab A sends a read at 1000 (still running); tab B's pause lands at 1500.
+  const readSentAt = 1000;
+  const pauseFinishedAt = 1500;
+  assert.equal(isAtLeastAsNew(readSentAt, pauseFinishedAt), false);
+  // A read sent after the pause landed is newer and replaces it.
+  assert.equal(isAtLeastAsNew(1600, pauseFinishedAt), true);
+  assert.equal(isAtLeastAsNew(pauseFinishedAt, pauseFinishedAt), true);
 });
 
 test("a failed ask waits a full interval before the next one", () => {

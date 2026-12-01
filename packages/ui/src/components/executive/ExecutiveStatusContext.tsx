@@ -10,7 +10,9 @@ import {
 } from "@/lib/api";
 import {
   lastAskedOrAnswered,
+  isAtLeastAsNew,
   readSharedStatus,
+  shareStatus,
   shouldAskStatus,
   STATUS_RETURN_MS,
   STATUS_TICK_MS,
@@ -61,28 +63,37 @@ export function ExecutiveStatusProvider({ children }: { children: React.ReactNod
   // full interval, so an outage doesn't turn every tick into a request.
   const lastAskAtRef = useRef(0);
   const channelRef = useRef<BroadcastChannel | null>(null);
+  // How current the shown status is: when its read was sent, or when its
+  // pause or resume finished. An answer older than that (a read another tab
+  // sent before this tab's pause landed) is dropped, never shown over it.
+  const shownAsOfRef = useRef(0);
 
-  const accept = useCallback((s: ExecutiveStatus, share: boolean) => {
+  /** Show `s` unless what is shown is newer; true when shown. */
+  const accept = useCallback((s: ExecutiveStatus, asOf: number, share: boolean): boolean => {
+    if (!isAtLeastAsNew(asOf, shownAsOfRef.current)) return false;
+    shownAsOfRef.current = asOf;
     setStatus(s);
     setUnknown(false);
     lastAnswerAtRef.current = Date.now();
     if (share) {
       try {
-        channelRef.current?.postMessage({ status: s });
+        channelRef.current?.postMessage(shareStatus(s, asOf));
       } catch {
         // A closed channel only means the other tabs ask for themselves.
       }
     }
+    return true;
   }, []);
 
   const refresh = useCallback(() => {
     if (mutatingRef.current) return;
     const seq = ++requestSeqRef.current;
-    lastAskAtRef.current = Date.now();
+    const askedAt = Date.now();
+    lastAskAtRef.current = askedAt;
     getExecutiveStatus()
       .then((s) => {
         if (seq !== requestSeqRef.current) return;
-        accept(s, true);
+        accept(s, askedAt, true);
       })
       .catch(() => {
         // Only flag once we have shown a state that may now be wrong; before
@@ -103,9 +114,11 @@ export function ExecutiveStatusProvider({ children }: { children: React.ReactNod
       if (mutatingRef.current) return;
       const shared = readSharedStatus<ExecutiveStatus>(event.data);
       if (!shared) return;
-      // Drop this tab's own read in flight: the shared answer is as new.
-      ++requestSeqRef.current;
-      accept(shared, false);
+      // Shown, and asked no earlier than this tab's own read in flight: that
+      // read can only repeat it, so drop it.
+      if (accept(shared.status, shared.asOf, false) && shared.asOf >= lastAskAtRef.current) {
+        ++requestSeqRef.current;
+      }
     };
     return () => {
       channelRef.current = null;
@@ -147,7 +160,7 @@ export function ExecutiveStatusProvider({ children }: { children: React.ReactNod
     try {
       const next = await op();
       // Shared, so the other tabs show the pause or resume at once.
-      if (seq === requestSeqRef.current) accept(next, true);
+      if (seq === requestSeqRef.current) accept(next, Date.now(), true);
       ok = true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Request failed");
