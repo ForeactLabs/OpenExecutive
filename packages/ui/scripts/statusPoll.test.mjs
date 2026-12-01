@@ -8,6 +8,7 @@ import {
   readSharedStatus,
   shareStatus,
   shouldAskStatus,
+  statusClock,
   STATUS_POLL_MS,
   STATUS_RETURN_MS,
   STATUS_TICK_MS,
@@ -97,4 +98,21 @@ test("a failed ask waits a full interval before the next one", () => {
   }
   // Two minutes at one ask per 30 seconds, not one every 5-second tick.
   assert.equal(asks, 5);
+});
+
+test("a clock set back never freezes a tab", () => {
+  // The last answer is stamped ten minutes ahead of now.
+  const now = 1_000_000;
+  assert.equal(shouldAskStatus(false, now, now + 600_000), true);
+  assert.equal(shouldAskStatus(true, now, now + 600_000), false);
+  // An answer stamped an interval or more before the shown one is a reset, not a race.
+  assert.equal(isAtLeastAsNew(now, now + 600_000), true);
+  assert.equal(isAtLeastAsNew(now, now + STATUS_POLL_MS), true);
+  assert.equal(isAtLeastAsNew(now, now + 500), false);
+});
+
+test("the status clock moves forward", () => {
+  const a = statusClock();
+  const b = statusClock();
+  assert.ok(Number.isFinite(a) && b >= a);
 });

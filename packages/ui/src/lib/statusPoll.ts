@@ -23,6 +23,9 @@ export function shouldAskStatus(
   freshMs: number = STATUS_POLL_MS,
 ): boolean {
   if (hidden) return false;
+  // A time ahead of now means the clock was set back: ask rather than wait
+  // for it to catch up.
+  if (now < lastAnswerAt) return true;
   return now - lastAnswerAt >= freshMs;
 }
 
@@ -59,7 +62,18 @@ export function readSharedStatus<T extends { paused: boolean }>(data: unknown): 
  *  A read sent before a pause or resume finished may have seen the old
  *  state, so it never replaces the result shown after it. */
 export function isAtLeastAsNew(asOf: number, shownAsOf: number): boolean {
-  return asOf >= shownAsOf;
+  // A real race is well under a second. An answer an interval or more "older"
+  // means a clock was set back, and refusing it would freeze the tab.
+  return asOf >= shownAsOf || shownAsOf - asOf >= STATUS_POLL_MS;
+}
+
+/** Milliseconds for ordering reads: steady within a tab even if the system
+ *  clock is changed, and on the same scale across a browser's tabs. */
+export function statusClock(): number {
+  if (typeof performance !== "undefined" && Number.isFinite(performance.timeOrigin)) {
+    return performance.timeOrigin + performance.now();
+  }
+  return Date.now();
 }
 
 /** The moment the interval counts from: the newest answer, or this tab's own
