@@ -1410,7 +1410,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     };
   }, [isMain, messages.length]);
   const mainSides = new Map((isMain ? mainChat?.side_chats ?? [] : []).map((c) => [c.session_id, c]));
-  const latestNote = newestLines(messages);
+  const latestNote = newestLines(messages, mainSides);
   const you = chatPeople?.you ?? null;
   const others = (chatPeople?.people ?? []).filter((p) => p.person_id !== you);
   const firstOf = (name: string) => name.trim().split(/\s+/)[0] || name;

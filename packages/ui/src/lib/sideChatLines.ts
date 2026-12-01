@@ -30,11 +30,18 @@ export function lineAfterTitle(text: string, chat?: { lead_name: string; title: 
   return text;
 }
 
-/** For each side chat, the index of the newest line about it in the chat. */
-export function newestLines(messages: readonly { note?: { side_chat: string } }[]): Map<string, number> {
+/** For each side chat, the index of the newest report it left in the chat
+ *  (a line that starts with its title). Notices about it, such as "Passed
+ *  to …" or "Not passed to …", don't count: whether the side chat moved on is
+ *  read from its status, not from them. */
+export function newestLines(
+  messages: readonly { content: string; note?: { side_chat: string } }[],
+  chats: ReadonlyMap<string, { lead_name: string; title: string }>,
+): Map<string, number> {
   const newest = new Map<string, number>();
   messages.forEach((m, i) => {
-    if (m.note?.side_chat) newest.set(m.note.side_chat, i);
+    const chat = m.note ? chats.get(m.note.side_chat) : undefined;
+    if (m.note && chat && lineAfterTitle(m.content, chat) !== m.content) newest.set(m.note.side_chat, i);
   });
   return newest;
 }

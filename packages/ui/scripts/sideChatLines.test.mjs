@@ -35,8 +35,8 @@ test("only the newest done or needs-you report about a side chat is a card", () 
     { content: "Finance: Move: Done", note: { side_chat: "m", status: "done" } },
   ];
   const chats = { m: { status: "done", lead_name: "Finance", title: "Move" }, f: { status: "working", lead_name: "", title: "Flights" } };
-  const newest = newestLines(msgs);
-  assert.deepEqual([...newest.entries()], [["m", 4], ["f", 3]]);
+  const newest = newestLines(msgs, new Map(Object.entries(chats)));
+  assert.deepEqual([...newest.entries()], [["m", 4]]);
   const cards = msgs.map((m, i) =>
     m.note ? showsAsCard({ status: m.note.status, text: m.content }, chats[m.note.side_chat], newest.get(m.note.side_chat) === i) : false,
   );
@@ -51,4 +51,16 @@ test("a notice that isn't the side chat's report stays a row", () => {
   // Nor a report the side chat has since moved on from.
   assert.equal(showsAsCard({ status: "needs_you", text: "Flights: Pick one" }, flights, true), false);
   assert.equal(showsAsCard({ status: "needs_you", text: "Flights: Pick one" }, { ...flights, status: "needs_you" }, true), true);
+});
+
+test("a notice after an open question leaves its card in place", () => {
+  const move = { status: "needs_you", lead_name: "Finance", title: "Move" };
+  const msgs = [
+    { content: "Finance: Move: Pick Atlas or Bolt?", note: { side_chat: "m", status: "needs_you" } },
+    { content: "Not passed to Move (the reply was stopped)", note: { side_chat: "m", status: "needs_you" } },
+  ];
+  const newest = newestLines(msgs, new Map([["m", move]]));
+  assert.equal(newest.get("m"), 0);
+  assert.equal(showsAsCard({ status: "needs_you", text: msgs[0].content }, move, newest.get("m") === 0), true);
+  assert.equal(showsAsCard({ status: "needs_you", text: msgs[1].content }, move, newest.get("m") === 1), false);
 });
