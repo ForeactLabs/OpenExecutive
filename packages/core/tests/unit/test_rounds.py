@@ -410,3 +410,24 @@ async def test_a_round_cut_off_while_thinking_does_not_send_the_cut_thought_back
         isinstance(b, dict) and b.get("type") == "thinking"
         for m in second if isinstance(m["content"], list) for b in m["content"]
     )
+
+
+@pytest.mark.asyncio
+async def test_after_a_round_that_only_thought_the_pass_thinks_at_low_effort(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _effort(monkeypatch, "max")
+
+    async def run_call(use: dict[str, Any]) -> str:
+        return "row"
+
+    def reply(n: int, _kw: dict[str, Any]) -> Any:
+        return _cut(_Thinking()) if n == 1 else _answer("Done.")
+
+    model = _Model(reply)
+    assert (await _run(model, run_call, unattended=True)).text == "Done."
+    first, second = model.requests
+    assert first["output_config"] == {"effort": "max"}
+    # Still thinking (one mode for the whole pass), but briefly.
+    assert second["thinking"] == {"type": "adaptive"}
+    assert second["output_config"] == {"effort": "low"}

@@ -164,6 +164,10 @@ async def run_rounds(
     # Text of rounds cut off at the output limit, which the next carries on.
     cut_text = ""
     empty_cuts = 0
+    # A round that spent its whole output thinking: the rest of the pass
+    # thinks at low effort, so it gets to an answer rather than thinking
+    # itself out again each round.
+    thought_out = False
     while True:
         rounds += 1
         kwargs: dict[str, Any] = {
@@ -178,6 +182,8 @@ async def run_rounds(
             kwargs["tool_choice"] = {"type": "none"}
         if unattended:
             kwargs = thinking_for_unattended(model, kwargs)
+            if thought_out and isinstance(kwargs.get("output_config"), dict):
+                kwargs["output_config"] = {**kwargs["output_config"], "effort": "low"}
         response = await llm.messages_create(**kwargs)
         log_model_usage(response, model=model, actor=actor, iteration=rounds, session_id=session_id)
         if on_response is not None:
@@ -204,7 +210,9 @@ async def run_rounds(
                 # Cut in its text, or wrote nothing: carry on from there.
                 logger.warning("%s: round %d cut off at max_tokens=%d; carrying on", model, rounds, max_tokens)
                 # A cut thought may be unfinished; with no calls it isn't owed back.
-                blocks = without_thinking(blocks)
+                kept = without_thinking(blocks)
+                thought_out = thought_out or (bool(blocks) and not kept)
+                blocks = kept
                 if blocks:
                     messages.append({"role": "assistant", "content": blocks})
                 cut_text += "".join(str(b.get("text", "")) for b in blocks if b.get("type") == "text")
