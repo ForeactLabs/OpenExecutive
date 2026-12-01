@@ -214,6 +214,7 @@ def test_an_earlier_chats_files_come_along_to_be_reused(
     assert "reuse" not in out["result"] and "instead of building it again" in out["files_guidance"]
     # A name this chat has keeps its own file; a mail file stays marked.
     assert conversation_files.get("now", "recipients.csv") == b"this chat's own"
+    assert "not brought" in out["result"] and "is NOT the earlier chat's: recipients.csv" in out["result"]
     assert conversation_files.from_mail("now", "from_mail.pdf") is True
     # Never a teammate's chat's files.
     assert conversation_files.get("now", "bens.csv") is None
