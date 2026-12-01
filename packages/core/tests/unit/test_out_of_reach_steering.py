@@ -94,3 +94,15 @@ def test_the_details_state_facts_and_leave_what_to_say_to_the_turn() -> None:
         assert "in the app" not in detail
     for persona in (EXECUTIVE_PERSONA_PROMPT, EXECUTIVE_PERSONA_SOLO_PROMPT):
         assert "keep everything in one place (a card's work), they win" in persona
+
+
+def test_a_big_photo_points_to_a_screenshot_not_the_same_file() -> None:
+    """The model can't look at a picture over the image limit, in a chat or
+    by email, so the same photo isn't offered as the way."""
+    from openexecutive.integrations.email_attachments import MAX_IMAGE_BYTES
+
+    small = mail_read_tools.unreadable_attachment_detail("IMG_1.jpg", ".jpg", MAX_IMAGE_BYTES)
+    big = mail_read_tools.unreadable_attachment_detail("IMG_2.jpg", ".jpg", MAX_IMAGE_BYTES + 1)
+    assert "The same file" in small
+    assert "The same file" not in big
+    assert "A screenshot of it, or a smaller copy" in big

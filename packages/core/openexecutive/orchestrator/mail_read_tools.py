@@ -790,11 +790,21 @@ def _suffix(name: str) -> str:
 CHAT_PICTURE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
 
 
-def unreadable_attachment_detail(name: str, suffix: str) -> str:
+def unreadable_attachment_detail(name: str, suffix: str, size: int = 0) -> str:
     """What the model is told about an attachment in their mailbox it can't
     read, with the way that does work: the same file dropped into a chat.
     A fact, not an instruction: the turn's own prompt decides what the
     person is told (an inbox card's work keeps everything on the card)."""
+    from openexecutive.integrations.email_attachments import MAX_IMAGE_BYTES
+
+    if suffix in CHAT_PICTURE_SUFFIXES and size > MAX_IMAGE_BYTES:
+        # A picture over this is too big to look at anywhere, so the same
+        # file wouldn't work in a chat either: a screenshot of it would.
+        mb = MAX_IMAGE_BYTES // (1024 * 1024)
+        return (
+            f"{name} is a picture over {mb} MB, too big to look at here or in a chat. A screenshot of it, "
+            "or a smaller copy, sent to you in a chat or attached where they are talking with you, can be."
+        )
     if suffix in CHAT_PICTURE_SUFFIXES:
         return (
             f"{name} is a picture, and pictures in their mailbox can't be opened here. The same file "
@@ -832,7 +842,7 @@ async def handle_read_my_email_attachment(tool_input: dict[str, Any]) -> str:
         name = one_line(meta.name, 120) or f"attachment {index}"
         suffix = _suffix(meta.name)
         if suffix not in READABLE_SUFFIXES:
-            return json.dumps({"status": "unsupported", "detail": unreadable_attachment_detail(name, suffix)})
+            return json.dumps({"status": "unsupported", "detail": unreadable_attachment_detail(name, suffix, int(meta.size or 0))})
         if meta.size > MAX_ATTACHMENT_BYTES:
             return json.dumps({"status": "too_large", "detail": too_large_attachment_detail(name)})
         meta, data = await writer.mailbox.attachment_bytes(message_id, index)
