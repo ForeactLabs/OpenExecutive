@@ -810,3 +810,28 @@ def test_a_dropped_look_keeps_its_saved_screenshot_handle() -> None:
     assert kept.startswith(OLDER_LOOK)
     assert "file:A" in kept
     assert "meetings" not in kept.replace('"screenshot_saved"', "")
+
+
+def test_a_look_at_another_page_keeps_the_first_page() -> None:
+    # Comparing two shops needs both pages.
+    budget = TurnReadingBudget(ReadingLimits(per_read=50_000, per_turn=1_000_000))
+    shop_a = json.dumps({"url": "https://a.example/chair", "text": "chair $120"})
+    budget.cap("browser_look", {}, shop_a, "t1")
+    messages = [{"role": "user", "content": "go"}, _look_round("t1", shop_a)]
+    budget.cap("browser_look", {}, json.dumps({"url": "https://b.example/chair", "text": "chair $99"}), "t2")
+    budget.drop_older_looks(messages, 1, ["t2"])
+    assert messages[1]["content"][0]["content"] == shop_a
+    messages.append(_look_round("t2", "b"))
+    budget.cap("browser_look", {}, json.dumps({"url": "https://a.example/chair", "text": "chair $110"}), "t3")
+    budget.drop_older_looks(messages, 1, ["t3"])
+    assert messages[1]["content"][0]["content"] == OLDER_LOOK
+    assert messages[2]["content"][0]["content"] == "b"
+
+
+def test_a_held_workflow_look_leaves_the_last_page_in_place() -> None:
+    budget = TurnReadingBudget(ReadingLimits(per_read=50_000, per_turn=1_000_000))
+    budget.cap("browser_look", {}, json.dumps({"url": "https://a.example", "text": "page"}), "t1")
+    messages = [{"role": "user", "content": "go"}, _look_round("t1", "the page")]
+    budget.cap("browser_look", {}, json.dumps({"status": "waiting_for_approval"}), "t2")
+    budget.drop_older_looks(messages, 1, ["t2"])
+    assert messages[1]["content"][0]["content"] == "the page"

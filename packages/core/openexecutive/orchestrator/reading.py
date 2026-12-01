@@ -85,8 +85,9 @@ MAX_EMPTY_CUT_ROUNDS = 3
 # look (up to 50,000 characters) stayed for the rest of the turn, and four of
 # them filled what a turn may read: a 1:1 asked "carry on?" after every few
 # clicks of one small task (Rufus, 12-01, picking an address on a shop's site).
+# A look at another page stays: comparing two shops needs both.
 NEWEST_ONLY = frozenset({"browser_look"})
-OLDER_LOOK = "(An earlier look at the page, left out: the newer look is what is on the page now.)"
+OLDER_LOOK = "(An earlier look at this page, left out: the newer look at it is what is on it now.)"
 
 
 # What a look's answer carries besides the page, kept when the look is left
@@ -94,23 +95,28 @@ OLDER_LOOK = "(An earlier look at the page, left out: the newer look is what is 
 _LOOK_KEEPS = ("screenshot_saved", "screenshot_not_saved")
 
 
-def _look_extras(text: Any, notice: str = "") -> str | None:
-    """What a look's answer keeps when it is left out (``_LOOK_KEEPS``, as
-    JSON, or ""), or ``None`` when it carries no page: an error (the browser
-    busy or not connected) shows nothing, so the look before it stays."""
+_LOOK_URL = re.compile(r'"url":\s*"((?:[^"\\]|\\.){0,2000})"')
+
+
+def _look_info(text: Any, notice: str = "") -> tuple[str, str] | None:
+    """A look's page address ("" when it can't be read) and what its answer
+    keeps when it is left out (``_LOOK_KEEPS``, as JSON, or ""); ``None``
+    when it carries no page: an error (the browser busy or not connected),
+    or a workflow's look held or waiting, so the look before it stays."""
     if not isinstance(text, str):
         return None
     body = text[len(notice):] if notice and text.startswith(notice) else text
     try:
         parsed = json.loads(body)
     except ValueError:
-        return ""
-    if not isinstance(parsed, dict):
-        return ""
-    if "error" in parsed:
+        # Too long to come back whole: its address is near the start.
+        found = _LOOK_URL.search(body[:3000])
+        return (found.group(1) if found else "", "")
+    if not isinstance(parsed, dict) or "error" in parsed or not ("url" in parsed or "text" in parsed):
         return None
     kept = {k: parsed[k] for k in _LOOK_KEEPS if k in parsed}
-    return json.dumps(kept) if kept else ""
+    return (str(parsed.get("url") or ""), json.dumps(kept) if kept else "")
+
 
 # A cut round's text that packs this small is a model repeating itself
 # ("... ... ...", one line over and over), no step of the work. Prose and
@@ -459,9 +465,9 @@ class TurnReadingBudget:
         # How often each call came back with the same result (call_key).
         self._repeats: dict[str, int] = {}
         # Looks still in the prompt (NEWEST_ONLY), by tool_use id: what each
-        # counted toward ``used``, its call's key (for its held parts) and
-        # what is kept when it is left out (``_look_extras``).
-        self._looks: dict[str, tuple[int, str, str]] = {}
+        # counted toward ``used``, its call's key (for its held parts), what
+        # is kept when it is left out and its page's address (``_look_info``).
+        self._looks: dict[str, tuple[int, str, str, str]] = {}
 
     def came_back(self, name: str, tool_input: Any, result: Any) -> int:
         """Note what one call returned; how many times it has now come back
@@ -564,7 +570,8 @@ class TurnReadingBudget:
         self.used += counted
         if tool_use["name"] in NEWEST_ONLY:
             # A later part of a look goes with the rest of it.
-            self._looks[tool_use["id"]] = (counted, key, "")
+            first = next((v for v in reversed(list(self._looks.values())) if v[1] == key), None)
+            self._looks[tool_use["id"]] = (counted, key, "", first[3] if first else "")
         return notice + part
 
     @staticmethod
@@ -612,9 +619,9 @@ class TurnReadingBudget:
             # like any read, so it counts toward ``full``.
             counted = int(len(content) * weight)
             self.used += counted
-            extras = _look_extras(text, notice) if tool_use_id and name in NEWEST_ONLY and not budget_spent else None
-            if extras is not None:
-                self._looks[tool_use_id] = (counted, self._key(name, tool_input), extras)
+            info = _look_info(text, notice) if tool_use_id and name in NEWEST_ONLY and not budget_spent else None
+            if info is not None:
+                self._looks[tool_use_id] = (counted, self._key(name, tool_input), info[1], info[0])
         return content
 
     def drop_older_looks(self, messages: list[dict[str, Any]], start: int, newest: list[str]) -> None:
@@ -627,6 +634,9 @@ class TurnReadingBudget:
         if not fresh:
             return
         keep = {self._looks[i][1] for i in fresh}
+        # Only looks at the same page: an address that couldn't be read
+        # counts as the same, the newer look being what is on screen.
+        urls = {self._looks[i][3] for i in fresh}
         for message in messages[start:]:
             if message.get("role") != "user" or not isinstance(message.get("content"), list):
                 continue
@@ -636,7 +646,10 @@ class TurnReadingBudget:
                 use_id = block.get("tool_use_id")
                 if use_id in newest or use_id not in self._looks:
                     continue
-                counted, key, extras = self._looks.pop(use_id)
+                url = self._looks[use_id][3]
+                if url and "" not in urls and url not in urls:
+                    continue
+                counted, key, extras, _url = self._looks.pop(use_id)
                 block["content"] = f"{OLDER_LOOK}\n{extras}" if extras else OLDER_LOOK
                 self.used = max(0, self.used - counted)
                 if key not in keep:
