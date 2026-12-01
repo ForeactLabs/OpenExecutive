@@ -14,7 +14,6 @@ import {
   readSharedStatus,
   shareStatus,
   shouldAskStatus,
-  statusClock,
   STATUS_RETURN_MS,
   STATUS_TICK_MS,
   statusChannelName,
@@ -75,7 +74,7 @@ export function ExecutiveStatusProvider({ children }: { children: React.ReactNod
     shownAsOfRef.current = asOf;
     setStatus(s);
     setUnknown(false);
-    lastAnswerAtRef.current = statusClock();
+    lastAnswerAtRef.current = Date.now();
     if (share) {
       try {
         channelRef.current?.postMessage(shareStatus(s, asOf));
@@ -89,7 +88,7 @@ export function ExecutiveStatusProvider({ children }: { children: React.ReactNod
   const refresh = useCallback(() => {
     if (mutatingRef.current) return;
     const seq = ++requestSeqRef.current;
-    const askedAt = statusClock();
+    const askedAt = Date.now();
     lastAskAtRef.current = askedAt;
     getExecutiveStatus()
       .then((s) => {
@@ -133,7 +132,7 @@ export function ExecutiveStatusProvider({ children }: { children: React.ReactNod
     // A tab opened in the background waits until it is first looked at.
     if (!hidden()) refresh();
     const id = window.setInterval(() => {
-      if (shouldAskStatus(hidden(), statusClock(), lastAskedOrAnswered(lastAnswerAtRef.current, lastAskAtRef.current))) {
+      if (shouldAskStatus(hidden(), Date.now(), lastAskedOrAnswered(lastAnswerAtRef.current, lastAskAtRef.current))) {
         refresh();
       }
     }, STATUS_TICK_MS);
@@ -141,7 +140,7 @@ export function ExecutiveStatusProvider({ children }: { children: React.ReactNod
     // so a second one within moments doesn't ask again.
     const onReturn = () => {
       const last = lastAskedOrAnswered(lastAnswerAtRef.current, lastAskAtRef.current);
-      if (shouldAskStatus(hidden(), statusClock(), last, STATUS_RETURN_MS)) refresh();
+      if (shouldAskStatus(hidden(), Date.now(), last, STATUS_RETURN_MS)) refresh();
     };
     window.addEventListener("focus", onReturn);
     document.addEventListener("visibilitychange", onReturn);
@@ -161,7 +160,10 @@ export function ExecutiveStatusProvider({ children }: { children: React.ReactNod
     try {
       const next = await op();
       // Shared, so the other tabs show the pause or resume at once.
-      if (seq === requestSeqRef.current) accept(next, statusClock(), true);
+      // This tab's own pause or resume always shows here, stamped no earlier
+      // than what is shown, so neither another tab's clock nor its read
+      // can keep it off the screen.
+      if (seq === requestSeqRef.current) accept(next, Math.max(Date.now(), shownAsOfRef.current), true);
       ok = true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Request failed");

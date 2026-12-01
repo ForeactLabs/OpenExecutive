@@ -14,6 +14,10 @@ export const STATUS_TICK_MS = 5_000;
  *  the focus and visibility events that fire together ask once. */
 export const STATUS_RETURN_MS = 2_000;
 
+/** Longer than any read can take (the proxy gives up well before): an
+ *  answer this much older than the shown one means the clock was set back. */
+export const CLOCK_RESET_MS = 5 * 60_000;
+
 /** Whether a page should ask now: never while hidden, and only once the
  *  newest answer it has (its own or one another tab shared) is `freshMs` old. */
 export function shouldAskStatus(
@@ -62,18 +66,10 @@ export function readSharedStatus<T extends { paused: boolean }>(data: unknown): 
  *  A read sent before a pause or resume finished may have seen the old
  *  state, so it never replaces the result shown after it. */
 export function isAtLeastAsNew(asOf: number, shownAsOf: number): boolean {
-  // A real race is well under a second. An answer an interval or more "older"
-  // means a clock was set back, and refusing it would freeze the tab.
-  return asOf >= shownAsOf || shownAsOf - asOf >= STATUS_POLL_MS;
-}
-
-/** Milliseconds for ordering reads: steady within a tab even if the system
- *  clock is changed, and on the same scale across a browser's tabs. */
-export function statusClock(): number {
-  if (typeof performance !== "undefined" && Number.isFinite(performance.timeOrigin)) {
-    return performance.timeOrigin + performance.now();
-  }
-  return Date.now();
+  // A real race is as long as one slow read at most. An answer far "older"
+  // than that means the clock was set back, and refusing it would freeze
+  // the tab until the clock caught up.
+  return asOf >= shownAsOf || shownAsOf - asOf >= CLOCK_RESET_MS;
 }
 
 /** The moment the interval counts from: the newest answer, or this tab's own

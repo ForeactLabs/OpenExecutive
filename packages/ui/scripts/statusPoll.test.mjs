@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  CLOCK_RESET_MS,
   isAtLeastAsNew,
   lastAskedOrAnswered,
   readSharedStatus,
   shareStatus,
   shouldAskStatus,
-  statusClock,
   STATUS_POLL_MS,
   STATUS_RETURN_MS,
   STATUS_TICK_MS,
@@ -107,12 +107,8 @@ test("a clock set back never freezes a tab", () => {
   assert.equal(shouldAskStatus(true, now, now + 600_000), false);
   // An answer stamped an interval or more before the shown one is a reset, not a race.
   assert.equal(isAtLeastAsNew(now, now + 600_000), true);
-  assert.equal(isAtLeastAsNew(now, now + STATUS_POLL_MS), true);
+  assert.equal(isAtLeastAsNew(now, now + CLOCK_RESET_MS), true);
+  // A read that was slow (a minute, on a busy server) is still a race.
   assert.equal(isAtLeastAsNew(now, now + 500), false);
-});
-
-test("the status clock moves forward", () => {
-  const a = statusClock();
-  const b = statusClock();
-  assert.ok(Number.isFinite(a) && b >= a);
+  assert.equal(isAtLeastAsNew(now, now + 60_000), false);
 });
