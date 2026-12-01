@@ -315,7 +315,9 @@ def _merge_focus(conn: Any, source_id: int, into_id: int) -> None:
     if src is not None:
         into = conn.execute("SELECT notes FROM chat_topics WHERE id = ?", (into_id,)).fetchone()
         notes = "\n\n".join(n for n in (str(into["notes"] or "").strip(), str(src["notes"] or "").strip()) if n)
-        conn.execute("UPDATE chat_topics SET notes = ? WHERE id = ?", (notes[:MAX_NOTES_CHARS], into_id))
+        # Whole, not cut to MAX_NOTES_CHARS: the source row goes, so a cut
+        # would lose its notes for good. The owner trims them on the page.
+        conn.execute("UPDATE chat_topics SET notes = ? WHERE id = ?", (notes, into_id))
         if src["focus"]:
             conn.execute("UPDATE chat_topics SET focus = 1, kept = 1 WHERE id = ?", (into_id,))
     for table, column in (("chat_topic_files", "filename"), ("chat_topic_people", "person_id")):

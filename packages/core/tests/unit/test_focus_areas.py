@@ -408,3 +408,11 @@ def test_merging_a_plain_topic_keeps_its_notes(people: dict[str, int]) -> None:
     into = store.make_focus_area(alex, "Lakeview sale", "Floor $2.1M.")
     store.merge_topics(alex, plain, into)
     assert store.focus_area(alex, into)["notes"] == "Floor $2.1M.\n\nTheir lawyer is Marta."
+
+
+def test_a_merge_keeps_all_of_both_notes(people: dict[str, int]) -> None:
+    alex = people["alex"]
+    a = store.make_focus_area(alex, "A", "a" * 3000)
+    b = store.make_focus_area(alex, "B", "b" * 3000)
+    store.merge_topics(alex, a, b)
+    assert store.focus_area(alex, b)["notes"] == "b" * 3000 + "\n\n" + "a" * 3000
