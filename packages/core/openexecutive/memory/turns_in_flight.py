@@ -89,14 +89,6 @@ def ended(turn_id: str, db_path: Path | None = None) -> None:
         logger.warning("turns_in_flight: couldn't clear turn %s", turn_id, exc_info=True)
 
 
-def forget(turn_id: str) -> None:
-    """The turn stopped without being saved (the stream was cut). Keep its
-    row so ``recover`` saves the message at the next start, but stop
-    counting it as running here."""
-    with _lock:
-        _running.discard(turn_id)
-
-
 def running() -> int:
     """How many turns this process is answering now."""
     with _lock:

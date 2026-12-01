@@ -709,6 +709,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     async with mcp_server.run_session_manager():
         yield
 
+    # Chat turns still being answered as the app stops: each is saved with a
+    # "restarted" reply at the next start (memory/turns_in_flight.py).
+    if still := turns_in_flight.running():
+        logging.getLogger("openexecutive").warning(
+            "Stopping with %d chat turn(s) still being answered", still,
+        )
+
     # Shut Discord down FIRST so the gateway stops accepting new events before
     # we tear down email_poller/scheduler/resumer that handlers might call into.
     # Bounded timeout: discord.py's close handshake can stall during a reconnect,

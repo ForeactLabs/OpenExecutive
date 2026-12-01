@@ -1789,9 +1789,8 @@ async def _run_chat_turn(
         live_turn = session.shared_chat or background
         # Noted while it runs, so a restart mid-answer leaves the person's
         # message and a "restarted" reply in the chat (``turns_in_flight``).
-        # Off once the turn is over, saved or not; still there only when the
-        # process went away first.
-        turn_over = False
+        # Off once the turn is over, however it ended (saved, failed, or the
+        # page went away); still there only when the process went away first.
 
         try:
             await asyncio.to_thread(
@@ -2236,7 +2235,6 @@ async def _run_chat_turn(
                 # disconnect, so navigating away mid-response doesn't lose the
                 # turn (it shows up in the sidebar when the user returns).
                 await _persist_turn()
-                turn_over = True
                 return
 
             # Persist BEFORE the terminal frames on every path, including the
@@ -2247,7 +2245,6 @@ async def _run_chat_turn(
             # skipped on the stop path above, so persisting first no longer
             # makes the button feel dead.
             await _persist_turn()
-            turn_over = True
 
             # Before the terminal frames, which is when the UI finishes the
             # reply. Shown under it: what it looked at, and any area missing.
@@ -2327,8 +2324,6 @@ async def _run_chat_turn(
         except Exception:
             # Don't leak exception text (may contain API keys, paths, etc.) to clients.
             logger.exception("chat.turn_failed turn_id=%s", turn_id)
-            # Told it failed: not a turn a restart cut off.
-            turn_over = True
             error = json.dumps({
                 "type": "error",
                 "message": "An internal error occurred. Please try again.",
@@ -2338,11 +2333,10 @@ async def _run_chat_turn(
             done = json.dumps({"type": "done", "session_id": session.session_id})
             yield f"data: {done}\n\n"
         finally:
-            # Not awaited: a cancelled turn would cancel the await too.
-            if turn_over:
-                turns_in_flight.ended(turn_id)
-            else:
-                turns_in_flight.forget(turn_id)
+            # Not awaited: a cancelled turn (the page closed) would cancel
+            # the await too. While this process runs, a turn that ended any
+            # way is not one a restart cut off.
+            turns_in_flight.ended(turn_id)
             if inbox is not None:
                 inbox.close()
             _release_stop(client_turn_id, turn_id)

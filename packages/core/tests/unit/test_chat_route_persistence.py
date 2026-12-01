@@ -295,6 +295,65 @@ def test_a_turn_is_noted_while_it_runs_and_cleared_once_saved(
     assert turns_in_flight.recover() == 0
 
 
+def test_a_turn_cancelled_while_the_app_runs_leaves_no_record(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page closes mid-answer and the server cancels the stream, while
+    this process keeps running: not a turn a restart cut off, so no
+    "restarted" reply turns up in its chat at the next start."""
+    import json as _json
+
+    from openexecutive.memory import turns_in_flight
+    from openexecutive.orchestrator import executive as exec_mod
+
+    class _SlowExecutive:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def stream_chat(self, **_kwargs: Any) -> AsyncIterator[str]:
+            yield "Working"
+            await asyncio.sleep(30)
+            yield "never"
+
+    monkeypatch.setattr(exec_mod, "Executive", _SlowExecutive)
+
+    app = FastAPI()
+    app.include_router(chat_route.router)
+
+    async def _drive() -> None:
+        body = _json.dumps({"message": "send the merge"}).encode()
+        got_chunk = asyncio.Event()
+        sent_body = False
+
+        async def receive() -> dict[str, Any]:
+            nonlocal sent_body
+            if not sent_body:
+                sent_body = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            await got_chunk.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message: dict[str, Any]) -> None:
+            if message["type"] == "http.response.body" and b"Working" in message.get("body", b""):
+                got_chunk.set()
+
+        scope = {
+            "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST",
+            "scheme": "http", "path": "/chat", "raw_path": b"/chat", "query_string": b"",
+            "root_path": "", "headers": [(b"content-type", b"application/json")],
+            "client": ("testclient", 1), "server": ("testserver", 80),
+        }
+        await asyncio.wait_for(app(scope, receive, send), timeout=20)
+
+    asyncio.run(_drive())
+
+    with sqlite3.connect(temp_db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM turns_in_flight").fetchone() == (0,)
+    assert turns_in_flight.recover() == 0
+
+
 def test_chat_endpoint_persists_partial_turn_on_disconnect(
     temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
