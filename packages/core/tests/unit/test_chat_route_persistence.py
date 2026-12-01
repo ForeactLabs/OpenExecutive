@@ -354,6 +354,37 @@ def test_a_turn_cancelled_while_the_app_runs_leaves_no_record(
     assert turns_in_flight.recover() == 0
 
 
+def test_a_turn_saved_while_the_app_stops_leaves_no_record(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The server lets a reply finish after it was told to stop: the turn is
+    saved, so the next start adds no "restarted" reply after the answer."""
+    from openexecutive.memory import turns_in_flight
+    from openexecutive.orchestrator import executive as exec_mod
+
+    class _Executive:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def stream_chat(self, **_kwargs: Any) -> AsyncIterator[str]:
+            turns_in_flight.stopping()  # the stop signal arrives mid-answer
+            yield "Done"
+
+    monkeypatch.setattr(exec_mod, "Executive", _Executive)
+
+    app = FastAPI()
+    app.include_router(chat_route.router)
+    try:
+        resp = TestClient(app).post("/chat", json={"message": "send the merge"})
+        assert '"type": "done"' in resp.text
+        with sqlite3.connect(temp_db) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM turns_in_flight").fetchone() == (0,)
+    finally:
+        turns_in_flight._stopping.clear()
+
+
 def test_chat_endpoint_persists_partial_turn_on_disconnect(
     temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -123,3 +123,14 @@ def test_a_stop_signal_marks_the_process_stopping_then_runs_the_servers_handler(
     finally:
         signal.signal(signal.SIGTERM, before)
         signal.signal(signal.SIGINT, before_int)
+
+
+def test_a_turn_saved_while_the_process_stops_is_not_repeated(db: Path) -> None:
+    """The server lets a running reply finish before it stops: saved, it is
+    not one the restart cut off."""
+    turns_in_flight.started("t8", "s1", "send the merge", db_path=db)
+    turns_in_flight.stopping()
+    turns_in_flight.ended("t8", db_path=db, settled=True)
+
+    assert turns_in_flight.recover(db_path=db) == 0
+    assert load_messages("s1", db_path=db) == []

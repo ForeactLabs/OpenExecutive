@@ -10,8 +10,9 @@ Executive restarted before it could answer, so they see what they asked and
 know to ask again.
 
 ``running`` is how many turns this process is answering now. Once the
-process is stopping (``stopping``), a turn that ends keeps its row: a stop
-cancels the turns still running, and those are the ones ``recover`` saves.
+process is stopping (``stopping``), a turn that ends unsaved keeps its row: a
+stop cancels the turns still running, and those are the ones ``recover``
+saves. One the server lets finish and save goes as usual.
 """
 from __future__ import annotations
 
@@ -81,12 +82,14 @@ def started(
         logger.warning("turns_in_flight: couldn't note turn %s", turn_id, exc_info=True)
 
 
-def ended(turn_id: str, db_path: Path | None = None) -> None:
-    """The turn is over (saved, failed, or the page went away). Best effort.
-    While the process is stopping its row stays, for ``recover``."""
+def ended(turn_id: str, db_path: Path | None = None, *, settled: bool = False) -> None:
+    """The turn is over. Best effort. ``settled``: saved, or the person was
+    told it failed, so its row goes even while the process stops. One that
+    wasn't (cancelled before that) keeps its row once the process is
+    stopping, for ``recover``."""
     with _lock:
         _running.discard(turn_id)
-    if _stopping.is_set():
+    if _stopping.is_set() and not settled:
         return
     try:
         with _conn(db_path) as conn:

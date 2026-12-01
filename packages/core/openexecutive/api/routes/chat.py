@@ -1790,7 +1790,9 @@ async def _run_chat_turn(
         # Noted while it runs, so a restart mid-answer leaves the person's
         # message and a "restarted" reply in the chat (``turns_in_flight``).
         # Off once the turn is over, however it ended (saved, failed, or the
-        # page went away); still there only when the process went away first.
+        # page went away); still there only when the process went away first,
+        # or stopped before the turn was saved or told it failed.
+        settled = False
 
         try:
             # Not on a thread: a cancel there would leave the thread to note
@@ -2237,6 +2239,7 @@ async def _run_chat_turn(
                 # disconnect, so navigating away mid-response doesn't lose the
                 # turn (it shows up in the sidebar when the user returns).
                 await _persist_turn()
+                settled = True
                 return
 
             # Persist BEFORE the terminal frames on every path, including the
@@ -2247,6 +2250,7 @@ async def _run_chat_turn(
             # skipped on the stop path above, so persisting first no longer
             # makes the button feel dead.
             await _persist_turn()
+            settled = True
 
             # Before the terminal frames, which is when the UI finishes the
             # reply. Shown under it: what it looked at, and any area missing.
@@ -2326,6 +2330,7 @@ async def _run_chat_turn(
         except Exception:
             # Don't leak exception text (may contain API keys, paths, etc.) to clients.
             logger.exception("chat.turn_failed turn_id=%s", turn_id)
+            settled = True  # told it failed: not one a restart cut off
             error = json.dumps({
                 "type": "error",
                 "message": "An internal error occurred. Please try again.",
@@ -2338,8 +2343,8 @@ async def _run_chat_turn(
             # Not awaited: a cancelled turn would cancel the await too. While
             # this process runs, a turn that ended any way (the page closed
             # included) is not one a restart cut off; once it is stopping,
-            # ``ended`` keeps the record for the next start.
-            turns_in_flight.ended(turn_id)
+            # ``ended`` keeps the record of one that wasn't settled.
+            turns_in_flight.ended(turn_id, settled=settled)
             if inbox is not None:
                 inbox.close()
             _release_stop(client_turn_id, turn_id)
