@@ -811,6 +811,40 @@ def test_a_side_chat_started_from_a_private_main_chat_is_private(
     assert client.put("/sessions/s5/shares", headers=ALEX, json={"person_ids": [people["sabin"]]}).status_code == 409
 
 
+def test_a_message_from_a_private_main_chat_makes_the_side_chat_private(
+    people: dict[str, int], db: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alex = people["alex"]
+    main = client.get("/sessions/main", headers=ALEX).json()["session_id"]
+    side_chats.create_side_chat("s9", main, alex, "Vendor review", "")
+    # Shared while the main chat had read no mail; then the main chat read some.
+    assert client.put("/sessions/s9/shares", headers=ALEX, json={"person_ids": [people["sabin"]]}).status_code == 200
+    session_store.mark_mail_private(main, alex)
+    passed: list[str] = []
+
+    async def fake_start(request: Any, **kw: Any) -> str:
+        passed.append(kw["message"])
+        return "s9"
+
+    monkeypatch.setattr(chat_route, "start_background_turn", fake_start)
+    monkeypatch.setattr(chat_route, "_resolve_caller_person_id", lambda _r: alex)
+    session = _session(main, alex)
+    session.side_chat_queue = [
+        {"kind": "message", "side_chat": "s9", "title": "Vendor review", "lead": "",
+         "message": "The invoice total is $4,200", "person": alex},
+    ]
+
+    async def go() -> None:
+        side_chat_runs.after_turn(SimpleNamespace(), session)
+        while side_chat_runs._tasks:
+            await asyncio.gather(*list(side_chat_runs._tasks))
+
+    asyncio.run(go())
+    assert session_store.session_mail_private("s9")
+    assert client.get("/sessions/s9/messages", headers=SABIN).status_code in (403, 404)
+    assert passed == ["The invoice total is $4,200"]
+
+
 def test_a_side_chat_that_couldnt_be_kept_private_says_it_never_started(
     people: dict[str, int], db: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

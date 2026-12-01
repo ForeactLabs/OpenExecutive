@@ -187,6 +187,15 @@ async def _hand_on(request: Request, session: Any, queue: list[dict[str, Any]]) 
                     request, item["side_chat"], item["ask"], item["title"], str(item.get("said") or ""),
                 ))
             elif item["kind"] == "message":
+                if not await asyncio.to_thread(
+                    _inherit_mail_privacy, main_id, item["side_chat"], person, take_back=False
+                ):
+                    await asyncio.to_thread(
+                        side_chats.post_note, main_id,
+                        f"Not passed to {item['title']} (couldn't keep it private). Ask again",
+                        item["side_chat"], side_chats.NEEDS_YOU, item["lead"],
+                    )
+                    continue
                 said = " ".join(str(item["message"]).split())
                 short = said if len(said) <= 120 else said[:117].rstrip() + "…"
                 await asyncio.to_thread(
@@ -202,10 +211,12 @@ async def _hand_on(request: Request, session: Any, queue: list[dict[str, Any]]) 
     chat_live.publish(main_id, {"type": "turn_ended", "turn_key": "side_chat"})
 
 
-def _inherit_mail_privacy(main_id: str, side_id: str, person: int) -> bool:
-    """A side chat started from a main chat that read the person's mail is
-    as private before its first turn: its ask and background came from
-    there. False, with the side chat taken back, when that couldn't be done."""
+def _inherit_mail_privacy(main_id: str, side_id: str, person: int, *, take_back: bool = True) -> bool:
+    """A side chat handed something from a main chat that read the person's
+    mail is as private before that reaches it: the ask, background or
+    message came from there (sharing it with anyone ends there too). False
+    when that couldn't be done, with a side chat just made for it taken back
+    (``take_back``)."""
     from openexecutive.memory.session_store import (
         delete_session,
         mark_mail_private,
@@ -218,8 +229,9 @@ def _inherit_mail_privacy(main_id: str, side_id: str, person: int) -> bool:
         mark_mail_private(side_id, person)
         return True
     except Exception:
-        logger.exception("side chats: couldn't keep %s private; not started", side_id)
-        delete_session(side_id)
+        logger.exception("side chats: couldn't keep %s private; not handed on", side_id)
+        if take_back:
+            delete_session(side_id)
         return False
 
 
