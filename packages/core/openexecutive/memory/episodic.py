@@ -705,13 +705,16 @@ def initialize_db(db_path: Path | None = None) -> None:
         if "note" in _cm_existing and conn.execute(
             "SELECT 1 FROM chat_messages WHERE note IS NOT NULL LIMIT 1"
         ).fetchone():
+            # Named columns, so a column chat_messages gains later never
+            # breaks the copy.
+            cols = "id, session_id, role, content, created_at, note"
             conn.execute(
-                "CREATE TABLE IF NOT EXISTS chat_message_notes_set_aside "
-                "AS SELECT * FROM chat_messages WHERE 0"
+                f"CREATE TABLE IF NOT EXISTS chat_message_notes_set_aside "
+                f"AS SELECT {cols} FROM chat_messages WHERE 0"
             )
             conn.execute(
-                "INSERT INTO chat_message_notes_set_aside "
-                "SELECT * FROM chat_messages WHERE note IS NOT NULL"
+                f"INSERT INTO chat_message_notes_set_aside ({cols}) "
+                f"SELECT {cols} FROM chat_messages WHERE note IS NOT NULL"
             )
             conn.execute("DELETE FROM chat_messages WHERE note IS NOT NULL")
         # The topics a chat was already offered a new chat for, or kept
