@@ -237,6 +237,7 @@ from openexecutive.prompts.cache_manager import build_system_blocks
 from openexecutive.providers import get_provider
 from openexecutive.providers.feature_gate import MAX_OUTPUT_TOKENS
 from openexecutive.providers.registry import (
+    cut_thought,
     reading_limits_for,
     sees_images,
     thinking_for_unattended,
@@ -2940,7 +2941,14 @@ class Executive:
             # A call followed by text or by a call the provider dropped closed
             # before the cut and runs. A translated provider lists text first,
             # so its last call always counts as cut and is asked for again.
+            # A thought the cut fell in is not sent back, and a call before
+            # it had closed: it runs.
+            thought_after = False
+            if cut_off:
+                response_content, thought_after = cut_thought(response_content)
             last_written = last_written_block(response_content)
+            if thought_after and last_written is not None and last_written.get("type") == "tool_use":
+                last_written = None
             # A cut round got somewhere when its cut fell in text (shown, and
             # carried on) or a call closed before the cut (it runs). A round
             # cut while writing its only call got nowhere, however much it

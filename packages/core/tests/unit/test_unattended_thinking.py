@@ -110,3 +110,40 @@ def test_a_round_cut_off_while_thinking_does_not_send_the_cut_thought_back(
         isinstance(b, dict) and b.get("type") == "thinking"
         for m in sent if isinstance(m["content"], list) for b in m["content"]
     )
+
+
+def test_a_call_before_a_cut_thought_runs_and_the_thought_is_not_sent_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _effort(monkeypatch, "high")
+    looked: list[bool] = []
+
+    async def _look(*_a: Any, **_k: Any) -> str:
+        looked.append(True)
+        return "nothing new"
+
+    provider = _ScriptedProvider(
+        [
+            _FinalMsg([_ThinkingBlock(), _ToolUseBlock("t1", "look_around", {}), _ThinkingBlock()], "max_tokens"),
+            _FinalMsg([_TextBlock("Done.")], "end_turn"),
+        ]
+    )
+
+    async def go() -> None:
+        token = current_session.set(Session(session_id="dept:ops", unattended=True))
+        try:
+            with patch("openexecutive.orchestrator.executive.get_provider", return_value=provider), patch.dict(
+                "openexecutive.orchestrator.executive._ALL_SKILL_HANDLERS", {"look_around": _look},
+            ):
+                async for _ in Executive()._stream_agent_loop(
+                    system_blocks=[], messages=[{"role": "user", "content": "the morning's work"}],
+                    model="claude-haiku-5-5",
+                ):
+                    pass
+        finally:
+            current_session.reset(token)
+
+    asyncio.run(go())
+    assert looked == [True]
+    assistant = provider.calls[1]["messages"][-2]
+    assert [b["type"] for b in assistant["content"]] == ["thinking", "tool_use"]

@@ -150,6 +150,7 @@ async def run_rounds(
     """
     from openexecutive.audit.usage import log_model_usage
     from openexecutive.providers.registry import (
+        cut_thought,
         reading_limits_for,
         thinking_for_unattended,
         without_thinking,
@@ -194,10 +195,15 @@ async def run_rounds(
         blocks = [b for b in (_block(x) for x in getattr(response, "content", None) or []) if b is not None]
         uses = [b for b in blocks if b.get("type") == "tool_use"]
         cut_off = getattr(response, "stop_reason", None) == "max_tokens"
+        # A thought the cut fell in is not sent back, and a call before it
+        # had closed.
+        thought_after = False
+        if cut_off:
+            blocks, thought_after = cut_thought(blocks)
         last = last_written_block(blocks) if cut_off else None
         # The call the round was still writing: its input is unfinished, so
         # it never runs, and its half-written input is not sent again.
-        cut = last if last is not None and last.get("type") == "tool_use" else None
+        cut = last if last is not None and last.get("type") == "tool_use" and not thought_after else None
         if cut is not None:
             cut["input"] = {}
             uses = [u for u in uses if u is not cut]
@@ -211,7 +217,7 @@ async def run_rounds(
                 logger.warning("%s: round %d cut off at max_tokens=%d; carrying on", model, rounds, max_tokens)
                 # A cut thought may be unfinished; with no calls it isn't owed back.
                 kept = without_thinking(blocks)
-                thought_out = thought_out or (bool(blocks) and not kept)
+                thought_out = thought_out or (thought_after and not kept)
                 blocks = kept
                 if blocks:
                     messages.append({"role": "assistant", "content": blocks})

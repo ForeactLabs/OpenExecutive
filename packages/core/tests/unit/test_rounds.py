@@ -431,3 +431,26 @@ async def test_after_a_round_that_only_thought_the_pass_thinks_at_low_effort(
     # Still thinking (one mode for the whole pass), but briefly.
     assert second["thinking"] == {"type": "adaptive"}
     assert second["output_config"] == {"effort": "low"}
+
+
+@pytest.mark.asyncio
+async def test_a_call_before_a_cut_thought_runs_and_the_thought_is_not_sent_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _effort(monkeypatch, "high")
+    ran: list[dict[str, Any]] = []
+
+    async def run_call(use: dict[str, Any]) -> str:
+        ran.append(use)
+        return "row"
+
+    def reply(n: int, _kw: dict[str, Any]) -> Any:
+        if n == 1:
+            return _cut(_Thinking(), _use("read", {"q": "x"}, "t1"), _Thinking())
+        return _answer("Done.")
+
+    model = _Model(reply)
+    assert (await _run(model, run_call, unattended=True)).text == "Done."
+    assert [u["input"] for u in ran] == [{"q": "x"}]
+    assistant = model.requests[1]["messages"][1]
+    assert [b["type"] for b in assistant["content"]] == ["thinking", "tool_use"]

@@ -170,6 +170,21 @@ def without_thinking(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [b for b in blocks if b.get("type") not in ("thinking", "redacted_thinking")]
 
 
+def cut_thought(blocks: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
+    """A cut-off round's ``blocks`` minus the thinking after its last text or
+    call, and whether there was any.
+
+    Adaptive thinking can think between calls, so a round cut at
+    ``max_tokens`` may end mid-thought after a call it had closed. That
+    thought may be unfinished or unsigned and is not sent back; the call
+    before it was finished and runs.
+    """
+    end = len(blocks)
+    while end and blocks[end - 1].get("type") in ("thinking", "redacted_thinking"):
+        end -= 1
+    return blocks[:end], end < len(blocks)
+
+
 def openrouter_slug_for_claude(model: str) -> str | None:
     """``claude-sonnet-4-6`` → ``anthropic/claude-sonnet-4.6``; None if not a Claude id."""
     m = _CLAUDE_ID_RE.match(model)
