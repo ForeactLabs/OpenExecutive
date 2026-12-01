@@ -225,6 +225,50 @@
     return (CODE_NAME.test(names) && !NOT_A_SECRET_CODE.test(names)) || /(\botp\b|one.?time|verification.?code|2fa|mfa)/i.test(names);
   }
 
+  // Fields that are never part of a sign-in, though a sign-in code's name
+  // can look like theirs ("security code"): cards, bank and ID numbers, keys.
+  const NOT_SIGN_IN_AUTOCOMPLETE = /\bcc-/i;
+  const NOT_SIGN_IN_NAME =
+    /(card|\bcc|cvv|cvc|csc|security.?code|expir|ssn|social.?security|iban|routing|account.?num|tax|api.?key|secret)/i;
+
+  /** A sign-in field's kind (by its attributes): password, code, email,
+   * phone or text; null for a field no sign-in asks for (a card number, a
+   * bank account, a key), which is never listed. */
+  function signInFieldKind(attrs) {
+    const type = String(attrs.type || "").toLowerCase();
+    if (type === "password") return "password";
+    const autocomplete = String(attrs.autocomplete || "");
+    const names = [attrs.name, attrs.id, attrs.ariaLabel, attrs.placeholder, attrs.label].map((v) => String(v || "")).join(" ");
+    if (NOT_SIGN_IN_AUTOCOMPLETE.test(autocomplete) || NOT_SIGN_IN_NAME.test(names)) return null;
+    if (/\bone-time-code\b/i.test(autocomplete) || /\bpin\b/i.test(names)) return "code";
+    if (signInField(attrs) && !/\b(username|webauthn)\b/i.test(autocomplete) && type !== "email") return "code";
+    if (type === "email" || /email/i.test(`${autocomplete} ${attrs.name || ""} ${attrs.id || ""}`)) return "email";
+    if (type === "tel") return "phone";
+    return "text";
+  }
+
+  /** A sign-in form's fields to ask for, in page order: none without a
+   * password or code among them, and past `max` every password and code is
+   * kept, then the other fields nearest the first of them. */
+  function pickSignInFields(fields, max) {
+    const all = Array.isArray(fields) ? fields : [];
+    const secret = (f) => f.kind === "password" || f.kind === "code";
+    const first = all.findIndex(secret);
+    if (first < 0) return [];
+    if (all.length <= max) return all.slice();
+    const keep = new Set(all.filter(secret).slice(0, max));
+    const others = all
+      .map((f, i) => ({ f, i }))
+      .filter((x) => !secret(x.f))
+      // Nearest first; on a tie, the one before it (an email above a password).
+      .sort((a, b) => Math.abs(a.i - first) - Math.abs(b.i - first) || a.i - b.i);
+    for (const { f } of others) {
+      if (keep.size >= max) break;
+      keep.add(f);
+    }
+    return all.filter((f) => keep.has(f));
+  }
+
   /** Whether a page handed over as a sign-in is now past it: a different
    * page (by address, not its #part) with no sign-in field left. */
   function pastSignIn(startUrl, nowUrl, nowHasSignIn) {
@@ -238,5 +282,5 @@
     }
   }
 
-  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, pastSignIn, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, STOP_MS, PROTOCOL };
+  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, pickSignInFields, pastSignIn, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, STOP_MS, PROTOCOL };
 })(globalThis);

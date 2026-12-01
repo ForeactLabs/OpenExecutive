@@ -318,39 +318,56 @@
     };
   }
 
-  // A page's sign-in fields: each one's number (as a look numbers it, so a
-  // click on that number puts the cursor in it), its label and its kind,
-  // never what is in it. Only the fields of a form that has a password or a
-  // sign-in code: a page with neither has none. A server can then ask the
-  // person for each one in its own form and type it in for them.
+  // A page's sign-in fields: each one's number (a click on it puts the
+  // cursor there), its label and its kind, never what is in it. Only the
+  // fields of the form that holds a password or a sign-in code (OE.
+  // signInFieldKind: a card or bank field is never one); for a password
+  // outside any form, the fields around it. A server can then ask the person
+  // for each one in its own form and type it in for them. Numbers a look
+  // gave stay as they were: a field the last look didn't number gets the
+  // next free one.
   const TEXTLIKE = new Set(["", "text", "email", "tel", "password", "number"]);
   const MAX_FIELDS = 6;
 
-  function fieldKind(el) {
-    const a = attrs(el);
-    const type = String(a.type || "").toLowerCase();
-    if (type === "password") return "password";
-    if (OE.sensitiveField(a)) return "code";
-    if (type === "email" || /email/i.test(`${a.autocomplete} ${a.name} ${a.id}`)) return "email";
-    if (type === "tel") return "phone";
-    return "text";
+  function refOf(el) {
+    let last = 0;
+    for (const [n, known] of refs) {
+      if (known === el) return n;
+      if (n > last) last = n;
+    }
+    refs.set(last + 1, el);
+    return last + 1;
   }
 
   function signInFields() {
-    look();
     const inputs = [];
-    for (const [n, el] of refs) {
-      if (el.tagName !== "INPUT" || el.disabled || el.readOnly) continue;
+    for (const el of document.querySelectorAll("input")) {
+      if (el.disabled || el.readOnly || !visible(el)) continue;
       if (!TEXTLIKE.has(String(el.getAttribute("type") || "").toLowerCase())) continue;
-      inputs.push({ n, el, kind: fieldKind(el) });
+      const kind = OE.signInFieldKind(attrs(el));
+      if (kind) inputs.push({ el, kind });
     }
-    const secret = inputs.filter((f) => f.kind === "password" || f.kind === "code");
-    if (!secret.length) return [];
-    const forms = new Set(secret.map((f) => f.el.form || null));
-    return inputs
-      .filter((f) => forms.has(f.el.form || null))
-      .slice(0, MAX_FIELDS)
-      .map((f) => ({ ref: f.n, label: OE.squeeze(labelOf(f.el), 60).replace(/\n/g, " "), kind: f.kind }));
+    const secrets = inputs.filter((f) => f.kind === "password" || f.kind === "code");
+    if (!secrets.length) return [];
+    // Its form, or for one outside any form the widest box around it that
+    // holds no more fields than a form would.
+    const areaOf = (el) => {
+      if (el.form) return el.form;
+      let box = el.parentElement;
+      while (box && box.parentElement && box !== document.body) {
+        const up = box.parentElement;
+        if (inputs.filter((f) => up.contains(f.el)).length > MAX_FIELDS) break;
+        box = up;
+      }
+      return box;
+    };
+    const areas = secrets.map((f) => areaOf(f.el)).filter(Boolean);
+    const inArea = (el) => (el.form ? areas.includes(el.form) : areas.some((a) => !a.elements && a.contains(el)));
+    return OE.pickSignInFields(inputs.filter((f) => inArea(f.el)), MAX_FIELDS).map((f) => ({
+      ref: refOf(f.el),
+      label: OE.squeeze(labelOf(f.el), 60).replace(/\n/g, " "),
+      kind: f.kind,
+    }));
   }
 
   // What a step acts on: the focused element for a key, the element at a

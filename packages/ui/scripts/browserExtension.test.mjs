@@ -60,10 +60,37 @@ test("knows a sign-in form's fields", () => {
   assert.equal(OE.signInField({ type: "text", autocomplete: "cc-number" }), false);
 });
 
+test("a sign-in field's kind: never a card, bank or key field, whatever its name", () => {
+  assert.equal(OE.signInFieldKind({ type: "password" }), "password");
+  assert.equal(OE.signInFieldKind({ type: "text", autocomplete: "one-time-code" }), "code");
+  assert.equal(OE.signInFieldKind({ type: "text", label: "Enter the code we sent you" }), "code");
+  assert.equal(OE.signInFieldKind({ type: "email", autocomplete: "username" }), "email");
+  assert.equal(OE.signInFieldKind({ type: "text", autocomplete: "username", name: "login" }), "text");
+  assert.equal(OE.signInFieldKind({ type: "tel", name: "phone" }), "phone");
+  assert.equal(OE.signInFieldKind({ type: "text", autocomplete: "cc-number" }), null);
+  assert.equal(OE.signInFieldKind({ type: "text", name: "cvc" }), null);
+  assert.equal(OE.signInFieldKind({ type: "text", label: "Security code" }), null);
+  assert.equal(OE.signInFieldKind({ type: "text", label: "IBAN" }), null);
+  assert.equal(OE.signInFieldKind({ type: "text", label: "API key" }), null);
+});
+
+test("a checkout form has no sign-in fields; a sign-in form keeps its password past the limit", () => {
+  const text = (n) => ({ n, kind: "text" });
+  // Card fields are never listed, so what is left has no password or code.
+  assert.equal(OE.pickSignInFields([text(1), { n: 2, kind: "email" }], 6).length, 0);
+  const signUp = [1, 2, 3, 4, 5, 6, 7].map(text).concat([{ n: 8, kind: "email" }, { n: 9, kind: "password" }, text(10)]);
+  const picked = Array.from(OE.pickSignInFields(signUp, 6), (f) => f.n);
+  assert.equal(picked.length, 6);
+  assert.ok(picked.includes(9), "the password is always asked for");
+  assert.deepEqual(picked, [5, 6, 7, 8, 9, 10], "then the fields nearest it, in page order");
+  assert.deepEqual(Array.from(OE.pickSignInFields([{ n: 1, kind: "email" }, { n: 2, kind: "password" }], 6), (f) => f.n), [1, 2]);
+});
+
 test("a page's sign-in fields are listed by number, label and kind, never by what is in them", () => {
   const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
-  const listing = content.slice(content.indexOf("function fieldKind"), content.indexOf("// What a step acts on"));
-  assert.ok(listing.includes("look();"), "numbered as a look numbers them, so a click on one focuses it");
+  const listing = content.slice(content.indexOf("function refOf"), content.indexOf("// What a step acts on"));
+  assert.ok(!listing.includes("look();"), "listing them leaves a look's numbers as they were");
+  assert.ok(listing.includes("OE.signInFieldKind(") && listing.includes("OE.pickSignInFields("));
   assert.ok(!/\.value\b/.test(listing), "never reads a field's value");
   assert.ok(content.includes('if (action === "fields") return { now: { ok: true, url: location.href, fields: signInFields() } };'));
   const background = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
