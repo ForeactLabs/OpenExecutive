@@ -257,6 +257,44 @@ def test_chat_endpoint_persists_messages_on_success(
     assert msgs[0]["message_count"] == 2  # user + assistant
 
 
+def test_a_turn_is_noted_while_it_runs_and_cleared_once_saved(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While the reply runs, the person's message is on record
+    (``turns_in_flight``), so a restart mid-answer can still save it; once
+    the turn is saved the record is gone."""
+    from openexecutive.memory import turns_in_flight
+    from openexecutive.orchestrator import executive as exec_mod
+
+    seen: list[tuple[str, ...]] = []
+
+    def _noted() -> list[tuple[str, ...]]:
+        with sqlite3.connect(temp_db) as conn:
+            return conn.execute("SELECT session_id, message FROM turns_in_flight").fetchall()
+
+    class _Executive:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def stream_chat(self, **_kwargs: Any) -> AsyncIterator[str]:
+            seen.extend(_noted())
+            assert turns_in_flight.running() >= 1
+            yield "Done"
+
+    monkeypatch.setattr(exec_mod, "Executive", _Executive)
+
+    app = FastAPI()
+    app.include_router(chat_route.router)
+    resp = TestClient(app).post("/chat", json={"message": "send the merge"})
+    assert '"type": "done"' in resp.text
+
+    assert [row[1] for row in seen] == ["send the merge"]
+    assert _noted() == []
+    assert turns_in_flight.recover() == 0
+
+
 def test_chat_endpoint_persists_partial_turn_on_disconnect(
     temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:

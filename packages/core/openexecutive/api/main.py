@@ -384,6 +384,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     from openexecutive.alerts import approvals as alert_approvals
 
     alert_approvals.fail_stale_running()
+    # A chat turn still being answered was cut off by the restart too: save
+    # the person's message and say so in its chat (memory/turns_in_flight.py).
+    from openexecutive.memory import turns_in_flight
+
+    turns_in_flight.recover()
 
     # Solo / team mode and the user's time zone (memory.workspace_settings).
     # Right after the episodic DB so every bootstrap below reads it.

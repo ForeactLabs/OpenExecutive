@@ -1,0 +1,141 @@
+"""Chat turns still being answered, so a restart never loses one without a trace.
+
+A web chat saves the person's message together with the reply, once the reply
+is over (``api.routes.chat._persist_turn``). A restart in the middle (a
+deploy, a crash) used to drop both: the chat showed nothing of what they had
+asked. Now a turn is written here when it starts and taken off once it is
+over, whatever way it ended. One still here when the app starts again was cut
+off: ``recover`` saves the person's message with a short reply saying the
+Executive restarted before it could answer, so they see what they asked and
+know to ask again.
+
+``running`` is how many turns this process is answering now.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+from datetime import UTC, datetime
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+RESTARTED_REPLY = (
+    "I was restarted before I could finish answering this, so nothing after your "
+    "message ran. Please ask me again."
+)
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS turns_in_flight (
+    turn_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    person_id INTEGER,
+    message TEXT NOT NULL,
+    sender_surface TEXT,
+    started_at TEXT NOT NULL
+)
+"""
+
+_running: set[str] = set()
+_lock = threading.Lock()
+
+
+def _path(db_path: Path | None) -> Path:
+    from openexecutive.memory import episodic
+
+    return db_path if db_path is not None else episodic.DB_PATH
+
+
+def _conn(db_path: Path | None):  # type: ignore[no-untyped-def]
+    from openexecutive.memory import episodic
+
+    return episodic._get_conn(_path(db_path))
+
+
+def started(
+    turn_id: str,
+    session_id: str,
+    message: str,
+    *,
+    person_id: int | None = None,
+    sender_surface: str | None = None,
+    db_path: Path | None = None,
+) -> None:
+    """Note a turn as being answered. Best effort: never fails the turn."""
+    with _lock:
+        _running.add(turn_id)
+    try:
+        with _conn(db_path) as conn:
+            conn.execute(_SCHEMA)
+            conn.execute(
+                "INSERT OR REPLACE INTO turns_in_flight "
+                "(turn_id, session_id, person_id, message, sender_surface, started_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (turn_id, session_id, person_id, message, sender_surface, datetime.now(UTC).isoformat()),
+            )
+    except Exception:
+        logger.warning("turns_in_flight: couldn't note turn %s", turn_id, exc_info=True)
+
+
+def ended(turn_id: str, db_path: Path | None = None) -> None:
+    """The turn is over (saved, or nothing to save). Best effort."""
+    with _lock:
+        _running.discard(turn_id)
+    try:
+        with _conn(db_path) as conn:
+            conn.execute(_SCHEMA)
+            conn.execute("DELETE FROM turns_in_flight WHERE turn_id = ?", (turn_id,))
+    except Exception:
+        logger.warning("turns_in_flight: couldn't clear turn %s", turn_id, exc_info=True)
+
+
+def forget(turn_id: str) -> None:
+    """The turn stopped without being saved (the stream was cut). Keep its
+    row so ``recover`` saves the message at the next start, but stop
+    counting it as running here."""
+    with _lock:
+        _running.discard(turn_id)
+
+
+def running() -> int:
+    """How many turns this process is answering now."""
+    with _lock:
+        return len(_running)
+
+
+def recover(db_path: Path | None = None) -> int:
+    """At start: every turn left here was cut off by the restart. Save the
+    person's message and ``RESTARTED_REPLY`` in its chat (if the chat is
+    still there) and clear the row. Returns how many were
+    saved. Never raises."""
+    from openexecutive.memory.session_store import get_session_metadata, save_message
+
+    saved = 0
+    try:
+        with _conn(db_path) as conn:
+            conn.execute(_SCHEMA)
+            rows = conn.execute(
+                "SELECT turn_id, session_id, person_id, message, sender_surface "
+                "FROM turns_in_flight ORDER BY started_at"
+            ).fetchall()
+    except Exception:
+        logger.warning("turns_in_flight: couldn't read cut-off turns", exc_info=True)
+        return 0
+    for turn_id, session_id, person_id, message, surface in rows:
+        try:
+            # The same database the row is in (session_store binds its own
+            # default at import).
+            path = _path(db_path)
+            if get_session_metadata(session_id, db_path=path) is not None:
+                save_message(
+                    session_id, "user", message, sender_person_id=person_id, sender_surface=surface, db_path=path,
+                )
+                save_message(session_id, "assistant", RESTARTED_REPLY, stopped=True, db_path=path)
+                saved += 1
+            with _conn(db_path) as conn:
+                conn.execute("DELETE FROM turns_in_flight WHERE turn_id = ?", (turn_id,))
+        except Exception:
+            logger.warning("turns_in_flight: couldn't save cut-off turn %s", turn_id, exc_info=True)
+    if saved:
+        logger.info("turns_in_flight: saved %d turn(s) cut off by a restart", saved)
+    return saved
