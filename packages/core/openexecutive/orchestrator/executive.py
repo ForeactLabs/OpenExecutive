@@ -568,13 +568,19 @@ def _drive_memory_block(session: Session, person_id: int | None) -> str:
 
 
 def _focus_area_block(session: Session, person_id: int | None) -> str:
-    """The ``<focus_area>`` body for this turn, or "": the owner's own turn
-    in their own chat reads it (privacy: their notes stay theirs), and a
-    store failure never blocks the turn."""
+    """The ``<focus_area>`` body for this turn, or "". Privacy: it is read
+    only in a conversation that is the area owner's own (``own_chat_person``:
+    their web chat nobody else is in, their own DM or call; never a channel,
+    a shared chat, a meeting, an email or a turn another app's page sent),
+    so their notes never reach a reply someone else reads. Elsewhere the turn
+    goes on without it, and a store failure never blocks it."""
     from openexecutive.memory.chat_topics import focus_context
+    from openexecutive.orchestrator.fact_tools import own_chat_person
 
     try:
-        if person_id is None or person_id != session.caller_person_id:
+        if person_id is None or getattr(session, "from_host", False):
+            return ""
+        if own_chat_person(session) != person_id:
             return ""
         return focus_context(session.session_id, person_id)
     except Exception:

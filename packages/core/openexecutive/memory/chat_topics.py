@@ -604,18 +604,25 @@ def _quoted(text: str) -> str:
     return text.replace("<", "&lt;")
 
 
+def _one_line(text: str) -> str:
+    # A name, role or file name is one line: one that came from outside (an
+    # email's display name) can't start a line of its own in the block.
+    return _quoted(re.sub(r"\s+", " ", text).strip())
+
+
 def focus_context(session_id: str, person_id: int | None, db_path: Path = DB_PATH) -> str:
     """The ``<focus_area>`` body a turn in this chat reads: the focus area's
-    name, the owner's notes, its documents and its people. Only on the
-    owner's own turn in a chat nobody else has written in or been shared
-    (``owner_only``), so their notes never reach anyone else; "" otherwise."""
+    name, the owner's notes, its documents and its people; "" when the chat
+    is in none of ``person_id``'s focus areas, or someone else has written
+    in it or it is shared. The caller decides whether this conversation is
+    the person's own (``orchestrator.executive._focus_area_block``)."""
     if person_id is None:
         return ""
     area = session_focus_area(session_id, db_path)
     if area is None or area["owner"] != person_id or not owner_only(session_id, person_id, db_path):
         return ""
     lines = [
-        f"This chat is in the person's focus area \"{_quoted(area['name'])}\": "
+        f"This chat is in the person's focus area \"{_one_line(area['name'])}\": "
         "a project or matter they set up so you keep its context in mind. "
         "Use what follows in every answer here, as their own standing notes."
     ]
@@ -623,7 +630,7 @@ def focus_context(session_id: str, person_id: int | None, db_path: Path = DB_PAT
         lines += ["", "Their notes:", _quoted(area["notes"])]
     if area["files"]:
         lines += ["", "Documents they added (read one with read_document, filename=<name>):"]
-        lines += [f"- {_quoted(name)}" for name in area["files"]]
+        lines += [f"- {_one_line(name)}" for name in area["files"]]
     if area["people"]:
         people = []
         for pid in area["people"]:
@@ -636,7 +643,7 @@ def focus_context(session_id: str, person_id: int | None, db_path: Path = DB_PAT
                     bits.append(extra)
             if person.email:
                 bits.append(person.email)
-            people.append("- " + _quoted(", ".join(bits)))
+            people.append("- " + _one_line(", ".join(bits)))
         if people:
             lines += ["", "People involved:", *people]
     return "\n".join(lines)
