@@ -18,8 +18,9 @@ import { GettingStartedCard, useGettingStarted } from "@/components/onboard/Gett
 import { useFirstRunRedirect } from "@/components/onboard/useFirstRunRedirect";
 import PausedBanner from "@/components/executive/PausedBanner";
 import OverflowMenu from "@/components/ui/OverflowMenu";
-import { ChatMessage, DebugEvent, getSessionMessages, updateSession } from "@/lib/api";
+import { ChatMessage, DebugEvent, getMainChat, getSessionMessages, updateSession } from "@/lib/api";
 import { downloadChat } from "@/lib/downloadChat";
+import { mainChatEntry } from "@/lib/mainChatEntry";
 import { ASK_SUGGESTION, recall, remember, STORAGE_KEYS } from "@/lib/firstRun";
 import { headerLabel, sessionTitle } from "@/lib/sessionChannel";
 import Link from "next/link";
@@ -100,55 +101,67 @@ export default function HomePage() {
     }
   }, []);
 
-  const handleNewChat = useCallback(() => {
-    selectGenRef.current++;
-    setActiveWatch(false);
-    setActiveSessionId(undefined);
-    setActiveMessages([]);
-    setDebugEvents([]);
-    activeTurnIdRef.current = null;
-    setIsTurnInFlight(false);
-    setMobileNavOpen(false);
-    setMode("chat");
-    setPendingPrompt(undefined);
-    setPendingMemoryText(undefined);
-    setPendingFiles(undefined);
-  }, []);
+  // Bumped each time the person starts talking afresh (New chat, Home's ask
+  // box, a briefing hand-off), so Chat mounts again and takes the new seed.
+  const [chatEntry, setChatEntry] = useState(0);
 
-  // The getting-started checklist's Ask: a new chat with its suggested
-  // question typed in, to edit or send.
+  // Every fresh ask goes to the person's main chat with the Executive, where
+  // bigger work is handed to side chats that report back. If the main chat
+  // can't be read, it is a new chat, as before. The seed is applied only
+  // once the chat to send it in is known, so it never lands in a blank one.
+  const openMainChat = useCallback(
+    (seed?: { prompt?: string; memoryText?: string; send?: boolean; files?: File[]; notes?: string[] }) => {
+      const gen = ++selectGenRef.current;
+      setActiveWatch(false);
+      setDebugEvents([]);
+      activeTurnIdRef.current = null;
+      setIsTurnInFlight(false);
+      setMobileNavOpen(false);
+      const enter = (sessionId: string | undefined, msgs: ChatMessage[]) => {
+        if (gen !== selectGenRef.current) return;
+        setActiveFind(undefined);
+        setActiveSessionId(sessionId);
+        setActiveMessages(msgs);
+        setPendingPrompt(seed?.prompt);
+        setPendingMemoryText(seed?.memoryText);
+        setAutoSubmitPending(Boolean(seed?.send));
+        setPendingFiles(seed?.files);
+        setPendingFileNotes(seed?.notes ?? []);
+        setChatEntry((n) => n + 1);
+        setMode("chat");
+      };
+      void mainChatEntry(getMainChat, getSessionMessages).then(({ sessionId, messages }) => enter(sessionId, messages));
+    },
+    [],
+  );
+
+  const handleNewChat = useCallback(() => openMainChat(), [openMainChat]);
+
+  // The getting-started checklist's Ask: its suggested question typed in,
+  // to edit or send.
   const handleAskFromChecklist = useCallback(() => {
-    handleNewChat();
-    setPendingPrompt(ASK_SUGGESTION);
-    setAutoSubmitPending(false);
-  }, [handleNewChat]);
+    openMainChat({ prompt: ASK_SUGGESTION });
+  }, [openMainChat]);
 
   // Continue a briefing thread in chat — invoked when the user clicks a
-  // Department card, proposal, or activity row. Switches mode to "chat"
-  // and seeds the input with the briefing context. The user can edit
-  // before sending, or just hit send.
-  const handleContinueFromBriefing = useCallback((prompt: string, memoryText?: string) => {
-    selectGenRef.current++;
-    setActiveWatch(false);
-    setActiveSessionId(undefined);
-    setActiveMessages([]);
-    setDebugEvents([]);
-    setMode("chat");
-    setPendingPrompt(prompt);
-    setPendingMemoryText(memoryText);
-    setPendingFiles(undefined);
-    setAutoSubmitPending(true);
-  }, []);
+  // Department card, proposal, or activity row. The briefing context is
+  // sent as the next turn of the main chat.
+  const handleContinueFromBriefing = useCallback(
+    (prompt: string, memoryText?: string) => {
+      openMainChat({ prompt, memoryText, send: true });
+    },
+    [openMainChat],
+  );
 
-  // A screenshot dropped or pasted on Home's ask box: a new chat with it
-  // added and the words typed so far, not sent until the person sends it.
-  const handleAttachFromHome = useCallback((files: File[], text: string, notes: string[]) => {
-    handleNewChat();
-    setPendingPrompt(text || undefined);
-    setAutoSubmitPending(false);
-    setPendingFiles(files);
-    setPendingFileNotes(notes);
-  }, [handleNewChat]);
+  // A screenshot dropped or pasted on Home's ask box: added to the main
+  // chat's next message with the words typed so far, not sent until the
+  // person sends it.
+  const handleAttachFromHome = useCallback(
+    (files: File[], text: string, notes: string[]) => {
+      openMainChat({ prompt: text || undefined, files, notes });
+    },
+    [openMainChat],
+  );
 
   // Reset to the briefing view from anywhere. Used by the sidebar
   // brandmark/header — clicking it returns home from a chat session.
@@ -209,11 +222,7 @@ export default function HomePage() {
       return;
     }
     if (params.get("new") === "1") {
-      handleNewChat();
-      if (draftParam) {
-        setPendingPrompt(draftParam.slice(0, MAX_DRAFT_PARAM_CHARS));
-        setAutoSubmitPending(false);
-      }
+      openMainChat(draftParam ? { prompt: draftParam.slice(0, MAX_DRAFT_PARAM_CHARS) } : undefined);
       router.replace("/");
     } else if (sessionParam) {
       deepLinkRef.current = {
@@ -223,7 +232,7 @@ export default function HomePage() {
       };
       router.replace("/");
     }
-  }, [handleNewChat, handleContinueFromBriefing, router]);
+  }, [openMainChat, handleContinueFromBriefing, router]);
 
   useEffect(() => {
     const pending = deepLinkRef.current;
@@ -434,6 +443,7 @@ export default function HomePage() {
             // mounts/unmounts via the conditional render above, so
             // `initialInput` is consumed fresh on each chat entry.
             <Chat
+              key={chatEntry}
               onDebugEvent={handleDebugEvent}
               initialMessages={activeMessages}
               initialSessionId={activeSessionId}
