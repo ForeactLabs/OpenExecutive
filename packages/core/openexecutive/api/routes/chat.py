@@ -1967,6 +1967,9 @@ async def _run_chat_turn(
                     sources=json.dumps(answer_sources) if answer_sources else None,
                     steps=json.dumps(saved_steps) if saved_steps else None,
                 )
+                # Saved: from here a stop (say, during the title below) has
+                # nothing left to cut off (``turns_in_flight``).
+                persisted["settled"] = 1
                 # The asker watched this reply arrive, so it isn't new to
                 # them. One a turn wrote on the server (``background``: a
                 # card's go, a report back), or one they left before it
@@ -2344,7 +2347,7 @@ async def _run_chat_turn(
             # this process runs, a turn that ended any way (the page closed
             # included) is not one a restart cut off; once it is stopping,
             # ``ended`` keeps the record of one that wasn't settled.
-            turns_in_flight.ended(turn_id, settled=settled)
+            turns_in_flight.ended(turn_id, settled=settled or bool(persisted.get("settled")))
             if inbox is not None:
                 inbox.close()
             _release_stop(client_turn_id, turn_id)

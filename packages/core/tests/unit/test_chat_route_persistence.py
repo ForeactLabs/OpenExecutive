@@ -9,6 +9,7 @@ Covers:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import sqlite3
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -380,6 +381,44 @@ def test_a_turn_saved_while_the_app_stops_leaves_no_record(
         resp = TestClient(app).post("/chat", json={"message": "send the merge"})
         assert '"type": "done"' in resp.text
         with sqlite3.connect(temp_db) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM turns_in_flight").fetchone() == (0,)
+    finally:
+        turns_in_flight._stopping.clear()
+
+
+def test_a_stop_while_the_new_chat_is_being_named_leaves_no_record(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The question and answer are saved, then the stop cancels the turn while
+    the first turn names the chat: nothing was cut off, so the next start
+    must not repeat the question."""
+    from openexecutive.memory import turns_in_flight
+    from openexecutive.orchestrator import executive as exec_mod
+    from openexecutive.utils import chat_topics
+
+    class _Executive:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def stream_chat(self, **_kwargs: Any) -> AsyncIterator[str]:
+            yield "Done"
+
+    async def _named_as_the_stop_lands(*_a: Any, **_k: Any) -> None:
+        turns_in_flight.stopping()
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(exec_mod, "Executive", _Executive)
+    monkeypatch.setattr(chat_topics, "name_chat", _named_as_the_stop_lands)
+
+    app = FastAPI()
+    app.include_router(chat_route.router)
+    try:
+        with contextlib.suppress(BaseException):
+            TestClient(app).post("/chat", json={"message": "send the merge"})
+        with sqlite3.connect(temp_db) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM chat_messages").fetchone() == (2,)
             assert conn.execute("SELECT COUNT(*) FROM turns_in_flight").fetchone() == (0,)
     finally:
         turns_in_flight._stopping.clear()
