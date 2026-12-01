@@ -325,7 +325,9 @@
   // outside any form, the fields around it. A server can then ask the person
   // for each one in its own form and type it in for them. Numbers a look
   // gave stay as they were: a field the last look didn't number gets the
-  // next free one.
+  // next free one. `focused` is the number of the listed field the keyboard
+  // types into now, null when it is elsewhere (another field, the address
+  // bar), so a server types only once the cursor is really there.
   const TEXTLIKE = new Set(["", "text", "email", "tel", "password", "number"]);
   const MAX_FIELDS = 6;
 
@@ -348,7 +350,7 @@
       if (kind) inputs.push({ el, kind });
     }
     const secrets = inputs.filter((f) => f.kind === "password" || f.kind === "code");
-    if (!secrets.length) return [];
+    if (!secrets.length) return { fields: [], focused: null };
     // Its form, or for one outside any form the widest box around it that
     // holds no more fields than a form would.
     const areaOf = (el) => {
@@ -363,11 +365,17 @@
     };
     const areas = secrets.map((f) => areaOf(f.el)).filter(Boolean);
     const inArea = (el) => (el.form ? areas.includes(el.form) : areas.some((a) => !a.elements && a.contains(el)));
-    return OE.pickSignInFields(inputs.filter((f) => inArea(f.el)), MAX_FIELDS).map((f) => ({
-      ref: refOf(f.el),
-      label: OE.squeeze(labelOf(f.el), 60).replace(/\n/g, " "),
-      kind: f.kind,
-    }));
+    const picked = OE.pickSignInFields(inputs.filter((f) => inArea(f.el)), MAX_FIELDS);
+    const typingIn = document.hasFocus() ? document.activeElement : null;
+    const here = picked.find((f) => f.el === typingIn);
+    return {
+      fields: picked.map((f) => ({
+        ref: refOf(f.el),
+        label: OE.squeeze(labelOf(f.el), 60).replace(/\n/g, " "),
+        kind: f.kind,
+      })),
+      focused: here ? refOf(here.el) : null,
+    };
   }
 
   // What a step acts on: the focused element for a key, the element at a
@@ -448,7 +456,7 @@
   function act(msg) {
     const { action, args = {} } = msg;
     if (action === "look") return { now: look() };
-    if (action === "fields") return { now: { ok: true, url: location.href, fields: signInFields() } };
+    if (action === "fields") return { now: { ok: true, url: location.href, ...signInFields() } };
     if (action === "scroll") {
       if (args.ref != null) {
         const el = element(args.ref);

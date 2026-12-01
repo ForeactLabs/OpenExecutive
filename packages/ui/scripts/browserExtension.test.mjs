@@ -92,7 +92,8 @@ test("a page's sign-in fields are listed by number, label and kind, never by wha
   assert.ok(!listing.includes("look();"), "listing them leaves a look's numbers as they were");
   assert.ok(listing.includes("OE.signInFieldKind(") && listing.includes("OE.pickSignInFields("));
   assert.ok(!/\.value\b/.test(listing), "never reads a field's value");
-  assert.ok(content.includes('if (action === "fields") return { now: { ok: true, url: location.href, fields: signInFields() } };'));
+  assert.ok(content.includes('if (action === "fields") return { now: { ok: true, url: location.href, ...signInFields() } };'));
+  assert.ok(listing.includes("document.hasFocus() ? document.activeElement : null"), "says where the keyboard really types");
   const background = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
   assert.ok(background.includes('const SHOWS = new Set(["look", "scroll", "point", "fields"]);'), "listing them changes nothing on the page");
 });
