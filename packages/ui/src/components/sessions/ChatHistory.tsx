@@ -606,7 +606,10 @@ function TopicMenu({
           role="alert"
           className="basis-full mt-1 flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-surface-elevated px-4 py-3"
         >
-          <p className="mr-auto text-sm text-fg">Ungroup {topic.name}? Its chats stay, under Other.</p>
+          <p className="mr-auto text-sm text-fg">
+            Ungroup {topic.name}? Its chats stay, under Other.
+            {topic.focus && " Its notes, documents and people are deleted."}
+          </p>
           <Button size="sm" variant="primary" onClick={() => void run(() => ungroupChatTopic(topic.id))} disabled={busy}>
             {busy ? "Ungrouping…" : "Ungroup"}
           </Button>
