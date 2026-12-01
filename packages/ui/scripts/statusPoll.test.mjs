@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  lastAskedOrAnswered,
   readSharedStatus,
   shouldAskStatus,
   STATUS_POLL_MS,
@@ -65,4 +66,19 @@ test("only a status-shaped message is taken as a shared answer", () => {
   assert.equal(readSharedStatus("hi"), null);
   assert.equal(readSharedStatus({}), null);
   assert.equal(readSharedStatus({ status: { paused: "no" } }), null);
+});
+
+test("a failed ask waits a full interval before the next one", () => {
+  // The API is down for two minutes: every ask fails, so no answer arrives.
+  const lastAnswerAt = 0;
+  let lastAskAt = 0;
+  let asks = 0;
+  for (let t = 60_000; t <= 180_000; t += STATUS_TICK_MS) {
+    if (shouldAskStatus(false, t, lastAskedOrAnswered(lastAnswerAt, lastAskAt))) {
+      asks += 1;
+      lastAskAt = t;
+    }
+  }
+  // Two minutes at one ask per 30 seconds, not one every 5-second tick.
+  assert.equal(asks, 5);
 });

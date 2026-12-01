@@ -9,6 +9,7 @@ import {
   type ExecutiveStatus,
 } from "@/lib/api";
 import {
+  lastAskedOrAnswered,
   readSharedStatus,
   shouldAskStatus,
   STATUS_RETURN_MS,
@@ -56,6 +57,9 @@ export function ExecutiveStatusProvider({ children }: { children: React.ReactNod
   const mutatingRef = useRef(false);
   // When the newest answer arrived, this tab's own or one another tab shared.
   const lastAnswerAtRef = useRef(0);
+  // When this tab last asked, answered or not: a failed ask still waits a
+  // full interval, so an outage doesn't turn every tick into a request.
+  const lastAskAtRef = useRef(0);
   const channelRef = useRef<BroadcastChannel | null>(null);
 
   const accept = useCallback((s: ExecutiveStatus, share: boolean) => {
@@ -74,6 +78,7 @@ export function ExecutiveStatusProvider({ children }: { children: React.ReactNod
   const refresh = useCallback(() => {
     if (mutatingRef.current) return;
     const seq = ++requestSeqRef.current;
+    lastAskAtRef.current = Date.now();
     getExecutiveStatus()
       .then((s) => {
         if (seq !== requestSeqRef.current) return;
@@ -114,12 +119,15 @@ export function ExecutiveStatusProvider({ children }: { children: React.ReactNod
     // A tab opened in the background waits until it is first looked at.
     if (!hidden()) refresh();
     const id = window.setInterval(() => {
-      if (shouldAskStatus(hidden(), Date.now(), lastAnswerAtRef.current)) refresh();
+      if (shouldAskStatus(hidden(), Date.now(), lastAskedOrAnswered(lastAnswerAtRef.current, lastAskAtRef.current))) {
+        refresh();
+      }
     }, STATUS_TICK_MS);
     // Back in view: catch up now. Focus and visibility often fire together,
     // so a second one within moments doesn't ask again.
     const onReturn = () => {
-      if (shouldAskStatus(hidden(), Date.now(), lastAnswerAtRef.current, STATUS_RETURN_MS)) refresh();
+      const last = lastAskedOrAnswered(lastAnswerAtRef.current, lastAskAtRef.current);
+      if (shouldAskStatus(hidden(), Date.now(), last, STATUS_RETURN_MS)) refresh();
     };
     window.addEventListener("focus", onReturn);
     document.addEventListener("visibilitychange", onReturn);

@@ -42,3 +42,10 @@ export function readSharedStatus<T extends { paused: boolean }>(data: unknown): 
   if (typeof (status as { paused?: unknown }).paused !== "boolean") return null;
   return status as T;
 }
+
+/** The moment the interval counts from: the newest answer, or this tab's own
+ *  last ask if that is newer. A failed ask leaves the answer old, so counting
+ *  from it alone would ask again on every tick for as long as the API is down. */
+export function lastAskedOrAnswered(lastAnswerAt: number, lastAskAt: number): number {
+  return Math.max(lastAnswerAt, lastAskAt);
+}
