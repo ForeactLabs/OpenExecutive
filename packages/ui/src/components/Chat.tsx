@@ -1583,7 +1583,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
               <p className="text-fg-muted text-[15px] max-w-md mb-10">
                 {subtitle}
               </p>
-              {branch?.main && <MainChatIntro executive={executiveName} onTry={(text) => handleSend(text)} />}
+              {isMain && <MainChatIntro executive={executiveName} onTry={(text) => handleSend(text)} />}
 
               <div
                 className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-lg"
