@@ -85,9 +85,9 @@ MAX_EMPTY_CUT_ROUNDS = 3
 # look (up to 50,000 characters) stayed for the rest of the turn, and four of
 # them filled what a turn may read: a 1:1 asked "carry on?" after every few
 # clicks of one small task (Rufus, 12-01, picking an address on a shop's site).
-# A look at another page stays: comparing two shops needs both.
+# A look at another site stays: comparing two shops needs both.
 NEWEST_ONLY = frozenset({"browser_look"})
-OLDER_LOOK = "(An earlier look at this page, left out: the newer look at it is what is on it now.)"
+OLDER_LOOK = "(An earlier look at this site, left out: the newer look at it is what is on screen now.)"
 
 
 # What a look's answer carries besides the page, kept when the look is left
@@ -96,6 +96,16 @@ _LOOK_KEEPS = ("screenshot_saved", "screenshot_not_saved")
 
 
 _LOOK_URL = re.compile(r'"url":\s*"((?:[^"\\]|\\.){0,2000})"')
+
+
+def _site(url: str) -> str:
+    """The host a look's address is on, "" when there is none."""
+    from urllib.parse import urlsplit
+
+    try:
+        return (urlsplit(url).hostname or "").casefold()
+    except ValueError:
+        return ""
 
 
 def _look_info(text: Any, notice: str = "") -> tuple[str, str] | None:
@@ -634,9 +644,10 @@ class TurnReadingBudget:
         if not fresh:
             return
         keep = {self._looks[i][1] for i in fresh}
-        # Only looks at the same page: an address that couldn't be read
-        # counts as the same, the newer look being what is on screen.
-        urls = {self._looks[i][3] for i in fresh}
+        # Only looks at the same site: its address changes with each step of
+        # a checkout, and another site (comparing two shops) stays. An
+        # address that couldn't be read counts as the same site.
+        sites = {_site(self._looks[i][3]) for i in fresh}
         for message in messages[start:]:
             if message.get("role") != "user" or not isinstance(message.get("content"), list):
                 continue
@@ -646,8 +657,8 @@ class TurnReadingBudget:
                 use_id = block.get("tool_use_id")
                 if use_id in newest or use_id not in self._looks:
                     continue
-                url = self._looks[use_id][3]
-                if url and "" not in urls and url not in urls:
+                site = _site(self._looks[use_id][3])
+                if site and "" not in sites and site not in sites:
                     continue
                 counted, key, extras, _url = self._looks.pop(use_id)
                 block["content"] = f"{OLDER_LOOK}\n{extras}" if extras else OLDER_LOOK

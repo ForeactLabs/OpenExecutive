@@ -835,3 +835,17 @@ def test_a_held_workflow_look_leaves_the_last_page_in_place() -> None:
     budget.cap("browser_look", {}, json.dumps({"status": "waiting_for_approval"}), "t2")
     budget.drop_older_looks(messages, 1, ["t2"])
     assert messages[1]["content"][0]["content"] == "the page"
+
+
+def test_looks_at_steps_of_one_checkout_count_as_one_page() -> None:
+    budget = TurnReadingBudget(ReadingLimits(per_read=50_000, per_turn=100_000))
+    messages: list[dict[str, Any]] = [{"role": "user", "content": "check out"}]
+    for n, address in enumerate(
+        ["/checkout?step=address", "/checkout?step=address&addr=2", "/checkout#confirm", "/pay?step=pay"]
+    ):
+        look = json.dumps({"url": f"https://shop.example{address}", "text": "x" * 40_000})
+        budget.cap("browser_look", {}, look, f"t{n}")
+        budget.drop_older_looks(messages, 1, [f"t{n}"])
+        messages.append(_look_round(f"t{n}", look))
+    assert not budget.full
+    assert [m["content"][0]["content"] == OLDER_LOOK for m in messages[1:]] == [True, True, True, False]
