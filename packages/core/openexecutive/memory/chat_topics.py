@@ -601,11 +601,18 @@ def session_focus_area(session_id: str, db_path: Path = DB_PATH) -> dict[str, An
 def person_for(owner: int, person_id: int) -> Any:
     """A person on the owner's focus area, as the owner may see them: the
     team for anyone, contacts only for the principal, whose they are. None
-    for anyone else, or no such person."""
+    for anyone else, or no such person. Fields only the principal sees (who
+    someone is to them, a person's private details) are left off for anyone
+    else, as on People."""
+    from openexecutive.people.models import as_seen_by
     from openexecutive.people.registry import get_person, get_principal
 
     principal = get_principal()
-    return get_person(person_id, include_contacts=principal is not None and principal.id == owner)
+    is_principal = principal is not None and principal.id == owner
+    person = get_person(person_id, include_contacts=is_principal)
+    if person is None:
+        return None
+    return as_seen_by([person], viewer_id=owner, viewer_is_principal=is_principal)[0]
 
 
 def _quoted(text: str) -> str:

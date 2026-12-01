@@ -457,3 +457,16 @@ def test_merged_notes_over_the_limit_can_be_trimmed_a_little_at_a_time(
     c = store.make_focus_area(alex, "C")
     got = client.patch(f"/sessions/focus-areas/{c}", json={"notes": "c" * 5000}, headers=ALEX)
     assert len(got.json()["notes"]) == store.MAX_NOTES_CHARS
+
+
+def test_a_teammates_area_leaves_out_who_someone_is_to_the_principal(people: dict[str, int]) -> None:
+    alex, sabin = people["alex"], people["sabin"]
+    people_store.update_person(people["marta"], relationship="Ex-wife")
+    registry.list_people(force_refresh=True)
+    for owner, sid in ((sabin, "s-sabin"), (alex, "s-alex")):
+        area = store.make_focus_area(owner, "Lakeview sale")
+        store.set_people(owner, area, [people["marta"]])
+        store.file_session(_chat(owner, sid), owner, topic_id=area)
+    assert "Ex-wife" not in _focus_area_block(_session("s-sabin", sabin), sabin)
+    assert "Marta Ruiz" in _focus_area_block(_session("s-sabin", sabin), sabin)
+    assert "Ex-wife" in _focus_area_block(_session("s-alex", alex), alex)
