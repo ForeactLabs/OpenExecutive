@@ -849,3 +849,13 @@ def test_looks_at_steps_of_one_checkout_count_as_one_page() -> None:
         messages.append(_look_round(f"t{n}", look))
     assert not budget.full
     assert [m["content"][0]["content"] == OLDER_LOOK for m in messages[1:]] == [True, True, True, False]
+
+
+def test_a_look_with_no_address_leaves_other_sites_alone() -> None:
+    budget = TurnReadingBudget(ReadingLimits(per_read=50_000, per_turn=1_000_000))
+    shop_a = json.dumps({"url": "https://a.example/chair", "text": "chair $120"})
+    budget.cap("browser_look", {}, shop_a, "t1")
+    messages = [{"role": "user", "content": "go"}, _look_round("t1", shop_a)]
+    budget.cap("browser_look", {}, json.dumps({"text": "a PDF"}), "t2")
+    budget.drop_older_looks(messages, 1, ["t2"])
+    assert messages[1]["content"][0]["content"] == shop_a

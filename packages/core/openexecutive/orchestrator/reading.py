@@ -645,8 +645,8 @@ class TurnReadingBudget:
             return
         keep = {self._looks[i][1] for i in fresh}
         # Only looks at the same site: its address changes with each step of
-        # a checkout, and another site (comparing two shops) stays. An
-        # address that couldn't be read counts as the same site.
+        # a checkout, and another site (comparing two shops) stays. A look
+        # with no address matches only another with none.
         sites = {_site(self._looks[i][3]) for i in fresh}
         for message in messages[start:]:
             if message.get("role") != "user" or not isinstance(message.get("content"), list):
@@ -658,7 +658,7 @@ class TurnReadingBudget:
                 if use_id in newest or use_id not in self._looks:
                     continue
                 site = _site(self._looks[use_id][3])
-                if site and "" not in sites and site not in sites:
+                if site not in sites:
                     continue
                 counted, key, extras, _url = self._looks.pop(use_id)
                 block["content"] = f"{OLDER_LOOK}\n{extras}" if extras else OLDER_LOOK
