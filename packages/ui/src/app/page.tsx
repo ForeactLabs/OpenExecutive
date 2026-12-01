@@ -21,6 +21,7 @@ import OverflowMenu from "@/components/ui/OverflowMenu";
 import { ChatMessage, DebugEvent, getMainChat, getSessionMessages, updateSession } from "@/lib/api";
 import { downloadChat } from "@/lib/downloadChat";
 import { mainChatEntry } from "@/lib/mainChatEntry";
+import { useEntryGuard } from "@/lib/useEntryGuard";
 import { ASK_SUGGESTION, recall, remember, STORAGE_KEYS } from "@/lib/firstRun";
 import { headerLabel, sessionTitle } from "@/lib/sessionChannel";
 import Link from "next/link";
@@ -104,6 +105,12 @@ export default function HomePage() {
   // Bumped each time the person starts talking afresh (New chat, Home's ask
   // box, a briefing hand-off), so Chat mounts again and takes the new seed.
   const [chatEntry, setChatEntry] = useState(0);
+  // The chat on screen, so New chat while already in the main chat leaves
+  // it be (a reply streaming there keeps showing) instead of remounting it.
+  const shownSessionRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    shownSessionRef.current = mode === "chat" ? activeSessionId : undefined;
+  }, [mode, activeSessionId]);
 
   // Every fresh ask goes to the person's main chat with the Executive, where
   // bigger work is handed to side chats that report back. If the main chat
@@ -117,6 +124,7 @@ export default function HomePage() {
       // the main chat is read, so its turn state is cleared only on entry.
       const enter = (sessionId: string | undefined, msgs: ChatMessage[]) => {
         if (gen !== selectGenRef.current) return;
+        if (!seed && sessionId && sessionId === shownSessionRef.current) return;
         setActiveWatch(false);
         setDebugEvents([]);
         activeTurnIdRef.current = null;
@@ -264,6 +272,14 @@ export default function HomePage() {
       setIsTurnInFlight(false);
     }
   }, []);
+
+  // Chat callbacks that act only for the current chat entry: a Chat that
+  // New chat replaced may still finish a turn and must not report into the
+  // one on screen (it would point it at the session that turn was in).
+  const debugForEntry = useEntryGuard(chatEntry, handleDebugEvent);
+  const turnCompleteForEntry = useEntryGuard(chatEntry, handleTurnComplete, refreshSessions);
+  const markTurnStarted = useCallback(() => setIsTurnInFlight(true), []);
+  const turnStartForEntry = useEntryGuard(chatEntry, markTurnStarted);
 
   const isOnboarded = health?.company_profile_loaded === true;
   const companyName = health?.company_name ?? undefined;
@@ -446,7 +462,7 @@ export default function HomePage() {
             // reply when the parent echoes back the new session id.
             <Chat
               key={chatEntry}
-              onDebugEvent={handleDebugEvent}
+              onDebugEvent={debugForEntry}
               initialMessages={activeMessages}
               initialSessionId={activeSessionId}
               initialFind={activeFind}
@@ -460,12 +476,12 @@ export default function HomePage() {
               initialMemoryText={pendingMemoryText}
               initialFiles={pendingFiles}
               initialFileNotes={pendingFiles ? pendingFileNotes : undefined}
-              onTurnComplete={handleTurnComplete}
+              onTurnComplete={turnCompleteForEntry}
               onOpenChat={(id) => {
                 refreshSessions();
                 void handleSelectSession(id);
               }}
-              onTurnStart={() => setIsTurnInFlight(true)}
+              onTurnStart={turnStartForEntry}
               shareRequest={shareRequest}
             />
           )}

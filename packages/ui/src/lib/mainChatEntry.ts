@@ -12,3 +12,19 @@ export async function mainChatEntry<M>(
     return { sessionId: undefined, messages: [] };
   }
 }
+
+// Opening the main chat mounts a fresh Chat, but a turn still streaming in
+// the one it replaced keeps running and still reports back. A callback made
+// for an earlier entry goes to `onStale` (or nowhere), never to `fn`, so it
+// can't point the chat on screen at the session it finished in.
+export function fromEntry<A extends unknown[]>(
+  entry: number,
+  current: () => number,
+  fn: (...args: A) => void,
+  onStale?: (...args: A) => void,
+): (...args: A) => void {
+  return (...args: A) => {
+    if (entry === current()) fn(...args);
+    else onStale?.(...args);
+  };
+}
