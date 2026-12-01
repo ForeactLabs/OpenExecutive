@@ -2238,6 +2238,17 @@ def summarize(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, quote
             pass
     elif tool == "create_calendar_event" and tool_input.get("title"):
         label = f"Book {tool_input.get('title')}"
+    elif quote and tool == "schedule_followup" and (tool_input.get("title") or tool_input.get("intent")):
+        # What the follow-up is about and when, on the approver's own card
+        # (the plain line on shared lists stays "Set a follow-up"):
+        # "Follow up Dec 2, 8:30 AM: John's visit at 11am".
+        about = " ".join(str(tool_input.get("title") or tool_input.get("intent")).split())
+        about = about if len(about) <= 120 else about[:119].rstrip() + "…"
+        when = _when_words(tool_input.get("run_at"))
+        label = f"Follow up {when}: {about}" if when else f"Follow up: {about}"
+    elif quote and tool == "assign_open_loop" and tool_input.get("task"):
+        task = " ".join(str(tool_input.get("task")).split())
+        label = f"Assign: {task if len(task) <= 120 else task[:119].rstrip() + '…'}"
     elif tool == "run_workflow" and (tool_input.get("workflow") or tool_input.get("workflow_id")):
         from openexecutive.workflows import workflow_label
 
@@ -2268,6 +2279,17 @@ def summarize(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, quote
         snippet = snippet if len(snippet) <= 120 else snippet[:117] + "…"
         return f"{label}: “{snippet}”"[:240]
     return label[:240]
+
+
+def _when_words(value: Any) -> str:
+    """A step's time as a person reads it ("Dec 2, 8:30 AM"), or "" when it
+    isn't a time."""
+    try:
+        when = datetime.fromisoformat(str(value or "").strip())
+    except ValueError:
+        return ""
+    hour = when.strftime("%I").lstrip("0") or "12"
+    return f"{when.strftime('%b')} {when.day}, {hour}:{when.strftime('%M %p')}"
 
 
 def title(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, private: bool = False) -> str:

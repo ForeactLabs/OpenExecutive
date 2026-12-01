@@ -3084,3 +3084,20 @@ def test_a_draft_to_one_person_names_them(monkeypatch: pytest.MonkeyPatch) -> No
     assert ttl.summarize("microsoft_365__create_draft_email", {"body": {
         "toRecipients": [{"emailAddress": {"address": "leo@northpeak.example"}}],
     }}, mcp=True) == "Draft an email to Leo Park"
+
+
+def test_a_held_follow_up_says_what_and_when() -> None:
+    """A "Set a follow-up" card (and its push) read bare until opened."""
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    step = {"run_at": "2026-12-02T08:30", "channel": "email", "intent": "Remind Rufus about the visit.",
+            "title": "John's Atrium Health visit at 11am"}
+    assert ttl.summarize("schedule_followup", step) == "Follow up Dec 2, 8:30 AM: John's Atrium Health visit at 11am"
+    assert ttl.title("schedule_followup", step, private=True) == (
+        "Follow up Dec 2, 8:30 AM: John's Atrium Health visit at 11am"
+    )
+    assert ttl.summarize("schedule_followup", {"intent": "Chase the invoice"}) == "Follow up: Chase the invoice"
+    # The plain line on shared lists keeps the words out.
+    assert ttl.summarize("schedule_followup", step, quote=False) == "Set a follow-up"
+    assert ttl.summarize("assign_open_loop", {"task": "Send the deck", "person_id": 2}) == "Assign: Send the deck"
+
