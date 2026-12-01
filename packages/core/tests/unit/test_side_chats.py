@@ -302,6 +302,34 @@ def test_handing_on_makes_the_side_chat_posts_a_line_and_starts_its_turn(
     assert started == [{"message": "Get 3 quotes", "session_id": "s1", "title": "Office move quotes", "notes_text": ""}]
 
 
+def test_a_side_chat_belongs_to_who_asked_though_the_next_turn_rebinds_the_session(
+    people: dict[str, int], db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alex = people["alex"]
+    main = _main(alex, db)
+
+    async def fake_start(request: Any, **kw: Any) -> str:
+        return str(kw["session_id"])
+
+    monkeypatch.setattr(chat_route, "start_background_turn", fake_start)
+    monkeypatch.setattr(chat_route, "_resolve_caller_person_id", lambda _r: alex)
+    session = _session(main, alex)
+    session.side_chat_queue = [
+        {"kind": "start", "side_chat": "s7", "title": "Quotes", "ask": "Get quotes",
+         "lead": "", "background": "From the main chat", "person": alex},
+    ]
+
+    async def go() -> None:
+        side_chat_runs.after_turn(SimpleNamespace(), session)
+        # The next turn in this chat, someone else's, binds the shared session.
+        session.caller_person_id = people["sabin"]
+        while side_chat_runs._tasks:
+            await asyncio.gather(*list(side_chat_runs._tasks))
+
+    asyncio.run(go())
+    assert side_chats.get_side_chat("s7", db_path=db)["person_id"] == alex
+
+
 def test_a_side_chat_turn_waits_when_too_many_are_running(
     people: dict[str, int], db: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

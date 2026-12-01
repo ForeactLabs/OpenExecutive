@@ -151,10 +151,12 @@ async def _hand_on(request: Request, session: Any, queue: list[dict[str, Any]]) 
     from openexecutive.api import chat_live
 
     main_id = str(session.session_id)
-    person = getattr(session, "caller_person_id", None)
-    if person is None:
-        return
     for item in queue:
+        # The person ``_after`` checked, never the shared session's caller:
+        # the next turn in this chat may already have rebound that.
+        person = item.get("person")
+        if person is None:
+            continue
         try:
             if item["kind"] == "start":
                 await asyncio.to_thread(
