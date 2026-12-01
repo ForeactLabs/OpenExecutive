@@ -20,7 +20,7 @@ import OverflowMenu from "./ui/OverflowMenu";
 import { SharePanel } from "./sessions/ChatHistory";
 import { MemoryUpdatedChip } from "./memories/MemoryChanges";
 import { BranchOfferCard, CarriedCard, MovedNote } from "./ChatBranch";
-import { SideChatBar, SideChatLine, WhereThingsStand } from "./SideChats";
+import { MainChatIntro, SideChatBar, SideChatLine, WhereThingsStand } from "./SideChats";
 import {
   ACCEPTED_FILE_TYPES,
   MAX_FILES_PER_TURN,
@@ -46,6 +46,8 @@ import {
   type BranchOffer,
   type CarriedFrom,
   type SideChatState,
+  type MainChat,
+  getMainChat,
   type MovedOut,
   getSessionMessages,
   getSessionPeople,
@@ -373,6 +375,8 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   const [branchBusy, setBranchBusy] = useState(false);
   const branchCtrlRef = useRef<AbortController | null>(null);
   const branch = branchOf && branchOf.sessionId === sessionId ? branchOf : null;
+  // In a main chat: its side chats and So far, read again as the chat moves.
+  const [mainChat, setMainChat] = useState<MainChat | null>(null);
 
   function loadBranch(id: string, offer: boolean) {
     branchCtrlRef.current?.abort();
@@ -1390,6 +1394,24 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   }
 
   const isEmpty = messages.length === 0 && !isLoading && !streamingContent && !othersTurn;
+  const isMain = Boolean(branch?.main);
+  useEffect(() => {
+    if (!isMain) return;
+    let live = true;
+    getMainChat()
+      .then((m) => {
+        if (live) setMainChat(m);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [isMain, messages.length]);
+  const mainSides = new Map((isMain ? mainChat?.side_chats ?? [] : []).map((c) => [c.session_id, c]));
+  const latestNote = new Map<string, number>();
+  messages.forEach((m, i) => {
+    if (m.note?.side_chat) latestNote.set(m.note.side_chat, i);
+  });
   const you = chatPeople?.you ?? null;
   const others = (chatPeople?.people ?? []).filter((p) => p.person_id !== you);
   const firstOf = (name: string) => name.trim().split(/\s+/)[0] || name;
@@ -1562,6 +1584,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
               <p className="text-fg-muted text-[15px] max-w-md mb-10">
                 {subtitle}
               </p>
+              {branch?.main && <MainChatIntro executive={mainChat?.title || executiveName} onTry={(text) => handleSend(text)} />}
 
               <div
                 className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-lg"
@@ -1612,7 +1635,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
           ) : (
             <>
               {branch?.main && !member && (
-                <WhereThingsStand version={messages.length} executive={executiveName} onOpenChat={onOpenChat} />
+                <WhereThingsStand main={mainChat} onSaved={setMainChat} executive={mainChat?.title || executiveName} onOpenChat={onOpenChat} />
               )}
               {branch?.side && !member && (
                 <SideChatBar
@@ -1656,6 +1679,10 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                   <SideChatLine
                     text={msg.content}
                     status={msg.note.status}
+                    lead={msg.note.lead}
+                    chat={mainSides.get(msg.note.side_chat)}
+                    latest={latestNote.get(msg.note.side_chat) === i}
+                    executive={mainChat?.title || executiveName}
                     onOpen={onOpenChat && !member && msg.note.side_chat ? () => onOpenChat(msg.note?.side_chat as string) : undefined}
                   />
                 ) : (
