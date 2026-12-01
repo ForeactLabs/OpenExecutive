@@ -799,7 +799,11 @@ def unreadable_attachment_detail(name: str, suffix: str, size: int = 0) -> str:
     read, with the way that does work: the same file dropped into a chat.
     A fact, not an instruction: the turn's own prompt decides what the
     person is told (an inbox card's work keeps everything on the card)."""
-    if suffix in CHAT_PICTURE_SUFFIXES and size > MODEL_IMAGE_MAX_BYTES:
+    from openexecutive.integrations.email_attachments import MAX_IMAGE_BYTES
+
+    # The same file has to work wherever they send it: a chat takes up to
+    # the model's limit, an emailed picture up to the email limit.
+    if suffix in CHAT_PICTURE_SUFFIXES and size > min(MODEL_IMAGE_MAX_BYTES, MAX_IMAGE_BYTES):
         # Too big for the model to look at, from a chat or by email alike:
         # a screenshot of it would work, the same file wouldn't.
         return (
