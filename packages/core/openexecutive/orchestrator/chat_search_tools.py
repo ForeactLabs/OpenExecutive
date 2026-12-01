@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -232,10 +233,20 @@ def bring_files(
     names brought, names left behind) for each chat that had files, so a
     name left behind is said and never taken for the earlier file. Never
     raises."""
-    from openexecutive.orchestrator import conversation_files
-
     if not session_id:
         return []
+    # Searches in one turn run side by side: one at a time here, so each sees
+    # what the other brought (names, count, bytes) before it writes.
+    with _BRING_LOCK:
+        return _bring_files(hits, session_id)
+
+
+_BRING_LOCK = threading.Lock()
+
+
+def _bring_files(hits: list[dict[str, Any]], session_id: str) -> list[tuple[str, list[str], list[str]]]:
+    from openexecutive.orchestrator import conversation_files
+
     out: list[tuple[str, list[str], list[str]]] = []
     try:
         have = set(conversation_files.names(session_id))

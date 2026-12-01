@@ -235,7 +235,7 @@ def test_a_search_brings_at_most_three_chats_ten_files_and_its_byte_budget(
         conversation_files.keep(f"c{n}", {f"other{n}.csv": b"z"})
     out = _search(_web(roster.principal), "merge list")
     brought = conversation_files.names("now")
-    # The newest three chats only (c3, c2, c1), ten files, nothing over budget.
+    # The first three hit chats only (c3, c2, c1), ten files, nothing over budget.
     assert len(brought) == 10 and "big.pdf" not in brought
     assert "other0.csv" not in brought
     assert "Chat 0" not in out["result"].split("<past_chat_files>")[1]
@@ -268,6 +268,25 @@ def test_a_second_search_still_names_the_file_the_first_brought(
         out = _search(_web(roster.principal), "merge list")
         assert "now in this chat: file:recipients.csv" in out["result"]
         assert "not brought" not in out["result"] and "files_guidance" in out
+
+
+def test_two_searches_at_once_never_both_claim_a_name(
+    roster: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from openexecutive.orchestrator import conversation_files
+
+    monkeypatch.setattr(conversation_files, "root", lambda: tmp_path / "files")
+    conversation_files.keep("x", {"recipients.csv": b"x list"})
+    conversation_files.keep("y", {"recipients.csv": b"y list"})
+    hits = [[{"session_id": "x", "title": "X"}], [{"session_id": "y", "title": "Y"}]]
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lambda h: cs.bring_files(h, "now"), hits))
+    brought = [r[0][1] for r in results]
+    assert sorted(brought) == [[], ["recipients.csv"]]
+    winner = "x" if results[0][0][1] else "y"
+    assert conversation_files.get("now", "recipients.csv") == f"{winner} list".encode()
 
 
 def test_a_hit_with_no_files_says_nothing_about_files(roster: SimpleNamespace) -> None:
