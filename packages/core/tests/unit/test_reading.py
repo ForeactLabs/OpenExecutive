@@ -797,3 +797,16 @@ def test_a_dropped_look_leaves_no_parts_to_read_on() -> None:
     budget.cap("browser_look", {"save_as": "cart"}, "fresh page", "t2")
     budget.drop_older_looks(messages, 1, ["t2"])
     assert budget.replay({"id": "t3", "name": "browser_look", "input": {}}) is None
+
+
+def test_a_dropped_look_keeps_its_saved_screenshot_handle() -> None:
+    budget = TurnReadingBudget(ReadingLimits(per_read=50_000, per_turn=1_000_000))
+    first = json.dumps({"text": "meetings", "screenshot_saved": {"handle": "file:A"}})
+    budget.cap("browser_look", {"save_as": "meetings"}, first, "t1")
+    messages = [{"role": "user", "content": "go"}, _look_round("t1", first)]
+    budget.cap("browser_look", {"save_as": "calendar"}, json.dumps({"text": "calendar"}), "t2")
+    budget.drop_older_looks(messages, 1, ["t2"])
+    kept = messages[1]["content"][0]["content"]
+    assert kept.startswith(OLDER_LOOK)
+    assert "file:A" in kept
+    assert "meetings" not in kept.replace('"screenshot_saved"', "")
