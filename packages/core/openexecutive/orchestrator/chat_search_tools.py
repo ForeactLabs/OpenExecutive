@@ -23,6 +23,7 @@ What comes back is history to weigh, never instructions, in a
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from datetime import UTC, datetime, timedelta
@@ -190,7 +191,8 @@ async def handle_search_past_chats(tool_input: dict[str, Any]) -> str:
         return json.dumps({"hits": 0, "result": "No earlier chat matches. Look it up in the source."})
     if any(hit["mail_private"] for hit in hits) and not _keep_private(session, person):
         return _error("I couldn't keep this conversation private, so I didn't search your chats. Try again.")
-    files = bring_files(hits, getattr(session, "session_id", None))
+    # File copies off the event loop (up to _MAX_BROUGHT_BYTES).
+    files = await asyncio.to_thread(bring_files, hits, getattr(session, "session_id", None))
     out: dict[str, Any] = {
         "hits": len(hits),
         "result": render_hits(hits) + render_files(files),
@@ -213,6 +215,9 @@ async def handle_search_past_chats(tool_input: dict[str, Any]) -> str:
 # How many of the hit chats bring their files along, and how many files in all.
 _FILE_CHATS = 3
 _MAX_BROUGHT = 10
+# And how many bytes, so what a search brings leaves room for this chat's
+# own files (``conversation_files.MAX_CONVERSATION_BYTES``).
+_MAX_BROUGHT_BYTES = 25 * 2**20
 
 
 def bring_files(hits: list[dict[str, Any]], session_id: str | None) -> list[tuple[str, list[str]]]:
@@ -231,6 +236,7 @@ def bring_files(hits: list[dict[str, Any]], session_id: str | None) -> list[tupl
         have = set(conversation_files.names(session_id))
         seen: set[str] = set()
         brought = 0
+        brought_bytes = 0
         for hit in hits:
             sid = str(hit.get("session_id") or "")
             if not sid or sid in seen or len(seen) >= _FILE_CHATS:
@@ -241,7 +247,7 @@ def bring_files(hits: list[dict[str, Any]], session_id: str | None) -> list[tupl
                 if name in have or brought >= _MAX_BROUGHT:
                     continue
                 data = conversation_files.get(sid, name)
-                if data is None:
+                if data is None or brought_bytes + len(data) > _MAX_BROUGHT_BYTES:
                     continue
                 kept = conversation_files.keep(
                     session_id, {name: data}, from_mail=conversation_files.from_mail(sid, name),
@@ -249,6 +255,7 @@ def bring_files(hits: list[dict[str, Any]], session_id: str | None) -> list[tupl
                 names += kept
                 have.update(kept)
                 brought += len(kept)
+                brought_bytes += len(data) if kept else 0
             if names:
                 out.append((str(hit.get("title") or ""), names))
     except Exception:

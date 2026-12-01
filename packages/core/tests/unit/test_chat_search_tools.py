@@ -219,6 +219,27 @@ def test_an_earlier_chats_files_come_along_to_be_reused(
     assert conversation_files.get("now", "bens.csv") is None
 
 
+def test_a_search_brings_at_most_three_chats_ten_files_and_its_byte_budget(
+    roster: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator import conversation_files
+
+    monkeypatch.setattr(conversation_files, "root", lambda: tmp_path / "files")
+    monkeypatch.setattr(cs, "_MAX_BROUGHT_BYTES", 100)
+    for n in range(4):
+        _chat(f"c{n}", roster.principal, ("assistant", f"Merge list {n}."), title=f"Chat {n}")
+    conversation_files.keep("c3", {f"f{k:02}.csv": b"x" for k in range(12)})
+    conversation_files.keep("c2", {"big.pdf": b"y" * 101})
+    for n in (1, 0):
+        conversation_files.keep(f"c{n}", {f"other{n}.csv": b"z"})
+    out = _search(_web(roster.principal), "merge list")
+    brought = conversation_files.names("now")
+    # The newest three chats only (c3, c2, c1), ten files, nothing over budget.
+    assert len(brought) == 10 and "big.pdf" not in brought
+    assert "other0.csv" not in brought
+    assert "Chat 0" not in out["result"].split("<past_chat_files>")[1]
+
+
 def test_a_hit_with_no_files_says_nothing_about_files(roster: SimpleNamespace) -> None:
     _chat("old", roster.principal, ("assistant", "Maple Court is 52 units."))
     out = _search(_web(roster.principal), "maple")
