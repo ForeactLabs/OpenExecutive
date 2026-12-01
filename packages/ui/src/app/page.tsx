@@ -105,6 +105,7 @@ export default function HomePage() {
   // Bumped each time the person starts talking afresh (New chat, Home's ask
   // box, a briefing hand-off), so Chat mounts again and takes the new seed.
   const [chatEntry, setChatEntry] = useState(0);
+  const chatEntryRef = useRef(0);
   // The chat on screen, so New chat while already in the main chat leaves
   // it be (a reply streaming there keeps showing) instead of remounting it.
   const shownSessionRef = useRef<string | undefined>(undefined);
@@ -137,7 +138,8 @@ export default function HomePage() {
         setAutoSubmitPending(Boolean(seed?.send));
         setPendingFiles(seed?.files);
         setPendingFileNotes(seed?.notes ?? []);
-        setChatEntry((n) => n + 1);
+        chatEntryRef.current += 1;
+        setChatEntry(chatEntryRef.current);
         setMode("chat");
       };
       void mainChatEntry(getMainChat, getSessionMessages).then(({ sessionId, messages }) => enter(sessionId, messages));
@@ -276,10 +278,10 @@ export default function HomePage() {
   // Chat callbacks that act only for the current chat entry: a Chat that
   // New chat replaced may still finish a turn and must not report into the
   // one on screen (it would point it at the session that turn was in).
-  const debugForEntry = useEntryGuard(chatEntry, handleDebugEvent);
-  const turnCompleteForEntry = useEntryGuard(chatEntry, handleTurnComplete, refreshSessions);
+  const debugForEntry = useEntryGuard(chatEntry, chatEntryRef, handleDebugEvent);
+  const turnCompleteForEntry = useEntryGuard(chatEntry, chatEntryRef, handleTurnComplete, refreshSessions);
   const markTurnStarted = useCallback(() => setIsTurnInFlight(true), []);
-  const turnStartForEntry = useEntryGuard(chatEntry, markTurnStarted);
+  const turnStartForEntry = useEntryGuard(chatEntry, chatEntryRef, markTurnStarted);
 
   const isOnboarded = health?.company_profile_loaded === true;
   const companyName = health?.company_name ?? undefined;
