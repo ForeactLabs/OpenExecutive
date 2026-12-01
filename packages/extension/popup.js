@@ -22,10 +22,10 @@ function protocolMismatch(site) {
 }
 
 async function render() {
-  const own = await origins();
   // Sites set up by whoever runs this browser (Chrome policy): listed, but
-  // only they can take them off.
-  const managed = (await OE.managedOrigins()).filter((o) => !own.includes(o));
+  // only they can take them off, so one also added here shows as theirs.
+  const managed = await OE.managedOrigins();
+  const own = (await origins()).filter((o) => !managed.includes(o));
   const list = [...own, ...managed];
   const ul = $("site-list");
   ul.textContent = "";

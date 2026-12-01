@@ -60,6 +60,16 @@ test("knows a sign-in form's fields", () => {
   assert.equal(OE.signInField({ type: "text", autocomplete: "cc-number" }), false);
 });
 
+test("a page's sign-in fields are listed by number, label and kind, never by what is in them", () => {
+  const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
+  const listing = content.slice(content.indexOf("function fieldKind"), content.indexOf("// What a step acts on"));
+  assert.ok(listing.includes("look();"), "numbered as a look numbers them, so a click on one focuses it");
+  assert.ok(!/\.value\b/.test(listing), "never reads a field's value");
+  assert.ok(content.includes('if (action === "fields") return { now: { ok: true, url: location.href, fields: signInFields() } };'));
+  const background = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
+  assert.ok(background.includes('const SHOWS = new Set(["look", "scroll", "point", "fields"]);'), "listing them changes nothing on the page");
+});
+
 test("a handed-over sign-in is done only once it has moved to a page with no sign-in form", () => {
   const start = "https://shop.example.com/login?next=/cart";
   assert.equal(OE.pastSignIn(start, "https://shop.example.com/cart", false), true);

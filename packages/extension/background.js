@@ -963,7 +963,7 @@ const NOT_HERE =
   "That's Open Executive itself: there I can open pages (browser_show_page), look and point things out, but they press its buttons and type there. Point to what to press.";
 
 // Steps that only read or show, so they may run on Open Executive itself.
-const SHOWS = new Set(["look", "scroll", "point"]);
+const SHOWS = new Set(["look", "scroll", "point", "fields"]);
 
 // Open an Open Executive page in the Open Executive tab the person is
 // working in, in the page (so it never reloads). Whichever of their
@@ -1304,7 +1304,7 @@ async function run(step, relayTab, late = { on: false }) {
       return stop;
     }
   }
-  if (action !== "look" && action !== "point") {
+  if (action !== "look" && action !== "point" && action !== "fields") {
     // Anything that can move or change the page makes the last screenshot
     // stale: a click on it needs a new look first.
     await shotsRestored;

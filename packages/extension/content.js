@@ -318,6 +318,41 @@
     };
   }
 
+  // A page's sign-in fields: each one's number (as a look numbers it, so a
+  // click on that number puts the cursor in it), its label and its kind,
+  // never what is in it. Only the fields of a form that has a password or a
+  // sign-in code: a page with neither has none. A server can then ask the
+  // person for each one in its own form and type it in for them.
+  const TEXTLIKE = new Set(["", "text", "email", "tel", "password", "number"]);
+  const MAX_FIELDS = 6;
+
+  function fieldKind(el) {
+    const a = attrs(el);
+    const type = String(a.type || "").toLowerCase();
+    if (type === "password") return "password";
+    if (OE.sensitiveField(a)) return "code";
+    if (type === "email" || /email/i.test(`${a.autocomplete} ${a.name} ${a.id}`)) return "email";
+    if (type === "tel") return "phone";
+    return "text";
+  }
+
+  function signInFields() {
+    look();
+    const inputs = [];
+    for (const [n, el] of refs) {
+      if (el.tagName !== "INPUT" || el.disabled || el.readOnly) continue;
+      if (!TEXTLIKE.has(String(el.getAttribute("type") || "").toLowerCase())) continue;
+      inputs.push({ n, el, kind: fieldKind(el) });
+    }
+    const secret = inputs.filter((f) => f.kind === "password" || f.kind === "code");
+    if (!secret.length) return [];
+    const forms = new Set(secret.map((f) => f.el.form || null));
+    return inputs
+      .filter((f) => forms.has(f.el.form || null))
+      .slice(0, MAX_FIELDS)
+      .map((f) => ({ ref: f.n, label: OE.squeeze(labelOf(f.el), 60).replace(/\n/g, " "), kind: f.kind }));
+  }
+
   // What a step acts on: the focused element for a key, the element at a
   // point of the screenshot for click_at, else the one with that number.
   function targetOf(action, args) {
@@ -396,6 +431,7 @@
   function act(msg) {
     const { action, args = {} } = msg;
     if (action === "look") return { now: look() };
+    if (action === "fields") return { now: { ok: true, url: location.href, fields: signInFields() } };
     if (action === "scroll") {
       if (args.ref != null) {
         const el = element(args.ref);
@@ -790,7 +826,7 @@
     void (async () => {
       // Checked again here: the tab may have moved on since the background looked.
       const here = location.href;
-      const shows = msg.action === "look" || msg.action === "scroll" || msg.action === "point";
+      const shows = msg.action === "look" || msg.action === "scroll" || msg.action === "point" || msg.action === "fields";
       if (!shows && OE.onConnected(here, await connectedOrigins())) {
         return { now: { ok: false, error: "That's Open Executive itself: point to what to press, and they press it." } };
       }
