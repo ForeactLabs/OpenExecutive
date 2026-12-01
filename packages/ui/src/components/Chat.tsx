@@ -1394,7 +1394,8 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   }
 
   const isEmpty = messages.length === 0 && !isLoading && !streamingContent && !othersTurn;
-  const isMain = Boolean(branch?.main);
+  // A member reading a shared main chat sees no main chat state of their own.
+  const isMain = Boolean(branch?.main) && !member;
   useEffect(() => {
     if (!isMain) return;
     let live = true;
