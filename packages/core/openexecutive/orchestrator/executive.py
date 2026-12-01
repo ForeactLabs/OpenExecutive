@@ -2728,6 +2728,9 @@ class Executive:
         cut_text = ""
         # Cut rounds in a row that wrote nothing (MAX_EMPTY_CUT_ROUNDS).
         empty_cuts = 0
+        # A round that spent its whole output thinking: later rounds think at
+        # low effort, so the turn gets somewhere rather than thinking itself out.
+        thought_out = False
         claim_checked = False
         # Set once the person asks to finish the work themselves: the next
         # round writes up what the turn has, and runs no tool.
@@ -2810,6 +2813,8 @@ class Executive:
             if bool(getattr(current_session.get(), "unattended", False)):
                 # Nobody is watching: think as hard as UNATTENDED_EFFORT says.
                 round_kwargs = thinking_for_unattended(stream_model, round_kwargs)
+                if thought_out and isinstance(round_kwargs.get("output_config"), dict):
+                    round_kwargs["output_config"] = {**round_kwargs["output_config"], "effort": "low"}
             async with get_provider(stream_model).messages_stream(**round_kwargs) as stream:
                 async for event in stream:
                     if (
@@ -2973,7 +2978,9 @@ class Executive:
                         # long (a call the provider dropped whole).
                         yield {"type": "activity", "label": CUT_OFF_LABEL, "tool": "", "iteration": iteration}
                     # A cut thought may be unfinished; with no calls it isn't owed back.
-                    response_content = without_thinking(response_content)
+                    kept = without_thinking(response_content)
+                    thought_out = thought_out or (thought_after and not kept)
+                    response_content = kept
                     if response_content:
                         current_messages.append({"role": "assistant", "content": response_content})
                     cut_text += "".join(

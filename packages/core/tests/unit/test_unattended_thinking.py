@@ -105,6 +105,9 @@ def test_a_round_cut_off_while_thinking_does_not_send_the_cut_thought_back(
     _run(provider, Session(session_id="dept:ops", unattended=True))
 
     assert len(provider.calls) == 2
+    # The round after one that only thought still thinks, but briefly.
+    assert provider.calls[0]["output_config"] == {"effort": "max"}
+    assert provider.calls[1]["output_config"] == {"effort": "low"}
     sent = provider.calls[1]["messages"]
     assert not any(
         isinstance(b, dict) and b.get("type") == "thinking"
