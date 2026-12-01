@@ -185,6 +185,17 @@ def copy(from_session_id: str, to_session_id: str) -> list[str]:
     return kept
 
 
+def size(session_id: str | None) -> int:
+    """Bytes the conversation's files hold now."""
+    total = 0
+    for name in names(session_id):
+        try:
+            total += (_folder(str(session_id)) / name).stat().st_size
+        except FileNotFoundError:
+            continue
+    return total
+
+
 def names(session_id: str | None, *, newest_first: bool = False) -> list[str]:
     """The conversation's file names, by name, or the newest first."""
     if not session_id:

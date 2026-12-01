@@ -240,6 +240,21 @@ def test_a_search_brings_at_most_three_chats_ten_files_and_its_byte_budget(
     assert "Chat 0" not in out["result"].split("<past_chat_files>")[1]
 
 
+def test_searches_never_fill_more_than_half_the_chats_room(
+    roster: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator import conversation_files
+
+    monkeypatch.setattr(conversation_files, "root", lambda: tmp_path / "files")
+    monkeypatch.setattr(conversation_files, "MAX_CONVERSATION_BYTES", 100)
+    conversation_files.keep("now", {"mine.csv": b"m" * 40})
+    _chat("a", roster.principal, ("assistant", "Alpha list."), title="A")
+    conversation_files.keep("a", {"a1.csv": b"a" * 8, "a2.csv": b"b" * 8})
+    _search(_web(roster.principal), "alpha list")
+    # 40 held, room up to 50: one of the two 8-byte files comes, not both.
+    assert sum(n.startswith("a") for n in conversation_files.names("now")) == 1
+
+
 def test_a_hit_with_no_files_says_nothing_about_files(roster: SimpleNamespace) -> None:
     _chat("old", roster.principal, ("assistant", "Maple Court is 52 units."))
     out = _search(_web(roster.principal), "maple")

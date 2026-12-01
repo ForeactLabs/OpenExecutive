@@ -216,7 +216,8 @@ async def handle_search_past_chats(tool_input: dict[str, Any]) -> str:
 _FILE_CHATS = 3
 _MAX_BROUGHT = 10
 # And how many bytes, so what a search brings leaves room for this chat's
-# own files (``conversation_files.MAX_CONVERSATION_BYTES``).
+# own files: at most this per search, and never past half the chat's room
+# (``conversation_files.MAX_CONVERSATION_BYTES``) counting what it holds.
 _MAX_BROUGHT_BYTES = 25 * 2**20
 
 
@@ -236,6 +237,10 @@ def bring_files(hits: list[dict[str, Any]], session_id: str | None) -> list[tupl
         have = set(conversation_files.names(session_id))
         seen: set[str] = set()
         brought = 0
+        budget = min(
+            _MAX_BROUGHT_BYTES,
+            conversation_files.MAX_CONVERSATION_BYTES // 2 - conversation_files.size(session_id),
+        )
         brought_bytes = 0
         for hit in hits:
             sid = str(hit.get("session_id") or "")
@@ -247,7 +252,7 @@ def bring_files(hits: list[dict[str, Any]], session_id: str | None) -> list[tupl
                 if name in have or brought >= _MAX_BROUGHT:
                     continue
                 data = conversation_files.get(sid, name)
-                if data is None or brought_bytes + len(data) > _MAX_BROUGHT_BYTES:
+                if data is None or brought_bytes + len(data) > budget:
                     continue
                 kept = conversation_files.keep(
                     session_id, {name: data}, from_mail=conversation_files.from_mail(sid, name),
