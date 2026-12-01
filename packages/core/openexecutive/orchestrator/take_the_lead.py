@@ -2252,9 +2252,6 @@ def summarize(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, quote
             label = f"Follow up {often} from {when}: {about}" if when else f"Follow up {often}: {about}"
         else:
             label = f"Follow up {when}: {about}" if when else f"Follow up: {about}"
-    elif quote and tool == "assign_open_loop" and tool_input.get("task"):
-        task = " ".join(str(tool_input.get("task")).split())
-        label = f"Assign: {task if len(task) <= 120 else task[:119].rstrip() + '…'}"
     elif tool == "run_workflow" and (tool_input.get("workflow") or tool_input.get("workflow_id")):
         from openexecutive.workflows import workflow_label
 

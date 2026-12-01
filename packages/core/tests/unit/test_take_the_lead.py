@@ -3113,5 +3113,4 @@ def test_a_held_follow_up_says_what_and_when(monkeypatch: pytest.MonkeyPatch) ->
     )
     # The plain line on shared lists keeps the words out.
     assert ttl.summarize("schedule_followup", step, quote=False) == "Set a follow-up"
-    assert ttl.summarize("assign_open_loop", {"task": "Send the deck", "person_id": 2}) == "Assign: Send the deck"
 
