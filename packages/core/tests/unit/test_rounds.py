@@ -386,3 +386,27 @@ async def test_a_pass_someone_waits_on_or_with_the_setting_off_sends_no_thinking
     for request in (*watched.requests, *off.requests):
         assert "thinking" not in request and "output_config" not in request
         assert request["max_tokens"] == 1000
+
+
+@pytest.mark.asyncio
+async def test_a_round_cut_off_while_thinking_does_not_send_the_cut_thought_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _effort(monkeypatch, "max")
+
+    async def run_call(use: dict[str, Any]) -> str:
+        return "row"
+
+    def reply(n: int, _kw: dict[str, Any]) -> Any:
+        return _cut(_Thinking()) if n == 1 else _answer("Done.")
+
+    model = _Model(reply)
+    done = await _run(model, run_call, unattended=True)
+    assert done.text == "Done."
+    second = model.requests[1]["messages"]
+    # The thinking-only turn is dropped whole; the pass carries on from the note.
+    assert all(m["role"] != "assistant" for m in second)
+    assert not any(
+        isinstance(b, dict) and b.get("type") == "thinking"
+        for m in second if isinstance(m["content"], list) for b in m["content"]
+    )

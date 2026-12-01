@@ -149,7 +149,11 @@ async def run_rounds(
     provider error is raised to the caller.
     """
     from openexecutive.audit.usage import log_model_usage
-    from openexecutive.providers.registry import reading_limits_for, thinking_for_unattended
+    from openexecutive.providers.registry import (
+        reading_limits_for,
+        thinking_for_unattended,
+        without_thinking,
+    )
 
     reading = TurnReadingBudget(reading_limits_for(model))
     # Only what this loop appends is marked: the caller's messages are its own.
@@ -199,6 +203,8 @@ async def run_rounds(
             if not uses and cut is None:
                 # Cut in its text, or wrote nothing: carry on from there.
                 logger.warning("%s: round %d cut off at max_tokens=%d; carrying on", model, rounds, max_tokens)
+                # A cut thought may be unfinished; with no calls it isn't owed back.
+                blocks = without_thinking(blocks)
                 if blocks:
                     messages.append({"role": "assistant", "content": blocks})
                 cut_text += "".join(str(b.get("text", "")) for b in blocks if b.get("type") == "text")

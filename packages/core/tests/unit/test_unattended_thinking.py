@@ -90,3 +90,23 @@ def test_a_watched_turn_or_the_setting_off_sends_no_thinking(
 
     for call in provider.calls:
         assert "thinking" not in call and "output_config" not in call
+
+
+def test_a_round_cut_off_while_thinking_does_not_send_the_cut_thought_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _effort(monkeypatch, "max")
+    provider = _ScriptedProvider(
+        [
+            _FinalMsg([_ThinkingBlock()], "max_tokens"),
+            _FinalMsg([_TextBlock("Done.")], "end_turn"),
+        ]
+    )
+    _run(provider, Session(session_id="dept:ops", unattended=True))
+
+    assert len(provider.calls) == 2
+    sent = provider.calls[1]["messages"]
+    assert not any(
+        isinstance(b, dict) and b.get("type") == "thinking"
+        for m in sent if isinstance(m["content"], list) for b in m["content"]
+    )

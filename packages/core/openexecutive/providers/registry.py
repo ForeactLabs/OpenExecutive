@@ -158,6 +158,17 @@ def thinking_for_unattended(model: str, kwargs: dict[str, Any]) -> dict[str, Any
     }
 
 
+def without_thinking(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``blocks`` minus thinking, for an assistant turn with no tool calls.
+
+    A round cut off at ``max_tokens`` may stop mid-thought, leaving a thinking
+    block that is unfinished or unsigned. Only a turn with tool calls must send
+    its thinking back, so a cut turn without them drops it rather than risk
+    the next request being refused over it.
+    """
+    return [b for b in blocks if b.get("type") not in ("thinking", "redacted_thinking")]
+
+
 def openrouter_slug_for_claude(model: str) -> str | None:
     """``claude-sonnet-4-6`` → ``anthropic/claude-sonnet-4.6``; None if not a Claude id."""
     m = _CLAUDE_ID_RE.match(model)

@@ -240,6 +240,7 @@ from openexecutive.providers.registry import (
     reading_limits_for,
     sees_images,
     thinking_for_unattended,
+    without_thinking,
 )
 from openexecutive.providers.translator import reasoning_replay_block
 from openexecutive.workflows import python_job, step_script, turn_files
@@ -2963,6 +2964,8 @@ class Executive:
                         # Nothing was said: the step was writing something
                         # long (a call the provider dropped whole).
                         yield {"type": "activity", "label": CUT_OFF_LABEL, "tool": "", "iteration": iteration}
+                    # A cut thought may be unfinished; with no calls it isn't owed back.
+                    response_content = without_thinking(response_content)
                     if response_content:
                         current_messages.append({"role": "assistant", "content": response_content})
                     cut_text += "".join(
