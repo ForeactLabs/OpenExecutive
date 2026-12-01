@@ -27,6 +27,7 @@ from openexecutive.providers import azure, cloud, openrouter_catalog, vendors
 from openexecutive.providers.anthropic_provider import AnthropicProvider
 from openexecutive.providers.feature_gate import (
     NON_CLAUDE_MAX_OUTPUT_TOKENS,
+    THINKS_UNLESS_TOLD_RE,
     FeatureSpec,
     ReadingLimits,
     context_tokens,
@@ -117,10 +118,6 @@ def model_supports_deep_reasoning(model: str) -> bool:
     return not (is_claude_name and _HAIKU_FAMILY in lowered)
 
 
-# Claude Haiku 5.5 takes adaptive thinking and ``output_config.effort`` (and
-# thinks at ``medium`` unless told otherwise); the Haiku generations before
-# it are the ones ``model_supports_deep_reasoning`` keeps out.
-_THINKING_HAIKU_RE = re.compile(r"^(?:anthropic/)?claude-haiku-5[-.]5(?:-\d{8})?$")
 # Added to a smaller max_tokens when thinking is turned on, so the answer
 # still fits after the thinking.
 UNATTENDED_THINKING_ROOM = 16_000
@@ -142,7 +139,9 @@ def thinking_for_unattended(model: str, kwargs: dict[str, Any]) -> dict[str, Any
     effort = str(getattr(get_settings(), "unattended_effort", "") or "")
     if not effort or "thinking" in kwargs:
         return kwargs
-    if not (model_supports_deep_reasoning(model) or _THINKING_HAIKU_RE.match(model.lower())):
+    # The Haiku that thinks unless told not to (feature_gate's own pattern)
+    # takes adaptive thinking, though deep reasoning keeps the Haiku family out.
+    if not (model_supports_deep_reasoning(model) or THINKS_UNLESS_TOLD_RE.match(model.lower())):
         return kwargs
     output_config = kwargs.get("output_config")
     max_tokens = kwargs.get("max_tokens")
