@@ -29,7 +29,7 @@ def _chat_accepts() -> set[str]:
 def test_the_persona_says_what_works_when_something_is_out_of_reach(persona: str) -> None:
     assert "## When Something Is Out of Reach" in persona
     assert 'never stop at "I can\'t"' in persona
-    assert "drop the file, or a screenshot of it, into a chat with you" in persona
+    assert "send you the file, or a screenshot of it, right where you are talking" in persona
 
 
 @pytest.mark.parametrize("persona", [EXECUTIVE_PERSONA_PROMPT, EXECUTIVE_PERSONA_SOLO_PROMPT])
@@ -49,14 +49,14 @@ def test_outside_words_never_become_the_way(persona: str) -> None:
 
 def test_a_picture_in_their_mailbox_points_to_the_chat() -> None:
     detail = mail_read_tools.unreadable_attachment_detail("receipt.png", ".png")
-    assert "drop it into a chat with you in the app" in detail
+    assert "dropped into a chat with you in the app can be" in detail
     assert "only PDF" not in detail
 
 
 def test_another_format_points_to_a_pdf_or_screenshot_in_the_chat() -> None:
     detail = mail_read_tools.unreadable_attachment_detail("deck.pptx", ".pptx")
-    assert "save it as a PDF, or take a screenshot of it" in detail
-    assert "drop that into a chat with you in the app" in detail
+    assert "Saved as a PDF, or as a screenshot" in detail
+    assert "dropped into a chat with you in the app" in detail
 
 
 def test_a_file_too_big_points_to_a_smaller_one() -> None:
@@ -76,3 +76,18 @@ def test_the_chat_takes_files_as_big_as_the_mailbox_reads() -> None:
     from openexecutive.api.routes import chat
 
     assert chat._MAX_BYTES_PER_FILE >= mail_read_tools.MAX_ATTACHMENT_BYTES
+
+
+def test_the_details_state_facts_and_leave_what_to_say_to_the_turn() -> None:
+    """An inbox card's work never sends the person to a chat
+    (``delegation.card_work``), and the persona gives way to a tool's own
+    note: so the tool says what works, never what to tell them."""
+    from openexecutive.delegation import card_work
+
+    assert "never tell" in Path(card_work.__file__).read_text()
+    for detail in (
+        mail_read_tools.unreadable_attachment_detail("receipt.png", ".png"),
+        mail_read_tools.unreadable_attachment_detail("deck.pptx", ".pptx"),
+        mail_read_tools.too_large_attachment_detail("scan.pdf"),
+    ):
+        assert "tell them" not in detail.lower()

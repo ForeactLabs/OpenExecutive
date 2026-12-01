@@ -792,15 +792,17 @@ CHAT_PICTURE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
 
 def unreadable_attachment_detail(name: str, suffix: str) -> str:
     """What the model is told about an attachment in their mailbox it can't
-    read, with the way that does work: the same file dropped into a chat."""
+    read, with the way that does work: the same file dropped into a chat.
+    A fact, not an instruction: the turn's own prompt decides what the
+    person is told (an inbox card's work keeps everything on the card)."""
     if suffix in CHAT_PICTURE_SUFFIXES:
         return (
-            f"{name} is a picture, and pictures in their mailbox don't open here. Tell them to drop it "
-            "into a chat with you in the app, where you can see it."
+            f"{name} is a picture, and pictures in their mailbox can't be opened here. The same file "
+            "dropped into a chat with you in the app can be."
         )
     return (
-        f"Can't read {name} here: only PDF, Word, Excel, CSV and text files open. Tell them they can "
-        "save it as a PDF, or take a screenshot of it, and drop that into a chat with you in the app."
+        f"Can't read {name} here: only PDF, Word, Excel, CSV and text files open. Saved as a PDF, or as "
+        "a screenshot, it can be read when dropped into a chat with you in the app."
     )
 
 
@@ -808,8 +810,8 @@ def too_large_attachment_detail(name: str) -> str:
     """What the model is told about an attachment over the size it reads."""
     mb = MAX_ATTACHMENT_BYTES // (1024 * 1024)
     return (
-        f"{name} is over {mb} MB, too big to read here or in a chat. Tell them they can save the part "
-        f"you need as a smaller file (under {mb} MB) and drop it into a chat with you in the app."
+        f"{name} is over {mb} MB, too big to read here or in a chat. A smaller file (under {mb} MB) "
+        "with the part needed can be read when dropped into a chat with you in the app."
     )
 
 
