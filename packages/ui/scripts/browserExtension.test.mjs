@@ -72,6 +72,42 @@ test("a sign-in field's kind: never a card, bank or key field, whatever its name
   assert.equal(OE.signInFieldKind({ type: "text", label: "Security code" }), null);
   assert.equal(OE.signInFieldKind({ type: "text", label: "IBAN" }), null);
   assert.equal(OE.signInFieldKind({ type: "text", label: "API key" }), null);
+  // A checkout that hides the CVV or a card PIN in a password box.
+  assert.equal(OE.signInFieldKind({ type: "password", name: "cvv" }), null);
+  assert.equal(OE.signInFieldKind({ type: "password", autocomplete: "cc-csc" }), null);
+  assert.equal(OE.signInFieldKind({ type: "password", label: "Card PIN" }), null);
+  // A security code they were sent is a sign-in code.
+  assert.equal(OE.signInFieldKind({ type: "text", label: "Enter the security code we sent to your phone" }), "code");
+  assert.equal(OE.signInFieldKind({ type: "text", name: "otp_input", label: "Security code" }), "code");
+});
+
+// A tiny tree for signInAreaOf: nodes with parentElement and contains.
+function node(parent = null) {
+  const n = { parentElement: parent, contains: (other) => { for (let x = other; x; x = x.parentElement) if (x === n) return true; return false; } };
+  return n;
+}
+
+test("a sign-in outside any form takes only the fields right around it", () => {
+  const body = node();
+  const header = node(body);
+  const search = node(header);
+  const main = node(body);
+  const card = node(main);
+  const emailRow = node(card);
+  const email = node(emailRow);
+  const passwordRow = node(card);
+  const password = node(passwordRow);
+  const footer = node(body);
+  const newsletter = node(footer);
+  const all = [search, email, password, newsletter];
+  const area = OE.signInAreaOf(password, all, body);
+  assert.equal(area, card, "the smallest box holding the password and another field");
+  assert.deepEqual(all.filter((f) => area.contains(f)).length, 2, "not the search box or the newsletter");
+  // A lone code box with nothing near it: just its own box, never the page.
+  const lone = node(node(node(node(node(node(node(body)))))));
+  const own = OE.signInAreaOf(lone, [lone, search, newsletter], body);
+  assert.equal(own, lone.parentElement);
+  assert.notEqual(own, body);
 });
 
 test("a checkout form has no sign-in fields; a sign-in form keeps its password past the limit", () => {
@@ -90,7 +126,8 @@ test("a page's sign-in fields are listed by number, label and kind, never by wha
   const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
   const listing = content.slice(content.indexOf("function refOf"), content.indexOf("// What a step acts on"));
   assert.ok(!listing.includes("look();"), "listing them leaves a look's numbers as they were");
-  assert.ok(listing.includes("OE.signInFieldKind(") && listing.includes("OE.pickSignInFields("));
+  assert.ok(listing.includes("OE.signInFieldKind(") && listing.includes("OE.pickSignInFields(") && listing.includes("OE.signInAreaOf("));
+  assert.ok(listing.includes('a.tagName !== "FORM"'), "a fieldset outside a form is an area like any box");
   assert.ok(!/\.value\b/.test(listing), "never reads a field's value");
   assert.ok(content.includes('if (action === "fields") return { now: { ok: true, url: location.href, ...signInFields() } };'));
   assert.ok(listing.includes("document.hasFocus() ? document.activeElement : null"), "says where the keyboard really types");

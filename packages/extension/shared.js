@@ -229,22 +229,43 @@
   // can look like theirs ("security code"): cards, bank and ID numbers, keys.
   const NOT_SIGN_IN_AUTOCOMPLETE = /\bcc-/i;
   const NOT_SIGN_IN_NAME =
-    /(card|\bcc|cvv|cvc|csc|security.?code|expir|ssn|social.?security|iban|routing|account.?num|tax|api.?key|secret)/i;
+    /(card|\bcc|cvv|cvc|csc|expir|ssn|social.?security|iban|routing|account.?num|tax|api.?key|secret)/i;
+  // "Security code" is a card's, unless it is plainly a code they were sent.
+  const CARD_SECURITY_CODE = /security.?code/i;
+  const SENT_CODE = /(otp|one.?time|verif|sent|text|sms|email|2fa|mfa|authenticat)/i;
 
   /** A sign-in field's kind (by its attributes): password, code, email,
    * phone or text; null for a field no sign-in asks for (a card number, a
    * bank account, a key), which is never listed. */
   function signInFieldKind(attrs) {
     const type = String(attrs.type || "").toLowerCase();
-    if (type === "password") return "password";
     const autocomplete = String(attrs.autocomplete || "");
     const names = [attrs.name, attrs.id, attrs.ariaLabel, attrs.placeholder, attrs.label].map((v) => String(v || "")).join(" ");
+    // First, even for a password box: a checkout often hides a CVV or PIN in one.
     if (NOT_SIGN_IN_AUTOCOMPLETE.test(autocomplete) || NOT_SIGN_IN_NAME.test(names)) return null;
+    const sent = /\bone-time-code\b/i.test(autocomplete) || SENT_CODE.test(names);
+    if (CARD_SECURITY_CODE.test(names) && !sent) return null;
+    if (type === "password") return "password";
     if (/\bone-time-code\b/i.test(autocomplete) || /\bpin\b/i.test(names)) return "code";
     if (signInField(attrs) && !/\b(username|webauthn)\b/i.test(autocomplete) && type !== "email") return "code";
     if (type === "email" || /email/i.test(`${autocomplete} ${attrs.name || ""} ${attrs.id || ""}`)) return "email";
     if (type === "tel") return "phone";
     return "text";
+  }
+
+  /** Where a password or code outside any form has its sign-in fields: the
+   * smallest box around it holding another listed field, climbing at most a
+   * few levels and never to the page itself; else just its own box. Nodes
+   * need only parentElement and contains. */
+  function signInAreaOf(el, inputs, page, levels = 5) {
+    const fields = Array.isArray(inputs) ? inputs : [];
+    let box = el && el.parentElement;
+    for (let depth = 0; box && box !== page && depth < levels; depth += 1) {
+      const n = fields.filter((f) => box.contains(f)).length;
+      if (n >= 2) return box;
+      box = box.parentElement;
+    }
+    return (el && el.parentElement) || el;
   }
 
   /** A sign-in form's fields to ask for, in page order: none without a
@@ -282,5 +303,5 @@
     }
   }
 
-  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, pickSignInFields, pastSignIn, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, STOP_MS, PROTOCOL };
+  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, pickSignInFields, pastSignIn, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, STOP_MS, PROTOCOL };
 })(globalThis);

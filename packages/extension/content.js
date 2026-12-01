@@ -351,20 +351,10 @@
     }
     const secrets = inputs.filter((f) => f.kind === "password" || f.kind === "code");
     if (!secrets.length) return { fields: [], focused: null };
-    // Its form, or for one outside any form the widest box around it that
-    // holds no more fields than a form would.
-    const areaOf = (el) => {
-      if (el.form) return el.form;
-      let box = el.parentElement;
-      while (box && box.parentElement && box !== document.body) {
-        const up = box.parentElement;
-        if (inputs.filter((f) => up.contains(f.el)).length > MAX_FIELDS) break;
-        box = up;
-      }
-      return box;
-    };
-    const areas = secrets.map((f) => areaOf(f.el)).filter(Boolean);
-    const inArea = (el) => (el.form ? areas.includes(el.form) : areas.some((a) => !a.elements && a.contains(el)));
+    // Its form, or for one outside any form the fields right around it.
+    const all = inputs.map((f) => f.el);
+    const areas = secrets.map((f) => f.el.form || OE.signInAreaOf(f.el, all, document.body)).filter(Boolean);
+    const inArea = (el) => (el.form ? areas.includes(el.form) : areas.some((a) => a.tagName !== "FORM" && a.contains(el)));
     const picked = OE.pickSignInFields(inputs.filter((f) => inArea(f.el)), MAX_FIELDS);
     const typingIn = document.hasFocus() ? document.activeElement : null;
     const here = picked.find((f) => f.el === typingIn);
