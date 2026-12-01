@@ -2138,6 +2138,36 @@ def _connected_label(tool: str, tool_input: dict[str, Any], *, recipient: bool) 
     return f"{verb} {what} ({app})" if app else f"{verb} {what}"
 
 
+def _plain_step(tool: str) -> str:
+    """A step's name in plain words where one is known
+    (``outside_content.step_words``' list), so a card never shows a tool's
+    raw name ("Modify gmail message labels"). "" when none is."""
+    from openexecutive.orchestrator.outside_content import STEP_WORDS
+
+    return STEP_WORDS.get(tool, "")
+
+
+# Saving a draft email, which sends nothing: "Draft an email to Leo Park".
+_DRAFT_TOOLS = frozenset({"google_workspace__draft_gmail_message", "microsoft_365__create-draft-email"})
+
+
+def _draft_label(tool: str, tool_input: dict[str, Any], *, recipient: bool) -> str | None:
+    """"Draft an email to Leo Park" for a draft to one person (their name
+    from People, else the address) on the approval card, "Draft an email"
+    otherwise. None when it isn't a draft."""
+    if tool not in _DRAFT_TOOLS:
+        return None
+    to = tool_input.get("to")
+    addresses = [a for a in (to if isinstance(to, list) else [to]) if isinstance(a, str) and "@" in a]
+    if not recipient or len(addresses) != 1:
+        return "Draft an email"
+    try:
+        names = _names_of([addresses[0].strip().lower()])
+    except Exception:
+        names = []
+    return f"Draft an email to {names[0] if names else addresses[0].strip()}"
+
+
 _BROWSER_LABELS = {
     "browser_click": "Click",
     "browser_click_at": "Click",
@@ -2151,14 +2181,18 @@ def summarize(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, quote
     """One plain line saying what the action does; ``quote`` adds the start
     of what it says and, for a share, who it's shared with (the approval
     card has them, the activity feed doesn't)."""
-    label = _TOOL_LABELS.get(tool) or tool.replace("_", " ").strip().capitalize()
+    label = _TOOL_LABELS.get(tool) or _plain_step(tool) or tool.replace("_", " ").strip().capitalize()
     if mcp:
         bare = tool.split("__", 1)[-1]
         label = (
             _mail_label(tool, tool_input, recipient=quote)
+            or _draft_label(tool, tool_input, recipient=quote)
             or _connected_label(tool, tool_input, recipient=quote)
-            or bare.replace("_", " ").strip().capitalize()
+            or _plain_step(tool)
+            or bare.replace("_", " ").replace("-", " ").strip().capitalize()
         )
+    if tool == "draft_artifact" and isinstance(tool_input.get("title"), str) and tool_input["title"].strip():
+        label = f"Draft {' '.join(tool_input['title'].split())[:120]}"
     if tool == "message_person":
         try:
             from openexecutive.people.store import get_person

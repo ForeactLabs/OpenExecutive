@@ -23,8 +23,9 @@ How two cards on one topic become one:
   added last ("Then: ..."), so one approval answers the whole topic. What
   approving does is still only the held step.
 * Two Approve cards stay two (each is its own yes), except a newer mail send
-  to the same people on the same thread, which replaces the one waiting:
-  the older decision closes and its card goes.
+  to the same people on the same thread, or a newer text (or other step in
+  ``ONE_PER_RECIPIENT``) to the same place asked by the same person, which
+  replaces the one waiting: the older decision closes and its card goes.
 * Two other cards: the newer joins the older. A newer one that asks
   something is the matter as it stands now: its title, plan and question
   lead, the older text above its own ("Then: ...").
@@ -620,11 +621,13 @@ def _place(alert_id: int, db_path: Path | None) -> int:
         } if ids else set()
         if card.approve and card.thread:
             # A newer send to the same people on the same thread, asked on a
-            # turn with the same person, replaces the one waiting.
+            # turn with the same person, replaces the one waiting. For a step
+            # to one person or number (``ONE_PER_RECIPIENT``), only when
+            # someone asked: two unattended runs are two asks.
             replaced = [
                 o for o in others
                 if o.approve and (o.thread, o.step, o.person) == (card.thread, card.step, card.person)
-            ]
+            ] if card.person or not card.thread.startswith(_REACH) else []
         same = [o for o in others if o not in replaced and o.id not in put_away and _same_topic(card, o, joins)]
         into = card
         if card.approve:
@@ -702,13 +705,28 @@ _RE_PREFIX = re.compile(r"^\s*((re|fwd?|aw)\s*:\s*)+", re.IGNORECASE)
 # Mail sends: a newer one to the same people on the same thread replaces the
 # one still waiting.
 MAIL_SENDS = frozenset({"google_workspace__send_gmail_message", "ms365__send_mail"})
+# Steps that reach one person or number, by the input keys that say who
+# (the first one set): a newer one to the same place, asked by the same
+# person, replaces the one still waiting, as a newer mail on the same thread
+# does. Someone who asks for a text again while the first still waits wants
+# the newer one, not two cards. An install adds its own steps here.
+ONE_PER_RECIPIENT: dict[str, tuple[str, ...]] = {
+    "send_text": ("conversation_id", "to"),
+}
+_REACH = "reach:"
 
 
 def held_topic(tool: str, steps: list[Any], *, mcp: bool) -> tuple[str, str]:
     """``about()``'s ``(thread, step)`` for a held step: a single mail send is
     about its thread, and its step names the tool and who it goes to, so
-    only a newer send to the same people replaces it. Anything else is
-    about no thread."""
+    only a newer send to the same people replaces it. A single step in
+    ``ONE_PER_RECIPIENT`` is about who it reaches. Anything else is about no
+    thread."""
+    if not mcp and tool in ONE_PER_RECIPIENT and len(steps) == 1 and isinstance(steps[0], dict):
+        who = next(
+            (" ".join(str(steps[0].get(k)).split()).lower() for k in ONE_PER_RECIPIENT[tool] if steps[0].get(k)), "",
+        )
+        return (f"{_REACH}{tool}|{who}", f"{tool}|{who}") if who else ("", tool)
     if not mcp or tool not in MAIL_SENDS or len(steps) != 1 or not isinstance(steps[0], dict):
         return "", tool
     to = steps[0].get("to")
