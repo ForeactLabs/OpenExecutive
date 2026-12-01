@@ -140,12 +140,7 @@ async def _after(
             if caller is not None and caller == chat["person_id"]:
                 await _report(chat, steps_held)
         elif owner is not None and caller == owner:
-            from openexecutive.memory.session_store import shared_with
-
-            # So far is the owner's alone: a main chat shared with others
-            # folds nothing of it in, so nobody else's words land there.
-            if not await asyncio.to_thread(shared_with, session_id):
-                await _fold_summary(session_id)
+            await _fold_unless_shared(session_id)
     except Exception:
         logger.exception("side chats: after-turn work failed")
 
@@ -187,6 +182,15 @@ async def _hand_on(request: Request, session: Any, queue: list[dict[str, Any]]) 
                     request, item["side_chat"], item["ask"], item["title"], str(item.get("said") or ""),
                 ))
             elif item["kind"] == "message":
+                here = await asyncio.to_thread(side_chats.get_side_chat, item["side_chat"])
+                if here is None or here["person_id"] != person:
+                    # Deleted while the reply that passed it on was answering.
+                    await asyncio.to_thread(
+                        side_chats.post_note, main_id,
+                        f"Not passed to {item['title']} (that chat was deleted)",
+                        "", side_chats.NEEDS_YOU, item["lead"],
+                    )
+                    continue
                 if not await asyncio.to_thread(
                     _inherit_mail_privacy, main_id, item["side_chat"], person, take_back=False
                 ):
@@ -248,7 +252,11 @@ async def _run_in_side_chat(
         # Checked before every try: while it waited the side chat may have
         # been deleted. Never as anyone else, and never into a new chat in
         # its place.
-        chat = await asyncio.to_thread(side_chats.get_side_chat, side_id)
+        try:
+            chat = await asyncio.to_thread(side_chats.get_side_chat, side_id)
+        except Exception:
+            logger.exception("side chats: couldn't read %s; turn dropped", side_id)
+            return
         if chat is None or chat["person_id"] != person:
             logger.warning("side chats: %s is gone or isn't the caller's; turn dropped", side_id)
             return
@@ -268,6 +276,10 @@ async def _run_in_side_chat(
                 logger.warning("side chats: turn in %s didn't start (%s)", side_id, exc.status_code)
                 await _stalled(chat)
                 return
+        except Exception:
+            logger.exception("side chats: turn in %s didn't start", side_id)
+            await _stalled(chat)
+            return
         await asyncio.sleep(_RETRY_EVERY_S)
         waited += _RETRY_EVERY_S
 
@@ -374,6 +386,18 @@ async def _report(chat: dict[str, Any], steps_held: int) -> None:
     text = f"{name}: {chat['title']}: {line}" if name else f"{chat['title']}: {line}"
     await asyncio.to_thread(side_chats.post_note, chat["main_session_id"], text, side_id, status, chat["lead"])
     chat_live.publish(chat["main_session_id"], {"type": "turn_ended", "turn_key": "side_chat"})
+    # Lines move the main chat's window on between its own turns: fold here
+    # too, so talk never leaves the window before it reaches So far.
+    await _fold_unless_shared(chat["main_session_id"])
+
+
+async def _fold_unless_shared(main_id: str) -> None:
+    """So far is the owner's alone: a main chat shared with others folds
+    nothing of it in, so nobody else's words land there."""
+    from openexecutive.memory.session_store import shared_with
+
+    if not await asyncio.to_thread(shared_with, main_id):
+        await _fold_summary(main_id)
 
 
 # Messages: one step of the history window (10 turns).

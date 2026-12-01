@@ -387,8 +387,14 @@ def test_a_side_chat_turn_reports_back(people: dict[str, int], db: Path, monkeyp
         assert "Atlas $3,850" in prompt
         return {"status": "working", "line": "2 of 3 in, lowest $3,850", "report": "Atlas fits the budget."}
 
+    folded: list[str] = []
+
+    async def fake_fold(main_id: str) -> None:
+        folded.append(main_id)
+
     monkeypatch.setattr(chat_route, "_fast_json_call", fake_fast)
     monkeypatch.setattr(chat_route, "_resolve_caller_person_id", lambda _r: alex)
+    monkeypatch.setattr(side_chat_runs, "_fold_summary", fake_fold)
     session = _session("s1", alex)
     session.steps_held = 0
 
@@ -402,6 +408,8 @@ def test_a_side_chat_turn_reports_back(people: dict[str, int], db: Path, monkeyp
     assert chat["line"] == "2 of 3 in, lowest $3,850" and chat["report"] == "Atlas fits the budget."
     [note] = [m for m in load_messages(main, db_path=db) if m.get("note")]
     assert note["content"] == "Finance: Office move quotes: 2 of 3 in, lowest $3,850"
+    # A line moves the main chat's window on: older talk folds now, not at its next turn.
+    assert folded == [main]
 
     # Same status and line again: no second line. A step put on a card this
     # turn: it needs them, whatever the model said.
@@ -703,6 +711,44 @@ def test_a_side_chat_turn_that_ends_unanswered_says_so(
     assert side_chats.get_side_chat("s1", db_path=db)["status"] == side_chats.NEEDS_YOU
     assert [m["content"] for m in load_messages(main, db_path=db) if m.get("note")] == [
         "Finance: Quotes: Stopped before it finished. Ask again"
+    ]
+
+
+def test_a_side_chat_turn_that_errors_before_it_starts_says_so(
+    people: dict[str, int], db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main = _main(people["alex"], db)
+    side_chats.create_side_chat("s1", main, people["alex"], "Quotes", "", db_path=db)
+    monkeypatch.setattr(chat_route, "_resolve_caller_person_id", lambda _r: people["alex"])
+
+    async def broken(request: Any, **kw: Any) -> str:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(chat_route, "start_background_turn", broken)
+    asyncio.run(side_chat_runs._run_in_side_chat(SimpleNamespace(), "s1", "go", None))  # type: ignore[arg-type]
+    assert side_chats.get_side_chat("s1", db_path=db)["status"] == side_chats.NEEDS_YOU
+
+
+def test_a_message_to_a_deleted_side_chat_says_it_wasnt_passed(
+    people: dict[str, int], db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alex = people["alex"]
+    main = _main(alex, db)
+    monkeypatch.setattr(chat_route, "_resolve_caller_person_id", lambda _r: alex)
+    session = _session(main, alex)
+    session.side_chat_queue = [
+        {"kind": "message", "side_chat": "gone", "title": "Office move", "lead": "",
+         "message": "Book Atlas", "person": alex},
+    ]
+
+    async def go() -> None:
+        side_chat_runs.after_turn(SimpleNamespace(), session)
+        while side_chat_runs._tasks:
+            await asyncio.gather(*list(side_chat_runs._tasks))
+
+    asyncio.run(go())
+    assert [m["content"] for m in load_messages(main, db_path=db) if m.get("note")] == [
+        "Not passed to Office move (that chat was deleted)"
     ]
 
 
