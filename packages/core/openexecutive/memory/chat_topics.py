@@ -216,6 +216,8 @@ def list_topics(owner: int, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
             "(SELECT topic_id FROM sessions WHERE topic_id IS NOT NULL)",
             (owner,),
         )
+        for table in ("chat_topic_files", "chat_topic_people"):
+            conn.execute(f"DELETE FROM {table} WHERE topic_id NOT IN (SELECT id FROM chat_topics)")
         rows = conn.execute(
             """
             SELECT t.id, t.name, t.kept, t.pinned_at, t.area, t.focus,
@@ -478,9 +480,10 @@ def make_focus_area(owner: int, name: str, notes: str = "", db_path: Path = DB_P
 
 def set_focus(owner: int, topic_id: int, focus: bool, db_path: Path = DB_PATH) -> bool:
     """Make one of the owner's topics a focus area, or a plain topic again.
-    A plain topic keeps its notes, files and people (making it a focus area
-    again brings them back) but no chat reads them. False when the topic
-    isn't theirs."""
+    A plain topic keeps its notes, files and people while it holds a chat
+    (making it a focus area again brings them back) but no chat reads them;
+    one with no chat goes, with them, the next time topics are listed. False
+    when the topic isn't theirs."""
     with _get_conn(db_path) as conn:
         cur = conn.execute(
             "UPDATE chat_topics SET focus = ?, kept = 1 WHERE id = ? AND owner_person_id = ?",

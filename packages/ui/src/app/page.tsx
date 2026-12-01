@@ -94,6 +94,7 @@ export default function HomePage() {
 
   const handleSelectSession = useCallback(async (sessionId: string, find?: string, watch?: boolean) => {
     const gen = ++selectGenRef.current;
+    setPendingArea(undefined);
     try {
       const msgs = await getSessionMessages(sessionId);
       if (gen !== selectGenRef.current) return;
@@ -142,6 +143,7 @@ export default function HomePage() {
   // before sending, or just hit send.
   const handleContinueFromBriefing = useCallback((prompt: string, memoryText?: string) => {
     selectGenRef.current++;
+    setPendingArea(undefined);
     setActiveWatch(false);
     setActiveSessionId(undefined);
     setActiveMessages([]);
@@ -167,6 +169,7 @@ export default function HomePage() {
   // brandmark/header — clicking it returns home from a chat session.
   const handleBackToBriefing = useCallback(() => {
     selectGenRef.current++;
+    setPendingArea(undefined);
     setActiveWatch(false);
     setActiveSessionId(undefined);
     setActiveMessages([]);
@@ -189,9 +192,10 @@ export default function HomePage() {
       live = false;
     };
   }, [activeSessionId, pendingArea]);
-  const openTopicId = activeSessionId
-    ? sessions.find((s) => s.session_id === activeSessionId)?.topic_id ?? pendingArea
-    : pendingArea;
+  // An open chat's own topic decides; the area it was started in counts only
+  // until the chat list has caught up with the new chat.
+  const openSession = activeSessionId ? sessions.find((s) => s.session_id === activeSessionId) : undefined;
+  const openTopicId = openSession ? openSession.topic_id ?? undefined : pendingArea;
   const openArea = focusAreas.find((a) => a.id === openTopicId);
 
   const handleTurnComplete = useCallback((sessionId: string) => {

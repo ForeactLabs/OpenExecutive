@@ -105,9 +105,12 @@ def test_a_new_focus_area_stays_with_no_chat(people: dict[str, int]) -> None:
     assert [(t["id"], t["name"], t.get("focus"), t["chat_count"]) for t in topics] == [
         (area, "Lakeview sale", True, 0)
     ]
-    # A plain topic left empty still goes.
+    # A plain topic left empty still goes, and takes its documents with it.
+    store.set_files(alex, area, ["lakeview.pdf"])
     store.set_focus(alex, area, False)
     assert store.list_topics(alex) == []
+    with store._get_conn(store.DB_PATH) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM chat_topic_files").fetchone()[0] == 0
 
 
 def test_making_a_topic_a_focus_area_keeps_its_chats(people: dict[str, int]) -> None:

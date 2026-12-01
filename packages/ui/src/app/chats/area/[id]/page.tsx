@@ -16,6 +16,7 @@ import {
   listChatTopics,
   listDocuments,
   listPeople,
+  ungroupChatTopic,
   updateFocusArea,
   type ChatTopic,
   type CompanyDoc,
@@ -145,9 +146,22 @@ function Header({
   onSave: (patch: Parameters<typeof updateFocusArea>[1]) => Promise<FocusArea>;
   onChanged: () => void;
 }) {
+  const router = useRouter();
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(area.name);
   const [error, setError] = useState<string | null>(null);
+
+  // An area with no chat has nothing left once it stops being one, so the
+  // menu deletes it instead of leaving notes nobody can reach.
+  const remove = async () => {
+    setError(null);
+    try {
+      await ungroupChatTopic(area.id);
+      router.push("/chats");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't delete this focus area.");
+    }
+  };
 
   const run = async (patch: Parameters<typeof updateFocusArea>[1]) => {
     setError(null);
@@ -213,9 +227,11 @@ function Header({
                     setRenaming(true);
                   },
                 },
-                area.focus
-                  ? { label: "Stop being a focus area", onSelect: () => void run({ focus: false }) }
-                  : { label: "Make it a focus area", onSelect: () => void run({ focus: true }) },
+                !area.focus
+                  ? { label: "Make it a focus area", onSelect: () => void run({ focus: true }) }
+                  : area.chat_count === 0
+                    ? { label: "Delete focus area", onSelect: () => void remove() }
+                    : { label: "Stop being a focus area", onSelect: () => void run({ focus: false }) },
               ]}
             />
           </div>
