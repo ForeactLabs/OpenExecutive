@@ -245,7 +245,8 @@
     if (NOT_SIGN_IN_AUTOCOMPLETE.test(autocomplete) || NOT_SIGN_IN_NAME.test(names)) return null;
     const sent = /\bone-time-code\b/i.test(autocomplete) || SENT_CODE.test(names);
     if (CARD_SECURITY_CODE.test(names) && !sent) return null;
-    if (type === "password") return "password";
+    // A password box with "show password" on is a text box that keeps its autocomplete.
+    if (type === "password" || /\b(current|new)-password\b/i.test(autocomplete)) return "password";
     if (/\bone-time-code\b/i.test(autocomplete) || /\bpin\b/i.test(names)) return "code";
     if (signInField(attrs) && !/\b(username|webauthn)\b/i.test(autocomplete) && type !== "email") return "code";
     if (type === "email" || /email/i.test(`${autocomplete} ${attrs.name || ""} ${attrs.id || ""}`)) return "email";
@@ -265,7 +266,9 @@
       if (n >= 2) return box;
       box = box.parentElement;
     }
-    return (el && el.parentElement) || el;
+    // Just its own box, never the page: a field right on the page stands alone.
+    const own = el && el.parentElement;
+    return own && own !== page ? own : el;
   }
 
   /** A sign-in form's fields to ask for, in page order: none without a

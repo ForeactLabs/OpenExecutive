@@ -76,6 +76,9 @@ test("a sign-in field's kind: never a card, bank or key field, whatever its name
   assert.equal(OE.signInFieldKind({ type: "password", name: "cvv" }), null);
   assert.equal(OE.signInFieldKind({ type: "password", autocomplete: "cc-csc" }), null);
   assert.equal(OE.signInFieldKind({ type: "password", label: "Card PIN" }), null);
+  // "Show password" turns the box to text; its autocomplete still says password.
+  assert.equal(OE.signInFieldKind({ type: "text", autocomplete: "current-password", name: "password" }), "password");
+  assert.equal(OE.signInFieldKind({ type: "text", autocomplete: "new-password" }), "password");
   // A security code they were sent is a sign-in code.
   assert.equal(OE.signInFieldKind({ type: "text", label: "Enter the security code we sent to your phone" }), "code");
   assert.equal(OE.signInFieldKind({ type: "text", name: "otp_input", label: "Security code" }), "code");
@@ -108,6 +111,9 @@ test("a sign-in outside any form takes only the fields right around it", () => {
   const own = OE.signInAreaOf(lone, [lone, search, newsletter], body);
   assert.equal(own, lone.parentElement);
   assert.notEqual(own, body);
+  // A password right on the page, next to a site search: it stands alone.
+  const onPage = node(body);
+  assert.equal(OE.signInAreaOf(onPage, [search, onPage], body), onPage);
 });
 
 test("a checkout form has no sign-in fields; a sign-in form keeps its password past the limit", () => {
