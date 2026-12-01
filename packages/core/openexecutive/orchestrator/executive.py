@@ -1258,6 +1258,7 @@ class Executive:
         lessons: str = "",
         worked_out: str = "",
         first_look: str = "",
+        focus_area: str | None = None,
     ) -> list[dict[str, Any]]:
         messages: list[dict[str, Any]] = []
         history = session.get_recent_history()
@@ -1376,7 +1377,7 @@ class Executive:
         # The focus area this chat is in (memory.chat_topics): the person's
         # own notes for it, its documents and its people. Read fresh each turn
         # (they edit it as they go), so the user turn, never a cached block.
-        focus = _focus_area_block(session, person_id)
+        focus = _focus_area_block(session, person_id) if focus_area is None else focus_area
         if focus:
             user_content_parts.append({"type": "text", "text": f"<focus_area>\n{focus}\n</focus_area>"})
         if retrieved_context:
@@ -1626,6 +1627,8 @@ class Executive:
                     # Their own private decisions, in their own chat only.
                     reader=own_chat_person(session),
                 )
+            # A SQLite read: off the event loop, like the other context.
+            focus_area = await asyncio.to_thread(_focus_area_block, session, person_id)
             messages = self._build_messages(
                 session,
                 user_message,
@@ -1642,6 +1645,7 @@ class Executive:
                 lessons=lessons,
                 worked_out=worked_out,
                 first_look=await asyncio.to_thread(_first_look_block, session),
+                focus_area=focus_area,
             )
 
             _emit_memory_snapshot(
@@ -2053,6 +2057,7 @@ class Executive:
                 render_facts_for_prompt, query=_lookup_text(memory_text, user_message),
                 reader=own_chat_person(session),
             )
+        focus_area = await asyncio.to_thread(_focus_area_block, session, person_id)
         messages = self._build_messages(
             session,
             user_message,
@@ -2069,6 +2074,7 @@ class Executive:
             lessons=lessons,
             worked_out=worked_out,
             first_look=await asyncio.to_thread(_first_look_block, session),
+            focus_area=focus_area,
         )
 
         # ----- Phase 1: drafting -----------------------------------------

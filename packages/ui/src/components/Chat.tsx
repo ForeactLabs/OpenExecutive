@@ -1420,7 +1420,13 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
             <Link href={`/chats/area/${focusArea.id}`} className="font-medium text-accent hover:underline">
               {focusArea.name}
             </Link>
-            <span className="text-fg-subtle"> · its notes, documents and people are in mind here</span>
+            {/* The server leaves the area's notes out of a chat someone else
+                can read, so the line doesn't promise them there. */}
+            <span className="text-fg-subtle">
+              {shared
+                ? " · its notes stay out of shared chats"
+                : " · its notes, documents and people are in mind here"}
+            </span>
           </div>
         </div>
       )}
