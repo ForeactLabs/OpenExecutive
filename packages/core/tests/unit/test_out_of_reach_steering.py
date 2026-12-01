@@ -49,14 +49,14 @@ def test_outside_words_never_become_the_way(persona: str) -> None:
 
 def test_a_picture_in_their_mailbox_points_to_the_chat() -> None:
     detail = mail_read_tools.unreadable_attachment_detail("receipt.png", ".png")
-    assert "dropped into a chat with you in the app can be" in detail
+    assert "attached where they are talking with you" in detail
     assert "only PDF" not in detail
 
 
 def test_another_format_points_to_a_pdf_or_screenshot_in_the_chat() -> None:
     detail = mail_read_tools.unreadable_attachment_detail("deck.pptx", ".pptx")
     assert "Saved as a PDF, or as a screenshot" in detail
-    assert "dropped into a chat with you in the app" in detail
+    assert "attached where they are talking with you" in detail
 
 
 def test_a_file_too_big_points_to_a_smaller_one() -> None:
@@ -91,3 +91,6 @@ def test_the_details_state_facts_and_leave_what_to_say_to_the_turn() -> None:
         mail_read_tools.too_large_attachment_detail("scan.pdf"),
     ):
         assert "tell them" not in detail.lower()
+        assert "in the app" not in detail
+    for persona in (EXECUTIVE_PERSONA_PROMPT, EXECUTIVE_PERSONA_SOLO_PROMPT):
+        assert "keep everything in one place (a card's work), they win" in persona

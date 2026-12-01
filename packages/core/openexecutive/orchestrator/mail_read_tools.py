@@ -798,11 +798,11 @@ def unreadable_attachment_detail(name: str, suffix: str) -> str:
     if suffix in CHAT_PICTURE_SUFFIXES:
         return (
             f"{name} is a picture, and pictures in their mailbox can't be opened here. The same file "
-            "dropped into a chat with you in the app can be."
+            "sent to you in a chat, or attached where they are talking with you, can be."
         )
     return (
         f"Can't read {name} here: only PDF, Word, Excel, CSV and text files open. Saved as a PDF, or as "
-        "a screenshot, it can be read when dropped into a chat with you in the app."
+        "a screenshot, it can be read when sent to you in a chat or attached where they are talking with you."
     )
 
 
@@ -811,7 +811,7 @@ def too_large_attachment_detail(name: str) -> str:
     mb = MAX_ATTACHMENT_BYTES // (1024 * 1024)
     return (
         f"{name} is over {mb} MB, too big to read here or in a chat. A smaller file (under {mb} MB) "
-        "with the part needed can be read when dropped into a chat with you in the app."
+        "with the part needed can be read when sent to you in a chat or attached where they are talking with you."
     )
 
 

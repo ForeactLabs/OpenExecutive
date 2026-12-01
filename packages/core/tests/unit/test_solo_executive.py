@@ -59,7 +59,7 @@ from ._agent_loop_fakes import FinalMsg, ScriptedProvider, TextBlock, ToolUseBlo
 # And again: a typed address goes through whatever name shows on it, and a repeat is sent, not asked about.
 # And again: Format asks for plain Markdown links, with no {target="_blank"} after them.
 # And again: When Something Is Out of Reach says what works instead of "I can't".
-TEAM_PERSONA_SHA256 = "bde75b4ea4954788bc08695876943edc50fc871257a313323d7adcba85e9f9c1"
+TEAM_PERSONA_SHA256 = "03571ab5666cf297649c551087bb4f1504e4cdf3d697c47f91be1cc002e678f8"
 
 SOLO_HEADINGS = (
     "## You Work for One Person",
