@@ -76,7 +76,7 @@ export function SideChatLine({
   onOpen?: () => void;
 }) {
   const leadName = chat?.lead_name ?? leadNameOf(lead);
-  if (!chat || !showsAsCard(status, true, Boolean(latest))) {
+  if (!chat || !showsAsCard({ status, text }, chat, Boolean(latest))) {
     return (
       <div className="mb-4 flex items-center gap-3 rounded-xl border border-line bg-surface-elevated px-3 py-2.5 text-sm sm:ml-11">
         <LeadBadge leadName={leadName} executive={executive} />

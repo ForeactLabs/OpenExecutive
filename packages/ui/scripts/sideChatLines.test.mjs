@@ -26,7 +26,7 @@ test("a line drops the lead and title it starts with", () => {
   assert.equal(lineAfterTitle("Finance: Move: done", undefined), "Finance: Move: done");
 });
 
-test("only the newest done or needs-you line about a side chat is a card", () => {
+test("only the newest done or needs-you report about a side chat is a card", () => {
   const msgs = [
     { content: "Finance started Move", note: { side_chat: "m", status: "working" } },
     { content: "Finance: Move: Waiting on you", note: { side_chat: "m", status: "needs_you" } },
@@ -34,10 +34,21 @@ test("only the newest done or needs-you line about a side chat is a card", () =>
     { content: "Started Flights", note: { side_chat: "f", status: "working" } },
     { content: "Finance: Move: Done", note: { side_chat: "m", status: "done" } },
   ];
+  const chats = { m: { status: "done", lead_name: "Finance", title: "Move" }, f: { status: "working", lead_name: "", title: "Flights" } };
   const newest = newestLines(msgs);
   assert.deepEqual([...newest.entries()], [["m", 4], ["f", 3]]);
-  const cards = msgs.map((m, i) => (m.note ? showsAsCard(m.note.status, true, newest.get(m.note.side_chat) === i) : false));
+  const cards = msgs.map((m, i) =>
+    m.note ? showsAsCard({ status: m.note.status, text: m.content }, chats[m.note.side_chat], newest.get(m.note.side_chat) === i) : false,
+  );
   assert.deepEqual(cards, [false, false, false, false, true]);
   // A side chat the main chat no longer lists stays a row.
-  assert.equal(showsAsCard("done", false, true), false);
+  assert.equal(showsAsCard({ status: "done", text: "Finance: Move: Done" }, undefined, true), false);
+});
+
+test("a notice that isn't the side chat's report stays a row", () => {
+  const flights = { status: "working", lead_name: "", title: "Flights" };
+  assert.equal(showsAsCard({ status: "needs_you", text: "Not passed to Flights (the reply was stopped)" }, flights, true), false);
+  // Nor a report the side chat has since moved on from.
+  assert.equal(showsAsCard({ status: "needs_you", text: "Flights: Pick one" }, flights, true), false);
+  assert.equal(showsAsCard({ status: "needs_you", text: "Flights: Pick one" }, { ...flights, status: "needs_you" }, true), true);
 });

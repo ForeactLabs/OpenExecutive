@@ -39,9 +39,21 @@ export function newestLines(messages: readonly { note?: { side_chat: string } }[
   return newest;
 }
 
-/** Whether a side chat's line shows as a card: only the newest line about
- *  a side chat the main chat still lists, once it is done or needs the
- *  person. Older lines were answered or moved on, so they stay a row. */
-export function showsAsCard(status: string, known: boolean, newest: boolean): boolean {
-  return status !== "working" && known && newest;
+/** Whether a side chat's line shows as a card: only the side chat's own
+ *  report (a line that starts with its title), the newest line about it, and
+ *  only while the side chat is still where that line says, done or needing
+ *  the person. Older lines were answered or moved on, and notices such as
+ *  "Not passed to …" are not reports, so those stay a row. */
+export function showsAsCard(
+  line: { status: string; text: string },
+  chat: { status: string; lead_name: string; title: string } | undefined,
+  newest: boolean,
+): boolean {
+  return (
+    line.status !== "working" &&
+    chat !== undefined &&
+    newest &&
+    chat.status === line.status &&
+    lineAfterTitle(line.text, chat) !== line.text
+  );
 }
