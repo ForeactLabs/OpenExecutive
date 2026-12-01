@@ -788,3 +788,12 @@ def test_a_look_read_in_parts_keeps_its_parts_and_drops_them_all_at_the_next_loo
     assert messages[1]["content"][0]["content"] == OLDER_LOOK
     assert messages[2]["content"][0]["content"] == OLDER_LOOK
     assert budget.used == len("fresh page")
+
+
+def test_a_dropped_look_leaves_no_parts_to_read_on() -> None:
+    budget = TurnReadingBudget(ReadingLimits(per_read=5_000, per_turn=1_000_000))
+    part1 = budget.cap("browser_look", {}, "w" * 12_000, "t1")
+    messages = [{"role": "user", "content": "go"}, _look_round("t1", part1)]
+    budget.cap("browser_look", {"save_as": "cart"}, "fresh page", "t2")
+    budget.drop_older_looks(messages, 1, ["t2"])
+    assert budget.replay({"id": "t3", "name": "browser_look", "input": {}}) is None

@@ -448,8 +448,8 @@ class TurnReadingBudget:
         # How often each call came back with the same result (call_key).
         self._repeats: dict[str, int] = {}
         # Looks still in the prompt (NEWEST_ONLY), by tool_use id: what each
-        # counted toward ``used``.
-        self._looks: dict[str, int] = {}
+        # counted toward ``used``, and its call's key (for its held parts).
+        self._looks: dict[str, tuple[int, str]] = {}
 
     def came_back(self, name: str, tool_input: Any, result: Any) -> int:
         """Note what one call returned; how many times it has now come back
@@ -552,7 +552,7 @@ class TurnReadingBudget:
         self.used += counted
         if tool_use["name"] in NEWEST_ONLY:
             # A later part of a look goes with the rest of it.
-            self._looks[tool_use["id"]] = counted
+            self._looks[tool_use["id"]] = (counted, key)
         return notice + part
 
     @staticmethod
@@ -601,7 +601,7 @@ class TurnReadingBudget:
             counted = int(len(content) * weight)
             self.used += counted
             if tool_use_id and name in NEWEST_ONLY and not budget_spent and _shows_page(text, notice):
-                self._looks[tool_use_id] = counted
+                self._looks[tool_use_id] = (counted, self._key(name, tool_input))
         return content
 
     def drop_older_looks(self, messages: list[dict[str, Any]], start: int, newest: list[str]) -> None:
@@ -613,6 +613,7 @@ class TurnReadingBudget:
         fresh = {i for i in newest if i in self._looks and i not in self._replayed}
         if not fresh:
             return
+        keep = {self._looks[i][1] for i in fresh}
         for message in messages[start:]:
             if message.get("role") != "user" or not isinstance(message.get("content"), list):
                 continue
@@ -623,4 +624,8 @@ class TurnReadingBudget:
                 if use_id in newest or use_id not in self._looks:
                     continue
                 block["content"] = OLDER_LOOK
-                self.used = max(0, self.used - self._looks.pop(use_id))
+                counted, key = self._looks.pop(use_id)
+                self.used = max(0, self.used - counted)
+                if key not in keep:
+                    # The rest of that look is the old page too: never read on.
+                    self._parts.pop(key, None)
