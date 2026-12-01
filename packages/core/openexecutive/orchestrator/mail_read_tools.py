@@ -807,8 +807,9 @@ def unreadable_attachment_detail(name: str, suffix: str, size: int = 0) -> str:
         # Too big for the model to look at, from a chat or by email alike:
         # a screenshot of it would work, the same file wouldn't.
         return (
-            f"{name} is a picture too big to look at, here or sent in a chat. A screenshot of it, or a "
-            "smaller copy, sent to you in a chat or attached where they are talking with you, can be."
+            f"{name} is a picture too big to look at here, and too big to send to you by every route. A "
+            "screenshot of it, or a smaller copy, sent to you in a chat or attached where they are talking "
+            "with you, can be."
         )
     if suffix in CHAT_PICTURE_SUFFIXES:
         return (
