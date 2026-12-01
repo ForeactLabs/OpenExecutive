@@ -111,7 +111,8 @@ export function ExecutiveStatusProvider({ children }: { children: React.ReactNod
   useEffect(() => {
     if (authStatus !== "authenticated") return;
     const hidden = () => document.visibilityState === "hidden";
-    refresh();
+    // A tab opened in the background waits until it is first looked at.
+    if (!hidden()) refresh();
     const id = window.setInterval(() => {
       if (shouldAskStatus(hidden(), Date.now(), lastAnswerAtRef.current)) refresh();
     }, STATUS_TICK_MS);
