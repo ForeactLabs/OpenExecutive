@@ -299,3 +299,95 @@ def test_the_principal_may_add_a_contact(people: dict[str, int], client: TestCli
     area = client.post("/sessions/focus-areas", json={"name": "Lakeview"}, headers=ALEX).json()["id"]
     got = client.patch(f"/sessions/focus-areas/{area}", json={"people": [people["quinn"]]}, headers=ALEX)
     assert got.status_code == 200 and got.json()["people"][0]["name"] == "Quinn"
+
+
+@pytest.fixture()
+def chat_client(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[TestClient, list[str]]]:
+    """/chat with the model calls stubbed. Each turn records the focus-area
+    block its messages would carry, read when the answer starts streaming."""
+    from collections.abc import AsyncIterator
+    from typing import Any
+
+    from openexecutive.knowledge import retriever
+    from openexecutive.memory.company_profile import CompanyProfile
+    from openexecutive.onboarding import profile_builder
+    from openexecutive.orchestrator import executive as exec_mod
+    from openexecutive.utils import session_title
+
+    monkeypatch.delenv("BACKEND_SHARED_SECRET", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(profile_builder, "load_or_create_profile", lambda: CompanyProfile())
+    monkeypatch.setattr(retriever, "retrieve", lambda **_k: "")
+
+    async def _no_title(*_a: Any, **_k: Any) -> None:
+        return None
+
+    monkeypatch.setattr(session_title, "generate_session_title", _no_title)
+    blocks: list[str] = []
+
+    class _Executive:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_k: Any) -> None:
+            pass
+
+        async def stream_chat(self, *, session: Any, person_id: Any = None, **_k: Any) -> AsyncIterator[str]:
+            blocks.append(_focus_area_block(session, person_id))
+            yield "On it."
+
+    monkeypatch.setattr(exec_mod, "Executive", _Executive)
+    app = FastAPI()
+    app.include_router(chat_route.router)
+    with TestClient(app) as c:
+        yield c, blocks
+
+
+def test_a_chat_started_in_an_area_reads_it_from_its_first_turn(
+    people: dict[str, int], chat_client: tuple[TestClient, list[str]]
+) -> None:
+    client, blocks = chat_client
+    alex = people["alex"]
+    area = store.make_focus_area(alex, "Lakeview sale", "Don't go under $2.1M.")
+    other = store.make_focus_area(alex, "Hiring", "Remote only.")
+
+    resp = client.post(
+        "/chat", json={"message": "Where are we?", "session_id": "s-area", "focus_area_id": area}, headers=ALEX
+    )
+    assert resp.status_code == 200, resp.text
+    assert store.focus_area(alex, area)["chat_count"] == 1
+    assert "Lakeview sale" in blocks[0] and "Don't go under $2.1M." in blocks[0]
+
+    # A later turn can't move the chat to another area.
+    client.post(
+        "/chat", json={"message": "And now?", "session_id": "s-area", "focus_area_id": other}, headers=ALEX
+    )
+    assert store.focus_area(alex, area)["chat_count"] == 1
+    assert store.focus_area(alex, other)["chat_count"] == 0
+    assert "Lakeview sale" in blocks[1]
+
+
+def test_a_chat_started_with_a_file_in_an_area_is_filed_there(
+    people: dict[str, int], chat_client: tuple[TestClient, list[str]]
+) -> None:
+    client, blocks = chat_client
+    alex = people["alex"]
+    area = store.make_focus_area(alex, "Lakeview sale", "Don't go under $2.1M.")
+    resp = client.post(
+        "/chat/upload",
+        data={"message": "Read this", "session_id": "s-up", "focus_area_id": str(area)},
+        files=[("files", ("note.txt", b"offer at 2.2", "text/plain"))],
+        headers=ALEX,
+    )
+    assert resp.status_code == 200, resp.text
+    assert store.focus_area(alex, area)["chat_count"] == 1
+    assert "Lakeview sale" in blocks[0]
+
+
+def test_someone_elses_area_id_files_nothing(
+    people: dict[str, int], chat_client: tuple[TestClient, list[str]]
+) -> None:
+    client, blocks = chat_client
+    area = store.make_focus_area(people["alex"], "Lakeview sale", "Don't go under $2.1M.")
+    client.post("/chat", json={"message": "Hi", "session_id": "s-sabin", "focus_area_id": area}, headers=SABIN)
+    assert store.focus_area(people["alex"], area)["chat_count"] == 0
+    assert blocks == [""]
