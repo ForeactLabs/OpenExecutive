@@ -788,6 +788,10 @@ def _suffix(name: str) -> str:
 # Pictures the web chat reads when someone drops them in
 # (``ACCEPTED_FILE_TYPES`` in the UI's lib/file-attachments.ts).
 CHAT_PICTURE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
+# The largest picture the model can look at: 5 MB once base64-encoded, the
+# model API's own image limit, so 3.75 MB of file. A chat takes bigger
+# files (20 MB) but can't show the model a picture past this.
+MODEL_IMAGE_MAX_BYTES = 5 * 1024 * 1024 * 3 // 4
 
 
 def unreadable_attachment_detail(name: str, suffix: str, size: int = 0) -> str:
@@ -795,15 +799,12 @@ def unreadable_attachment_detail(name: str, suffix: str, size: int = 0) -> str:
     read, with the way that does work: the same file dropped into a chat.
     A fact, not an instruction: the turn's own prompt decides what the
     person is told (an inbox card's work keeps everything on the card)."""
-    from openexecutive.integrations.email_attachments import MAX_IMAGE_BYTES
-
-    if suffix in CHAT_PICTURE_SUFFIXES and size > MAX_IMAGE_BYTES:
-        # A picture over this is too big to look at anywhere, so the same
-        # file wouldn't work in a chat either: a screenshot of it would.
-        mb = MAX_IMAGE_BYTES // (1024 * 1024)
+    if suffix in CHAT_PICTURE_SUFFIXES and size > MODEL_IMAGE_MAX_BYTES:
+        # Too big for the model to look at, from a chat or by email alike:
+        # a screenshot of it would work, the same file wouldn't.
         return (
-            f"{name} is a picture over {mb} MB, too big to look at here or in a chat. A screenshot of it, "
-            "or a smaller copy, sent to you in a chat or attached where they are talking with you, can be."
+            f"{name} is a picture too big to look at, here or sent in a chat. A screenshot of it, or a "
+            "smaller copy, sent to you in a chat or attached where they are talking with you, can be."
         )
     if suffix in CHAT_PICTURE_SUFFIXES:
         return (

@@ -4,6 +4,7 @@ files it tells people to drop there."""
 
 from __future__ import annotations
 
+import base64
 import re
 from pathlib import Path
 
@@ -97,12 +98,13 @@ def test_the_details_state_facts_and_leave_what_to_say_to_the_turn() -> None:
 
 
 def test_a_big_photo_points_to_a_screenshot_not_the_same_file() -> None:
-    """The model can't look at a picture over the image limit, in a chat or
-    by email, so the same photo isn't offered as the way."""
-    from openexecutive.integrations.email_attachments import MAX_IMAGE_BYTES
-
-    small = mail_read_tools.unreadable_attachment_detail("IMG_1.jpg", ".jpg", MAX_IMAGE_BYTES)
-    big = mail_read_tools.unreadable_attachment_detail("IMG_2.jpg", ".jpg", MAX_IMAGE_BYTES + 1)
+    """The model can't look at a picture whose base64 is over the model
+    API's 5 MB image limit, in a chat or by email, so the same photo isn't
+    offered as the way; under it, it is."""
+    limit = mail_read_tools.MODEL_IMAGE_MAX_BYTES
+    assert len(base64.b64encode(b"x" * limit)) <= 5 * 1024 * 1024
+    small = mail_read_tools.unreadable_attachment_detail("IMG_1.jpg", ".jpg", 4 * 1024 * 1024 - 300_000)
+    big = mail_read_tools.unreadable_attachment_detail("IMG_2.jpg", ".jpg", limit + 1)
     assert "The same file" in small
     assert "The same file" not in big
     assert "A screenshot of it, or a smaller copy" in big
