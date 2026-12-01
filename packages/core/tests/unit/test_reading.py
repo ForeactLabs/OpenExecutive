@@ -752,3 +752,22 @@ def test_dropping_looks_leaves_the_callers_messages_and_other_reads_alone() -> N
     assert caller["content"][0]["content"] == "from an earlier turn"
     assert messages[1]["content"][0]["content"] == OLDER_LOOK
     assert messages[2]["content"][0]["content"] == "a file"
+
+
+def test_a_look_that_shows_no_page_leaves_the_last_page_in_place() -> None:
+    budget = TurnReadingBudget(ReadingLimits(per_read=50_000, per_turn=1_000_000))
+    budget.cap("browser_look", {}, json.dumps({"url": "https://shop.example", "text": "cart"}), "t1")
+    messages = [{"role": "user", "content": "go"}, _look_round("t1", "the page")]
+    budget.cap("browser_look", {}, json.dumps({"error": "Their browser isn't connected, so this wasn't done."}), "t2")
+    budget.drop_older_looks(messages, 1, ["t2"])
+    assert messages[1]["content"][0]["content"] == "the page"
+
+
+def test_a_look_past_the_turns_reading_leaves_the_last_page_in_place() -> None:
+    budget = TurnReadingBudget(ReadingLimits(per_read=5_000, per_turn=6_000))
+    budget.cap("browser_look", {}, "p" * 4_000, "t1")
+    budget.cap("read_file", {"path": "a"}, "f" * 4_000, "t2")
+    messages = [{"role": "user", "content": "go"}, _look_round("t1", "the page")]
+    budget.cap("browser_look", {}, "q" * 4_000, "t3")
+    budget.drop_older_looks(messages, 1, ["t3"])
+    assert messages[1]["content"][0]["content"] == "the page"

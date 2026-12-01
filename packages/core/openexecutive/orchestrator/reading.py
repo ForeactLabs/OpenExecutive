@@ -88,6 +88,19 @@ MAX_EMPTY_CUT_ROUNDS = 3
 NEWEST_ONLY = frozenset({"browser_look"})
 OLDER_LOOK = "(An earlier look at the page, left out: the newer look is what is on the page now.)"
 
+
+def _shows_page(text: Any, notice: str = "") -> bool:
+    """Whether a look's answer carries the page: an error (the browser busy
+    or not connected) shows nothing, so the look before it stays."""
+    if not isinstance(text, str):
+        return False
+    body = text[len(notice):] if notice and text.startswith(notice) else text
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        return True
+    return not (isinstance(parsed, dict) and "error" in parsed)
+
 # A cut round's text that packs this small is a model repeating itself
 # ("... ... ...", one line over and over), no step of the work. Prose and
 # tables pack to a quarter or more of their length.
@@ -583,7 +596,7 @@ class TurnReadingBudget:
             # like any read, so it counts toward ``full``.
             counted = int(len(content) * weight)
             self.used += counted
-            if tool_use_id and name in NEWEST_ONLY:
+            if tool_use_id and name in NEWEST_ONLY and not budget_spent and _shows_page(text, notice):
                 self._looks[tool_use_id] = counted
         return content
 
