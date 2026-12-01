@@ -436,12 +436,12 @@ export default function HomePage() {
               banner={homeBanner}
             />
           ) : (
-            // No `key` here — Chat handles undefined→sid session adoption
-            // via its internal `adoptedSessionIdRef` so a just-streamed
-            // reply isn't wiped when the parent echoes back the new
-            // session id. Mode toggle (briefing ↔ chat) naturally
-            // mounts/unmounts via the conditional render above, so
-            // `initialInput` is consumed fresh on each chat entry.
+            // Keyed on `chatEntry`, which only `openMainChat` bumps: a seed
+            // sent while already in chat mode (New chat from inside a chat)
+            // must remount Chat, since `initialInput` is read on mount only.
+            // A finished turn never bumps it, so Chat's own undefined→sid
+            // adoption (`adoptedSessionIdRef`) still keeps a just-streamed
+            // reply when the parent echoes back the new session id.
             <Chat
               key={chatEntry}
               onDebugEvent={handleDebugEvent}
