@@ -96,6 +96,9 @@ test("a source is behind only once it has missed two intervals", () => {
   assert.equal(isBehind(src("2026-12-01T01:00:00Z"), now), true);
   assert.equal(isBehind(src("2026-12-01T14:00:00Z"), now), false);
   assert.equal(isBehind(src("2026-12-01T13:30:00Z"), now), true);
+  // Two intervals plus the 15-minute grace is still on time; a minute past is not.
+  assert.equal(isBehind(src("2026-12-01T13:45:00Z"), now), false);
+  assert.equal(isBehind(src("2026-12-01T13:44:00Z"), now), true);
   // Daily: 15 hours is on schedule.
   assert.equal(isBehind(src("2026-12-01T01:00:00Z", { interval_minutes: 1440 }), now), false);
   // Syncing, failing or never synced: the line already says so.
