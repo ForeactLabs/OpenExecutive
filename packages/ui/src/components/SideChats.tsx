@@ -13,7 +13,7 @@ import {
   type SideChatState,
   type SideChatStatus,
 } from "@/lib/api";
-import { leadNameOf } from "@/lib/sideChatLeads";
+import { leadNameOf, lineAfterTitle, showsAsCard } from "@/lib/sideChatLines";
 
 const STATUS_LABEL: Record<SideChatStatus, string> = {
   working: "Working",
@@ -51,15 +51,6 @@ export function StatusChip({ status }: { status: SideChatStatus }) {
   );
 }
 
-/** What a line says after the "Lead: Title: " it starts with, when it does. */
-function lineAfterTitle(text: string, chat?: SideChat): string {
-  if (!chat) return text;
-  for (const head of [`${chat.lead_name}: ${chat.title}: `, `${chat.title}: `]) {
-    if (text.startsWith(head)) return text.slice(head.length);
-  }
-  return text;
-}
-
 /** A line in the main chat about one of its side chats. "Started" and
  *  "Passed to" lines are one row; a side chat that is done or needs the
  *  person comes back as a small card with its title, where it stands, what
@@ -85,10 +76,7 @@ export function SideChatLine({
   onOpen?: () => void;
 }) {
   const leadName = chat?.lead_name ?? leadNameOf(lead);
-  // Only the newest line about a side chat is its card: an older "needs
-  // you" was answered or moved on, so it stays a plain row.
-  const reported = status !== "working" && chat !== undefined && Boolean(latest);
-  if (!reported) {
+  if (!chat || !showsAsCard(status, true, Boolean(latest))) {
     return (
       <div className="mb-4 flex items-center gap-3 rounded-xl border border-line bg-surface-elevated px-3 py-2.5 text-sm sm:ml-11">
         <LeadBadge leadName={leadName} executive={executive} />

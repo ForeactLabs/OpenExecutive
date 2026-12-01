@@ -21,6 +21,7 @@ import { SharePanel } from "./sessions/ChatHistory";
 import { MemoryUpdatedChip } from "./memories/MemoryChanges";
 import { BranchOfferCard, CarriedCard, MovedNote } from "./ChatBranch";
 import { MainChatIntro, SideChatBar, SideChatLine, WhereThingsStand } from "./SideChats";
+import { newestLines } from "@/lib/sideChatLines";
 import {
   ACCEPTED_FILE_TYPES,
   MAX_FILES_PER_TURN,
@@ -1409,10 +1410,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     };
   }, [isMain, messages.length]);
   const mainSides = new Map((isMain ? mainChat?.side_chats ?? [] : []).map((c) => [c.session_id, c]));
-  const latestNote = new Map<string, number>();
-  messages.forEach((m, i) => {
-    if (m.note?.side_chat) latestNote.set(m.note.side_chat, i);
-  });
+  const latestNote = newestLines(messages);
   const you = chatPeople?.you ?? null;
   const others = (chatPeople?.people ?? []).filter((p) => p.person_id !== you);
   const firstOf = (name: string) => name.trim().split(/\s+/)[0] || name;
