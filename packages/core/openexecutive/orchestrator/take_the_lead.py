@@ -2285,8 +2285,14 @@ def _when_words(value: Any) -> str:
     """A step's time as a person reads it ("Dec 2, 8:30 AM"), or "" when it
     isn't a time."""
     try:
-        when = datetime.fromisoformat(str(value or "").strip())
-    except ValueError:
+        from openexecutive.memory.workspace_settings import company_time, get_user_timezone
+
+        parsed = company_time(value) if value else None
+        if parsed is None:
+            return ""
+        # A "Z" or offset is kept by the reader; show it in the company's zone.
+        when = parsed.astimezone(get_user_timezone())
+    except Exception:
         return ""
     hour = when.strftime("%I").lstrip("0") or "12"
     return f"{when.strftime('%b')} {when.day}, {hour}:{when.strftime('%M %p')}"

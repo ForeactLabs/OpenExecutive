@@ -3086,7 +3086,7 @@ def test_a_draft_to_one_person_names_them(monkeypatch: pytest.MonkeyPatch) -> No
     }}, mcp=True) == "Draft an email to Leo Park"
 
 
-def test_a_held_follow_up_says_what_and_when() -> None:
+def test_a_held_follow_up_says_what_and_when(monkeypatch: pytest.MonkeyPatch) -> None:
     """A "Set a follow-up" card (and its push) read bare until opened."""
     from openexecutive.orchestrator import take_the_lead as ttl
 
@@ -3097,6 +3097,15 @@ def test_a_held_follow_up_says_what_and_when() -> None:
         "Follow up Dec 2, 8:30 AM: John's Atrium Health visit at 11am"
     )
     assert ttl.summarize("schedule_followup", {"intent": "Chase the invoice"}) == "Follow up: Chase the invoice"
+    # A time with an offset reads in the company's zone, as it will run.
+    from zoneinfo import ZoneInfo
+
+    from openexecutive.memory import workspace_settings
+
+    monkeypatch.setattr(workspace_settings, "get_user_timezone", lambda *a, **k: ZoneInfo("America/New_York"))
+    assert ttl.summarize("schedule_followup", {**step, "run_at": "2026-12-02T13:30:00Z"}).startswith(
+        "Follow up Dec 2, 8:30 AM:"
+    )
     # The plain line on shared lists keeps the words out.
     assert ttl.summarize("schedule_followup", step, quote=False) == "Set a follow-up"
     assert ttl.summarize("assign_open_loop", {"task": "Send the deck", "person_id": 2}) == "Assign: Send the deck"
