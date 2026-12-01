@@ -467,15 +467,16 @@ def ungroup_area(owner: int, area: str, db_path: Path = DB_PATH) -> int:
 
 def make_focus_area(owner: int, name: str, notes: str = "", db_path: Path = DB_PATH) -> int:
     """Make the owner a focus area called ``name``: their topic of that name
-    becomes one (its chats with it), or a new one is made. Returns its id."""
+    becomes one (its chats with it), or a new one is made. Returns its id.
+    New notes go after any the topic already has, never in their place."""
     with _get_conn(db_path) as conn:
         topic_id, _ = _topic_id(conn, owner, name, True)
         conn.execute("UPDATE chat_topics SET focus = 1 WHERE id = ?", (topic_id,))
         if notes.strip():
-            conn.execute(
-                "UPDATE chat_topics SET notes = ? WHERE id = ?",
-                (notes.strip()[:MAX_NOTES_CHARS], topic_id),
-            )
+            row = conn.execute("SELECT notes FROM chat_topics WHERE id = ?", (topic_id,)).fetchone()
+            had = str(row["notes"] or "").strip() if row is not None else ""
+            joined = "\n\n".join(n for n in (had, notes.strip()[:MAX_NOTES_CHARS]) if n)
+            conn.execute("UPDATE chat_topics SET notes = ? WHERE id = ?", (joined, topic_id))
         return topic_id
 
 
@@ -494,10 +495,14 @@ def set_focus(owner: int, topic_id: int, focus: bool, db_path: Path = DB_PATH) -
 
 
 def set_notes(owner: int, topic_id: int, notes: str, db_path: Path = DB_PATH) -> bool:
+    """Replace the notes. Longer than MAX_NOTES_CHARS is kept only when they
+    already were (after a merge), so the owner can trim them over a few saves."""
     with _get_conn(db_path) as conn:
+        row = conn.execute("SELECT notes FROM chat_topics WHERE id = ?", (topic_id,)).fetchone()
+        limit = max(MAX_NOTES_CHARS, len(str(row["notes"] or ""))) if row is not None else MAX_NOTES_CHARS
         cur = conn.execute(
             "UPDATE chat_topics SET notes = ? WHERE id = ? AND owner_person_id = ?",
-            (notes.strip()[:MAX_NOTES_CHARS], topic_id, owner),
+            (notes.strip()[:limit], topic_id, owner),
         )
         return cur.rowcount > 0
 

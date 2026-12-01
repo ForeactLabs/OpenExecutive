@@ -434,3 +434,26 @@ def test_a_document_gone_from_the_company_doesnt_block_changes(
         ("listing.pdf", True),
         ("rent-roll.xlsx", False),
     ]
+
+
+def test_making_an_area_again_adds_to_its_notes(people: dict[str, int]) -> None:
+    alex = people["alex"]
+    area = store.make_focus_area(alex, "Lake house", "Their lawyer is Marta.")
+    assert store.make_focus_area(alex, "Lake house", "Closing 12/15") == area
+    assert store.focus_area(alex, area)["notes"] == "Their lawyer is Marta.\n\nClosing 12/15"
+
+
+def test_merged_notes_over_the_limit_can_be_trimmed_a_little_at_a_time(
+    people: dict[str, int], client: TestClient
+) -> None:
+    alex = people["alex"]
+    a = store.make_focus_area(alex, "A", "a" * 3000)
+    b = store.make_focus_area(alex, "B", "b" * 3000)
+    store.merge_topics(alex, a, b)
+    trimmed = "b" * 3000 + "\n\n" + "a" * 2500
+    got = client.patch(f"/sessions/focus-areas/{b}", json={"notes": trimmed}, headers=ALEX)
+    assert got.status_code == 200 and got.json()["notes"] == trimmed
+    # Fresh notes still stop at the limit.
+    c = store.make_focus_area(alex, "C")
+    got = client.patch(f"/sessions/focus-areas/{c}", json={"notes": "c" * 5000}, headers=ALEX)
+    assert len(got.json()["notes"]) == store.MAX_NOTES_CHARS

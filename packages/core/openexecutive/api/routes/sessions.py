@@ -202,7 +202,9 @@ class FocusAreaUpdate(BaseModel):
     their topics a focus area."""
 
     name: str | None = Field(default=None, min_length=1, max_length=chat_topics.MAX_TOPIC_CHARS)
-    notes: str | None = Field(default=None, max_length=chat_topics.MAX_NOTES_CHARS)
+    # No length check here: notes joined in a merge can run over the limit,
+    # and a save that shortens them must go through (set_notes caps it).
+    notes: str | None = None
     files: list[str] | None = None
     people: list[int] | None = None
     focus: bool | None = None

@@ -314,7 +314,7 @@ function KnowsPanel({
         <textarea
           id="area-notes"
           value={notes}
-          maxLength={MAX_NOTES}
+          maxLength={Math.max(MAX_NOTES, area.notes.length)}
           rows={5}
           onChange={(e) => setNotes(e.target.value)}
           placeholder="Who's involved, what matters, what to avoid."
