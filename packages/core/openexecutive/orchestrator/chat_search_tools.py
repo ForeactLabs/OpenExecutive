@@ -243,7 +243,7 @@ def bring_files(hits: list[dict[str, Any]], session_id: str | None) -> list[tupl
                 continue
             seen.add(sid)
             names: list[str] = []
-            for name in conversation_files.names(sid):
+            for name in conversation_files.names(sid, newest_first=True):
                 if name in have or brought >= _MAX_BROUGHT:
                     continue
                 data = conversation_files.get(sid, name)

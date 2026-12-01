@@ -185,13 +185,23 @@ def copy(from_session_id: str, to_session_id: str) -> list[str]:
     return kept
 
 
-def names(session_id: str | None) -> list[str]:
+def names(session_id: str | None, *, newest_first: bool = False) -> list[str]:
+    """The conversation's file names, by name, or the newest first."""
     if not session_id:
         return []
     folder = _folder(session_id)
     if not folder.is_dir():
         return []
-    return sorted(p.name for p in folder.iterdir() if p.is_file() and not p.name.startswith(_MAIL_MARKS))
+    files = [p for p in folder.iterdir() if p.is_file() and not p.name.startswith(_MAIL_MARKS)]
+    if not newest_first:
+        return sorted(p.name for p in files)
+    dated: list[tuple[float, str]] = []
+    for p in files:
+        try:
+            dated.append((p.stat().st_mtime, p.name))
+        except FileNotFoundError:
+            continue  # removed by a sweep since iterdir()
+    return [name for _, name in sorted(dated, key=lambda d: (-d[0], d[1]))]
 
 
 def prune() -> None:
