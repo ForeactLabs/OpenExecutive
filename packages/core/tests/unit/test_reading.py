@@ -25,6 +25,7 @@ from openexecutive.orchestrator.reading import (
     _MIN_USEFUL_CAP,
     _TOOL_NAME_MARKER_MAX,
     _TURN_BUDGET_FLOOR,
+    OLDER_LOOK,
     TurnReadingBudget,
     _cap_tool_result,
     _turn_result_limit,
@@ -707,3 +708,47 @@ def test_a_call_written_after_the_last_step_runs_nothing(monkeypatch: pytest.Mon
 
     assert ran == ["X 0", "X 1"]
     assert STEPS_EMPTY_REPLY in items
+
+
+def _look_round(use_id: str, content: Any) -> dict[str, Any]:
+    return {"role": "user", "content": [{"type": "tool_result", "tool_use_id": use_id, "content": content}]}
+
+
+def test_a_newer_look_replaces_the_older_ones_and_frees_what_they_read() -> None:
+    # Rufus 12-01: four looks at a shop's page filled the turn's reading and
+    # the 1:1 asked "carry on?" after every few clicks.
+    budget = TurnReadingBudget(ReadingLimits(per_read=50_000, per_turn=100_000))
+    page = "a" * 40_000
+    first = budget.cap("browser_look", {}, page, "t1")
+    messages: list[dict[str, Any]] = [{"role": "user", "content": "pick the Marietta address"}]
+    messages.append(_look_round("t1", first))
+    budget.cap("browser_click", {"ref": 3}, "clicked", "t2")
+    messages.append(_look_round("t2", "clicked"))
+    newest = budget.cap("browser_look", {}, page, "t3")
+    budget.drop_older_looks(messages, 1, ["t3"])
+    assert messages[1]["content"][0]["content"] == OLDER_LOOK
+    assert messages[2]["content"][0]["content"] == "clicked"
+    assert not budget.full
+    assert budget.used == len(newest) + len("clicked")
+    # And on and on: a turn of many looks never fills up from looks alone.
+    messages.append(_look_round("t3", newest))
+    for n in range(4, 12):
+        budget.cap("browser_look", {}, page, f"t{n}")
+        budget.drop_older_looks(messages, 1, [f"t{n}"])
+        messages.append(_look_round(f"t{n}", "x"))
+    assert not budget.full
+
+
+def test_dropping_looks_leaves_the_callers_messages_and_other_reads_alone() -> None:
+    budget = TurnReadingBudget(ReadingLimits(per_read=50_000, per_turn=1_000_000))
+    caller = _look_round("old", "from an earlier turn")
+    budget.cap("browser_look", {}, "page one", "t1")
+    budget.cap("read_file", {"path": "a"}, "a file", "t2")
+    messages = [caller, _look_round("t1", "page one"), _look_round("t2", "a file")]
+    budget.drop_older_looks(messages, 1, ["t2"])  # no new look this round
+    assert messages[1]["content"][0]["content"] == "page one"
+    budget.cap("browser_look", {}, "page two", "t3")
+    budget.drop_older_looks(messages, 1, ["t3"])
+    assert caller["content"][0]["content"] == "from an earlier turn"
+    assert messages[1]["content"][0]["content"] == OLDER_LOOK
+    assert messages[2]["content"][0]["content"] == "a file"
