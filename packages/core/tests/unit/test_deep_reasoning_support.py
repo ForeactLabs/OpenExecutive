@@ -508,7 +508,11 @@ def test_unattended_thinking_is_off_until_the_setting_names_a_level(monkeypatch)
 
 
 def test_unattended_thinking_on_haiku_5_5_and_other_thinking_models(monkeypatch) -> None:  # type: ignore[no-untyped-def]
-    from openexecutive.providers.registry import UNATTENDED_THINKING_ROOM, thinking_for_unattended
+    from openexecutive.providers.registry import (
+        UNATTENDED_MAX_TOKENS,
+        UNATTENDED_THINKING_ROOM,
+        thinking_for_unattended,
+    )
 
     _unattended_effort(monkeypatch, "high")
     for model in ("claude-haiku-5-5", "anthropic/claude-haiku-5.5", "claude-sonnet-5-5", "openai/gpt-6.1-terra"):
@@ -520,6 +524,10 @@ def test_unattended_thinking_on_haiku_5_5_and_other_thinking_models(monkeypatch)
         assert "thinking" not in kwargs  # the caller's dict is left alone
     small = thinking_for_unattended("claude-haiku-5-5", {"max_tokens": 2000})
     assert small["max_tokens"] == 2000 + UNATTENDED_THINKING_ROOM
+    # Never past what a non-streaming request may ask for (the SDK refuses
+    # one above about 21,333 tokens with no timeout set).
+    mid = thinking_for_unattended("claude-haiku-5-5", {"max_tokens": 8000})
+    assert mid["max_tokens"] == UNATTENDED_MAX_TOKENS < 21_333
 
 
 def test_unattended_thinking_leaves_older_haiku_and_a_set_thinking_alone(monkeypatch) -> None:  # type: ignore[no-untyped-def]

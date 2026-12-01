@@ -122,9 +122,11 @@ def model_supports_deep_reasoning(model: str) -> bool:
 # it are the ones ``model_supports_deep_reasoning`` keeps out.
 _THINKING_HAIKU_RE = re.compile(r"^(?:anthropic/)?claude-haiku-5[-.]5(?:-\d{8})?$")
 # Added to a smaller max_tokens when thinking is turned on, so the answer
-# still fits after the thinking (and the total stays under what a
-# non-streaming request may ask for).
+# still fits after the thinking.
 UNATTENDED_THINKING_ROOM = 16_000
+# The most a non-streaming request may ask for: above about 21,333 the SDK
+# refuses a messages.create with no client timeout set (it wants streaming).
+UNATTENDED_MAX_TOKENS = 21_000
 
 
 def thinking_for_unattended(model: str, kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -151,7 +153,7 @@ def thinking_for_unattended(model: str, kwargs: dict[str, Any]) -> dict[str, Any
         # Thinking counts toward max_tokens: a pass sized for its answer alone
         # (a few thousand tokens) gets room to think first.
         **(
-            {"max_tokens": max_tokens + UNATTENDED_THINKING_ROOM}
+            {"max_tokens": max(max_tokens, min(max_tokens + UNATTENDED_THINKING_ROOM, UNATTENDED_MAX_TOKENS))}
             if isinstance(max_tokens, int) and max_tokens < UNATTENDED_THINKING_ROOM
             else {}
         ),
