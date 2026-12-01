@@ -13,6 +13,7 @@ import {
   type SideChatState,
   type SideChatStatus,
 } from "@/lib/api";
+import { leadNameOf } from "@/lib/sideChatLeads";
 
 const STATUS_LABEL: Record<SideChatStatus, string> = {
   working: "Working",
@@ -83,7 +84,7 @@ export function SideChatLine({
   executive: string;
   onOpen?: () => void;
 }) {
-  const leadName = chat?.lead_name ?? (lead ? lead : "");
+  const leadName = chat?.lead_name ?? leadNameOf(lead);
   const reported = status !== "working" && chat !== undefined;
   if (!reported) {
     return (
