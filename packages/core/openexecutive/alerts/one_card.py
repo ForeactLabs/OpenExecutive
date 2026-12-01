@@ -701,10 +701,7 @@ _RE_PREFIX = re.compile(r"^\s*((re|fwd?|aw)\s*:\s*)+", re.IGNORECASE)
 
 # Mail sends: a newer one to the same people on the same thread replaces the
 # one still waiting.
-# Microsoft tool names are matched with "-" read as "_".
-MAIL_SENDS = frozenset({
-    "google_workspace__send_gmail_message", "ms365__send_mail", "microsoft_365__send_mail",
-})
+MAIL_SENDS = frozenset({"google_workspace__send_gmail_message", "ms365__send_mail"})
 
 
 def held_topic(tool: str, steps: list[Any], *, mcp: bool) -> tuple[str, str]:
@@ -712,7 +709,7 @@ def held_topic(tool: str, steps: list[Any], *, mcp: bool) -> tuple[str, str]:
     about its thread, and its step names the tool and who it goes to, so
     only a newer send to the same people replaces it. Anything else is
     about no thread."""
-    if not mcp or tool.replace("-", "_") not in MAIL_SENDS or len(steps) != 1 or not isinstance(steps[0], dict):
+    if not mcp or tool not in MAIL_SENDS or len(steps) != 1 or not isinstance(steps[0], dict):
         return "", tool
     to = steps[0].get("to")
     addresses = to if isinstance(to, list) else [to] if isinstance(to, str) else []

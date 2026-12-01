@@ -212,13 +212,6 @@ def test_two_texts_to_one_number_asked_by_one_person_stay_two_cards() -> None:
     assert _get(first).status == "unread" and _get(second).status == "unread"
 
 
-def test_an_outlook_send_is_a_mail_send_however_its_name_is_spelled() -> None:
-    assert one_card.held_topic("microsoft_365__send-mail", [{"to": "Dana@x.example"}], mcp=True)[1] == (
-        "microsoft_365__send-mail|dana@x.example"
-    )
-    assert one_card.held_topic("send_text", [{"to": "+1"}], mcp=False) == ("", "send_text")
-
-
 def test_two_different_steps_from_one_turn_are_two_approve_cards() -> None:
     with set_turn(session_id="s", turn_id="turn-1"):
         mail, _ = _approve(tool_input={"to": "dana@northpeak.example", "subject": "Hi", "body": "x"})
