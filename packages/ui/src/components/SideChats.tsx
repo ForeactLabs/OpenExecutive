@@ -85,7 +85,9 @@ export function SideChatLine({
   onOpen?: () => void;
 }) {
   const leadName = chat?.lead_name ?? leadNameOf(lead);
-  const reported = status !== "working" && chat !== undefined;
+  // Only the newest line about a side chat is its card: an older "needs
+  // you" was answered or moved on, so it stays a plain row.
+  const reported = status !== "working" && chat !== undefined && Boolean(latest);
   if (!reported) {
     return (
       <div className="mb-4 flex items-center gap-3 rounded-xl border border-line bg-surface-elevated px-3 py-2.5 text-sm sm:ml-11">
@@ -93,14 +95,14 @@ export function SideChatLine({
         <span className="min-w-0 flex-1 text-fg-muted">{text}</span>
         {onOpen && (
           <button type="button" onClick={onOpen} className="flex-shrink-0 text-sm font-semibold text-accent hover:underline">
-            {status === "needs_you" ? "Answer" : "Open"}
+            {status === "needs_you" && latest ? "Answer" : "Open"}
           </button>
         )}
       </div>
     );
   }
   const said = lineAfterTitle(text, chat);
-  const report = latest && chat.report ? chat.report : "";
+  const report = chat.report;
   return (
     <div className="mb-4 rounded-2xl border border-line bg-surface-elevated px-4 py-3 text-sm sm:ml-11">
       <div className="flex items-center gap-2">
