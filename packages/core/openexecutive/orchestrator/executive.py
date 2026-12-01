@@ -567,6 +567,21 @@ def _drive_memory_block(session: Session, person_id: int | None) -> str:
         return ""
 
 
+def _focus_area_block(session: Session, person_id: int | None) -> str:
+    """The ``<focus_area>`` body for this turn, or "": the owner's own turn
+    in their own chat reads it (privacy: their notes stay theirs), and a
+    store failure never blocks the turn."""
+    from openexecutive.memory.chat_topics import focus_context
+
+    try:
+        if person_id is None or person_id != session.caller_person_id:
+            return ""
+        return focus_context(session.session_id, person_id)
+    except Exception:
+        logger.exception("chat_topics: failed to load focus area")
+        return ""
+
+
 def _current_time_block(now: datetime | None = None) -> str:
     """Render the body of a <current_time> hint: when this turn is, in the
     workspace's timezone (``get_user_timezone``, as the briefs use).
@@ -1352,6 +1367,12 @@ class Executive:
             user_content_parts.append(
                 {"type": "text", "text": f"<page_context>\n{page_context_block}\n</page_context>"}
             )
+        # The focus area this chat is in (memory.chat_topics): the person's
+        # own notes for it, its documents and its people. Read fresh each turn
+        # (they edit it as they go), so the user turn, never a cached block.
+        focus = _focus_area_block(session, person_id)
+        if focus:
+            user_content_parts.append({"type": "text", "text": f"<focus_area>\n{focus}\n</focus_area>"})
         if retrieved_context:
             user_content_parts.append(
                 {

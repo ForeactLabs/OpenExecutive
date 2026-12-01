@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import Icon from "@/components/Icon";
 import Button from "@/components/ui/Button";
 import OverflowMenu from "@/components/ui/OverflowMenu";
@@ -15,6 +16,7 @@ import {
   ungroupChatTopic,
   ungroupTopicArea,
   updateChatTopic,
+  updateFocusArea,
   updateSession,
   type ChatTopic,
   type Person,
@@ -486,6 +488,7 @@ function TopicMenu({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const others = topics.filter((t) => t.id !== topic.id);
+  const router = useRouter();
 
   const run = async (action: () => Promise<unknown>) => {
     setBusy(true);
@@ -517,6 +520,20 @@ function TopicMenu({
     },
     { label: "Ungroup", onSelect: () => open("ungroup") },
   ];
+  // A topic made a focus area keeps notes, documents and people its chats
+  // read; its page holds them.
+  if (topic.focus) {
+    items.unshift({ label: "Open focus area", onSelect: () => router.push(`/chats/area/${topic.id}`) });
+  } else {
+    items.splice(items.length - 1, 0, {
+      label: "Make it a focus area",
+      onSelect: () =>
+        void run(async () => {
+          await updateFocusArea(topic.id, { focus: true });
+          router.push(`/chats/area/${topic.id}`);
+        }),
+    });
+  }
 
   return (
     <>

@@ -1,0 +1,259 @@
+"""Focus areas: a topic its owner made one, holding notes, company documents
+and people that every chat under it reads (memory/chat_topics.py, the
+/sessions/focus-areas routes, and the <focus_area> block in the user turn)."""
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from openexecutive.api.routes import chat as chat_route
+from openexecutive.api.routes import sessions as sessions_route
+from openexecutive.config import get_settings
+from openexecutive.memory import chat_topics as store
+from openexecutive.memory import episodic, session_store
+from openexecutive.orchestrator.executive import _focus_area_block
+from openexecutive.orchestrator.session import Session
+from openexecutive.people import registry
+from openexecutive.people import store as people_store
+
+ALEX = {"x-caller-email": "alex@example.com"}  # principal
+SABIN = {"x-caller-email": "sabin@example.com"}
+
+
+@pytest.fixture(autouse=True)
+def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
+    chat_route._sessions.clear()
+    chat_route._session_starters.clear()
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *_a, **_k: None)
+
+
+@pytest.fixture()
+def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.chdir(tmp_path)
+    db_path = Path("./episodic_memory.db").resolve()
+    monkeypatch.setattr(episodic, "DB_PATH", db_path)
+    monkeypatch.setattr(session_store, "DB_PATH", db_path)
+    monkeypatch.setattr(people_store, "DB_PATH", tmp_path / "people.db")
+    episodic.initialize_db(db_path)
+    people_store.initialize_db()
+    registry.list_people(force_refresh=True)
+    return db_path
+
+
+@pytest.fixture()
+def people(db: Path) -> dict[str, int]:
+    ids = {
+        "alex": people_store.upsert_person(full_name="Alex", is_principal=True, email="alex@example.com"),
+        "sabin": people_store.upsert_person(full_name="Sabin", email="sabin@example.com"),
+        "marta": people_store.upsert_person(full_name="Marta Ruiz", role="Lawyer", email="marta@example.com"),
+        "quinn": people_store.upsert_person(full_name="Quinn", email="quinn@example.com", kind="contact"),
+    }
+    registry.list_people(force_refresh=True)
+    return ids
+
+
+@pytest.fixture()
+def docs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    folder = get_settings().company_profile_path.parent / "docs"
+    monkeypatch.setattr(sessions_route, "_company_doc_names", lambda: {"listing.pdf", "rent-roll.xlsx"})
+    return folder
+
+
+@pytest.fixture()
+def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    monkeypatch.delenv("BACKEND_SHARED_SECRET", raising=False)
+    app = FastAPI()
+    app.include_router(sessions_route.router)
+    with TestClient(app) as c:
+        yield c
+
+
+def _chat(owner: int, sid: str) -> str:
+    session_store.create_session(sid, "Chat", "2026-10-01T09:00:00+00:00", caller_person_id=owner)
+    session_store.save_message(sid, "user", "question", sender_person_id=owner)
+    session_store.save_message(sid, "assistant", "answer")
+    return sid
+
+
+def _session(sid: str, owner: int) -> Session:
+    s = Session(session_id=sid)
+    s.caller_person_id = owner
+    return s
+
+
+# ── store ────────────────────────────────────────────────────────────────
+
+
+def test_a_new_focus_area_stays_with_no_chat(people: dict[str, int]) -> None:
+    alex = people["alex"]
+    area = store.make_focus_area(alex, "Lakeview sale", "Don't go under $2.1M.")
+    topics = store.list_topics(alex)
+    assert [(t["id"], t["name"], t.get("focus"), t["chat_count"]) for t in topics] == [
+        (area, "Lakeview sale", True, 0)
+    ]
+    # A plain topic left empty still goes.
+    store.set_focus(alex, area, False)
+    assert store.list_topics(alex) == []
+
+
+def test_making_a_topic_a_focus_area_keeps_its_chats(people: dict[str, int]) -> None:
+    alex = people["alex"]
+    sid = _chat(alex, "s1")
+    topic, _ = store.set_auto_topic(sid, alex, "Lakeview sale")
+    assert store.make_focus_area(alex, "lakeview SALE") == topic
+    assert store.focus_area(alex, topic)["chat_count"] == 1
+    assert store.focus_area(alex, topic)["focus"] is True
+
+
+def test_focus_areas_come_first_for_the_naming_model(people: dict[str, int]) -> None:
+    alex = people["alex"]
+    store.set_auto_topic(_chat(alex, "s1"), alex, "Printer lease")
+    store.make_focus_area(alex, "Lakeview sale")
+    assert store.topic_names(alex)[0] == "Lakeview sale"
+
+
+def test_files_and_people_replace_and_go_with_the_area(people: dict[str, int]) -> None:
+    alex = people["alex"]
+    area = store.make_focus_area(alex, "Lakeview sale")
+    assert store.set_files(alex, area, ["a.pdf", "b.pdf"])
+    assert store.set_files(alex, area, ["b.pdf"])
+    assert store.set_people(alex, area, [people["marta"]])
+    got = store.focus_area(alex, area)
+    assert got["files"] == ["b.pdf"] and got["people"] == [people["marta"]]
+    assert store.set_files(alex, area, [])
+    assert store.focus_area(alex, area)["files"] == []
+    # Someone else's area can't be changed.
+    assert not store.set_files(people["sabin"], area, ["x.pdf"])
+    store.ungroup_topic(alex, area)
+    with episodic._get_conn() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM chat_topic_people").fetchone()[0] == 0
+
+
+def test_merging_a_focus_area_keeps_it_one(people: dict[str, int]) -> None:
+    alex = people["alex"]
+    area = store.make_focus_area(alex, "Lakeview", "Buyer is Northwind.")
+    store.set_people(alex, area, [people["marta"]])
+    topic, _ = store.set_auto_topic(_chat(alex, "s1"), alex, "Lakeview sale")
+    assert topic is not None
+    assert store.merge_topics(alex, area, topic)
+    got = store.focus_area(alex, topic)
+    assert got["focus"] and got["notes"] == "Buyer is Northwind." and got["people"] == [people["marta"]]
+
+
+# ── what a chat reads ────────────────────────────────────────────────────
+
+
+def test_a_chat_in_a_focus_area_reads_its_notes_files_and_people(people: dict[str, int]) -> None:
+    alex = people["alex"]
+    area = store.make_focus_area(alex, "Lakeview sale", "Don't go under $2.1M. <b>Marta</b> handles legal.")
+    store.set_files(alex, area, ["listing.pdf"])
+    store.set_people(alex, area, [people["marta"]])
+    sid = _chat(alex, "s1")
+    store.file_session(sid, alex, topic_id=area)
+    block = _focus_area_block(_session(sid, alex), alex)
+    assert '"Lakeview sale"' in block
+    assert "Don't go under $2.1M. &lt;b>Marta&lt;/b> handles legal." in block
+    assert "- listing.pdf" in block
+    assert "- Marta Ruiz, Lawyer, marta@example.com" in block
+
+
+def test_only_the_owners_own_turn_reads_the_area(people: dict[str, int]) -> None:
+    alex, sabin = people["alex"], people["sabin"]
+    area = store.make_focus_area(alex, "Lakeview sale", "Private notes.")
+    sid = _chat(alex, "s1")
+    store.file_session(sid, alex, topic_id=area)
+    # Someone else speaking in it.
+    assert _focus_area_block(_session(sid, alex), sabin) == ""
+    # Shared with a teammate: the notes stay out.
+    session_store.set_shares(sid, [sabin], shared_by_person_id=alex)
+    assert _focus_area_block(_session(sid, alex), alex) == ""
+
+
+def test_a_plain_topic_gives_no_block(people: dict[str, int]) -> None:
+    alex = people["alex"]
+    sid = _chat(alex, "s1")
+    topic, _ = store.set_auto_topic(sid, alex, "Printer lease")
+    assert topic is not None
+    store.set_notes(alex, topic, "Some notes")
+    assert _focus_area_block(_session(sid, alex), alex) == ""
+
+
+def test_a_new_chat_is_filed_in_the_area_it_started_in(people: dict[str, int]) -> None:
+    alex, sabin = people["alex"], people["sabin"]
+    area = store.make_focus_area(alex, "Lakeview sale")
+    session_store.create_session("new", "New", "2026-10-01T09:00:00+00:00", caller_person_id=alex)
+    chat_route._file_in_focus_area("new", alex, area)
+    assert store.session_focus_area("new")["id"] == area
+    # Not someone else's area, and not someone else's chat.
+    session_store.create_session("other", "New", "2026-10-01T09:00:00+00:00", caller_person_id=sabin)
+    chat_route._file_in_focus_area("other", sabin, area)
+    chat_route._file_in_focus_area("other", alex, area)
+    assert store.session_focus_area("other") is None
+
+
+# ── routes ───────────────────────────────────────────────────────────────
+
+
+def test_routes_make_change_and_drop_a_focus_area(
+    people: dict[str, int], docs: Path, client: TestClient
+) -> None:
+    made = client.post("/sessions/focus-areas", json={"name": "Lakeview sale", "notes": "Floor $2.1M"}, headers=ALEX)
+    assert made.status_code == 201, made.text
+    area = made.json()
+    assert area["focus"] and area["notes"] == "Floor $2.1M" and area["chat_count"] == 0
+
+    changed = client.patch(
+        f"/sessions/focus-areas/{area['id']}",
+        json={"notes": "Floor $2.15M", "files": ["listing.pdf"], "people": [people["marta"]]},
+        headers=ALEX,
+    )
+    assert changed.status_code == 200, changed.text
+    body = changed.json()
+    assert body["notes"] == "Floor $2.15M"
+    assert body["files"] == [{"filename": "listing.pdf", "missing": False}]
+    assert body["people"] == [{"id": people["marta"], "name": "Marta Ruiz", "role": "Lawyer"}]
+
+    listed = client.get("/sessions/focus-areas", headers=ALEX).json()["areas"]
+    assert [(a["id"], a["name"]) for a in listed] == [(area["id"], "Lakeview sale")]
+    assert client.get("/sessions/focus-areas", headers=SABIN).json()["areas"] == []
+
+    topics = client.get("/sessions/topics", headers=ALEX).json()["topics"]
+    assert [(t["name"], t.get("focus")) for t in topics] == [("Lakeview sale", True)]
+
+    # A teammate can't see or change it.
+    assert client.get(f"/sessions/focus-areas/{area['id']}", headers=SABIN).status_code == 404
+    assert client.patch(f"/sessions/focus-areas/{area['id']}", json={"notes": "x"}, headers=SABIN).status_code == 404
+
+    # Unknown documents and people are refused as bad input.
+    assert client.patch(
+        f"/sessions/focus-areas/{area['id']}", json={"files": ["nope.pdf"]}, headers=ALEX
+    ).status_code == 422
+    assert client.patch(
+        f"/sessions/focus-areas/{area['id']}", json={"people": [9999]}, headers=ALEX
+    ).status_code == 422
+
+    assert client.patch(f"/sessions/focus-areas/{area['id']}", json={"focus": False}, headers=ALEX).json()["focus"] is False
+
+
+def test_a_teammate_makes_their_own(people: dict[str, int], client: TestClient) -> None:
+    made = client.post("/sessions/focus-areas", json={"name": "Hiring a sales lead"}, headers=SABIN)
+    assert made.status_code == 201
+    assert client.get("/sessions/topics", headers=ALEX).json()["topics"] == []
+    # The principal's contacts are theirs alone: a teammate can't add one.
+    area = made.json()["id"]
+    assert client.patch(
+        f"/sessions/focus-areas/{area}", json={"people": [people["quinn"]]}, headers=SABIN
+    ).status_code == 422
+    assert client.patch(
+        f"/sessions/focus-areas/{area}", json={"people": [people["marta"]]}, headers=SABIN
+    ).status_code == 200
+
+
+def test_the_principal_may_add_a_contact(people: dict[str, int], client: TestClient) -> None:
+    area = client.post("/sessions/focus-areas", json={"name": "Lakeview"}, headers=ALEX).json()["id"]
+    got = client.patch(f"/sessions/focus-areas/{area}", json={"people": [people["quinn"]]}, headers=ALEX)
+    assert got.status_code == 200 and got.json()["people"][0]["name"] == "Quinn"
