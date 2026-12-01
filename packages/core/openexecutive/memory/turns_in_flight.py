@@ -9,11 +9,14 @@ off: ``recover`` saves the person's message with a short reply saying the
 Executive restarted before it could answer, so they see what they asked and
 know to ask again.
 
-``running`` is how many turns this process is answering now.
+``running`` is how many turns this process is answering now. Once the
+process is stopping (``stopping``), a turn that ends keeps its row: a stop
+cancels the turns still running, and those are the ones ``recover`` saves.
 """
 from __future__ import annotations
 
 import logging
+import sqlite3
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
@@ -38,6 +41,7 @@ CREATE TABLE IF NOT EXISTS turns_in_flight (
 
 _running: set[str] = set()
 _lock = threading.Lock()
+_stopping = threading.Event()
 
 
 def _path(db_path: Path | None) -> Path:
@@ -78,15 +82,27 @@ def started(
 
 
 def ended(turn_id: str, db_path: Path | None = None) -> None:
-    """The turn is over (saved, or nothing to save). Best effort."""
+    """The turn is over (saved, failed, or the page went away). Best effort.
+    While the process is stopping its row stays, for ``recover``."""
     with _lock:
         _running.discard(turn_id)
+    if _stopping.is_set():
+        return
     try:
         with _conn(db_path) as conn:
-            conn.execute(_SCHEMA)
+            # The table is made by ``started``; none means nothing to clear.
             conn.execute("DELETE FROM turns_in_flight WHERE turn_id = ?", (turn_id,))
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc):
+            logger.warning("turns_in_flight: couldn't clear turn %s", turn_id, exc_info=True)
     except Exception:
         logger.warning("turns_in_flight: couldn't clear turn %s", turn_id, exc_info=True)
+
+
+def stopping() -> None:
+    """The process is stopping (a signal, or the app's shutdown): turns that
+    end from now on were cut off by it."""
+    _stopping.set()
 
 
 def running() -> int:
@@ -102,6 +118,7 @@ def recover(db_path: Path | None = None) -> int:
     saved. Never raises."""
     from openexecutive.memory.session_store import get_session_metadata, save_message
 
+    _stopping.clear()  # starting, so not stopping (an app started again in one process)
     saved = 0
     try:
         with _conn(db_path) as conn:
@@ -118,14 +135,16 @@ def recover(db_path: Path | None = None) -> int:
             # The same database the row is in (session_store binds its own
             # default at import).
             path = _path(db_path)
+            # Cleared first: a save that fails half way must not repeat the
+            # question at every later start.
+            with _conn(db_path) as conn:
+                conn.execute("DELETE FROM turns_in_flight WHERE turn_id = ?", (turn_id,))
             if get_session_metadata(session_id, db_path=path) is not None:
                 save_message(
                     session_id, "user", message, sender_person_id=person_id, sender_surface=surface, db_path=path,
                 )
                 save_message(session_id, "assistant", RESTARTED_REPLY, stopped=True, db_path=path)
                 saved += 1
-            with _conn(db_path) as conn:
-                conn.execute("DELETE FROM turns_in_flight WHERE turn_id = ?", (turn_id,))
         except Exception:
             logger.warning("turns_in_flight: couldn't save cut-off turn %s", turn_id, exc_info=True)
     if saved:

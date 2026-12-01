@@ -1793,8 +1793,10 @@ async def _run_chat_turn(
         # page went away); still there only when the process went away first.
 
         try:
-            await asyncio.to_thread(
-                turns_in_flight.started, turn_id, session.session_id, message,
+            # Not on a thread: a cancel there would leave the thread to note
+            # the turn after the finally below had cleared it.
+            turns_in_flight.started(
+                turn_id, session.session_id, message,
                 person_id=caller_person_id, sender_surface=line_surface,
             )
             if live_turn:
@@ -2333,9 +2335,10 @@ async def _run_chat_turn(
             done = json.dumps({"type": "done", "session_id": session.session_id})
             yield f"data: {done}\n\n"
         finally:
-            # Not awaited: a cancelled turn (the page closed) would cancel
-            # the await too. While this process runs, a turn that ended any
-            # way is not one a restart cut off.
+            # Not awaited: a cancelled turn would cancel the await too. While
+            # this process runs, a turn that ended any way (the page closed
+            # included) is not one a restart cut off; once it is stopping,
+            # ``ended`` keeps the record for the next start.
             turns_in_flight.ended(turn_id)
             if inbox is not None:
                 inbox.close()

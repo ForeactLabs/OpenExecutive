@@ -14,6 +14,7 @@ from openexecutive.memory.session_store import create_session, load_messages
 def _fresh_process() -> Iterator[None]:
     yield
     turns_in_flight._running.clear()
+    turns_in_flight._stopping.clear()
 
 
 @pytest.fixture()
@@ -70,3 +71,55 @@ def test_recover_with_no_table_yet_saves_nothing(tmp_path: Path) -> None:
     db_path = tmp_path / "empty.db"
     initialize_db(db_path)
     assert turns_in_flight.recover(db_path=db_path) == 0
+
+
+def test_a_turn_that_ends_while_the_process_stops_is_saved_at_the_next_start(db: Path) -> None:
+    """A stop cancels the turns still running, and their finally calls
+    ``ended``: once stopping, the record stays for ``recover``."""
+    turns_in_flight.started("t6", "s1", "send the merge", db_path=db)
+    turns_in_flight.stopping()
+    turns_in_flight.ended("t6", db_path=db)
+    assert turns_in_flight.running() == 0
+
+    assert turns_in_flight.recover(db_path=db) == 1
+    assert [m["content"] for m in load_messages("s1", db_path=db)] == [
+        "send the merge", turns_in_flight.RESTARTED_REPLY,
+    ]
+
+
+def test_a_save_that_fails_half_way_is_not_repeated(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.memory import session_store
+
+    turns_in_flight.started("t7", "s1", "the question", db_path=db)
+    real = session_store.save_message
+
+    def _fails_on_the_reply(session_id: str, role: str, content: str, **kw: object) -> int:
+        if role == "assistant":
+            raise RuntimeError("database is locked")
+        return real(session_id, role, content, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(session_store, "save_message", _fails_on_the_reply)
+    assert turns_in_flight.recover(db_path=db) == 0
+    monkeypatch.setattr(session_store, "save_message", real)
+    assert turns_in_flight.recover(db_path=db) == 0
+    assert [m["content"] for m in load_messages("s1", db_path=db)] == ["the question"]
+
+
+def test_a_stop_signal_marks_the_process_stopping_then_runs_the_servers_handler() -> None:
+    import signal
+
+    from openexecutive.api.main import _note_stop_signals
+
+    seen: list[str] = []
+    before = signal.getsignal(signal.SIGTERM)
+    before_int = signal.getsignal(signal.SIGINT)
+    try:
+        signal.signal(signal.SIGTERM, lambda *_a: seen.append("server"))
+        _note_stop_signals(lambda: seen.append("stopping"))
+        handler = signal.getsignal(signal.SIGTERM)
+        assert callable(handler)
+        handler(signal.SIGTERM, None)
+        assert seen == ["stopping", "server"]
+    finally:
+        signal.signal(signal.SIGTERM, before)
+        signal.signal(signal.SIGINT, before_int)
