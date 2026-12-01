@@ -264,7 +264,7 @@ export function WhereThingsStand({
   }
 
   return (
-    <section aria-label="Where things stand" className="sticky top-0 z-10 mb-6 rounded-2xl border border-line bg-surface-elevated text-sm shadow-sm">
+    <section aria-label="Where things stand" className="sticky top-0 z-[5] mb-6 rounded-2xl border border-line bg-surface-elevated text-sm shadow-sm">
       <button
         type="button"
         aria-expanded={open}
@@ -294,7 +294,7 @@ export function WhereThingsStand({
         </span>
       </button>
       {open && (
-        <div className="space-y-4 border-t border-line px-4 py-3">
+        <div className="max-h-[60vh] space-y-4 overflow-y-auto border-t border-line px-4 py-3">
           <div>
             <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-fg-subtle">Open work</h3>
             {work.length === 0 ? (
