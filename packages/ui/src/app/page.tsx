@@ -112,13 +112,15 @@ export default function HomePage() {
   const openMainChat = useCallback(
     (seed?: { prompt?: string; memoryText?: string; send?: boolean; files?: File[]; notes?: string[] }) => {
       const gen = ++selectGenRef.current;
-      setActiveWatch(false);
-      setDebugEvents([]);
-      activeTurnIdRef.current = null;
-      setIsTurnInFlight(false);
       setMobileNavOpen(false);
+      // The chat on screen stays mounted (and may still be streaming) until
+      // the main chat is read, so its turn state is cleared only on entry.
       const enter = (sessionId: string | undefined, msgs: ChatMessage[]) => {
         if (gen !== selectGenRef.current) return;
+        setActiveWatch(false);
+        setDebugEvents([]);
+        activeTurnIdRef.current = null;
+        setIsTurnInFlight(false);
         setActiveFind(undefined);
         setActiveSessionId(sessionId);
         setActiveMessages(msgs);
