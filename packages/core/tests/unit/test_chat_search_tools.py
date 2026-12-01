@@ -193,6 +193,38 @@ def test_a_hit_from_a_mail_private_chat_keeps_the_turn_theirs(roster: SimpleName
     assert session.turn_delegation.touched_mail is True and session.turn_delegation.read_mail is True
 
 
+def test_an_earlier_chats_files_come_along_to_be_reused(
+    roster: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 12-01: a second chat rebuilt a mail merge's list from the sheet (267,
+    # the dropped test addresses back) because the first chat's list was
+    # that chat's file alone.
+    from openexecutive.orchestrator import conversation_files
+
+    monkeypatch.setattr(conversation_files, "root", lambda: tmp_path / "files")
+    _chat("merge", roster.principal, ("assistant", "The merge list has 256 recipients."), title="Mail merge")
+    conversation_files.keep("merge", {"recipients.csv": b"email\na@x.example\n"})
+    conversation_files.keep("merge", {"from_mail.pdf": b"%PDF"}, from_mail=True)
+    _chat("ben", roster.teammate, ("assistant", "The merge list is Ben's."))
+    conversation_files.keep("ben", {"bens.csv": b"x"})
+    conversation_files.keep("now", {"recipients.csv": b"this chat's own"})
+    out = _search(_web(roster.principal), "merge list")
+    assert out["hits"] == 1
+    assert 'chat "Mail merge" files, now in this chat: file:from_mail.pdf' in out["result"]
+    assert "reuse" not in out["result"] and "instead of building it again" in out["files_guidance"]
+    # A name this chat has keeps its own file; a mail file stays marked.
+    assert conversation_files.get("now", "recipients.csv") == b"this chat's own"
+    assert conversation_files.from_mail("now", "from_mail.pdf") is True
+    # Never a teammate's chat's files.
+    assert conversation_files.get("now", "bens.csv") is None
+
+
+def test_a_hit_with_no_files_says_nothing_about_files(roster: SimpleNamespace) -> None:
+    _chat("old", roster.principal, ("assistant", "Maple Court is 52 units."))
+    out = _search(_web(roster.principal), "maple")
+    assert "past_chat_files" not in out["result"] and "files_guidance" not in out
+
+
 # --------------------------------------------------------------------------- #
 # Registries and the loop
 # --------------------------------------------------------------------------- #
