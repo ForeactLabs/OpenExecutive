@@ -175,7 +175,9 @@ async def _hand_on(request: Request, session: Any, queue: list[dict[str, Any]]) 
                     side_chats.post_note, main_id, _started_line(item["title"], item["lead"]),
                     item["side_chat"], side_chats.WORKING, item["lead"],
                 )
-                _spawn(_run_in_side_chat(request, item["side_chat"], item["ask"], item["title"]))
+                _spawn(_run_in_side_chat(
+                    request, item["side_chat"], item["ask"], item["title"], str(item.get("said") or ""),
+                ))
             elif item["kind"] == "message":
                 said = " ".join(str(item["message"]).split())
                 short = said if len(said) <= 120 else said[:117].rstrip() + "…"
@@ -184,7 +186,9 @@ async def _hand_on(request: Request, session: Any, queue: list[dict[str, Any]]) 
                     item["side_chat"], side_chats.WORKING, item["lead"],
                 )
                 await asyncio.to_thread(side_chats.set_status_working, item["side_chat"])
-                _spawn(_run_in_side_chat(request, item["side_chat"], item["message"], None))
+                _spawn(_run_in_side_chat(
+                    request, item["side_chat"], item["message"], None, str(item.get("said") or ""),
+                ))
         except Exception:
             logger.exception("side chats: couldn't hand on %s", item.get("side_chat"))
     chat_live.publish(main_id, {"type": "turn_ended", "turn_key": "side_chat"})
@@ -211,7 +215,9 @@ def _inherit_mail_privacy(main_id: str, side_id: str, person: int) -> bool:
         return False
 
 
-async def _run_in_side_chat(request: Request, side_id: str, message: str, title: str | None) -> None:
+async def _run_in_side_chat(
+    request: Request, side_id: str, message: str, title: str | None, said: str = ""
+) -> None:
     """A turn in the side chat, as the person, waiting its turn when they
     already have as many running as they may."""
     from openexecutive.api.routes.chat import _resolve_caller_person_id, start_background_turn
@@ -229,7 +235,12 @@ async def _run_in_side_chat(request: Request, side_id: str, message: str, title:
         try:
             # Handed over by the Executive, not typed by the person: chat
             # notes read nothing of it as their words.
-            await start_background_turn(request, message=message, session_id=side_id, title=title, notes_text="")
+            # Their own words are only what they typed in the main chat
+            # (``said``): the ask is the Executive's writing, so an address
+            # or a name in it never counts as one the person typed.
+            await start_background_turn(
+                request, message=message, session_id=side_id, title=title, notes_text="", memory_text=said,
+            )
             return
         except HTTPException as exc:
             if exc.status_code != 429 or waited >= _RETRY_FOR_S:

@@ -168,6 +168,20 @@ def _own_side_chat(session: Any, person: int, ref: Any) -> dict[str, Any] | None
     return chat
 
 
+def _said(session: Any) -> str:
+    """What the person typed in this main chat turn. The side chat's turn
+    reads only this as their own words: the ask is the Executive's writing,
+    and may carry an address or a name it read somewhere else."""
+    from openexecutive.delegation.settings import turn_delegation
+
+    try:
+        pin = turn_delegation(session)
+    except Exception:
+        logger.warning("side chats: couldn't read the person's own words", exc_info=True)
+        return ""
+    return str(getattr(pin, "speaker_text", "") or "")[:4000] if pin is not None else ""
+
+
 async def handle_start_side_chat(tool_input: dict[str, Any]) -> str:
     from openexecutive.orchestrator.schedule_tools import current_session
 
@@ -190,7 +204,7 @@ async def handle_start_side_chat(tool_input: dict[str, Any]) -> str:
     background = str(data.get("background") or "").strip()[: side_chats.BACKGROUND_MAX]
     queue.append({
         "kind": "start", "side_chat": side_id, "title": title, "ask": ask,
-        "lead": lead, "background": background, "person": person,
+        "lead": lead, "background": background, "person": person, "said": _said(session),
     })
     who = side_chats.lead_name(lead) or "you, in a regular chat"
     return json.dumps({
@@ -224,7 +238,7 @@ async def handle_message_side_chat(tool_input: dict[str, Any]) -> str:
         return _error("That's plenty for one reply; pass the rest after these.")
     queue.append({
         "kind": "message", "side_chat": chat["session_id"], "title": chat["title"],
-        "lead": chat["lead"], "message": message, "person": person,
+        "lead": chat["lead"], "message": message, "person": person, "said": _said(session),
     })
     return json.dumps({
         "passed": True,
