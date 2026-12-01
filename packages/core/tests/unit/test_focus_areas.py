@@ -391,3 +391,20 @@ def test_someone_elses_area_id_files_nothing(
     client.post("/chat", json={"message": "Hi", "session_id": "s-sabin", "focus_area_id": area}, headers=SABIN)
     assert store.focus_area(people["alex"], area)["chat_count"] == 0
     assert blocks == [""]
+
+
+def test_a_bad_name_changes_nothing(people: dict[str, int], client: TestClient) -> None:
+    area = client.post("/sessions/focus-areas", json={"name": "Lakeview", "notes": "keep"}, headers=ALEX).json()["id"]
+    got = client.patch(f"/sessions/focus-areas/{area}", json={"notes": "x", "name": "none"}, headers=ALEX)
+    assert got.status_code == 422
+    assert store.focus_area(people["alex"], area)["notes"] == "keep"
+
+
+def test_merging_a_plain_topic_keeps_its_notes(people: dict[str, int]) -> None:
+    alex = people["alex"]
+    plain = store.make_focus_area(alex, "Old sale", "Their lawyer is Marta.")
+    _ = store.set_auto_topic(_chat(alex, "s1"), alex, "Old sale")
+    store.set_focus(alex, plain, False)
+    into = store.make_focus_area(alex, "Lakeview sale", "Floor $2.1M.")
+    store.merge_topics(alex, plain, into)
+    assert store.focus_area(alex, into)["notes"] == "Floor $2.1M.\n\nTheir lawyer is Marta."

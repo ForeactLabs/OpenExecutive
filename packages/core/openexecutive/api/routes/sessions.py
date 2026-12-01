@@ -387,6 +387,8 @@ def update_focus_area(topic_id: int, body: FocusAreaUpdate, request: Request) ->
         for pid in body.people:
             if chat_topics.person_for(caller, pid) is None:
                 raise HTTPException(status_code=422, detail="One of those people isn't on People")
+    # Checked before any write, so a bad name changes nothing.
+    name = _topic_name(body.name) if body.name is not None else None
     if body.focus is not None:
         chat_topics.set_focus(caller, topic_id, body.focus)
     if body.notes is not None:
@@ -395,8 +397,8 @@ def update_focus_area(topic_id: int, body: FocusAreaUpdate, request: Request) ->
         chat_topics.set_files(caller, topic_id, body.files)
     if body.people is not None:
         chat_topics.set_people(caller, topic_id, body.people)
-    if body.name is not None:
-        moved = chat_topics.rename_topic(caller, topic_id, _topic_name(body.name))
+    if name is not None:
+        moved = chat_topics.rename_topic(caller, topic_id, name)
         topic_id = moved if moved is not None else topic_id
     return _focus_area_out(caller, topic_id)
 

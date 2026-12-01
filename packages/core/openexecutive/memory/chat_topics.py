@@ -309,16 +309,15 @@ def merge_topics(owner: int, source_id: int, into_id: int, db_path: Path = DB_PA
 
 
 def _merge_focus(conn: Any, source_id: int, into_id: int) -> None:
-    """A focus area merged into another topic keeps being one: the topic it
-    joins becomes a focus area with both sets of notes, files and people."""
+    """The topic merged into keeps both sets of notes, files and people, and
+    a focus area merged into another topic keeps being one."""
     src = conn.execute("SELECT focus, notes FROM chat_topics WHERE id = ?", (source_id,)).fetchone()
-    if src is not None and src["focus"]:
+    if src is not None:
         into = conn.execute("SELECT notes FROM chat_topics WHERE id = ?", (into_id,)).fetchone()
         notes = "\n\n".join(n for n in (str(into["notes"] or "").strip(), str(src["notes"] or "").strip()) if n)
-        conn.execute(
-            "UPDATE chat_topics SET focus = 1, kept = 1, notes = ? WHERE id = ?",
-            (notes[:MAX_NOTES_CHARS], into_id),
-        )
+        conn.execute("UPDATE chat_topics SET notes = ? WHERE id = ?", (notes[:MAX_NOTES_CHARS], into_id))
+        if src["focus"]:
+            conn.execute("UPDATE chat_topics SET focus = 1, kept = 1 WHERE id = ?", (into_id,))
     for table, column in (("chat_topic_files", "filename"), ("chat_topic_people", "person_id")):
         conn.execute(
             f"INSERT OR IGNORE INTO {table} (topic_id, {column}, added_at) "
