@@ -223,7 +223,7 @@ async def upload_document(
         name_lock.release()
         tmp_path.unlink(missing_ok=True)
 
-    await asyncio.to_thread(doc_record.prune, company_docs_dir)
+    await asyncio.to_thread(doc_record.prune_quietly, company_docs_dir)
     return DocumentUploadResponse(
         filename=safe_filename,
         chunks_indexed=chunks_indexed,
@@ -455,7 +455,7 @@ async def put_back_earlier_document(
 
         await asyncio.to_thread(doc_record.record_put_back, docs_dir, entry, who)
         await asyncio.to_thread(doc_record.forget_earlier, docs_dir, entry_id)
-    await asyncio.to_thread(doc_record.prune, docs_dir)
+    await asyncio.to_thread(doc_record.prune_quietly, docs_dir)
     _log_change(
         "put_back", filename, who, earlier_id=replaced["id"] if replaced else None
     )
@@ -750,6 +750,6 @@ async def delete_document(
             where={"filename": safe},
         )
         path.unlink()
-    await asyncio.to_thread(doc_record.prune, docs_dir)
+    await asyncio.to_thread(doc_record.prune_quietly, docs_dir)
     _log_change("removed", safe, who, earlier_id=kept["id"] if kept else None)
     return {"deleted": safe, "earlier_id": kept["id"] if kept else None}

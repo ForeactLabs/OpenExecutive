@@ -296,3 +296,23 @@ def test_an_earlier_copy_can_be_deleted_for_good(env: dict[str, Any]) -> None:
 
 def test_a_record_naming_a_dotfile_is_ignored(tmp_path: Path) -> None:
     assert doc_record.earlier_path(tmp_path, {"id": "x", "filename": ".record.json"}) is None
+
+
+async def test_pruning_leaves_a_name_mid_change_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another document's change finishing must not count copies of one
+    still being changed: that change may yet be taken back."""
+    monkeypatch.setattr(doc_record, "KEEP_PER_DOCUMENT", 1)
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "b.md").write_text("b0")
+    doc_record.keep_earlier(docs, "b.md", "replaced", Who())
+    (docs / "b.md").write_text("b1")
+    async with doc_record.lock_for("b.md"):
+        second = doc_record.keep_earlier(docs, "b.md", "replaced", Who())
+        doc_record.prune(docs)
+        assert len(doc_record.earlier_copies(docs)) == 2
+        assert second is not None
+        doc_record.undo_keep(docs, second)
+    assert [e["how"] for e in doc_record.earlier_copies(docs)] == ["replaced"]
+    doc_record.prune(docs)
+    assert len(doc_record.earlier_copies(docs)) == 1

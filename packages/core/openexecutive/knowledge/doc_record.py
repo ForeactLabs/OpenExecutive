@@ -46,16 +46,24 @@ How = Literal["replaced", "removed"]
 _LOCK = threading.Lock()
 # One per document name, for the whole of a change to it (the API is one
 # process, one event loop).
-_NAME_LOCKS: dict[str, asyncio.Lock] = {}
+# Keyed by loop as well, as ``mail_file_save._lock`` is: an asyncio lock
+# belongs to one event loop.
+_NAME_LOCKS: dict[tuple[int, str], asyncio.Lock] = {}
 
 
 def lock_for(filename: str) -> asyncio.Lock:
     """The lock a change to ``filename`` holds from setting the current
     version aside to writing the record."""
-    lock = _NAME_LOCKS.get(filename)
+    key = (id(asyncio.get_running_loop()), filename)
+    lock = _NAME_LOCKS.get(key)
     if lock is None:
-        lock = _NAME_LOCKS[filename] = asyncio.Lock()
+        lock = _NAME_LOCKS[key] = asyncio.Lock()
     return lock
+
+
+def _changing(filename: str) -> bool:
+    """Whether a change to ``filename`` is under way on any loop."""
+    return any(name == filename and lock.locked() for (_, name), lock in list(_NAME_LOCKS.items()))
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,6 +185,15 @@ def keep_earlier(docs_dir: Path, filename: str, how: How, who: Who) -> dict[str,
     return entry
 
 
+def prune_quietly(docs_dir: Path) -> None:
+    """``prune`` after a change that has already gone through: a failure is
+    logged, never turned into an error for that change."""
+    try:
+        prune(docs_dir)
+    except Exception:
+        logger.exception("doc_record: couldn't prune earlier copies in %s", docs_dir)
+
+
 def prune(docs_dir: Path, now: datetime | None = None) -> None:
     """Remove earlier copies past the newest ``KEEP_PER_DOCUMENT`` of their
     name, or older than ``KEEP_DAYS``. Run after a change has gone through,
@@ -191,6 +208,10 @@ def prune(docs_dir: Path, now: datetime | None = None) -> None:
             if not isinstance(e, dict):
                 continue
             name = str(e.get("filename") or "")
+            if _changing(name):
+                # Mid-change: its copies are counted when that change ends.
+                keep.append(e)
+                continue
             seen[name] = seen.get(name, 0) + 1
             try:
                 at = datetime.fromisoformat(str(e.get("at")))
