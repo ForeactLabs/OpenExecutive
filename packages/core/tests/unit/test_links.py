@@ -196,6 +196,7 @@ def test_a_name_that_is_all_in_brackets_keeps_its_words(roster: SimpleNamespace)
     names = links.names()
     assert names.people_with("(Dana Lee)") == {roster.dana}
     assert names.people_with("[Dana Lee], Samuel (Olivia's brother, at home)") == {roster.dana, roster.sam}
+    assert names.people_with("Dana Lee, Samuel :)") == {roster.dana, roster.sam}
 
 
 def test_a_name_on_people_with_brackets_in_it_still_links(roster: SimpleNamespace) -> None:

@@ -261,7 +261,9 @@ class Names:
         # Without what is in brackets: "JR (Sam's son)" is JR. An address in
         # brackets stays, since it still says who.
         # A part that is all brackets ("(Dana Lee)") keeps its words.
-        for whole in re.split(r"[,;](?![^(\[]*[)\]])", counterpart or ""):
+        # A comma inside a pair of brackets does not start a new part.
+        masked = _BRACKETED.sub(lambda m: re.sub(r"[,;]", "\x00", m.group(0)), counterpart or "")
+        for whole in (piece.replace("\x00", ",") for piece in re.split(r"[,;]", masked)):
             # As written first: a name on People can hold brackets itself
             # ("Robert (Bob) Smith").
             as_written = self._full.get(name_key(whole))
