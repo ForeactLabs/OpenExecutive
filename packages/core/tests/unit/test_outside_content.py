@@ -317,6 +317,8 @@ def test_a_connected_apps_look_up_carries_on_after_any_read() -> None:
             {"source": {"accountId": 12345}},
             {"filter": '{"tenant": "other"}'},
             {"orgs": ["other"]},
+            {"datasetId": "d", "tableId": "acme_q3"},
+            {"repository": "someone-else/notes", "path": "x"},
         ):
             held = {"name": "store__get_object", "arguments": arguments}
             assert oc.outside_withholds("call_tool", held), arguments

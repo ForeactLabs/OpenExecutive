@@ -591,7 +591,7 @@ def _addresses(value: Any, key: str = "", depth: int = 0) -> list[str]:
 # owner): a name there that the person didn't give could be someone else's
 # space, and the rest of the call would be seen there.
 _SPACE_KEY = re.compile(
-    r"(?:bucket|owner|account|tenant|org|organi[sz]ation|namespace|container|subscription)"
+    r"(?:bucket|owner|account|tenant|org|organi[sz]ation|namespace|container|subscription|dataset|repo|repository)"
     r"(?:id|ids|name|names|slug|key|s)?$"
 )
 
