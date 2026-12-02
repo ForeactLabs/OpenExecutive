@@ -158,6 +158,8 @@ class SentFromChat:
     id: int
     sent_at: str
     session_id: str
+    # When chat wrote it: the answer that offered it is saved just after.
+    written_at: str = ""
 
 
 def sent_from_chat(person_id: int, since: datetime, *, limit: int = 50, db_path: Path | None = None) -> list[SentFromChat]:
@@ -167,7 +169,7 @@ def sent_from_chat(person_id: int, since: datetime, *, limit: int = 50, db_path:
     conn = _connect(db_path)
     try:
         rows = conn.execute(
-            f"SELECT id, sent_at, session_id FROM {DRAFTS_TABLE} "  # noqa: S608 — constant table name
+            f"SELECT id, sent_at, session_id, created_at FROM {DRAFTS_TABLE} "  # noqa: S608 — constant table name
             "WHERE person_id = ? AND source = ? AND from_executive = 0 "
             "AND sent_message_id IS NOT NULL AND sent_at IS NOT NULL AND sent_at >= ? "
             "ORDER BY sent_at DESC LIMIT ?",
@@ -175,7 +177,10 @@ def sent_from_chat(person_id: int, since: datetime, *, limit: int = 50, db_path:
         ).fetchall()
     finally:
         conn.close()
-    return [SentFromChat(id=int(r[0]), sent_at=str(r[1]), session_id=str(r[2] or "")) for r in rows]
+    return [
+        SentFromChat(id=int(r[0]), sent_at=str(r[1]), session_id=str(r[2] or ""), written_at=str(r[3] or ""))
+        for r in rows
+    ]
 
 
 @dataclass(frozen=True)

@@ -72,6 +72,7 @@ def test_it_sends_the_draft_as_written_and_records_it(db: Path, owner: Any) -> N
     # When it went is kept, for their own Done for you; nothing of who or what.
     went = drafts.sent_from_chat(owner.id, NOW)
     assert [(s.id, s.sent_at) for s in went] == [(row, (NOW + timedelta(minutes=10)).isoformat())]
+    assert went[0].written_at and went[0].written_at <= went[0].sent_at
     assert drafts.sent_from_chat(owner.id + 1, NOW) == []
     # Sent: it no longer waits in the briefs, and a second tap sends nothing.
     assert drafts.count_waiting(owner.id, NOW - timedelta(days=1)) == 0

@@ -1857,7 +1857,9 @@ def _department_action_done(instance: Any, viewer: int | None) -> ActivityItem |
         done_title = done_words.step(tool, tool_input, what)
         mailed = take_the_lead.is_mail_send(tool)
         sent = mailed or take_the_lead.is_message_send(tool)
-        own_device = take_the_lead.on_own_device(tool)
+        # A text goes from the phone of whoever asked for it, who is not
+        # always the one who said yes: "From your phone" only to them.
+        own_device = take_the_lead.on_own_device(tool) and take_the_lead.asker_of(tool, payload) == viewer
     except Exception:
         logger.warning("today: couldn't read approved step %s", instance.id, exc_info=True)
         return None
@@ -3374,31 +3376,26 @@ def _sent_from(item: ActivityItem) -> str:
     )
 
 
-# How soon after a send a chat's answer is still about that send.
-_SAID_OF_A_SEND = timedelta(minutes=10)
-
-
-def _chat_said_after(session_id: str, at: str) -> str:
-    """The first sentence of what a chat answered once something in it was
-    sent at ``at`` ("I sent “Friday” from your mailbox to Dana Price."), for
-    that send's row in its sender's own Done for you. "" when it answered
-    nothing soon after. Never raises."""
+def _chat_said_of_draft(session_id: str, written_at: str, sent_at: str) -> str:
+    """The first sentence of the answer that offered an email chat wrote
+    ("Here is the note to Dana Price about Friday."), for that email's row
+    in its sender's own Done for you once it went. That answer is the first
+    one saved after the draft was written (its turn ends then) and before
+    the send: a tap on Send says nothing in the chat, so anything saved
+    after it is about another ask. "" when there is none. Never raises."""
     from openexecutive.memory.session_store import answers_with_times
     from openexecutive.workflows.run_outcome import first_sentence
 
-    sent = _parse_aware(at)
-    if not session_id or sent is None:
+    written, sent = _parse_aware(written_at), _parse_aware(sent_at)
+    if not session_id or written is None or sent is None:
         return ""
     try:
         for saved_at, content in answers_with_times(session_id):
             saved = _parse_aware(saved_at)
-            # The answer is saved when its turn ends, soon after the send. A
-            # later one is about something else (a tap on Send says nothing
-            # in the chat), so the row then has no second line.
-            if saved is not None and sent - timedelta(seconds=5) <= saved <= sent + _SAID_OF_A_SEND:
+            if saved is not None and written <= saved <= sent:
                 return first_sentence(content) or ""
     except Exception:
-        logger.warning("today: couldn't read what a chat said of its send", exc_info=True)
+        logger.warning("today: couldn't read what a chat said of its draft", exc_info=True)
     return ""
 
 
@@ -4235,7 +4232,7 @@ def _sent_as_caller(request: Request) -> list[ActivityItem]:
             items.append(ActivityItem(
                 kind="sent_as_you",
                 summary="Sent the email you asked for in chat",
-                detail=_chat_said_after(sent.session_id, sent.sent_at) or None,
+                detail=_chat_said_of_draft(sent.session_id, sent.written_at, sent.sent_at) or None,
                 actor="you",
                 target=None,
                 department=None,

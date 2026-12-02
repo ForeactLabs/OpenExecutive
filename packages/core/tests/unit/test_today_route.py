@@ -3565,6 +3565,30 @@ def test_an_approved_department_step_is_in_its_approvers_done_for_you_only() -> 
     assert today_route._department_action_done(SimpleNamespace(**{**vars(step), "status": "rejected"}), 1) is None
 
 
+def test_a_text_someone_else_asked_for_is_not_from_its_approvers_phone() -> None:
+    """A held text goes from the phone of whoever asked for it. The person
+    who said yes sees it in their Done for you, but not as "From your
+    phone" unless the phone is theirs."""
+    import json as _json
+    from types import SimpleNamespace
+
+    def step(asker: int) -> SimpleNamespace:
+        payload = {"tool": "send_text", "requested_by_person_id": asker,
+                   "input": {"to": "Dana Ruiz", "text": "Running ten minutes late"}}
+        return SimpleNamespace(
+            id=8, status="approved_unchanged", resolver_person_id=1, department="logistics",
+            final_payload_json=_json.dumps(payload), proposed_payload_json="{}",
+            resolved_at="2026-11-14T14:01:39+00:00", created_at="2026-11-14T13:00:00+00:00",
+        )
+
+    own = today_route._department_action_done(step(1), 1)
+    assert own is not None and "Running ten minutes late" in own.done_title
+    assert today_route._sent_from(own) == "your phone"
+    theirs = today_route._department_action_done(step(4), 1)
+    assert theirs is not None and "Running ten minutes late" in theirs.done_title
+    assert not theirs.own_device and today_route._sent_from(theirs) == ""
+
+
 def test_a_teammates_broken_mailbox_is_on_their_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Everyone connects their own mailbox, so a teammate whose sign-in
     broke sees its Reconnect row; the Executive's accounts stay the
