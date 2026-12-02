@@ -740,6 +740,23 @@ def test_a_big_file_has_a_link_but_no_handle(company: Path, monkeypatch: pytest.
     assert entry["bytes"] == 50 and "handle" not in entry and entry["show"].startswith("[big.mp4](")
 
 
+def test_streamed_files_read_for_the_conversation_stay_under_the_inline_cap(
+    company: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+
+    monkeypatch.setattr(python_job, "_MAX_OUTPUT_BYTES", 5)
+    _runner(monkeypatch, lambda r: httpx.Response(200, content=_streamed_reply(
+        {"result": "ok"}, [("a.txt", b"aaaa"), ("b.txt", b"bbbb")],
+    )))
+    from openexecutive.orchestrator import conversation_files
+
+    read: list[dict[str, bytes]] = []
+    monkeypatch.setattr(conversation_files, "keep", lambda sid, files, **kw: read.append(dict(files)) or [])
+    assert len(_run({"code": "make()"})["files"]) == 2
+    assert read == [{"a.txt": b"aaaa"}]
+
+
 @pytest.mark.parametrize(("listed", "cut", "message"), [
     (None, 3, "cut off on the way back"),
     ([["a.bin", -1]], 0, "listed result files it couldn't send"),

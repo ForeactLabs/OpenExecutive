@@ -977,8 +977,9 @@ async def _keep(files: dict[str, bytes], paths: dict[str, Path] | None = None) -
     """Store a job's result files and return their links for the reply. They
     are kept for the conversation too, so its later file tools find them by
     handle (``conversation_files``), when small enough for it. ``paths``
-    are files already on disk (streamed from the runner): moved in, never
-    read whole except for that."""
+    are files already on disk (streamed from the runner): moved in, and
+    read only for the conversation's copy, at most ``_MAX_OUTPUT_BYTES`` in
+    all."""
     from openexecutive.orchestrator import conversation_files
     from openexecutive.orchestrator.schedule_tools import current_session
 
@@ -993,9 +994,11 @@ async def _keep(files: dict[str, bytes], paths: dict[str, Path] | None = None) -
     for name, path in (paths or {}).items():
         await asyncio.to_thread(os.replace, path, folder / name)
         sizes[name] = (await asyncio.to_thread((folder / name).stat)).st_size
-        # Read only what the conversation can keep, never past its total.
+        # Read only what the conversation can keep, and never more in all
+        # than an inline result may carry (the rest stays on disk, linked).
+        held = min(conversation_files.MAX_CONVERSATION_BYTES, _MAX_OUTPUT_BYTES)
         if (sizes[name] <= conversation_files.MAX_FILE_BYTES
-                and sum(map(len, small.values())) + sizes[name] <= conversation_files.MAX_CONVERSATION_BYTES):
+                and sum(map(len, small.values())) + sizes[name] <= held):
             small[name] = await asyncio.to_thread((folder / name).read_bytes)
     session_id = getattr(current_session.get(), "session_id", None)
     from openexecutive.orchestrator.file_refs import turn_used_mail_files
