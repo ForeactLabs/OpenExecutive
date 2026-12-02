@@ -192,6 +192,12 @@ def test_an_address_in_brackets_still_says_who(roster: SimpleNamespace) -> None:
     assert (links.KIND_PERSON, str(roster.dana), links.REL_WITH) in _links(links.KIND_NOTE, known)
 
 
+def test_a_name_that_is_all_in_brackets_keeps_its_words(roster: SimpleNamespace) -> None:
+    names = links.names()
+    assert names.people_with("(Dana Lee)") == {roster.dana}
+    assert names.people_with("[Dana Lee], Samuel (Olivia's brother, at home)") == {roster.dana, roster.sam}
+
+
 def test_a_name_two_people_share_links_nobody(roster: SimpleNamespace) -> None:
     park = people_store.upsert_person(full_name="Dana Park", email="dana.p@else.example", kind="contact")
     note = _note(roster.principal, "Dana said yes.", "yes", "Dana", kind="heard",

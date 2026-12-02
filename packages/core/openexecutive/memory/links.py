@@ -260,10 +260,11 @@ class Names:
         found: set[int] = set()
         # Without what is in brackets: "JR (Sam's son)" is JR. An address in
         # brackets stays, since it still says who.
-        plain = _BRACKETED.sub(
-            lambda m: " ".join(["", *_ADDRESS.findall(m.group(0)), ""]), counterpart or ""
-        )
-        for part in re.split(r"[,;]", plain):
+        # A part that is all brackets ("(Dana Lee)") keeps its words.
+        for whole in re.split(r"[,;](?![^(\[]*[)\]])", counterpart or ""):
+            part = _BRACKETED.sub(lambda m: " ".join(["", *_ADDRESS.findall(m.group(0)), ""]), whole)
+            if not part.strip():
+                part = re.sub(r"[()\[\]]", " ", whole)
             address = _ADDRESS.search(part)
             if address and address.group(0).casefold() in self.by_address:
                 found.add(self.by_address[address.group(0).casefold()])
