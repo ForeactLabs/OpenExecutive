@@ -2383,6 +2383,10 @@ async def _run_chat_turn(
                     "failed": True,
                 }
                 yield f"data: {json.dumps(ended)}\n\n"
+            elif persisted.get("assistant_message_id"):
+                # Saved already (something after the save broke): the reply
+                # stands, so the client ends on it.
+                yield f"data: {json.dumps({'type': 'done', 'session_id': session.session_id, 'message_id': persisted['assistant_message_id']})}\n\n"
             else:
                 error = json.dumps({
                     "type": "error",
