@@ -4405,9 +4405,17 @@ class Executive:
         standing_facts: str | None = None,
         cards: list[int] | None = None,
         on_progress: Callable[[dict[str, Any]], None] | None = None,
+        inbox: TurnInbox | None = None,
     ) -> str:
         """Non-streaming chat — collects and returns the full response.
         A turn the model refused ends on ``REFUSED_REPLY``.
+
+        ``inbox``, when given, holds what the person sends while this turn
+        runs (``orchestrator.turn_inbox``), as the web chat's does: the turn
+        takes it at its next step, for a caller with no stream of its own
+        (a chat app, a voice channel). It is closed when the turn ends, so a
+        message that came too late is refused and the caller sends it as the
+        next turn; ``inbox.taken`` then says which ones the answer took.
 
         ``on_progress``, when given, sees each ``activity`` and ``progress``
         event as the turn runs (what the web chat's progress card shows),
@@ -4460,6 +4468,8 @@ class Executive:
             common_kwargs["peer_memory_context"] = peer_memory_context
         if standing_facts is not None:
             common_kwargs["standing_facts"] = standing_facts
+        if inbox is not None:
+            common_kwargs["inbox"] = inbox
         # A chat app turn from the person's own account: messages to them go
         # here next, unless they picked a channel (people.reach).
         if session.origin_channel:
@@ -4499,6 +4509,10 @@ class Executive:
                             cards.append(decision_id)
         finally:
             _REFUSED.reset(refusing)
+            if inbox is not None:
+                # Whatever is still waiting was never read: the caller sends
+                # it as the next turn.
+                inbox.close()
         if rewritten:
             # A retry that wrote nothing streams the first reply again
             # (_kept_if_unwritten).
