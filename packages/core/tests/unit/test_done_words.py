@@ -57,3 +57,9 @@ def test_brackets_that_are_not_a_phone_number_stay() -> None:
     assert done_words.did("Update the plan (2026-12-02)") == "Updated the plan (2026-12-02)"
     assert done_words.did("Text JR (4075550100)") == "Texted JR"
     assert done_words.did("Follow up with Pat") == "Follow up with Pat"
+
+
+def test_a_text_handed_to_a_phone_on_a_yes_is_queued_not_sent() -> None:
+    said = {"to": "Dana Ruiz", "text": "Running late"}
+    assert done_words.step("send_text", said, "Text Dana Ruiz", queued=True) == "Queued a text to Dana Ruiz: “Running late”"
+    assert done_words.step("send_text", said, "Text Dana Ruiz") == "Texted Dana Ruiz: “Running late”"

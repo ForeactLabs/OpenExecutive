@@ -1858,7 +1858,7 @@ def _department_action_done(instance: Any, viewer: int | None) -> ActivityItem |
         tool = str(payload.get("tool") or "")
         what = take_the_lead.title(tool, tool_input, mcp=bool(payload.get("mcp")), private=True)
         # Theirs alone (they approved it), so Done for you says what it sent.
-        done_title = done_words.step(tool, tool_input, what)
+        done_title = done_words.step(tool, tool_input, what, queued=take_the_lead.on_own_device(tool))
         mailed = take_the_lead.is_mail_send(tool)
         sent = mailed or take_the_lead.is_message_send(tool)
         # A text goes from the phone of whoever asked for it, who is not
@@ -2086,8 +2086,9 @@ def _build_activity(
             continue  # its card quotes the message: the Take the lead rows below say what it did
         if instance.decision_class == DEPARTMENT_ACTION_CLASS:
             # It quotes a teammate's conversation, so only the one who
-            # approved it reads it here, by what it did ("Email Dana Price"),
-            # never what it said; the audit log keeps the rest.
+            # approved it reads it here. The feed says what it did ("Email
+            # Dana Price"), never what it said; their own Done for you adds
+            # what the card they approved showed (``done_title``).
             done = _department_action_done(instance, viewer)
             if done is not None:
                 items.append(done)

@@ -3590,6 +3590,8 @@ def test_a_text_someone_else_asked_for_is_not_from_its_approvers_phone() -> None
 
     own = today_route._department_action_done(step(1), 1)
     assert own is not None and "Running ten minutes late" in own.done_title
+    # The yes hands it to the phone; whether it went isn't known here.
+    assert own.done_title == "Queued a text to Dana Ruiz: “Running ten minutes late”"
     assert today_route._sent_from(own) == "your phone"
     theirs = today_route._department_action_done(step(4), 1)
     assert theirs is not None and "Running ten minutes late" in theirs.done_title

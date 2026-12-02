@@ -98,12 +98,16 @@ def _quote(value: Any) -> str:
     return words if len(words) <= SAID_MAX else words[: SAID_MAX - 1].rstrip() + "…"
 
 
-def step(tool: str, tool_input: dict[str, Any], line: str) -> str:
+def step(tool: str, tool_input: dict[str, Any], line: str, *, queued: bool = False) -> str:
     """The row for a held step its reader approved, from the step itself:
     ``line`` as done, then what a text or message said ("Texted Dana Ruiz:
     “Running ten minutes late”"). An email already reads as who it went to
     and its subject, and a file write as the job it did."""
     title = did(line)
+    if queued and title.startswith("Texted "):
+        # A text from someone's phone is handed to that phone on the yes;
+        # whether it then went is not known here, so the row doesn't say so.
+        title = "Queued a text to " + title[len("Texted "):]
     if tool in ("send_text", "message_person") and "“" not in title:
         said = _quote(tool_input.get("text") or tool_input.get("message"))
         if said:
