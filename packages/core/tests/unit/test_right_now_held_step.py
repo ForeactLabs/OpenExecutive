@@ -51,9 +51,12 @@ def test_step_words_names_who_and_when_and_leaves_the_brief_out() -> None:
 def test_step_words_leaves_out_a_short_brief_or_message() -> None:
     short = {"tool": "call_for_me", "input": {**CALL["input"], "brief": "Do not share our floor of $38k."}}
     assert "$38k" not in step_words(short, NY)
-    mail = {"tool": "send_gmail_message", "input": {"to": "dana@acme.com", "subject": "Lease", "body": "See you at 3."}}
+    mail = {"tool": "send_gmail_message", "input": {
+        "to": "dana@acme.com", "subject": "Lease", "body": "See you at 3.", "notes": "Don't mention the floor",
+    }}
     words = step_words(mail, NY)
-    assert "To: dana@acme.com" in words and "Subject: Lease" in words and "See you" not in words
+    assert "To: dana@acme.com" in words and "Subject: Lease" in words
+    assert "See you" not in words and "floor" not in words
 
 
 def test_step_words_is_empty_without_a_step() -> None:
