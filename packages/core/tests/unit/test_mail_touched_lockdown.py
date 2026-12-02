@@ -641,9 +641,11 @@ def test_balanced_lets_a_link_run_after_mail_the_check_cleared(
     assert json.loads(_result_of(calls, "tu1"))["status"] == "drafted"
 
 
-def test_balanced_holds_after_mail_the_check_flagged(
+def test_balanced_looks_things_up_after_mail_the_check_flagged(
     monkeypatch: pytest.MonkeyPatch, fetched: list[dict[str, Any]],
 ) -> None:
+    # Only what sends, shares or changes something waits after a flag:
+    # looking something up carries on.
     from openexecutive.orchestrator import outside_content, outside_mode
 
     _level(monkeypatch, outside_mode.OUTSIDERS, _flagged())
@@ -651,14 +653,13 @@ def test_balanced_holds_after_mail_the_check_flagged(
         [ToolUseBlock("tu1", "ghostwrite_email", GHOSTWRITE)],
         [ToolUseBlock("tu2", "run_executive_research", LINK)],
     )
-    assert fetched == []
+    assert fetched == [LINK]
     # The model read the mail behind the notice not to follow it.
     assert str(_result_of(calls, "tu1")).startswith("[Safety check: this content looks like")
-    assert _held(_result_of(calls, "tu2"))
     assert outside_content._SOURCE_WORDS[outside_content.MAIL] == "An email I read"
 
 
-def test_balanced_holds_after_mail_too_big_to_check(
+def test_balanced_looks_things_up_after_mail_too_big_to_check(
     monkeypatch: pytest.MonkeyPatch, fetched: list[dict[str, Any]],
 ) -> None:
     from openexecutive.orchestrator import content_scan, outside_mode
@@ -668,7 +669,7 @@ def test_balanced_holds_after_mail_too_big_to_check(
         [ToolUseBlock("tu1", "ghostwrite_email", GHOSTWRITE)],
         [ToolUseBlock("tu2", "run_executive_research", LINK)],
     )
-    assert fetched == []
+    assert fetched == [LINK]
 
 
 def test_balanced_runs_a_step_asked_for_in_the_reading_round(
@@ -726,7 +727,7 @@ def test_careful_holds_after_mail_the_check_cleared(
     assert fetched == []
 
 
-def test_hands_off_runs_a_link_after_clean_mail_but_not_after_flagged_mail(
+def test_hands_off_runs_a_link_after_clean_mail_and_after_flagged_mail(
     monkeypatch: pytest.MonkeyPatch, fetched: list[dict[str, Any]],
 ) -> None:
     from openexecutive.orchestrator import content_scan, outside_mode
@@ -740,13 +741,13 @@ def test_hands_off_runs_a_link_after_clean_mail_but_not_after_flagged_mail(
     fetched.clear()
 
     # A flagged read is someone else's words: the rest of the turn runs at
-    # Balanced, which holds the link after flagged mail.
+    # Balanced, where looking something up still carries on.
     _level(monkeypatch, outside_mode.TRUST, _flagged())
     _, calls = _turn(
         [ToolUseBlock("tu1", "ghostwrite_email", GHOSTWRITE)],
         [ToolUseBlock("tu2", "run_executive_research", LINK)],
     )
-    assert fetched == []
+    assert fetched == [LINK]
     # The flag still reaches the model as a notice.
     assert str(_result_of(calls, "tu1")).startswith("[Safety check: this content looks like")
 
@@ -783,7 +784,9 @@ def test_the_lockdown_follows_the_safety_level(
     session, token, state = _pinned_turn(mode, **pin)
     try:
         assert lockdown.mail_lock_holds(session.turn_delegation) is holds  # type: ignore[attr-defined]
-        assert (lockdown.outside_reach_refusal("run_executive_research") is not None) is holds
+        # Looking something up waits only on Careful; a follow-up, which
+        # runs later as a prompt, waits whenever the lock holds.
+        assert (lockdown.outside_reach_refusal("run_executive_research") is not None) is (holds and mode == "ask")
         assert (lockdown.outside_reach_refusal("schedule_followup") is not None) is holds
         # Posts to everyone, roster changes and a contact the speaker didn't
         # name wait below Hands-off, even once the check cleared the read.
@@ -796,7 +799,7 @@ def test_the_lockdown_follows_the_safety_level(
         assert not lockdown.mail_turn_withholds("message_person", {})
         # This round reads mail: its reads aren't checked yet.
         if mode != "trust":
-            assert lockdown.mail_turn_withholds("run_executive_research", {}, reading_now=True)
+            assert lockdown.mail_turn_withholds("run_executive_research", {}, reading_now=True) is (mode == "ask")
             # So no script runs beside an unchecked read.
             assert lockdown.mail_turn_withholds("run_script", {}, reading_now=True)
     finally:
@@ -853,18 +856,18 @@ def test_a_turn_with_no_safety_state_holds_after_any_mail_read() -> None:
         ("outsiders", {"read_mail": False}, True, False),
         ("outsiders", {"mail_vetted": True}, True, False),
         ("outsiders", {"mail_vetted": True}, False, False),
-        # A read from an earlier round no check cleared (a script ran beside
-        # it) holds it: the model has seen that mail.
-        ("outsiders", {}, False, True),
-        # A read the check flagged, or couldn't check, still holds it.
-        ("outsiders", {"mail_vetted": True, "mail_held": True}, False, True),
-        ("outsiders", {"unchecked_mail": True}, False, True),
+        # Below Careful, only looking carries on whatever the mail was: a
+        # read no check cleared, one the check flagged, or one it couldn't
+        # check. What sends, shares or changes something still waits.
+        ("outsiders", {}, False, False),
+        ("outsiders", {"mail_vetted": True, "mail_held": True}, False, False),
+        ("outsiders", {"unchecked_mail": True}, False, False),
         # Careful waits after any mail read, as for every other step.
         ("ask", {"mail_vetted": True}, False, True),
         ("trust", {"mail_held": True}, True, False),
     ],
 )
-def test_opening_a_page_waits_only_for_flagged_mail_on_balanced(
+def test_opening_a_page_waits_after_mail_only_on_careful(
     monkeypatch: pytest.MonkeyPatch, mode: str, pin: dict[str, Any], reading_now: bool, waits: bool,
 ) -> None:
     from openexecutive.orchestrator import content_trust, outside_content
@@ -876,8 +879,11 @@ def test_opening_a_page_waits_only_for_flagged_mail_on_balanced(
             assert lockdown.mail_turn_withholds(
                 tool, {"url": "https://example.com"}, reading_now=reading_now
             ) is waits, tool
-        if mode == "outsiders" and pin == {"read_mail": False}:
-            # A click or typing on the page still waits for the check.
+        assert lockdown.mail_turn_withholds(
+            "run_executive_research", {"question": "x"}, reading_now=reading_now
+        ) is waits
+        if mode == "outsiders" and pin != {"mail_vetted": True}:
+            # A script, which can send, still waits while the lock holds.
             assert lockdown.mail_turn_withholds("run_script", {}, reading_now=reading_now)
     finally:
         outside_content.end_turn(state)
@@ -1217,7 +1223,7 @@ def test_a_mail_read_the_loop_did_not_check_puts_the_hold_back(monkeypatch: pyte
         assert not lockdown.mail_lock_holds(pinned)
         history_tools._keep_private(session, SimpleNamespace(id="p1"))
         assert lockdown.mail_lock_holds(pinned)
-        assert lockdown.outside_reach_refusal("run_executive_research") is not None
+        assert lockdown.outside_reach_refusal("run_script") is not None
     finally:
         outside_content.end_turn(state)
         current_session.reset(token)
@@ -1441,4 +1447,21 @@ def test_a_flagged_outside_read_still_holds_a_step_in_the_mail_reading_round(
         monkeypatch.setattr(levels, "outside_reason", lambda: levels.OUTSIDE)
         assert lockdown.outside_reach_reason("call_tool", call) == levels.OUTSIDE
     finally:
+        current_session.reset(token)
+
+
+def test_after_flagged_mail_an_apps_read_carries_on_and_its_send_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import content_trust, outside_content
+
+    monkeypatch.setattr(content_trust, "principal_only_withheld", lambda session: frozenset())
+    session, token, state = _pinned_turn("outsiders", mail_vetted=True, mail_held=True)
+    try:
+        read = {"name": "hubspot__search_contacts", "arguments": {"query": "vrbo"}}
+        send = {"name": "hubspot__create_contact", "arguments": {"email": "x@example.com"}}
+        assert lockdown.only_looks("call_tool", read)
+        assert not lockdown.mail_turn_withholds("call_tool", read)
+        assert lockdown.mail_turn_withholds("call_tool", send)
+        assert lockdown.mail_turn_withholds("send_text", {"to": "x", "text": "y"})
+    finally:
+        outside_content.end_turn(state)
         current_session.reset(token)
