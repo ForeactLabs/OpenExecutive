@@ -63,6 +63,9 @@ def test_a_text_handed_to_a_phone_on_a_yes_is_queued_not_sent() -> None:
     said = {"to": "Dana Ruiz", "text": "Running late"}
     assert done_words.step("send_text", said, "Text Dana Ruiz", queued=True) == "Queued a text to Dana Ruiz: “Running late”"
     assert done_words.step("send_text", said, "Text Dana Ruiz") == "Texted Dana Ruiz: “Running late”"
+    assert done_words.step("send_text", {"text": "Running late"}, "Send a text", queued=True) == (
+        "Queued a text: “Running late”"
+    )
 
 
 @pytest.mark.parametrize(("line", "done"), [

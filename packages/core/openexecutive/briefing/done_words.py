@@ -114,6 +114,9 @@ def step(tool: str, tool_input: dict[str, Any], line: str, *, queued: bool = Fal
         # A text from someone's phone is handed to that phone on the yes;
         # whether it then went is not known here, so the row doesn't say so.
         title = "Queued a text to " + title[len("Texted "):]
+    elif queued and title.startswith("Sent a text"):
+        # No name on its line ("Send a text").
+        title = "Queued a text" + title[len("Sent a text"):]
     if tool in ("send_text", "message_person") and "“" not in title:
         said = _quote(tool_input.get("text") or tool_input.get("message"))
         if said:
