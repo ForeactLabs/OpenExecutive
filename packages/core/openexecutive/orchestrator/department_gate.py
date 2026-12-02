@@ -170,6 +170,7 @@ def hold(
         "tool": tool, "input": tool_input, "mcp": mcp, "summary": summary,
         "requested_by_person_id": person.id, "requested_by": who,
         **take_the_lead.documents_for(verdict.approver_person_id),
+        **take_the_lead.private_turn_for(),
         # A text from someone's own phone: whose phone, and who it reaches.
         **take_the_lead.own_device_for(tool, tool_input),
         "department": verdict.department, "level": verdict.level, "reason": verdict.reason,

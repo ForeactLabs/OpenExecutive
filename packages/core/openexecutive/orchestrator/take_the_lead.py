@@ -2040,6 +2040,7 @@ _TOOL_LABELS: dict[str, str] = {
     "archive_person": "Delete someone from People",
     "assign_open_loop": "Assign something to someone",
     "cancel_calendar_event": "Cancel a meeting",
+    "create_alert": "Flag something for review",
     "create_calendar_event": "Book a meeting",
     "create_instant_meeting": "Start a call",
     "message_person": "Message someone",
@@ -2271,6 +2272,11 @@ def summarize(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, quote
             pass
     elif tool == "create_calendar_event" and tool_input.get("title"):
         label = f"Book {tool_input.get('title')}"
+    elif quote and tool == "create_alert" and str(tool_input.get("subject") or "").strip():
+        # Its headline, on the approver's own card; what it says in full
+        # shows under it.
+        subject = " ".join(str(tool_input["subject"]).split())
+        return f"Flag for review: {subject if len(subject) <= 120 else subject[:119].rstrip() + '…'}"[:240]
     elif quote and tool == "schedule_followup" and (tool_input.get("title") or tool_input.get("intent")):
         # What the follow-up is about and when, on the approver's own card
         # (the plain line on shared lists stays "Set a follow-up"):
@@ -3798,6 +3804,46 @@ def asker_of(tool: str, payload: dict[str, Any]) -> int | None:
     return _asker(tool, payload)
 
 
+# The held step being carried out right now: who asked for it, and whether
+# the turn that held it was private to the principal. A step that records
+# whose it is (a note for review) reads these, since a tap runs with nobody
+# speaking. They say nothing about whether a step runs.
+_CARRIED: ContextVar[tuple[int | None, bool] | None] = ContextVar("take_the_lead_carried", default=None)
+
+
+def carrying_out() -> bool:
+    """Whether a held step is being carried out from its card right now."""
+    return _CARRIED.get() is not None
+
+
+def carried_for() -> int | None:
+    """While a held step is carried out, the person on People who asked for
+    it (the card's requester); else None."""
+    carried = _CARRIED.get()
+    return carried[0] if carried is not None else None
+
+
+def carried_private() -> bool:
+    """While a held step is carried out, whether the turn that held it was
+    private to the principal (``private_turn_for``): what it makes stays
+    theirs alone."""
+    carried = _CARRIED.get()
+    return carried is not None and carried[1]
+
+
+def private_turn_for() -> dict[str, Any]:
+    """What a held step's card records about a turn private to the principal
+    (mail only they may read): carried out later, with no chat, what it
+    makes is still theirs alone (``carried_private``). Never raises."""
+    try:
+        from openexecutive.orchestrator.schedule_tools import current_session
+
+        private = getattr(current_session.get(), "private_to_principal", False) is True
+    except Exception:
+        return {}
+    return {"private_turn": True} if private else {}
+
+
 async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bool = False) -> str:
     """Do a held action someone approved: the exact call, outside the gate,
     as an unattended run. Returns the tool's result. ``own_card``: the
@@ -3836,6 +3882,7 @@ async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bo
         unattended=True, documents_viewer=viewer_for_person(whose if isinstance(whose, int) else None),
         private_to=kept if isinstance(kept := payload.get("private_to"), int) and not isinstance(kept, bool) else None,
     ))
+    carried = _CARRIED.set((asker, payload.get("private_turn") is True))
     try:
         with (
             grant_contact_egress() if by_principal else nullcontext(),
@@ -3911,6 +3958,7 @@ async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bo
                     if failure else json.dumps({"done": done, "results": [r[:300] for r in results]})
                 )
     finally:
+        _CARRIED.reset(carried)
         current_session.reset(token)
     return _as_text(result)
 

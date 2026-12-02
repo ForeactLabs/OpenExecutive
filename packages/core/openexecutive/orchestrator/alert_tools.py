@@ -140,12 +140,19 @@ def team_member_speaker(session: Any) -> Person | None:
 
 def _team_member_raising(session: Any) -> Person | None:
     """The team member an alert raised now comes from: the speaker, else the
-    creator of the workflow raising it, unless that is the principal. A
-    creator the roster can't place still counts as a team member."""
+    creator of the workflow raising it, else the person whose held note is
+    being raised from its card (``take_the_lead.carried_for``: a tap runs
+    with nobody speaking, and the note is still theirs), unless that is the
+    principal. A creator or asker the roster can't place still counts as a
+    team member."""
     speaker = team_member_speaker(session)
     if speaker is not None:
         return speaker
     owner_id = _workflow_owner.get()
+    if owner_id is None:
+        from openexecutive.orchestrator import take_the_lead
+
+        owner_id = take_the_lead.carried_for()
     if owner_id is None:
         return None
     try:
@@ -153,7 +160,7 @@ def _team_member_raising(session: Any) -> Person | None:
 
         owner = get_person(owner_id)
     except Exception:
-        logger.warning("create_alert: couldn't read the workflow's creator", exc_info=True)
+        logger.warning("create_alert: couldn't read who is raising it", exc_info=True)
         owner = None
     if owner is None:
         return Person(id=owner_id, full_name="", kind="team")
@@ -244,6 +251,12 @@ def _matter_choice(event: Any, joins: Any) -> str | None:
     A message passed on as written joins by its chat instead
     (``one_card.chat_conversation``). Never raises."""
     if event.as_written:
+        return None
+    from openexecutive.orchestrator import take_the_lead
+
+    if take_the_lead.carrying_out() and joins is None:
+        # Raised from its card: no turn is there to answer, so it folds as
+        # the pipeline folds any card (``alerts.one_card``).
         return None
     try:
         from openexecutive.alerts import one_card
@@ -365,7 +378,14 @@ async def handle_create_alert(tool_input: dict[str, Any], *, as_written: bool = 
     # pipeline routes it to the principal whatever was asked below), and its
     # audit rows — which name the sender and quote the body — are the
     # principal's alone to read.
-    private = getattr(current_session.get(), "private_to_principal", False) is True
+    # A note held on such a turn and raised from its card keeps that
+    # (``take_the_lead.carried_private``).
+    from openexecutive.orchestrator import take_the_lead
+
+    private = (
+        getattr(current_session.get(), "private_to_principal", False) is True
+        or take_the_lead.carried_private()
+    )
     # A turn answering mail from someone not in People: the alert is for the
     # principal alone, routed to no one else, and names the mail's real
     # sender rather than whatever the mail asked it to say
