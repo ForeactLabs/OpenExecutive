@@ -401,6 +401,35 @@ def test_texts_booked_in_the_moved_turns_go_with_them(people: dict[str, int]) ->
     assert where(later.id) == (sid, sid)
 
 
+async def test_a_moved_chat_picks_its_background_up_when_reopened(
+    people: dict[str, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Empty:
+        def is_empty(self) -> bool:
+            return True
+
+    monkeypatch.setattr("openexecutive.onboarding.profile_builder.load_or_create_profile", lambda: _Empty())
+    sid = _sentry_then_stripe(people["alex"])
+    new_id = "3f2c9a1e-7d1b-4b8e-9a0c-1f2e3d4c5b6a"
+    chat_branch.move_turns(sid, _reply_ids(sid)[1], new_id, "Stripe", "- 15 Sentry issues", people["alex"])
+    session = await chat_route._get_or_create_session(new_id, None)  # type: ignore[arg-type]
+    assert session.carried_background == "Earlier chat: Recent Sentry issues review\n- 15 Sentry issues"
+    # Once the old chat is gone the background stays, without its name.
+    chat_route._sessions.clear()
+    session_store.delete_session(sid)
+    session = await chat_route._get_or_create_session(new_id, None)  # type: ignore[arg-type]
+    assert session.carried_background == "Earlier chat: an earlier chat\n- 15 Sentry issues"
+    # A read that fails leaves it out rather than failing the turn.
+    chat_route._sessions.clear()
+
+    def _boom(_sid: str) -> None:
+        raise RuntimeError("db gone")
+
+    monkeypatch.setattr(chat_branch, "carried", _boom)
+    session = await chat_route._get_or_create_session(new_id, None)  # type: ignore[arg-type]
+    assert session.carried_background == ""
+
+
 def test_what_was_kept_of_the_moved_turns_goes_with_them(people: dict[str, int]) -> None:
     import sqlite3
 
