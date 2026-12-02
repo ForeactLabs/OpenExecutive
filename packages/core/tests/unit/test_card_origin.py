@@ -223,3 +223,23 @@ async def test_an_answered_card_stays_as_it_was(db: Path, monkeypatch: pytest.Mo
     await artifacts_route.artifact_opened(f"alert:{aid}", object())  # type: ignore[arg-type]
     card = alerts_store.get_alert(aid, db_path=db)
     assert card is not None and card.status == "dismissed"
+
+
+def test_a_shared_chat_never_hears_the_askers_words(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.briefing.context import render_and_trust
+
+    path = tmp_path / "board.db"
+    alerts_store.initialize_db(path)
+    monkeypatch.setattr(alerts_store, "DB_PATH", path)
+    with set_session(_chat()):
+        alerts_store.insert_alert(
+            source="triage", external_id="w", severity="high",
+            headline="Draft the demo video", body="Draft the demo video", db_path=path,
+        )
+    own = render_and_trust(Session(caller_person_id=DANA, from_web_chat=True), db_path=path)
+    shared = render_and_trust(Session(caller_person_id=DANA, from_web_chat=True, shared_chat=True), db_path=path)
+    assert "asked for it: “Make a demo video”" in own
+    assert "made because this person asked for it" in shared
+    assert "Make a demo video" not in shared
