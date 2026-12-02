@@ -201,13 +201,15 @@ def set_message_feedback(
 
 
 def answers_with_times(session_id: str, db_path: Path = DB_PATH) -> list[tuple[str, str]]:
-    """Each answer in the conversation with when it was saved, oldest first:
-    ``(created_at, content)``."""
+    """Each whole answer in the conversation with when it was saved, oldest
+    first: ``(created_at, content)``. One the person stopped is cut off
+    mid-sentence, so it is left out."""
     if not db_path.exists():
         return []
     with _get_conn(db_path) as conn:
         rows = conn.execute(
-            "SELECT created_at, content FROM chat_messages WHERE session_id = ? AND role = 'assistant' ORDER BY id",
+            "SELECT created_at, content FROM chat_messages "
+            "WHERE session_id = ? AND role = 'assistant' AND stopped = 0 ORDER BY id",
             (session_id,),
         ).fetchall()
     return [(str(r["created_at"] or ""), str(r["content"] or "")) for r in rows]
