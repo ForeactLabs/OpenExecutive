@@ -125,6 +125,8 @@ def hold(
         get_live_by_idem,
     )
 
+    tool_input = take_the_lead.as_held(tool, tool_input)
+    more = [take_the_lead.as_held(tool, step) for step in more] if more else more
     base = "department_action:" + hashlib.sha256(
         # Someone on no People entry is told apart by their chat.
         json.dumps(

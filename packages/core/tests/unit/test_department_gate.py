@@ -910,16 +910,10 @@ def test_a_note_held_on_a_private_turn_stays_the_owners_alone(team: dict[str, Pe
     assert instance is not None and instance.approver_person_id == owner.id
     payload = json.loads(instance.proposed_payload_json)
     assert payload["private_turn"] is True
-    # Who it goes to is the first thing the card says, with or without what
-    # the note says.
-    assert payload["summary"] == "Flag for the sales department to review: Invoice 4417 is overdue"
-    assert ttl.title("create_alert", {**_NOTE, "department": "sales"}, private=True) == (
-        "Flag something for the sales department to review"
-    )
-    assert ttl.summarize("create_alert", {**_NOTE, "assigned_to_person_id": team["sam"].id}) == (
-        "Flag for Sam Seller to review: Invoice 4417 is overdue"
-    )
-    assert {"field": "Department", "value": "sales"} in payload["details"]
+    # A private note reaches the owner alone, so the card names no one else.
+    assert payload["summary"] == "Flag for review: Invoice 4417 is overdue"
+    assert "department" not in payload["input"]
+    assert not [d for d in payload["details"] if d["field"] in ("Department", "Assigned to")]
     event = _raise_from_card(payload, by_principal=True)
     # The owner's own note: no one else is named as raising it, and it is
     # private as it would have been raised on that turn.
@@ -966,6 +960,9 @@ def test_a_note_held_on_mail_from_someone_not_in_people_is_raised_as_on_that_tur
     assert instance is not None and instance.approver_person_id == team["owner"].id
     payload = json.loads(instance.proposed_payload_json)
     assert payload["private_turn"] is True and payload["off_team_from"] == "casey@else.example"
+    # It reaches the owner alone, so the card names no one else.
+    assert payload["summary"] == "Flag for review: Invoice 4417 is overdue"
+    assert not {"department", "assigned_to_person_id"} & set(payload["input"])
     # Approved with no turn: still the principal's alone, routed to no one,
     # and from the mail's real sender, whatever the mail asked it to say.
     event = _raise_from_card(payload, by_principal=True)
@@ -973,3 +970,23 @@ def test_a_note_held_on_mail_from_someone_not_in_people_is_raised_as_on_that_tur
     assert not (event.channel or "").startswith("department:") and event.routed_to_person_id is None
     assert event.source == "email" and event.from_ == "casey@else.example"
     assert ttl.carried_off_team_from() is None
+
+
+def test_a_held_notes_card_says_who_it_goes_to(team: dict[str, Person]) -> None:
+    # Who it goes to is the first thing the card says, with or without what
+    # the note says, and the tap sends it there.
+    held = json.loads(levels.hold("create_alert", {**_NOTE, "department": "sales"}, mcp=False,
+                                  reason=levels.OWN_MAIL, session=_ask_as(team["owner"])))
+    instance = ledger.get_decision_instance(held["decision_instance_id"])
+    assert instance is not None
+    payload = json.loads(instance.proposed_payload_json)
+    assert payload["summary"] == "Flag for the sales department to review: Invoice 4417 is overdue"
+    assert {"field": "Department", "value": "sales"} in payload["details"]
+    assert ttl.title("create_alert", {**_NOTE, "department": "sales"}, private=True) == (
+        "Flag something for the sales department to review"
+    )
+    assert ttl.summarize("create_alert", {**_NOTE, "assigned_to_person_id": team["sam"].id}) == (
+        "Flag for Sam Seller to review: Invoice 4417 is overdue"
+    )
+    event = _raise_from_card(payload, by_principal=True)
+    assert event.channel == "department:sales" and event.private is not True

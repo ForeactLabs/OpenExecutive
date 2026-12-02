@@ -3079,6 +3079,8 @@ def hold(
 ) -> int:
     """Make a held action a decision for its approver, with a card on Today."""
     from openexecutive.alerts.models import PRIVATE_ALERT_TAG
+
+    tool_input = as_held(tool, tool_input)
     from openexecutive.alerts.store import insert_alert
     from openexecutive.memory.decision_ledger import (
         DECISION_ALERT_SOURCE,
@@ -3861,6 +3863,18 @@ def carried_private() -> bool:
     theirs alone."""
     carried = _CARRIED.get()
     return carried is not None and carried[1]
+
+
+def as_held(tool: str, tool_input: dict[str, Any]) -> dict[str, Any]:
+    """The step as its card holds it. A note for review held on a turn
+    private to the principal, or one answering mail from someone not in
+    People, goes to the principal alone whatever it names (``alerts.pipeline``,
+    ``alert_tools.handle_create_alert``), so the department and person it
+    names are left off: the card says who it reaches, and the tap does what
+    the card says. Any other step is unchanged."""
+    if tool != "create_alert" or not private_turn_for():
+        return tool_input
+    return {k: v for k, v in tool_input.items() if k not in ("department", "assigned_to_person_id")}
 
 
 def carried_off_team_from() -> str | None:
