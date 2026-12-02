@@ -182,6 +182,16 @@ def test_a_description_in_brackets_after_a_name_is_left_out(roster: SimpleNamesp
     assert (links.KIND_PERSON, str(roster.sam), links.REL_WITH) in _links(links.KIND_NOTE, note)
 
 
+def test_an_address_in_brackets_still_says_who(roster: SimpleNamespace) -> None:
+    other = _note(roster.principal, "Dana said yes.", "yes", "Dana (dana.k@other.example)", kind="heard",
+                  source=h.SOURCE_ERRAND_REPLY, trust="medium")
+    known = _note(roster.principal, "D said no.", "no", "D [dana@northwind.example]", kind="heard",
+                  source=h.SOURCE_ERRAND_REPLY, trust="medium")
+    links.rebuild()
+    assert _links(links.KIND_NOTE, other) == set()
+    assert (links.KIND_PERSON, str(roster.dana), links.REL_WITH) in _links(links.KIND_NOTE, known)
+
+
 def test_a_name_two_people_share_links_nobody(roster: SimpleNamespace) -> None:
     park = people_store.upsert_person(full_name="Dana Park", email="dana.p@else.example", kind="contact")
     note = _note(roster.principal, "Dana said yes.", "yes", "Dana", kind="heard",

@@ -258,8 +258,12 @@ class Names:
         """The people a note's ``counterpart`` names ("Dana <dana@x>, Sam"):
         each part by its address first, then by its name."""
         found: set[int] = set()
-        # Without what is in brackets: "JR (Sam's son)" is JR.
-        for part in re.split(r"[,;]", _BRACKETED.sub(" ", counterpart or "")):
+        # Without what is in brackets: "JR (Sam's son)" is JR. An address in
+        # brackets stays, since it still says who.
+        plain = _BRACKETED.sub(
+            lambda m: " ".join(["", *_ADDRESS.findall(m.group(0)), ""]), counterpart or ""
+        )
+        for part in re.split(r"[,;]", plain):
             address = _ADDRESS.search(part)
             if address and address.group(0).casefold() in self.by_address:
                 found.add(self.by_address[address.group(0).casefold()])
