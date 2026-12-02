@@ -632,12 +632,18 @@ def app_read_runs(call_input: Any) -> bool:
     query or a statement), with no web address in its arguments but one the
     person wrote in their own message (``outside_content.own_address``), with
     or without a scheme or under any scheme, and no bucket, account or owner named but one they
-    wrote (``outside_content.own_name``). Never raises; fails closed (False: the feature's own rule goes on as before)."""
+    wrote (``outside_content.own_name``). Never a Google Workspace or
+    Microsoft 365 tool: their reads have their own lists. Never raises; fails closed (False: the feature's own rule goes on as before)."""
     try:
         if not isinstance(call_input, dict):
             return False
         named = call_input.get("name")
         if not isinstance(named, str) or not named or acts("call_tool", call_input):
+            return False
+        from openexecutive.orchestrator import outside_content
+
+        # Google Workspace and Microsoft 365 keep their own lists of reads.
+        if named.startswith(outside_content._KNOWN_SERVERS):
             return False
         if any(_FETCH_WORD.match(w) for w in _words(named)):
             return False
@@ -648,8 +654,6 @@ def app_read_runs(call_input: Any) -> bool:
             arguments = {}
         if not isinstance(arguments, dict) or _runs_what_it_is_given(named, arguments):
             return False
-        from openexecutive.orchestrator import outside_content
-
         if not all(outside_content.own_name(s) for s in _spaces(arguments)):
             return False
         return all(outside_content.own_address(a) for a in _addresses(arguments))

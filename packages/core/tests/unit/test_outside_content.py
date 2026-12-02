@@ -271,6 +271,11 @@ def test_a_connected_apps_look_up_carries_on_after_any_read() -> None:
             assert not oc.outside_withholds("call_tool", call("crm__get_deal", id="42"))
             assert not oc.outside_withholds("call_tool", {"name": "crm__list_deals"})
             assert not oc.outside_withholds("call_tool", {"name": "crm__list_deals", "arguments": '{"stage": "won"}'})
+        # Google Workspace and Microsoft 365 keep their own lists: a read
+        # left off them (an attachment by id) is not let through here.
+        for name in ("google_workspace__get_gmail_attachment_content", "microsoft_365__get-mail-attachment"):
+            assert not levels.app_read_runs(call(name, message_id="1", attachment_id="2")), name
+            assert oc.outside_withholds("call_tool", call(name, message_id="1", attachment_id="2")), name
         # A tool that may change something waits as before.
         for name in ("crm__update_contact", "crm__search_and_delete", "crm__sync", "mailer__send"):
             assert oc.outside_withholds("call_tool", call(name, id="42")), name
