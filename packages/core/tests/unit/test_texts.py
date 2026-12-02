@@ -677,6 +677,20 @@ def test_a_reply_card_shows_only_what_they_wrote_since_the_persons_last_text(
     assert text_tools.replying_to(said) == ""
 
 
+def test_a_group_reply_card_says_who_wrote_each_text(ids: dict[str, int], as_turn_for: Any) -> None:
+    owner = ids["principal"]
+    _on(owner)
+    tx.record(owner, [
+        _item("a", conv="team", title="Launch team", sender="Dana Ruiz", text="Lunch Friday?", is_group=True),
+        _item("b", conv="team", title="Launch team", sender="Sam Lee", text="I'm in",
+              is_group=True, at=NOW + timedelta(minutes=1)),
+    ])
+    (conv,) = tx.conversations(owner)
+    as_turn_for(owner)
+    said = {"conversation_id": conv.id, "text": "Me too"}
+    assert text_tools.replying_to(said) == "Dana Ruiz: Lunch Friday?\nSam Lee: I'm in"
+
+
 def test_a_turn_that_read_mail_or_outside_words_weighs_a_text() -> None:
     from openexecutive.delegation import lockdown
     from openexecutive.orchestrator import outside_content
