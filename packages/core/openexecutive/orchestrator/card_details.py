@@ -897,24 +897,20 @@ def step_words(payload: dict[str, Any], zone: tzinfo | None = None) -> str:
 
 def held_payload(decision_id: int, *, viewer_id: int | None, principal: bool) -> dict[str, Any] | None:
     """A held step's stored payload by its decision, for a reader who may
-    open that decision: the principal, or the person who asked for it or
-    whose OK it waits for (as ``GET /decisions/{id}``). None for anyone
-    else, or when it can't be read."""
+    open that decision as ``GET /decisions/{id}`` would let them
+    (``api.routes.decisions.shown_to``). None for anyone else, or when it
+    can't be read."""
+    from openexecutive.api.routes.decisions import shown_to
     from openexecutive.memory.decision_ledger import get_decision_instance
 
     try:
         instance = get_decision_instance(decision_id)
-        payload = json.loads(instance.proposed_payload_json or "") if instance is not None else None
+        if instance is None or not shown_to(instance, viewer_id, principal=principal):
+            return None
+        payload = json.loads(instance.proposed_payload_json or "")
     except Exception:
         return None
-    if not isinstance(payload, dict) or instance is None:
-        return None
-    if principal:
-        return payload
-    asker = payload.get("requested_by_person_id") or payload.get("asked_by_person_id")
-    if viewer_id is not None and viewer_id in (instance.approver_person_id, asker):
-        return payload
-    return None
+    return payload if isinstance(payload, dict) else None
 
 
 def held_top(decision_id: int, viewer_id: int | None) -> dict[str, str] | None:

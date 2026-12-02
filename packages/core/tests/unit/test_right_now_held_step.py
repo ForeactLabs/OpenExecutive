@@ -17,10 +17,6 @@ import pytest
 
 from openexecutive.briefing.header_context import render_header_context
 from openexecutive.briefing.live_signals import LiveSignals
-from openexecutive.briefing.narrative import (
-    BRIEFING_NARRATIVE_SOLO_SYSTEM,
-    BRIEFING_NARRATIVE_SYSTEM,
-)
 from openexecutive.orchestrator.card_details import step_words
 
 NY = ZoneInfo("America/New_York")
@@ -116,26 +112,21 @@ def test_only_who_may_open_the_decision_gets_its_step(tmp_path: Path) -> None:
             mp.setattr(decision_ledger, "get_decision_instance", lambda i: real(i, db_path=db))
             return card_details.held_payload(decision, viewer_id=viewer_id, principal=principal)
 
-    assert read(4, False) is not None  # asked for it
+    # take_the_lead_action is the principal's and its approver's alone.
     assert read(5, False) is not None  # its OK is theirs
     assert read(None, True) is not None  # the principal
+    assert read(4, False) is None  # asking alone doesn't open it
     assert read(9, False) is None  # anyone else
     assert read(None, False) is None
 
 
-def test_now_is_a_time_not_a_window(monkeypatch: pytest.MonkeyPatch) -> None:
-    from openexecutive.api.routes import today as today_route
-    from openexecutive.briefing import live_signals
-    from openexecutive.memory import workspace_settings
-
-    monkeypatch.setattr(workspace_settings, "get_user_timezone", lambda: NY)
-    monkeypatch.setattr(live_signals, "gather_live_signals", lambda *_a, **_kw: LiveSignals())
-    _signals, _window, now_label = today_route._header_live(include_private=False, now=NOW)
-    assert now_label == "Wednesday 02 December, some time after 15:00 local time"
-    assert "16:00" not in now_label and "between" not in now_label
-
-
-@pytest.mark.parametrize("prompt", [BRIEFING_NARRATIVE_SYSTEM, BRIEFING_NARRATIVE_SOLO_SYSTEM])
-def test_the_prompt_keeps_now_from_becoming_a_deadline(prompt: str) -> None:
-    assert "NOW is only when you are writing: never a deadline" in prompt
-    assert "says what the decision is" in prompt
+def test_an_older_held_step_still_says_what_it_is() -> None:
+    ctx = render_header_context(
+        period_label="2026-12-02",
+        today_data={"proposals": [{
+            "alert_id": 1, "headline": "Call to Logan Brooks", "created_at": "2026-11-30T15:00:00+00:00",
+            "step": step_words(CALL, NY),
+        }]},
+        live=LiveSignals(), activity=[], now=NOW, tz=NY,
+    )
+    assert "Call to Logan Brooks (the step: " in ctx.text

@@ -206,7 +206,7 @@ def render_header_context(
                 p,
             )
         else:
-            still_open.append(f"decision waiting ({age}): {headline}")
+            still_open.append(f"decision waiting ({age}): {headline}{step}")
 
     for d in today_data.get("due_soon") or []:
         desc = _one_line(d.get("description"), 160)
