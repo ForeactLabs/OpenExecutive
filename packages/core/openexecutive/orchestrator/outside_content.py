@@ -1178,8 +1178,8 @@ def _sender_address(value: Any) -> str:
     return match.group(0) if match else _LEFT_OUT
 
 
-# Any block of someone else's words in a message, whatever its source.
-_ANY_UNTRUSTED_BLOCK = re.compile(r"<untrusted_content\b[^>]*>.*?(?:</untrusted_content>|\Z)", re.DOTALL)
+# An opening tag of the kind adapters wrap added text in.
+_OPEN_TAG = re.compile(r"<[a-z_]+\b[^>]*>")
 _LINK = re.compile(r"https?://[^\s<>\"'`{}|\\^\[\]]+", re.IGNORECASE)
 
 
@@ -1226,19 +1226,29 @@ def links_in(value: Any) -> set[str]:
 
 def own_link(url: Any) -> bool:
     """Whether ``url`` is, character for character, a web address the person
-    wrote in their own message this turn: opening it sends out nothing the
-    Executive, or anything it read, chose. A link from something the turn
-    read is not one, even a read the check passed as clean: which of them
-    to open is a choice a planted instruction could make, and a choice
-    carries words out. Never raises; False when unsure."""
+    typed in their own message this turn (``delegation.settings.own_words``:
+    never a block an adapter added around it, such as an earlier reply of
+    the Executive's, a quote or a scheduled prompt, and nothing at all when
+    the message carries an attachment or nobody is speaking). Opening it
+    sends out nothing the Executive, or anything it read, chose. A link from
+    something the turn read is not one, even a read the check passed as
+    clean: which of them to open is a choice a planted instruction could
+    make, and a choice carries words out. Never raises; False when unsure."""
     try:
         state = current()
         if state is None or not isinstance(url, str) or not url.strip():
             return False
-        words = state.own_words if state.own_words is not None else state.user_message
-        # What the message quotes or forwards is someone else's words.
-        words = _ANY_UNTRUSTED_BLOCK.sub(" ", str(words or ""))
-        return url.strip() in links_in(words)
+        from openexecutive.delegation.settings import own_words
+        from openexecutive.orchestrator.schedule_tools import current_session
+
+        if getattr(current_session.get(), "unattended", False) is True:
+            return False
+        typed = own_words(state.own_words if state.own_words is not None else state.user_message)
+        if typed is None:
+            return False
+        # A tag left open is a block no one closed: nothing after it is theirs.
+        typed = _OPEN_TAG.split(typed, maxsplit=1)[0]
+        return url.strip() in links_in(typed)
     except Exception:
         return False
 
