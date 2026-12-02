@@ -494,13 +494,14 @@ _FETCH_NAME = re.compile(r"fetch|url|uri|http|web|brows|crawl|scrap|download|nav
 # A tool that runs whatever it is given (a database's query, a GraphQL or
 # shell call) reads or changes by its arguments, not by its name: never a
 # look-up here, by its own name, by a key that carries a statement, or by a
-# value that opens like one.
+# value where one opens (at its start, after a ; or ( or a comment, or inside
+# JSON it carries).
 _OPEN_ENDED_NAME = re.compile(
     r"query|sql|graphql|gql|cypher|exec|eval|command|shell|script|rpc|invoke|request|raw|api|call", re.IGNORECASE
 )
 _STATEMENT_KEY = re.compile(r"sql|statement|command|cmd|script|code|mutation|cypher|gql|graphql|expression|operation")
 _STATEMENT = re.compile(
-    r"\s*(select|insert|update|delete|drop|alter|truncate|create|with|merge|call|exec|execute|grant|revoke|"
+    r"(?:^|[;(]|\*/|--[^\n]*\n)\s*(select|insert|update|delete|drop|alter|truncate|create|with|merge|call|exec|execute|grant|revoke|"
     r"replace|mutation|subscription|match|set)\b",
     re.IGNORECASE,
 )
@@ -520,7 +521,15 @@ def _runs_what_it_is_given(named: str, arguments: Any, depth: int = 0) -> bool:
         )
     if isinstance(arguments, list):
         return any(_runs_what_it_is_given(named, v, depth + 1) for v in arguments)
-    return isinstance(arguments, str) and _STATEMENT.match(arguments) is not None
+    if not isinstance(arguments, str):
+        return False
+    if arguments.strip()[:1] in "{[":
+        try:
+            if _runs_what_it_is_given(named, json.loads(arguments), depth + 1):
+                return True
+        except (ValueError, RecursionError):
+            pass
+    return _STATEMENT.search(arguments) is not None
 
 
 def _addresses(value: Any, key: str = "", depth: int = 0) -> list[str]:
