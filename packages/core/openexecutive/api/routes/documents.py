@@ -243,6 +243,8 @@ async def upload_document(
                 await asyncio.to_thread(doc_record.undo_keep, company_docs_dir, replaced)
             raise unreadable_document_error(safe_filename, exc) from exc
         except BaseException:  # cancelled too: the change never happened
+            # It may have written before failing: put the index back too.
+            await _index_as_was(store, company_docs_dir, safe_filename, replaced)
             if replaced:
                 await asyncio.to_thread(doc_record.undo_keep, company_docs_dir, replaced)
             raise
@@ -572,6 +574,8 @@ async def put_back_earlier_document(
                     await asyncio.to_thread(doc_record.undo_keep, docs_dir, replaced)
                 raise unreadable_document_error(filename, exc) from exc
             except BaseException:  # cancelled too: the change never happened
+                # It may have written before failing: put the index back too.
+                await _index_as_was(_store(request), docs_dir, filename, replaced)
                 if replaced:
                     await asyncio.to_thread(doc_record.undo_keep, docs_dir, replaced)
                 raise

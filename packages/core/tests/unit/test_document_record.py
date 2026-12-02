@@ -655,3 +655,24 @@ async def test_a_step_cancelled_mid_thread_runs_to_its_end() -> None:
 
     with pytest.raises(OSError):
         await documents._through(broken)
+
+
+def test_a_replace_whose_indexing_fails_part_way_puts_the_index_back(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.knowledge import loader
+
+    client = TestClient(env["client"].app, raise_server_exceptions=False)
+    _upload(client, b"# Payroll v1", domain="finance")
+    real = loader.ingest_file
+
+    async def half(**kwargs: Any) -> int:
+        await real(**kwargs)  # wrote the new chunks, then failed
+        raise RuntimeError("store hiccup")
+
+    monkeypatch.setattr(loader, "ingest_file", half)
+    assert _upload(client, b"# Payroll v2", domain="marketing").status_code == 500
+    monkeypatch.setattr(loader, "ingest_file", real)
+
+    assert (env["docs"] / "plan.md").read_bytes() == b"# Payroll v1"
+    assert {m["domain"] for m in env["store"].added if m["filename"] == "plan.md"} == {"finance"}
