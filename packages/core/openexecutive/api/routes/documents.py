@@ -117,6 +117,10 @@ async def upload_document(
         )
 
     tmp_path = await _stage_upload(file, ext)
+    from openexecutive.knowledge import doc_record
+
+    who = _who(request)
+    replaced = None
 
     try:
         from openexecutive.config import get_settings
@@ -130,6 +134,20 @@ async def upload_document(
             if request and hasattr(request.app.state, "store")
             else ChromaDBStore(persist_directory=settings.vector_store_path)
         )
+
+        company_docs_dir = settings.company_profile_path.parent / "docs"
+        # A document of this name is about to be replaced: keep the one
+        # there now as an earlier copy first, so it can be put back.
+        try:
+            replaced = await asyncio.to_thread(
+                doc_record.keep_earlier, company_docs_dir, safe_filename, "replaced", who
+            )
+        except OSError as exc:
+            logger.exception("documents: couldn't keep the earlier copy of %r", safe_filename)
+            raise HTTPException(
+                status_code=500,
+                detail=f"Couldn't keep a copy of the {safe_filename} already there, so nothing was changed.",
+            ) from exc
 
         # `source_name` — NOT tmp_path.name. The temp file is only a staging
         # buffer so the PDF/DOCX extractors have a real path to open; the
@@ -150,13 +168,24 @@ async def upload_document(
         except IsolatedError as exc:
             # A Word/Excel parse that failed, died or ran out of time, or any
             # file every parser was too busy to try (a PDF otherwise never
-            # raises: it comes back empty, with a note).
+            # raises: it comes back empty, with a note). The document already
+            # there is untouched, so it keeps its record.
+            if replaced:
+                await asyncio.to_thread(doc_record.undo_keep, company_docs_dir, replaced)
             raise unreadable_document_error(safe_filename, exc) from exc
 
-        company_docs_dir = settings.company_profile_path.parent / "docs"
         company_docs_dir.mkdir(parents=True, exist_ok=True)
         dest = company_docs_dir / safe_filename
         await asyncio.to_thread(shutil.copyfile, tmp_path, dest)
+        await asyncio.to_thread(
+            doc_record.record_added, company_docs_dir, safe_filename, who, domain=domain
+        )
+        _log_change(
+            "replaced" if replaced else "added",
+            safe_filename,
+            who,
+            earlier_id=replaced["id"] if replaced else None,
+        )
 
         # Fire the proactive-alerts pipeline. Body is a best-effort excerpt
         # for triage context; PDFs/docx won't decode cleanly and that's fine —
@@ -238,11 +267,188 @@ async def list_documents(request: Request = None) -> dict:  # type: ignore[assig
     docs_dir = settings.company_profile_path.parent / "docs"
     docs = list_company_docs(docs_dir)
     domains = await asyncio.to_thread(_upload_domains, _store(request)) if docs else {}
+    from openexecutive.knowledge.doc_record import added_by
+
+    added = await asyncio.to_thread(added_by, docs_dir) if docs else {}
     return {
         "documents": [
-            {**doc, "source": "upload", "domain": domains.get(doc["filename"])} for doc in docs
+            {
+                **doc,
+                "source": "upload",
+                "domain": domains.get(doc["filename"]),
+                "added_by": (added.get(doc["filename"]) or {}).get("name"),
+            }
+            for doc in docs
         ]
     }
+
+
+# ---------------------------------------------------------------------------
+# Earlier copies: a document replaced by a new upload of the same name, or
+# removed, is kept (``knowledge.doc_record``) so anyone can read it and put it
+# back. Declared before ``/documents/{filename}`` so "earlier" is never read
+# as an uploaded file's name.
+# ---------------------------------------------------------------------------
+
+
+def _docs_dir() -> Path:
+    from openexecutive.config import get_settings
+
+    return get_settings().company_profile_path.parent / "docs"
+
+
+def _who(request: Request | None) -> Any:
+    """Who is making this change, from the signed-in caller."""
+    from openexecutive.knowledge.doc_record import Who, who_for_person
+
+    if request is None:
+        return Who()
+    from openexecutive.api.routes.chat import _resolve_caller_person_id
+
+    return who_for_person(_resolve_caller_person_id(request))
+
+
+def _log_change(how: str, filename: str, who: Any, *, earlier_id: str | None = None) -> None:
+    """An Activity row for a change to the company documents."""
+    try:
+        from openexecutive.audit import log_event
+
+        by = who.name or "Someone"
+        verbs = {
+            "added": "added",
+            "replaced": "uploaded a new version of",
+            "removed": "removed",
+            "put_back": "put back an earlier copy of",
+        }
+        log_event(
+            "company_document_changed",
+            f"{by} {verbs.get(how, how)} {filename}",
+            actor="user",
+            details={
+                "how": how,
+                "filename": filename,
+                "person_id": who.person_id,
+                "earlier_id": earlier_id,
+            },
+        )
+    except Exception:
+        logger.warning("documents: couldn't log the change to %r", filename, exc_info=True)
+
+
+def _entry_out(e: dict[str, Any]) -> dict[str, Any]:
+    _by = e.get("by")
+    by: dict[str, Any] = _by if isinstance(_by, dict) else {}
+    _first = e.get("added_by")
+    first: dict[str, Any] = _first if isinstance(_first, dict) else {}
+    return {
+        "id": e["id"],
+        "filename": e["filename"],
+        "how": e.get("how"),
+        "by": by.get("name"),
+        "at": e.get("at"),
+        "added_by": first.get("name"),
+        "added_at": e.get("added_at"),
+        "size_bytes": e.get("size_bytes"),
+    }
+
+
+@router.get("/documents/earlier")
+async def list_earlier_documents() -> dict:
+    """Earlier copies of replaced or removed documents, newest first."""
+    from openexecutive.knowledge.doc_record import earlier_copies
+
+    rows = await asyncio.to_thread(earlier_copies, _docs_dir())
+    return {"earlier": [_entry_out(e) for e in rows]}
+
+
+def _earlier_or_404(entry_id: str) -> tuple[dict[str, Any], Path]:
+    from openexecutive.knowledge.doc_record import earlier_path, find_earlier
+
+    docs_dir = _docs_dir()
+    entry = find_earlier(docs_dir, entry_id)
+    path = earlier_path(docs_dir, entry) if entry else None
+    if entry is None or path is None:
+        raise HTTPException(status_code=404, detail="Earlier copy not found")
+    return entry, path
+
+
+@router.get("/documents/earlier/{entry_id}", response_model=CompanyDocContent)
+async def get_earlier_document(entry_id: str) -> CompanyDocContent:
+    """An earlier copy's text, as the document page shows a document's."""
+    from openexecutive.knowledge.isolated import IsolatedError
+    from openexecutive.knowledge.loader import extract_text_from_file_async
+
+    entry, path = _earlier_or_404(entry_id)
+    filename = str(entry["filename"])
+    # Read through a copy named like the document: the readers pick the
+    # parser by the file's own suffix.
+    with tempfile.TemporaryDirectory() as tmp:
+        named = Path(tmp) / filename
+        await asyncio.to_thread(shutil.copyfile, path, named)
+        try:
+            content = await extract_text_from_file_async(named, busy_raises=True)
+        except IsolatedError as exc:
+            raise unreadable_document_error(filename, exc) from exc
+    if not content.strip():
+        content = "_No text could be read from this document._"
+    return CompanyDocContent(filename=filename, content=content)
+
+
+@router.post("/documents/earlier/{entry_id}/put-back", response_model=DocumentUploadResponse)
+async def put_back_earlier_document(
+    entry_id: str,
+    request: Request = None,  # type: ignore[assignment]
+) -> DocumentUploadResponse:
+    """Put an earlier copy back under its name. A document of that name
+    there now is kept as an earlier copy in turn, so nothing is lost."""
+    from openexecutive.knowledge import doc_record
+    from openexecutive.knowledge.isolated import IsolatedError
+    from openexecutive.knowledge.loader import UPLOAD_DOMAINS, ingest_file
+    from openexecutive.knowledge.store import ChromaDBStore
+
+    entry, path = _earlier_or_404(entry_id)
+    filename = str(entry["filename"])
+    domain = entry.get("domain") if entry.get("domain") in UPLOAD_DOMAINS else "general"
+    docs_dir = _docs_dir()
+    who = _who(request)
+    try:
+        replaced = await asyncio.to_thread(
+            doc_record.keep_earlier, docs_dir, filename, "replaced", who
+        )
+    except OSError as exc:
+        logger.exception("documents: couldn't keep the earlier copy of %r", filename)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Couldn't keep a copy of the {filename} there now, so nothing was changed.",
+        ) from exc
+
+    with tempfile.TemporaryDirectory() as tmp:
+        staged = Path(tmp) / filename
+        await asyncio.to_thread(shutil.copyfile, path, staged)
+        try:
+            chunks_indexed = await ingest_file(
+                path=staged,
+                store=_store(request),
+                domain=str(domain),
+                collection=ChromaDBStore.COMPANY_COLLECTION,
+                source_name=filename,
+                busy_raises=True,
+            )
+        except IsolatedError as exc:
+            if replaced:
+                await asyncio.to_thread(doc_record.undo_keep, docs_dir, replaced)
+            raise unreadable_document_error(filename, exc) from exc
+        docs_dir.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(shutil.copyfile, staged, docs_dir / filename)
+
+    await asyncio.to_thread(doc_record.record_put_back, docs_dir, entry, who)
+    await asyncio.to_thread(doc_record.forget_earlier, docs_dir, entry_id)
+    _log_change(
+        "put_back", filename, who, earlier_id=replaced["id"] if replaced else None
+    )
+    return DocumentUploadResponse(
+        filename=filename, chunks_indexed=chunks_indexed, domain=str(domain), status="indexed"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -487,6 +693,19 @@ async def delete_document(
     if not path.exists():
         raise HTTPException(status_code=404, detail="Document not found")
 
+    # Kept as an earlier copy first, so it can be put back.
+    from openexecutive.knowledge import doc_record
+
+    who = _who(request)
+    try:
+        kept = await asyncio.to_thread(doc_record.keep_earlier, docs_dir, safe, "removed", who)
+    except OSError as exc:
+        logger.exception("documents: couldn't keep the earlier copy of %r", safe)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Couldn't keep a copy of {safe}, so it wasn't removed.",
+        ) from exc
+
     store = (
         request.app.state.store
         if request and hasattr(request.app.state, "store")
@@ -497,4 +716,5 @@ async def delete_document(
         where={"filename": safe},
     )
     path.unlink()
-    return {"deleted": safe}
+    _log_change("removed", safe, who, earlier_id=kept["id"] if kept else None)
+    return {"deleted": safe, "earlier_id": kept["id"] if kept else None}

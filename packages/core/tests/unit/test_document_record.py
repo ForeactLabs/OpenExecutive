@@ -1,0 +1,202 @@
+"""Company documents say who added them, and a replaced or removed one is
+kept as an earlier copy anyone can read and put back
+(``knowledge.doc_record``, ``api/routes/documents.py``)."""
+
+from __future__ import annotations
+
+import io
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from openexecutive.api.routes import documents
+from openexecutive.knowledge import doc_record
+from openexecutive.knowledge.doc_record import Who
+
+from ._fake_store import FakeStore
+
+PEOPLE = {1: "Dana Reyes", 2: "Sam Ortiz"}
+
+
+@pytest.fixture
+def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    monkeypatch.setenv("VECTOR_STORE_PATH", str(tmp_path / "chroma"))
+    monkeypatch.setenv("COMPANY_PROFILE_PATH", str(tmp_path / "company" / "profile.yaml"))
+    monkeypatch.setattr("openexecutive.alerts.pipeline.schedule_evaluation", lambda *a, **k: None)
+    caller: dict[str, int | None] = {"id": 1}
+    monkeypatch.setattr(
+        "openexecutive.api.routes.chat._resolve_caller_person_id", lambda request: caller["id"]
+    )
+    monkeypatch.setattr(
+        doc_record,
+        "who_for_person",
+        lambda pid: Who(person_id=pid, name=PEOPLE.get(pid) if pid is not None else None),
+    )
+    events: list[tuple[str, str, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        "openexecutive.audit.log_event",
+        lambda event_type, summary, **k: events.append((event_type, summary, k.get("details") or {})),
+    )
+    app = FastAPI()
+    app.include_router(documents.router)
+    app.state.store = FakeStore()
+    return {
+        "client": TestClient(app),
+        "caller": caller,
+        "events": events,
+        "docs": tmp_path / "company" / "docs",
+        "store": app.state.store,
+    }
+
+
+def _upload(client: TestClient, body: bytes, name: str = "plan.md", domain: str = "finance") -> Any:
+    files = {"file": (name, io.BytesIO(body), "text/markdown")}
+    return client.post("/documents", files=files, data={"domain": domain})
+
+
+def _listed(client: TestClient) -> dict[str, Any]:
+    return {d["filename"]: d for d in client.get("/documents").json()["documents"]}
+
+
+def test_the_list_says_who_added_each_document(env: dict[str, Any]) -> None:
+    client = env["client"]
+    assert _upload(client, b"# Plan\nGrow 30%.").status_code == 200
+    env["caller"]["id"] = 2
+    assert _upload(client, b"# Notes", name="notes.md").status_code == 200
+
+    listed = _listed(client)
+    assert listed["plan.md"]["added_by"] == "Dana Reyes"
+    assert listed["notes.md"]["added_by"] == "Sam Ortiz"
+    assert [e[2]["how"] for e in env["events"]] == ["added", "added"]
+    assert all(e[0] == "company_document_changed" for e in env["events"])
+
+
+def test_the_record_and_copies_are_not_listed_as_documents(env: dict[str, Any]) -> None:
+    client = env["client"]
+    _upload(client, b"v1")
+    _upload(client, b"v2")
+
+    assert set(_listed(client)) == {"plan.md"}
+    assert (env["docs"] / doc_record.RECORD_NAME).is_file()
+    assert (env["docs"] / doc_record.EARLIER_DIR).is_dir()
+
+
+def test_a_new_version_keeps_the_one_it_replaced(env: dict[str, Any]) -> None:
+    client = env["client"]
+    _upload(client, b"# Plan\nGrow revenue 30%.")
+    env["caller"]["id"] = 2
+    _upload(client, b"# Plan\nCut every budget.")
+
+    assert (env["docs"] / "plan.md").read_bytes() == b"# Plan\nCut every budget."
+    assert _listed(client)["plan.md"]["added_by"] == "Sam Ortiz"
+    earlier = client.get("/documents/earlier").json()["earlier"]
+    assert len(earlier) == 1
+    e = earlier[0]
+    assert e["filename"] == "plan.md"
+    assert e["how"] == "replaced"
+    assert e["by"] == "Sam Ortiz"
+    assert e["added_by"] == "Dana Reyes"
+    assert "Grow revenue 30%." in client.get(f"/documents/earlier/{e['id']}").json()["content"]
+    assert env["events"][-1][1] == "Sam Ortiz uploaded a new version of plan.md"
+
+
+def test_a_removed_document_is_kept_and_can_be_put_back(env: dict[str, Any]) -> None:
+    client = env["client"]
+    _upload(client, b"# Plan\nGrow revenue 30%.", domain="finance")
+    env["caller"]["id"] = 2
+
+    resp = client.delete("/documents/plan.md")
+    assert resp.status_code == 200
+    earlier_id = resp.json()["earlier_id"]
+    assert "plan.md" not in _listed(client)
+    assert "plan.md" not in env["store"].filenames()
+    assert env["events"][-1][1] == "Sam Ortiz removed plan.md"
+
+    put = client.post(f"/documents/earlier/{earlier_id}/put-back")
+    assert put.status_code == 200, put.text
+    assert put.json()["domain"] == "finance"
+    assert (env["docs"] / "plan.md").read_bytes() == b"# Plan\nGrow revenue 30%."
+    assert "plan.md" in env["store"].filenames()
+    # Still Dana's document; the copy it came from is used up.
+    assert _listed(client)["plan.md"]["added_by"] == "Dana Reyes"
+    assert client.get("/documents/earlier").json()["earlier"] == []
+    assert env["events"][-1][2]["how"] == "put_back"
+
+
+def test_putting_back_over_a_newer_version_keeps_that_one_too(env: dict[str, Any]) -> None:
+    client = env["client"]
+    _upload(client, b"v1")
+    _upload(client, b"v2")
+    first = client.get("/documents/earlier").json()["earlier"][0]
+
+    assert client.post(f"/documents/earlier/{first['id']}/put-back").status_code == 200
+
+    assert (env["docs"] / "plan.md").read_bytes() == b"v1"
+    left = client.get("/documents/earlier").json()["earlier"]
+    assert len(left) == 1
+    assert client.get(f"/documents/earlier/{left[0]['id']}").json()["content"].strip() == "v2"
+
+
+def test_an_unknown_earlier_copy_is_a_404(env: dict[str, Any]) -> None:
+    client = env["client"]
+    assert client.get("/documents/earlier/nope").status_code == 404
+    assert client.post("/documents/earlier/nope/put-back").status_code == 404
+
+
+def test_only_the_newest_copies_of_a_name_are_kept(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(doc_record, "KEEP_PER_DOCUMENT", 2)
+    client = env["client"]
+    for n in range(4):
+        _upload(client, f"v{n}".encode())
+    _upload(client, b"other", name="other.md")
+
+    earlier = client.get("/documents/earlier").json()["earlier"]
+    texts = [client.get(f"/documents/earlier/{e['id']}").json()["content"].strip() for e in earlier]
+    assert texts == ["v2", "v1"]
+    assert len(list((env["docs"] / doc_record.EARLIER_DIR).iterdir())) == 2
+
+
+def test_a_copy_that_cannot_be_kept_leaves_the_document_alone(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = env["client"]
+    _upload(client, b"v1")
+
+    def broken(*a: Any, **k: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(doc_record, "keep_earlier", broken)
+    assert _upload(client, b"v2").status_code == 500
+    assert client.delete("/documents/plan.md").status_code == 500
+    assert (env["docs"] / "plan.md").read_bytes() == b"v1"
+
+
+def test_an_unreadable_new_version_leaves_the_old_one_and_its_record(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.knowledge import loader
+    from openexecutive.knowledge.isolated import IsolatedError
+
+    client = env["client"]
+    _upload(client, b"v1")
+
+    async def unreadable(*a: Any, **k: Any) -> int:
+        raise IsolatedError("ValueError")
+
+    monkeypatch.setattr(loader, "ingest_file", unreadable)
+    env["caller"]["id"] = 2
+    assert _upload(client, b"v2").status_code == 422
+
+    assert (env["docs"] / "plan.md").read_bytes() == b"v1"
+    assert _listed(client)["plan.md"]["added_by"] == "Dana Reyes"
+    assert client.get("/documents/earlier").json()["earlier"] == []
+
+
+def test_a_record_pointing_outside_the_folder_is_ignored(tmp_path: Path) -> None:
+    entry = {"id": "../../x", "filename": "plan.md"}
+    assert doc_record.earlier_path(tmp_path, entry) is None

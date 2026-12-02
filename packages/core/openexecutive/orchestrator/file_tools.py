@@ -353,7 +353,22 @@ async def _documents(item: Any, name: str) -> dict[str, Any]:
     except IsolatedError as exc:
         (docs / name).unlink(missing_ok=True)
         raise SaveFailed("The file couldn't be read.") from exc
+    _record_added(docs, name)
     return {"name": name, "link": "", "where": "Documents on the Knowledge page"}
+
+
+def _record_added(docs: Any, name: str) -> None:
+    """Note on the documents list who asked for the file to be saved
+    (``knowledge.doc_record``). Never raises: the file is already saved."""
+    try:
+        from openexecutive.knowledge.doc_record import record_added, who_for_person
+        from openexecutive.orchestrator.schedule_tools import current_session
+
+        person_id = getattr(current_session.get(), "caller_person_id", None)
+        who = who_for_person(int(person_id) if person_id is not None else None)
+        record_added(docs, name, who, domain="general")
+    except Exception:
+        logger.warning("save_file: couldn't note who added %r", name, exc_info=True)
 
 
 async def handle_save_file(tool_input: dict[str, Any]) -> str:

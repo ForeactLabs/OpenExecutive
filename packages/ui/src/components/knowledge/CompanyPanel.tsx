@@ -7,6 +7,10 @@ import remarkGfm from "remark-gfm";
 import {
   deleteDocument,
   getDocument,
+  getEarlierDocument,
+  listEarlierDocuments,
+  putBackEarlierDocument,
+  type EarlierDoc,
   getSyncedDocument,
   listDocuments,
   listUnansweredQuestions,
@@ -24,6 +28,8 @@ import {
 import {
   SOURCE_LABELS,
   acceptsDrop,
+  addedLine,
+  earlierLine,
   dragLeavesPanel,
   dropLandsOnPanel,
   filterDocs,
@@ -49,6 +55,8 @@ interface CompanyPanelProps {
 }
 
 interface Viewing {
+  /** Set when this is an earlier copy rather than a current document. */
+  earlier?: string;
   source: DocSource;
   name: string;
   url: string | null;
@@ -106,10 +114,22 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
     });
   }, []);
 
+  const [earlier, setEarlier] = useState<EarlierDoc[]>([]);
+  const [showEarlier, setShowEarlier] = useState(false);
+
+  const loadEarlier = useCallback(async () => {
+    try {
+      setEarlier(await listEarlierDocuments());
+    } catch {
+      // The documents still list; earlier copies just aren't shown.
+    }
+  }, []);
+
   const loadAll = useCallback(async () => {
     try {
       const [docs, srcs] = await Promise.all([listDocuments(), listSyncSources()]);
       setUploads(docs);
+      loadEarlier();
       setSources(srcs);
       // A source that was connected once keeps its files listed until the
       // next sync purges them, so list any source with a run on record.
@@ -119,7 +139,7 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
     } finally {
       setLoaded(true);
     }
-  }, [loadSynced]);
+  }, [loadSynced, loadEarlier]);
 
   useEffect(() => {
     loadAll();
@@ -203,16 +223,55 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
     } catch {
       setError("Failed to refresh documents");
     }
+    loadEarlier();
   }
 
   async function handleDelete(row: DocRow) {
-    if (!confirm(`Delete "${row.name}"? The Executive will stop using it.`)) return;
+    if (
+      !confirm(
+        `Delete "${row.name}"? The Executive will stop using it. A copy is kept under Earlier copies, so it can be put back.`
+      )
+    )
+      return;
     setError(null);
     try {
       await deleteDocument(row.ref);
       setUploads((prev) => prev.filter((d) => d.filename !== row.ref));
+      loadEarlier();
     } catch {
       setError("Failed to delete document");
+    }
+  }
+
+  async function handleViewEarlier(e: EarlierDoc) {
+    setError(null);
+    setViewLoading(`earlier:${e.id}`);
+    try {
+      const doc = await getEarlierDocument(e.id);
+      setViewing({ earlier: earlierLine(e), source: "upload", name: doc.filename, url: null, content: doc.content });
+    } catch {
+      setError("Failed to load the earlier copy");
+    } finally {
+      setViewLoading(null);
+    }
+  }
+
+  async function handlePutBack(e: EarlierDoc) {
+    const current = uploads.some((d) => d.filename === e.filename);
+    const note = current
+      ? ` The ${e.filename} there now is kept as an earlier copy in its place.`
+      : "";
+    if (!confirm(`Put back this copy of "${e.filename}"?${note}`)) return;
+    setError(null);
+    setViewLoading(`earlier:${e.id}`);
+    try {
+      await putBackEarlierDocument(e.id);
+      setUploads(await listDocuments());
+      await loadEarlier();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to put the earlier copy back");
+    } finally {
+      setViewLoading(null);
     }
   }
 
@@ -415,6 +474,32 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
         </div>
       )}
 
+      {earlier.length > 0 && (
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={() => setShowEarlier((v) => !v)}
+            aria-expanded={showEarlier}
+            className="text-sm font-medium text-fg-muted hover:text-fg"
+          >
+            {showEarlier ? "Hide" : "Show"} earlier copies ({earlier.length})
+          </button>
+          {showEarlier && (
+            <ul className="divide-y divide-line rounded-2xl border border-line bg-surface-elevated">
+              {earlier.map((e) => (
+                <EarlierRow
+                  key={e.id}
+                  doc={e}
+                  loading={viewLoading === `earlier:${e.id}`}
+                  onView={() => handleViewEarlier(e)}
+                  onPutBack={() => handlePutBack(e)}
+                />
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
     </div>
       <Viewer doc={viewing} onClose={() => setViewing(null)} />
     </>
@@ -527,7 +612,8 @@ function DocListRow({
 }) {
   const details: string[] = [];
   if (row.source === "upload") {
-    if (row.addedAt) details.push(`Added ${new Date(row.addedAt).toLocaleDateString()}`);
+    const added = addedLine(row.addedAt, row.addedBy);
+    if (added) details.push(added);
     if (row.sizeBytes !== null) details.push(formatSize(row.sizeBytes));
   } else {
     if (!row.indexed)
@@ -584,6 +670,43 @@ function DocListRow({
   );
 }
 
+// A document someone replaced or removed: what happened, who first added it,
+// and a way to read it or put it back.
+function EarlierRow({
+  doc,
+  loading,
+  onView,
+  onPutBack,
+}: {
+  doc: EarlierDoc;
+  loading: boolean;
+  onView: () => void;
+  onPutBack: () => void;
+}) {
+  const details = [earlierLine(doc)];
+  if (doc.added_by) details.push(`first added by ${doc.added_by}`);
+  if (doc.size_bytes !== null) details.push(formatSize(doc.size_bytes));
+  return (
+    <li className="flex items-center gap-3 sm:gap-4 px-4 sm:px-5 py-3.5">
+      <div className="min-w-0 flex-1">
+        <p className="text-[15px] text-fg font-semibold truncate">{doc.filename}</p>
+        <p className="text-sm text-fg-muted mt-0.5 truncate">{details.join(" · ")}</p>
+      </div>
+      <div className="flex items-center gap-1 flex-shrink-0">
+        <Button size="sm" className="!h-10" onClick={onView} disabled={loading}>
+          <span className="inline-flex items-center gap-2">
+            {loading && <Spinner />}
+            View
+          </span>
+        </Button>
+        <Button size="sm" className="!h-10" onClick={onPutBack} disabled={loading}>
+          Put back
+        </Button>
+      </div>
+    </li>
+  );
+}
+
 function Viewer({ doc, onClose }: { doc: Viewing | null; onClose: () => void }) {
   return (
     <SidePanel
@@ -593,7 +716,9 @@ function Viewer({ doc, onClose }: { doc: Viewing | null; onClose: () => void }) 
       title={<span className="block truncate">{doc?.name}</span>}
       subtitle={
         doc
-          ? doc.source === "upload"
+          ? doc.earlier
+            ? `Earlier copy · ${doc.earlier}`
+            : doc.source === "upload"
             ? "Uploaded document"
             : `From ${SOURCE_LABELS[doc.source]}`
           : undefined

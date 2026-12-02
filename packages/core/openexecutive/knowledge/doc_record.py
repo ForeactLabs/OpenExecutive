@@ -1,0 +1,240 @@
+"""Who added each company document, and the earlier copies of replaced or
+removed ones.
+
+Company documents (``company/docs``) are open to every teammate: anyone may
+add one, upload a new version under the same name, or remove one. The
+Executive reads them as the company's curated documents, so the list says
+who put each one there, and a replaced or removed document is kept as an
+earlier copy anyone can look at and put back.
+
+Both live beside the documents, in names the listing skips
+(``loader._company_doc_names`` leaves out dotfiles and folders):
+
+- ``.record.json``: ``{"added": {filename: entry}, "earlier": [entry, ...]}``
+- ``.earlier/<id>__<filename>``: the earlier copies' files.
+
+The newest ``KEEP_PER_DOCUMENT`` earlier copies of each name are kept; older
+ones are removed when a newer one is kept.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import secrets
+import shutil
+import threading
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+
+logger = logging.getLogger(__name__)
+
+RECORD_NAME = ".record.json"
+EARLIER_DIR = ".earlier"
+KEEP_PER_DOCUMENT = 10
+
+How = Literal["replaced", "removed"]
+
+_LOCK = threading.Lock()
+
+
+@dataclass(frozen=True, slots=True)
+class Who:
+    """The person behind a change: their People id and name, when known."""
+
+    person_id: int | None = None
+    name: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"person_id": self.person_id, "name": self.name}
+
+
+def who_for_person(person_id: int | None) -> Who:
+    """``Who`` for a People id, with their name. Never raises: a roster that
+    can't be read leaves the name unset."""
+    if person_id is None:
+        return Who()
+    try:
+        from openexecutive.people.store import get_person
+
+        person = get_person(person_id)
+    except Exception:
+        logger.warning("doc_record: couldn't read person %s", person_id, exc_info=True)
+        person = None
+    return Who(person_id=person_id, name=person.full_name if person else None)
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _read(docs_dir: Path) -> dict[str, Any]:
+    path = docs_dir / RECORD_NAME
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        data = {}
+    except (OSError, ValueError):
+        logger.warning("doc_record: %s is unreadable; starting a new record", path, exc_info=True)
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    added = data.get("added")
+    earlier = data.get("earlier")
+    return {
+        "added": added if isinstance(added, dict) else {},
+        "earlier": earlier if isinstance(earlier, list) else [],
+    }
+
+
+def _write(docs_dir: Path, data: dict[str, Any]) -> None:
+    docs_dir.mkdir(parents=True, exist_ok=True)
+    path = docs_dir / RECORD_NAME
+    tmp = path.with_name(f"{RECORD_NAME}.{secrets.token_hex(4)}.tmp")
+    tmp.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
+    tmp.replace(path)
+
+
+def record_added(docs_dir: Path, filename: str, who: Who, *, domain: str | None = None) -> None:
+    """Note that ``who`` just put ``filename`` in the documents."""
+    with _LOCK:
+        data = _read(docs_dir)
+        data["added"][filename] = {**who.as_dict(), "at": _now(), "domain": domain}
+        _write(docs_dir, data)
+
+
+def record_put_back(docs_dir: Path, entry: dict[str, Any], who: Who) -> None:
+    """Note that ``who`` put an earlier copy back: it is still the document
+    its first person added, now with who put it back."""
+    _first = entry.get("added_by")
+    first: dict[str, Any] = _first if isinstance(_first, dict) else {}
+    with _LOCK:
+        data = _read(docs_dir)
+        data["added"][str(entry["filename"])] = {
+            "person_id": first.get("person_id"),
+            "name": first.get("name"),
+            "at": entry.get("added_at"),
+            "domain": entry.get("domain"),
+            "put_back_by": who.as_dict(),
+            "put_back_at": _now(),
+        }
+        _write(docs_dir, data)
+
+
+def added_by(docs_dir: Path) -> dict[str, dict[str, Any]]:
+    """filename → who added it (``person_id``, ``name``, ``at``, ``domain``)."""
+    with _LOCK:
+        return dict(_read(docs_dir)["added"])
+
+
+def keep_earlier(docs_dir: Path, filename: str, how: How, who: Who) -> dict[str, Any] | None:
+    """Copy ``filename`` aside before it is replaced or removed, and note who
+    did it. Returns the earlier copy's entry, or None when there was no such
+    document. Raises ``OSError`` when the copy can't be written, so the
+    caller doesn't go on to lose the only copy."""
+    current = docs_dir / filename
+    if not current.is_file():
+        return None
+    entry_id = f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}-{secrets.token_hex(3)}"
+    earlier_dir = docs_dir / EARLIER_DIR
+    earlier_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(current, earlier_dir / f"{entry_id}__{filename}")
+    with _LOCK:
+        data = _read(docs_dir)
+        added = data["added"].pop(filename, None) or {}
+        entry = {
+            "id": entry_id,
+            "filename": filename,
+            "how": how,
+            "by": who.as_dict(),
+            "at": _now(),
+            "added_by": {"person_id": added.get("person_id"), "name": added.get("name")},
+            "added_at": added.get("at"),
+            "domain": added.get("domain"),
+        }
+        data["earlier"].append(entry)
+        data["earlier"] = _prune(earlier_dir, data["earlier"], filename)
+        _write(docs_dir, data)
+    return entry
+
+
+def _prune(earlier_dir: Path, entries: list[Any], filename: str) -> list[Any]:
+    """Keep the newest ``KEEP_PER_DOCUMENT`` copies of ``filename``."""
+    same = [e for e in entries if isinstance(e, dict) and e.get("filename") == filename]
+    drop = same[:-KEEP_PER_DOCUMENT] if len(same) > KEEP_PER_DOCUMENT else []
+    for e in drop:
+        (earlier_dir / f"{e['id']}__{filename}").unlink(missing_ok=True)
+    dropped = {id(e) for e in drop}
+    return [e for e in entries if id(e) not in dropped]
+
+
+def earlier_copies(docs_dir: Path) -> list[dict[str, Any]]:
+    """Every earlier copy still on disk, newest first, with its size."""
+    with _LOCK:
+        entries = _read(docs_dir)["earlier"]
+    out: list[dict[str, Any]] = []
+    for e in reversed(entries):
+        if not isinstance(e, dict) or not isinstance(e.get("id"), str):
+            continue
+        path = earlier_path(docs_dir, e)
+        if path is None:
+            continue
+        out.append({**e, "size_bytes": path.stat().st_size})
+    return out
+
+
+def find_earlier(docs_dir: Path, entry_id: str) -> dict[str, Any] | None:
+    with _LOCK:
+        entries = _read(docs_dir)["earlier"]
+    for e in entries:
+        if isinstance(e, dict) and e.get("id") == entry_id:
+            return e
+    return None
+
+
+def earlier_path(docs_dir: Path, entry: dict[str, Any]) -> Path | None:
+    """The earlier copy's file, or None when it is gone or its name isn't a
+    bare filename (a hand-edited record can't point outside the folder)."""
+    entry_id, filename = str(entry.get("id") or ""), str(entry.get("filename") or "")
+    name = f"{entry_id}__{filename}"
+    if not entry_id or not filename or Path(name).name != name or name.startswith("."):
+        return None
+    path = docs_dir / EARLIER_DIR / name
+    return path if path.is_file() else None
+
+
+def undo_keep(docs_dir: Path, entry: dict[str, Any]) -> None:
+    """Take back a ``keep_earlier`` whose change then failed: the document
+    is still there as it was, so its record returns and the copy goes."""
+    _first = entry.get("added_by")
+    first: dict[str, Any] = _first if isinstance(_first, dict) else {}
+    forget_earlier(docs_dir, str(entry["id"]))
+    if first.get("person_id") is None and first.get("name") is None and not entry.get("added_at"):
+        return
+    with _LOCK:
+        data = _read(docs_dir)
+        data["added"][str(entry["filename"])] = {
+            "person_id": first.get("person_id"),
+            "name": first.get("name"),
+            "at": entry.get("added_at"),
+            "domain": entry.get("domain"),
+        }
+        _write(docs_dir, data)
+
+
+def forget_earlier(docs_dir: Path, entry_id: str) -> None:
+    """Drop an earlier copy that was put back (its file and its entry)."""
+    with _LOCK:
+        data = _read(docs_dir)
+        keep: list[Any] = []
+        for e in data["earlier"]:
+            if isinstance(e, dict) and e.get("id") == entry_id:
+                path = earlier_path(docs_dir, e)
+                if path is not None:
+                    path.unlink(missing_ok=True)
+                continue
+            keep.append(e)
+        data["earlier"] = keep
+        _write(docs_dir, data)
