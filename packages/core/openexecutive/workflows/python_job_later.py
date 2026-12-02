@@ -123,7 +123,17 @@ async def wait_or_carry_on(work: Coroutine[Any, Any, str], *, label: str) -> str
         person_id=getattr(session, "caller_person_id", None), label=label, started=time.monotonic(),
     )
     asker = _asker(session)
-    await asyncio.to_thread(_record, job)
+    recorded: asyncio.Task[None] = asyncio.create_task(asyncio.to_thread(_record, job))
+    _tasks.add(recorded)
+    recorded.add_done_callback(_tasks.discard)
+    try:
+        await asyncio.shield(recorded)
+    except asyncio.CancelledError:
+        # Stopped just as the minute ran out: the job stops too, and its row
+        # goes once it is written.
+        task.cancel()
+        recorded.add_done_callback(lambda _: _start(asyncio.to_thread(_forget, job.job_id)))
+        raise
     _tasks.add(task)
     task.add_done_callback(lambda t: _start(_after(t, job, asker)))
     return json.dumps({

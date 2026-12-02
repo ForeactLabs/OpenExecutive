@@ -233,3 +233,54 @@ def test_the_turn_after_runs_as_the_asker_in_a_fresh_session(db: Path, monkeypat
     assert not session.trusted_alert_ids
     assert '<untrusted_content source="python_job"' in seen["message"]
     assert outside_content._QUOTED_BLOCK.search(seen["message"])
+
+
+def test_stopping_just_as_the_minute_runs_out_stops_the_job_and_clears_its_row(
+    db: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(python_job_later, "WAIT_IN_TURN_S", 0.01)
+    stopped: list[bool] = []
+    slow_record = python_job_later._record
+
+    def _record(job: Any) -> None:
+        import time as _time
+
+        _time.sleep(0.1)
+        slow_record(job)
+
+    monkeypatch.setattr(python_job_later, "_record", _record)
+    forgotten: list[str] = []
+    real_forget = python_job_later._forget
+
+    def _forget(job_id: str) -> None:
+        real_forget(job_id)
+        forgotten.append(job_id)
+
+    monkeypatch.setattr(python_job_later, "_forget", _forget)
+
+    async def go() -> None:
+        async def work() -> str:
+            try:
+                await asyncio.sleep(10)
+            except asyncio.CancelledError:
+                stopped.append(True)
+                raise
+            return "{}"
+
+        token = current_session.set(_web())
+        try:
+            turn = asyncio.create_task(python_job_later.wait_or_carry_on(work(), label="x"))
+            await asyncio.sleep(0.05)  # past the minute, while the row is being written
+            turn.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await turn
+            for _ in range(100):
+                if stopped and forgotten:
+                    break
+                await asyncio.sleep(0.01)
+        finally:
+            current_session.reset(token)
+
+    asyncio.run(go())
+    assert stopped == [True]
+    assert python_job_later.running("chat-1") == []
