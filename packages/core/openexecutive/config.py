@@ -13,9 +13,9 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 # One PYTHON_JOB_EXTRA_LIBRARIES entry: a package name, optionally with its
 # import name when that differs ("scikit-learn (import sklearn)").
 _EXTRA_LIBRARY = re.compile(r"[A-Za-z0-9_.\-]+( \(import [A-Za-z0-9_.]+\))?")
-# One PYTHON_JOB_EXTRA_COMMANDS entry: a command, optionally with a short note
-# on what it is ("soffice (LibreOffice)").
-_EXTRA_COMMAND = re.compile(r"[A-Za-z0-9_.\-]+( \([A-Za-z0-9 .\-]{1,40}\))?")
+# One PYTHON_JOB_EXTRA_COMMANDS entry: a command, optionally with the one-word
+# product it belongs to ("soffice (LibreOffice)"), never free text.
+_EXTRA_COMMAND = re.compile(r"[A-Za-z0-9_.\-]+( \([A-Z][A-Za-z0-9\-]{0,30}\))?")
 _MODULE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
 
 # Walk up from this file to find the repo root .env. If no .env exists
