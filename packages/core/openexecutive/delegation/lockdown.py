@@ -161,8 +161,9 @@ MAIL_TOUCHED_ALLOWED_TOOLS: frozenset[str] = frozenset({
     "remove_watchlist_entry",
     # Only a contact the speaker named this turn (speaker_named_contact).
     "upsert_person",
-    # Only PRIVATE_TURN_MCP_TOOLS: reads, and sends whose every recipient the
-    # gateway checks (mail_touched_withholds).
+    # PRIVATE_TURN_MCP_TOOLS (reads, and sends whose every recipient the
+    # gateway checks) and a connected app's look-up (levels.app_read_runs):
+    # mail_touched_withholds.
     "call_tool",
     # App control (orchestrator/app_control.py): after a mail read every
     # action is a card the speaker taps; the list and the links stay in the app.
