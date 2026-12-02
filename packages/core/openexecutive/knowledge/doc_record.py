@@ -143,8 +143,12 @@ def _write(docs_dir: Path, data: dict[str, Any]) -> None:
     docs_dir.mkdir(parents=True, exist_ok=True)
     path = docs_dir / RECORD_NAME
     tmp = path.with_name(f"{RECORD_NAME}.{secrets.token_hex(4)}.tmp")
-    tmp.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
-    tmp.replace(path)
+    try:
+        tmp.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
+        tmp.replace(path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def record_added(docs_dir: Path, filename: str, who: Who, *, domain: str | None = None) -> None:
@@ -225,6 +229,13 @@ def keep_earlier(
     return entry
 
 
+# Files a change writes beside a document and renames into place: one left
+# behind means the process stopped part way (a restart mid-copy). The listing
+# skips dotfiles, so nothing else would ever remove it.
+LEFTOVER_PATTERNS = (".placing-*", f"{RECORD_NAME}.*.tmp")
+LEFTOVER_AGE = timedelta(hours=1)
+
+
 def prune_quietly(docs_dir: Path) -> None:
     """``prune`` after a change that has already gone through: a failure is
     logged, never turned into an error for that change."""
@@ -232,6 +243,25 @@ def prune_quietly(docs_dir: Path) -> None:
         prune(docs_dir)
     except Exception:
         logger.exception("doc_record: couldn't prune earlier copies in %s", docs_dir)
+    try:
+        remove_leftovers(docs_dir)
+    except Exception:
+        logger.exception("doc_record: couldn't remove leftover files in %s", docs_dir)
+
+
+def remove_leftovers(docs_dir: Path, now: datetime | None = None) -> None:
+    """Remove half-placed files older than ``LEFTOVER_AGE``. A change still
+    under way is far younger than that, so its file is left alone."""
+    cutoff = ((now or datetime.now(UTC)) - LEFTOVER_AGE).timestamp()
+    if not docs_dir.is_dir():
+        return
+    for pattern in LEFTOVER_PATTERNS:
+        for path in docs_dir.glob(pattern):
+            try:
+                if path.is_file() and not path.is_symlink() and path.stat().st_mtime < cutoff:
+                    path.unlink(missing_ok=True)
+            except FileNotFoundError:
+                continue
 
 
 def prune(docs_dir: Path, now: datetime | None = None) -> None:

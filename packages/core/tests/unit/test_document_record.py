@@ -682,3 +682,35 @@ async def test_names_that_differ_only_by_case_share_a_lock() -> None:
     assert doc_record.lock_for("Plan.pdf") is doc_record.lock_for("plan.pdf")
     async with doc_record.lock_for("Plan.pdf"):
         assert doc_record._changing("plan.pdf")
+
+
+def test_leftover_half_placed_files_are_removed_once_old(tmp_path: Path) -> None:
+    import os
+    import time
+
+    (tmp_path / "plan.md").write_text("plan")
+    old_place = tmp_path / ".placing-abc123.md"
+    old_tmp = tmp_path / ".record.json.ab12.tmp"
+    new_place = tmp_path / ".placing-def456.md"
+    for p in (old_place, old_tmp, new_place):
+        p.write_text("x")
+    two_hours_ago = time.time() - 2 * 3600
+    for p in (old_place, old_tmp):
+        os.utime(p, (two_hours_ago, two_hours_ago))
+
+    doc_record.prune_quietly(tmp_path)
+
+    assert not old_place.exists()
+    assert not old_tmp.exists()
+    assert new_place.exists()  # a change may still be writing it
+    assert (tmp_path / "plan.md").exists()
+
+
+def test_a_failed_record_write_leaves_no_temp_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(self: Path, *a: Any, **k: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "replace", fail)
+    with pytest.raises(OSError):
+        doc_record.record_added(tmp_path, "plan.md", Who())
+    assert list(tmp_path.glob(".record.json.*.tmp")) == []
