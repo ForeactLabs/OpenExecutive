@@ -177,7 +177,25 @@ def version(decision_id: int, text: str, instance: Any = None) -> str:
     except ValueError:
         payload = {}
     whole = {k: payload.get(k) for k in _SHOWN_IN_PART} if isinstance(payload, dict) else {}
-    return hashlib.sha256(json.dumps([text, whole], sort_keys=True, default=str).encode()).hexdigest()[:8]
+    step = _without_quote(text)
+    return hashlib.sha256(json.dumps([step, whole], sort_keys=True, default=str).encode()).hexdigest()[:8]
+
+
+def _without_quote(text: str) -> str:
+    """A held step's card without the lines quoting the other side (they
+    open "What I'll do": ``card_text``). They are read from the kept texts
+    when the card is drawn and go when those do, and a tap answers for the
+    step, so they aren't part of the card's version."""
+    from openexecutive.orchestrator.card_details import THEY_WROTE
+
+    lines = text.split("\n")
+    for i in range(len(lines) - 1):
+        if lines[i] == WILL_DO and lines[i + 1] == f"{THEY_WROTE}:":
+            end = i + 2
+            while end < len(lines) and lines[end].startswith("> "):
+                end += 1
+            return "\n".join(lines[: i + 1] + lines[end:])
+    return text
 
 
 def shows(instance: Any, shown: str) -> bool:
