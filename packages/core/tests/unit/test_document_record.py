@@ -560,3 +560,18 @@ async def test_a_name_lock_goes_once_no_change_holds_it() -> None:
         assert doc_record._changing("gone.md")
     gc.collect()
     assert not any(name == "gone.md" for (_, name) in list(doc_record._NAME_LOCKS))
+
+
+def test_a_failed_replace_of_a_document_with_no_text_leaves_no_new_chunks(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = TestClient(env["client"].app, raise_server_exceptions=False)
+    _upload(client, b"   ")  # nothing to read: no chunks
+    assert "plan.md" not in env["store"].filenames()
+
+    def full(*_a: Any, **_kw: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(documents, "_place", full)
+    assert _upload(client, b"# Payroll v2").status_code == 500
+    assert "plan.md" not in env["store"].filenames()
