@@ -1100,6 +1100,12 @@ def test_an_email_chat_sent_from_their_mailbox_is_in_their_own_rows(owner: Any, 
     assert row.summary == "Sent the email you asked for in chat"
     assert row.detail == "I sent “Friday” from your mailbox to Dana Park."
     assert today._sent_from(row) == "your mailbox"
+    # An answer long after the send is about something else: no second line.
+    monkeypatch.setattr(session_store, "answers_with_times", lambda session_id, *a, **k: [
+        ((NOW + timedelta(hours=2)).isoformat(), "Your Thursday is clear."),
+    ])
+    [later] = today._sent_as_caller(object())  # type: ignore[arg-type]
+    assert later.detail is None
     monkeypatch.setattr(chat, "_resolve_caller_person_id", lambda request: owner.id + 99)
     assert today._sent_as_caller(object()) == []  # type: ignore[arg-type]
 

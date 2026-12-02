@@ -3374,11 +3374,15 @@ def _sent_from(item: ActivityItem) -> str:
     )
 
 
+# How soon after a send a chat's answer is still about that send.
+_SAID_OF_A_SEND = timedelta(minutes=10)
+
+
 def _chat_said_after(session_id: str, at: str) -> str:
     """The first sentence of what a chat answered once something in it was
     sent at ``at`` ("I sent “Friday” from your mailbox to Dana Price."), for
-    that send's row in its sender's own Done for you. "" when there is no
-    answer since. Never raises."""
+    that send's row in its sender's own Done for you. "" when it answered
+    nothing soon after. Never raises."""
     from openexecutive.memory.session_store import answers_with_times
     from openexecutive.workflows.run_outcome import first_sentence
 
@@ -3388,8 +3392,10 @@ def _chat_said_after(session_id: str, at: str) -> str:
     try:
         for saved_at, content in answers_with_times(session_id):
             saved = _parse_aware(saved_at)
-            # The answer is saved when its turn ends, after the send.
-            if saved is not None and saved >= sent - timedelta(seconds=5):
+            # The answer is saved when its turn ends, soon after the send. A
+            # later one is about something else (a tap on Send says nothing
+            # in the chat), so the row then has no second line.
+            if saved is not None and sent - timedelta(seconds=5) <= saved <= sent + _SAID_OF_A_SEND:
                 return first_sentence(content) or ""
     except Exception:
         logger.warning("today: couldn't read what a chat said of its send", exc_info=True)

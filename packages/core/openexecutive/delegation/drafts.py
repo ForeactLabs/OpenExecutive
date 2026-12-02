@@ -139,7 +139,7 @@ def mark_sent(
     conn = _connect(db_path)
     try:
         cur = conn.execute(
-            f"UPDATE {DRAFTS_TABLE} SET sent_message_id = ?, sent_at = ? "  # noqa: S608 — constant table name
+            f"UPDATE {DRAFTS_TABLE} SET sent_message_id = ?, sent_at = COALESCE(?, sent_at) "  # noqa: S608 — constant table name
             "WHERE person_id = ? AND draft_id = ?",
             (sent_message_id, at.isoformat() if at is not None else None, person_id, draft_id),
         )
