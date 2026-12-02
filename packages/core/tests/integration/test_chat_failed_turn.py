@@ -162,3 +162,39 @@ def test_reply_save_that_breaks_keeps_the_message_once(
     assert [m["role"] for m in history] == ["user", "assistant"]
     assert history[0]["content"] == "Hello there"
     assert history[1]["content"].endswith(chat_route.FAILED_TURN_NOTE)
+
+
+def test_reply_that_never_saves_does_not_ask_to_resend(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+
+    from openexecutive.orchestrator import executive as exec_mod
+
+    class _Answers:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def stream_chat(self, **_kwargs: Any) -> AsyncIterator[str]:
+            yield "Fine answer."
+
+    monkeypatch.setattr(exec_mod, "Executive", _Answers)
+    real_save = session_store.save_message
+
+    def _save(session_id: str, role: str, content: str, *args: Any, **kwargs: Any) -> Any:
+        if role == "assistant":
+            raise sqlite3.OperationalError("database is locked")
+        return real_save(session_id, role, content, *args, **kwargs)
+
+    monkeypatch.setattr(session_store, "save_message", _save)
+    app = FastAPI()
+    app.include_router(chat_route.router)
+
+    events = _events(TestClient(app).post("/chat", json={"message": "Hello there"}).text)
+
+    error = next(e for e in events if e.get("type") == "error")
+    assert error["message"] == chat_route.FAILED_TURN_NOTE
+    history = session_store.load_messages(error["session_id"], db_path=temp_db)
+    assert [m["role"] for m in history] == ["user"]

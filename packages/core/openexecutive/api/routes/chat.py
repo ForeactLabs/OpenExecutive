@@ -2397,7 +2397,9 @@ async def _run_chat_turn(
             else:
                 error = json.dumps({
                     "type": "error",
-                    "message": FAILED_TURN_UNSAVED,
+                    # Their message may be in already (only the reply's save
+                    # broke): never tell them to send it again then.
+                    "message": FAILED_TURN_NOTE if persisted.get("user_saved") else FAILED_TURN_UNSAVED,
                     "session_id": session.session_id,
                 })
                 yield f"data: {error}\n\n"
