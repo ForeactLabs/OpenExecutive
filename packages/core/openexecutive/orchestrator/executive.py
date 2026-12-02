@@ -4415,7 +4415,11 @@ class Executive:
         takes it at its next step, for a caller with no stream of its own
         (a chat app, a voice channel). It is closed when the turn ends, so a
         message that came too late is refused and the caller sends it as the
-        next turn; ``inbox.taken`` then says which ones the answer took.
+        next turn; ``inbox.taken`` then says which ones the answer took. The
+        turn adds them to the conversation, but the caller audits and stores
+        them, as it does the turn's own message (the web chat route writes a
+        "User (added while working)" row and saves each one): nothing here
+        knows whose rows they are.
 
         ``on_progress``, when given, sees each ``activity`` and ``progress``
         event as the turn runs (what the web chat's progress card shows),
