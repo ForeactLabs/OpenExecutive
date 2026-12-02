@@ -93,6 +93,7 @@ def test_what_a_team_member_typed_or_pasted_is_not_taken_out_of_a_later_read() -
     "> Quoted line one\n>> and a second, *bold* one.\n\nPlain   text\twith tabs.",
     "  Leading spaces. “Curly” quotes and `code` and # headings.\r\nNext line.",
     "Subject: Sign in today please\n\n> \n> A quoted paragraph that stands alone here.\n>\n> Another one after a quoted blank line.",
+    "Hi Sam,\r\n\r\nThe meeting has moved to Thursday afternoon now.\r\n> quoted line that goes on a little\rand an old line end.",
     "",
 ])
 def test_the_quick_and_the_placed_flattening_find_the_same_sentences(text: str) -> None:
@@ -169,3 +170,8 @@ def test_a_character_that_grows_in_lower_case_does_not_move_what_is_taken_out() 
     checked = content_scan.checked_content(text)
     assert planted in checked
     assert known not in checked
+
+
+def test_its_own_notice_in_a_mail_with_windows_line_ends_is_not_checked() -> None:
+    assert _said(NOTICE) == 2
+    assert content_scan.checked_content("Hi Sam,\r\n\r\n" + NOTICE.replace(". ", ".\r\n")).strip() == "Hi Sam,"

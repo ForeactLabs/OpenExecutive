@@ -92,6 +92,11 @@ def _plain(text: str) -> tuple[str, list[int]]:
     places: list[int] = []
     line_start = True
     for i, ch in enumerate(text):
+        if ch == "\r":
+            # Mail's line ends: "\r\n" is one line break, a lone "\r" too.
+            if text[i + 1:i + 2] == "\n":
+                continue
+            ch = "\n"
         if ch == "\n":
             if line_start and out:
                 # A blank line: the paragraph ends.
@@ -130,6 +135,7 @@ _BLANK_LINES = re.compile(r"\n(?:[> \t]*\n)+")
 
 def _flat(text: str) -> str:
     """``_plain``'s sentences, quickly (a long read needs no places)."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     paragraphs = _BLANK_LINES.split(text.translate(_DROP_TABLE))
     return "\n".join(_SPACES.sub(" ", _LINE_HEAD.sub(" ", p)) for p in paragraphs).lower()
 
