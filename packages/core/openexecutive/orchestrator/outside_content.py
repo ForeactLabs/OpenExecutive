@@ -370,11 +370,6 @@ def begin_turn(
         ):
             state.go_first = stored[0]
             state.go_seen = stored[2] if len(stored) > 2 else frozenset()
-    # The speaker's own words, when it is proven to be them: read again
-    # later (a quote under a reply, a thread), they are not outside text.
-    from openexecutive.orchestrator import known_words
-
-    known_words.note_asked(session, user_message if own_words is None else own_words)
     _TURN.set(state)
     # Also on the session: the web chat route resumes the executive's
     # generator in a fresh task per step, each with a copy of the route's

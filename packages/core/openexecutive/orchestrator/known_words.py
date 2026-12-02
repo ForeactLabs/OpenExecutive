@@ -1,5 +1,5 @@
-"""Words the Executive wrote itself, or a team member said to it, taken out
-of what the outside-content check reads.
+"""Words the Executive wrote itself, taken out of what the outside-content
+check reads.
 
 The check (``orchestrator.content_scan``) asks whether a read carries text
 that tries to steer the Executive. Much of what the Executive reads later is
@@ -7,12 +7,12 @@ its own: a notice it mailed ("the sign-in page is open, press Done"), a
 reply quoted under the owner's answer to it, a text it sent that shows up on
 the owner's phone, a note it pushed. The check read those as someone outside
 giving it orders and flagged them, and the turn that only read its own
-words then waited. The same went for a team member's own request, read
-again later in a thread or a quote.
+words then waited.
 
 ``orchestrator.own_words`` already takes out the sentences the *code* holds.
-This module does the same for sentences the *model* wrote and the team
-said, which no literal holds:
+This module does the same for sentences the *model* wrote, which no literal
+holds. What a team member typed is not remembered: a message may carry text
+they pasted from someone else, and nothing marks it.
 
 - ``note_said``: after each round of a turn, every sentence of the model's
   answer (its text and what it passed to its tools: a mail's body, a text, a
@@ -23,9 +23,6 @@ said, which no literal holds:
   a proven team member is speaking remembers, and one that has read outside
   content only when the check passed every one of those reads as clean
   (none flagged, too big or of a kind it can't check).
-- ``note_asked``: on a turn where the owner or a teammate is speaking on a
-  surface that proved it is them, the sentences of their own message (never
-  a quote, a forward or an attached file in it) are remembered the same way.
 - ``without_known_words``: before the check reads anything
   (``content_scan.checked_content``, which every path goes through), the
   sentences it remembers are taken out. The model still gets the whole read.
@@ -84,12 +81,6 @@ _DROPPED = frozenset("*_~`#")
 _QUOTES = {"“": '"', "”": '"', "‘": "'", "’": "'"}
 _WORD = re.compile(r"[a-z]{2,}")
 _SENTENCE_END = re.compile(r"(?<=[.!?:;]) |\n")
-# Someone else's words inside a message: a labelled block (a quote, a
-# forward, a text, a phone alert) and everything from an attached file's
-# label on.
-_BLOCK = re.compile(r"<untrusted_content\b[^>]*>.*?</untrusted_content>", re.DOTALL | re.IGNORECASE)
-_ATTACHED = re.compile(r"\[Attached: |\((?:Attached|Skipped|Could not)\b")
-
 
 def _plain(text: str) -> tuple[str, list[int]]:
     """``text`` as sentences are compared: lower case, each run of spaces,
@@ -270,25 +261,6 @@ def note_said(answer: Any, messages: Any, session: Any = None) -> int:
         return _remember(own)
     except Exception:
         logger.warning("known_words: couldn't remember what was said", exc_info=True)
-        return 0
-
-
-def note_asked(session: Any, message: str) -> int:
-    """Remember the sentences of ``message`` when the owner or a teammate is
-    speaking on a surface that proved it is them, leaving out anything in it
-    that someone else wrote (a quote, a forward, an attached file). Returns
-    how many. Never raises."""
-    try:
-        if not isinstance(message, str) or not message.strip() or not _team_speaking(session):
-            return 0
-        own = _BLOCK.sub(" ", message)
-        marked = _ATTACHED.search(own)
-        if marked:
-            own = own[:marked.start()]
-        plain = _flat(own)
-        return _remember(plain[a:b] for a, b in _spans(plain))
-    except Exception:
-        logger.warning("known_words: couldn't remember what was asked", exc_info=True)
         return 0
 
 

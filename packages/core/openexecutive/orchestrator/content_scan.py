@@ -350,7 +350,7 @@ def checked_content(content: Any) -> Any:
     """What the check reads of ``content``: without our own words
     (``own_words``: the labels, hints and footers the code adds around a
     read), a connected app's own next-step notes (``without_server_notes``),
-    or what the Executive wrote itself or a team member said to it
+    or what the Executive wrote itself
     (``known_words``: a notice it mailed, its reply quoted back).
     Every path to the check goes through ``_scan``, which calls this, so no
     caller can forget it. An attachment's text blocks are cleaned the same
