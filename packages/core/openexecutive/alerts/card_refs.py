@@ -146,21 +146,15 @@ def _held_in(tags: list[str]) -> str:
 
 
 def _owns(reader_id: int | None, chat: str) -> bool:
-    """Whether ``chat`` is still there and is ``reader_id``'s own (the
-    principal's when no one is recorded, as for chats from before owners)."""
+    """Whether ``chat`` is still there and is ``reader_id``'s own. A chat
+    from before owners were kept isn't on anyone's chat list
+    (``session_store.list_sessions``), so a link to it would open nothing."""
     if reader_id is None:
         return False
     from openexecutive.memory import episodic, session_store
 
     exists, owner = session_store.get_session_owner(chat, db_path=episodic.DB_PATH)
-    if not exists:
-        return False
-    if owner is None:
-        from openexecutive.people.store import find_principal_person
-
-        principal = find_principal_person()
-        owner = principal.id if principal is not None else None
-    return owner is not None and int(owner) == int(reader_id)
+    return exists and owner is not None and int(owner) == int(reader_id)
 
 
 def target_path(target: tuple[str, str], alert_id: int | None) -> str:

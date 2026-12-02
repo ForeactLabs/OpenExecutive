@@ -215,12 +215,10 @@ def _held(
     source: str = "decision_scheduling",
 ) -> SimpleNamespace:
     from openexecutive.memory import decision_ledger, session_store
-    from openexecutive.people import store as people_store
 
     instance = SimpleNamespace(originating_session_id=session_id)
     monkeypatch.setattr(decision_ledger, "get_decision_instance", lambda i: instance if i == 79 else None)
     monkeypatch.setattr(session_store, "get_session_owner", lambda chat, **kw: (exists, owner if exists else None))
-    monkeypatch.setattr(people_store, "find_principal_person", lambda: SimpleNamespace(id=1))
     return SimpleNamespace(id=853, source=source, topic_tags=["decision_instance:79"])
 
 
@@ -229,8 +227,8 @@ def test_a_step_held_in_the_readers_own_chat_opens_that_chat(monkeypatch: pytest
     alert = _held("3f2a-91", monkeypatch, owner=2)
     assert card_refs.card_target(alert, 2) == (card_refs.CHAT, "3f2a-91")
     assert card_refs.open_link(alert, 2) == (f"{BASE}/?session=3f2a-91", "Open it in your chat")
-    # A chat from before owners were kept is the principal's.
-    assert card_refs.card_target(_held("3f2a-91", monkeypatch, owner=None), 1) == (card_refs.CHAT, "3f2a-91")
+    # A chat from before owners were kept is on no one's list: the card.
+    assert card_refs.card_target(_held("3f2a-91", monkeypatch, owner=None), 1) == (card_refs.CARD, "")
 
 
 def test_someone_elses_chat_or_a_gone_one_opens_the_card(monkeypatch: pytest.MonkeyPatch) -> None:
