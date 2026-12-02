@@ -2317,7 +2317,9 @@ def summarize(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, quote
         # The step's own line for what it is doing there ("Setting the
         # dates") follows in quotes on the approver's card: what it acts on
         # is the fact and comes first.
-        if quote and _own_line(tool_input):
+        # Only beside what the page says it acts on: with no element named,
+        # its own line would be all the card says of the step.
+        if quote and element and _own_line(tool_input):
             label = f"{label}: “{_own_line(tool_input)}”"
     snippet = ""
     for key in ("text", "message", "body", "description", "subject"):

@@ -1141,9 +1141,12 @@ def test_a_cards_words_never_carry_a_person_id(db: Path) -> None:
         db, f"Dana Park (person:{dana}) is blocked",
         body=f"person:{dana} needs the launch date. person:9999 too.",
         needs="answer", question=f"What date should person:{dana} use?",
+        suggested_action=f"Message person:{dana} the date",
     )
     card = alert_store.get_alert(aid, db)
     assert card is not None
     assert card.headline == "Dana Park is blocked"
     assert card.body == "Dana Park needs the launch date. a teammate too."
     assert card.question == "What date should Dana Park use?"
+    # The plan is what gets carried out: it keeps exactly who.
+    assert card.suggested_action == f"Message person:{dana} the date"

@@ -230,8 +230,9 @@ def insert_alert(
     (``alerts.one_card.place``): it may join an open card on its topic, and a
     card that joined is closed and never sent (``dispatcher.dispatch_all``)."""
     tags = json.dumps(topic_tags or [])
-    headline, body = _names_not_ids(headline), _names_not_ids(body)
-    suggested_action, question = _names_not_ids(suggested_action), _names_not_ids(question)
+    # Only the words the card shows. Its plan (``suggested_action``) is what
+    # Approve carries out, and keeps the id that says exactly who.
+    headline, body, question = _names_not_ids(headline), _names_not_ids(body), _names_not_ids(question)
     # Made on a person's own turn: the card keeps whose ask it was, so it can
     # say why it's there (alerts.origin).
     from openexecutive.alerts.origin import from_turn

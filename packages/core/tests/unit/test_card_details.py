@@ -539,7 +539,7 @@ def test_a_browser_step_is_named_by_what_it_does() -> None:
     marked = {"url": "https://pay.example/checkout", "doing": "Opening your \u202etrips\u202c"}
     assert take_the_lead.summarize("browser_navigate", marked) == "Open pay.example/checkout: “Opening your trips”"
     click = {"x": 525, "y": 327, "doing": "Setting the dates", "_at": "https://www.vrbo.com/search"}
-    assert take_the_lead.summarize("browser_click_at", click) == "Click on vrbo.com: “Setting the dates”"
+    assert take_the_lead.summarize("browser_click_at", click) == "Click on vrbo.com"
     # ...nor for what the page says the click lands on.
     pay = {**click, "_element": "Confirm and pay $2,400"}
     assert take_the_lead.summarize("browser_click_at", pay) == (
