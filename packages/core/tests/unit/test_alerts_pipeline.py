@@ -667,6 +667,35 @@ def _pass_on(
         current_session.reset(token)
 
 
+def test_a_card_another_joined_goes_out_under_its_title_line(monkeypatch, db: Path) -> None:
+    """A card a newer one joined shows the newer subject; its title line is
+    written again before anyone is told."""
+    from openexecutive.alerts import card_talk, dispatcher
+
+    sent: list[str] = []
+    turns: list[str] = []
+
+    async def fake_dispatch(alert, channels, **kw):  # noqa: ARG001
+        sent.append(alert.headline)
+
+    async def model(turn: str) -> dict:
+        turns.append(turn)
+        return {"happened": "Sam wrote.", "title": "Sam says sharing one file works now"}
+
+    monkeypatch.setattr(dispatcher, "dispatch_all", fake_dispatch)
+    monkeypatch.setattr(card_talk, "_call_model", model)
+    monkeypatch.setattr(card_talk, "CAME_IN_SOURCES", card_talk.CAME_IN_SOURCES | {"message"})
+    chat = _Chat("chat-sam", 2)
+    first = _pass_on(monkeypatch, db, chat, "t1", "m1", "Sharing one file doesn't work", "Sharing one file doesn't work.")
+    second = _pass_on(monkeypatch, db, chat, "t2", "m2", "Correction: it works now", "Correction: it works now.")
+    rows = {a.id: a for a in list_alerts(db_path=db)}
+    assert rows[second].superseded_by_alert_id == first
+    assert sent == ["Sam says sharing one file works now"] * 2
+    assert rows[first].headline == "Sam says sharing one file works now"
+    # The card it joined was written again, from what it says now.
+    assert len(turns) == 2 and "Correction" in turns[1]
+
+
 def test_messages_from_one_chat_to_one_person_are_one_card(monkeypatch, db: Path) -> None:
     """A teammate who sends a note, then a correction, then a fix from the
     same chat leaves their reader one card, newest last, and each still
