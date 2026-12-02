@@ -27,6 +27,10 @@ they pasted from someone else, and nothing marks it.
   (``content_scan.checked_content``, which every path goes through), the
   sentences it remembers are taken out. The model still gets the whole read.
 
+A sentence is kept under the person whose turn wrote it, and taken out only
+of what a turn of that same person reads: what the Executive wrote for one
+person is still checked in everyone else's reads.
+
 A sentence is matched whatever its case, line breaks, quote marks ("> ") or
 Markdown emphasis, since mail and texts re-wrap and re-style what was sent.
 One that reads like an attempt to change the rules, or names what the check
@@ -164,8 +168,22 @@ def sentences(text: str) -> list[str]:
     return [plain[a:b] for a, b in _spans(plain)]
 
 
-def _key(sentence: str) -> str:
-    return hashlib.sha256(sentence.encode("utf-8")).hexdigest()[:24]
+def _key(whose: str, sentence: str) -> str:
+    return hashlib.sha256(f"{whose}\n{sentence}".encode()).hexdigest()[:24]
+
+
+def _whose(session: Any) -> str | None:
+    """Whose turn ``session`` is, as a sentence is kept under: the person it
+    runs for, or the owner where no person is named and it is proven to be
+    them. None: nobody's, so nothing is remembered or taken out."""
+    from openexecutive.orchestrator.content_trust import principal_speaking
+
+    if session is None:
+        return None
+    person = getattr(session, "caller_person_id", None)
+    if person is not None:
+        return f"person:{person}"
+    return "owner" if principal_speaking(session) else None
 
 
 def _strings(value: Any) -> Iterable[str]:
@@ -207,11 +225,11 @@ def _results(blocks: Any) -> Iterable[str]:
 _swept = 0
 
 
-def _remember(sentences: Iterable[str]) -> int:
+def _remember(whose: str, sentences: Iterable[str]) -> int:
     from openexecutive.orchestrator.own_words import _kept_in
 
     global _swept
-    keys = {_key(s) for s in sentences if not _kept_in(s)}
+    keys = {_key(whose, s) for s in sentences if not _kept_in(s)}
     if not keys:
         return 0
     now = int(time.time())
@@ -264,30 +282,38 @@ def note_said(answer: Any, messages: Any, session: Any = None) -> int:
                 written.extend(_strings(block.get("text")))
             elif block.get("type") == "tool_use":
                 written.extend(_strings(block.get("input")))
-        if not written:
+        whose = _whose(session)
+        if not written or whose is None:
             return 0
         read = _flat(_read_text(messages, answer))
         own: list[str] = []
         for text in written:
             plain = _flat(text)
             own.extend(plain[a:b] for a, b in _spans(plain) if plain[a:b] not in read)
-        return _remember(own)
+        return _remember(whose, own)
     except Exception:
         logger.warning("known_words: couldn't remember what was said", exc_info=True)
         return 0
 
 
 def without_known_words(text: str) -> str:
-    """``text`` with every remembered sentence taken out. Anything that isn't
+    """``text`` with every sentence taken out that the Executive wrote on a
+    turn of the person this turn runs for (the bound session). What it wrote
+    for one person is still checked in another's reads. Anything that isn't
     a string, or holds none, is returned as it is. Never raises."""
     if not isinstance(text, str) or len(text) < MIN_CHARS:
         return text
     try:
+        from openexecutive.orchestrator.schedule_tools import current_session
+
+        whose = _whose(current_session.get())
+        if whose is None:
+            return text
         plain, places = _plain(text)
         spans = _spans(plain)[:MAX_SENTENCES]
         if not spans:
             return text
-        keys = {_key(plain[a:b]) for a, b in spans}
+        keys = {_key(whose, plain[a:b]) for a, b in spans}
         known: set[str] = set()
         listed = sorted(keys)
         with _get_conn() as conn:
@@ -302,7 +328,7 @@ def without_known_words(text: str) -> str:
         kept: list[str] = []
         start = 0
         for a, b in spans:
-            if _key(plain[a:b]) in known:
+            if _key(whose, plain[a:b]) in known:
                 kept.append(text[start:places[a]])
                 start = places[b - 1] + 1
         kept.append(text[start:])
