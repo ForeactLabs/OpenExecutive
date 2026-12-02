@@ -188,15 +188,21 @@ def render_header_context(
             continue
         headline = _one_line(p.get("headline"), 160)
         age = _age_label(p.get("created_at"), now)
+        # What a held step does, when its card is one (``step``, from
+        # today._with_held_steps): its title alone ("Call to Dana") left
+        # the header saying only that "a decision" waits.
+        step = f" (the step: {_one_line(p['step'], 240)})" if p.get("step") else ""
         if _local_day(p.get("created_at"), tz) == today:
-            line = f"New for the reader to decide ({age}): {headline}"
+            line = f"New for the reader to decide ({age}): {headline}{step}"
             if p.get("why_now"):
                 line += f" (why now: {_one_line(p['why_now'], 100)})"
             _cite_alert(sources, moved.add(line), p)
         elif _local_day(p.get("last_seen_at"), tz) == today and int(p.get("occurrence_count") or 1) > 1:
             _cite_alert(
                 sources,
-                moved.add(f"Came up again today ({age}, {p.get('occurrence_count')} times so far): {headline}"),
+                moved.add(
+                    f"Came up again today ({age}, {p.get('occurrence_count')} times so far): {headline}{step}"
+                ),
                 p,
             )
         else:

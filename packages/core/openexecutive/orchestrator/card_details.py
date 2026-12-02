@@ -866,6 +866,48 @@ def stack_of(payload: dict[str, Any]) -> tuple[str, str]:
         return "", ""
 
 
+# A field ``step_words`` keeps: one short value. A call's brief or an
+# email's message is the step's working, not what it is.
+_STEP_VALUE_MAX = 90
+_STEP_WORDS_MAX = 240
+
+
+def step_words(payload: dict[str, Any], zone: tzinfo | None = None) -> str:
+    """What a held step does, in one line of its short fields
+    ("Who: Logan Brooks; To: (605) 555-0147; At: Thu Dec 3, 10:30 AM"), so
+    a summary of the card can say what the decision is. A date and time
+    reads in the company's time zone; a long or many-line value (a message,
+    a call's brief) is left out. "" when nothing short is there."""
+    tool, tool_input = payload.get("tool"), payload.get("input")
+    if not isinstance(tool, str) or not isinstance(tool_input, dict):
+        return ""
+    zone = zone or workspace_settings.get_user_timezone()
+    parts: list[str] = []
+    for row in plain(tool, tool_input):
+        value = row.get("value")
+        if not isinstance(value, str):
+            continue
+        shown = when(value, zone=zone) or " ".join(value.split())
+        if not shown or "\n" in value.strip() or len(shown) > _STEP_VALUE_MAX:
+            continue
+        parts.append(f"{row.get('field')}: {shown}")
+    line = "; ".join(parts)
+    return line if len(line) <= _STEP_WORDS_MAX else line[: _STEP_WORDS_MAX - 1].rstrip() + "…"
+
+
+def held_payload(decision_id: int) -> dict[str, Any] | None:
+    """A held step's stored payload by its decision, or None when it can't
+    be read."""
+    from openexecutive.memory.decision_ledger import get_decision_instance
+
+    try:
+        instance = get_decision_instance(decision_id)
+        payload = json.loads(instance.proposed_payload_json or "") if instance is not None else None
+    except Exception:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
 def held_top(decision_id: int, viewer_id: int | None) -> dict[str, str] | None:
     """``top`` for a held step's card by its decision, or None when it
     can't be read."""
