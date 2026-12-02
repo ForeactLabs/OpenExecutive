@@ -638,3 +638,38 @@ def test_drive_saves_run_a_few_at_once(
     results = [json.loads(r) for r in asyncio.run(all_of_them())]
     assert all(r["status"] == "saved" for r in results)
     assert running["most"] == save.GOOGLE_PARALLEL_SAVES
+
+
+async def test_a_save_waiting_on_an_upload_of_its_name_takes_the_next_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    """A save that picked a name an upload holds waits for the upload, sees
+    its file, and takes "(2)" instead of writing over it."""
+    from openexecutive.knowledge import doc_record
+
+    async def ingest_file(**_kwargs: Any) -> int:
+        return 1
+
+    class Store:
+        COMPANY_COLLECTION = "company_docs"
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+    monkeypatch.setattr("openexecutive.knowledge.loader.ingest_file", ingest_file)
+    monkeypatch.setattr("openexecutive.knowledge.store.ChromaDBStore", Store)
+    docs = tmp_path / "docs"
+    docs.mkdir()
+
+    upload = doc_record.lock_for("plan.pdf")
+    await upload.acquire()
+    saving = asyncio.create_task(file_tools._documents(SimpleNamespace(data=b"saved"), "plan.pdf"))
+    await asyncio.sleep(0.05)
+    assert not saving.done()
+    (docs / "plan.pdf").write_bytes(b"uploaded")
+    upload.release()
+
+    out = await saving
+    assert out["name"] == "plan (2).pdf"
+    assert (docs / "plan.pdf").read_bytes() == b"uploaded"
+    assert (docs / "plan (2).pdf").read_bytes() == b"saved"
