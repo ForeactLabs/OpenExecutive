@@ -124,6 +124,9 @@ def test_a_removed_document_is_kept_and_can_be_put_back(env: dict[str, Any]) -> 
     assert _listed(client)["plan.md"]["added_by"] == "Dana Reyes"
     assert client.get("/documents/earlier").json()["earlier"] == []
     assert env["events"][-1][2]["how"] == "put_back"
+    # The row names the copy put back, so it links to the removal's row.
+    assert env["events"][-1][2]["earlier_id"] == earlier_id
+    assert env["events"][-2][2]["set_aside_id"] == earlier_id
 
 
 def test_putting_back_over_a_newer_version_keeps_that_one_too(env: dict[str, Any]) -> None:
@@ -401,3 +404,20 @@ def test_a_document_with_a_long_name_can_still_be_replaced_and_deleted(env: dict
     assert _upload(client, b"v2", name=name).status_code == 200
     assert client.delete(f"/documents/{name}").status_code == 200
     assert [e["filename"] for e in client.get("/documents/earlier").json()["earlier"]] == [name, name]
+
+
+def test_a_put_back_that_went_through_succeeds_even_if_its_record_fails(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = env["client"]
+    _upload(client, b"v1")
+    kept = client.delete("/documents/plan.md").json()["earlier_id"]
+
+    def broken(*a: Any, **k: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(doc_record, "record_put_back", broken)
+    assert client.post(f"/documents/earlier/{kept}/put-back").status_code == 200
+    assert (env["docs"] / "plan.md").read_bytes() == b"v1"
+    # Used up all the same, so a second Put back can't double it.
+    assert client.get("/documents/earlier").json()["earlier"] == []

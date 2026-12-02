@@ -199,7 +199,7 @@ async def upload_document(
             "replaced" if replaced else "added",
             safe_filename,
             who,
-            earlier_id=replaced["id"] if replaced else None,
+            set_aside_id=replaced["id"] if replaced else None,
         )
 
         # Fire the proactive-alerts pipeline. Body is a best-effort excerpt
@@ -325,7 +325,14 @@ def _who(request: Request | None) -> Any:
     return who_for_person(_resolve_caller_person_id(request))
 
 
-def _log_change(how: str, filename: str, who: Any, *, earlier_id: str | None = None) -> None:
+def _log_change(
+    how: str,
+    filename: str,
+    who: Any,
+    *,
+    earlier_id: str | None = None,
+    set_aside_id: str | None = None,
+) -> None:
     """An Activity row for a change to the company documents."""
     try:
         from openexecutive.audit import log_event
@@ -347,6 +354,7 @@ def _log_change(how: str, filename: str, who: Any, *, earlier_id: str | None = N
                 "filename": filename,
                 "person_id": who.person_id,
                 "earlier_id": earlier_id,
+                "set_aside_id": set_aside_id,
             },
         )
     except Exception:
@@ -487,11 +495,19 @@ async def put_back_earlier_document(
                     await asyncio.to_thread(doc_record.undo_keep, docs_dir, replaced)
                 raise
 
-        await asyncio.to_thread(doc_record.record_put_back, docs_dir, entry, who)
-        await asyncio.to_thread(doc_record.forget_earlier, docs_dir, entry_id)
+        # Bookkeeping only: the put-back has gone through either way.
+        try:
+            await asyncio.to_thread(doc_record.forget_earlier, docs_dir, entry_id)
+            await asyncio.to_thread(doc_record.record_put_back, docs_dir, entry, who)
+        except Exception:
+            logger.exception("documents: couldn't record putting back %r", filename)
     await asyncio.to_thread(doc_record.prune_quietly, docs_dir)
     _log_change(
-        "put_back", filename, who, earlier_id=replaced["id"] if replaced else None
+        "put_back",
+        filename,
+        who,
+        earlier_id=entry_id,
+        set_aside_id=replaced["id"] if replaced else None,
     )
     return DocumentUploadResponse(
         filename=filename, chunks_indexed=chunks_indexed, domain=str(domain), status="indexed"
@@ -789,5 +805,5 @@ async def delete_document(
                 await asyncio.to_thread(doc_record.undo_keep, docs_dir, kept)
             raise
     await asyncio.to_thread(doc_record.prune_quietly, docs_dir)
-    _log_change("removed", safe, who, earlier_id=kept["id"] if kept else None)
+    _log_change("removed", safe, who, set_aside_id=kept["id"] if kept else None)
     return {"deleted": safe, "earlier_id": kept["id"] if kept else None}
