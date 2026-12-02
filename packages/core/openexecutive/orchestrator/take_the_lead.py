@@ -2941,19 +2941,21 @@ def _google_chat_space_named(tool: str, tool_input: dict[str, Any]) -> str:
 def own_device_for(tool: str, tool_input: dict[str, Any]) -> dict[str, Any]:
     """For a step that only runs on the person's own device (``_OWN_DEVICE_TOOLS``):
     whose device it is (``acting_for``, read on the turn that holds it, when
-    that is known) and who it reaches in words (``to_words``). Empty for any
-    other step. Never raises."""
+    that is known), who it reaches in words (``to_words``) and, for a reply,
+    what they last wrote (``they_wrote``). Empty for any other step. Never
+    raises."""
     if tool not in _OWN_DEVICE_TOOLS:
         return {}
     try:
-        from openexecutive.orchestrator.text_tools import _actor, recipient_words
+        from openexecutive.orchestrator.text_tools import _actor, recipient_words, replying_to
 
-        actor, words = _actor(), recipient_words(tool_input)
+        actor, words, they_wrote = _actor(), recipient_words(tool_input), replying_to(tool_input)
     except Exception:
         return {}
     return {
         **({"acting_for": actor} if isinstance(actor, int) else {}),
         **({"to_words": words} if words else {}),
+        **({"they_wrote": they_wrote} if they_wrote else {}),
     }
 
 

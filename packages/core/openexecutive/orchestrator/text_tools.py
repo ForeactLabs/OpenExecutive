@@ -441,6 +441,45 @@ def recipient_words(tool_input: dict[str, Any]) -> str:
     return f"{name} ({to})" if name and name != to else to
 
 
+# How much of what they wrote a reply's card shows above the reply.
+REPLYING_TO_TEXTS = 3
+REPLYING_TO_CHARS = 600
+
+
+def replying_to(tool_input: dict[str, Any]) -> str:
+    """What the other side last wrote in the conversation a ``send_text``
+    answers: their texts since the person's own last one (the latest
+    ``REPLYING_TO_TEXTS``, a group's with who wrote each), so the reply's
+    card can show what is being answered first. "" when the text starts a
+    conversation, the person wrote last, or the conversation isn't this
+    turn's person's. Never raises."""
+    conversation_id = str(tool_input.get("conversation_id") or "").strip()
+    if not conversation_id:
+        return ""
+    try:
+        conv = own_conversation(conversation_id)
+        if conv is None:
+            return ""
+        from openexecutive.delegation import texts
+
+        theirs: list[Any] = []
+        for text in reversed(texts.texts(conv.id)):
+            # The person's own text closes what came before it: one the
+            # Executive sent, or the list's "You: …" (shown, never trusted).
+            if text.outgoing or text.text.lstrip().lower().startswith("you:"):
+                break
+            theirs.append(text)
+        lines = [
+            f"{t.sender}: {t.text.strip()}" if conv.is_group and t.sender else t.text.strip()
+            for t in reversed(theirs[:REPLYING_TO_TEXTS]) if t.text.strip()
+        ]
+        said = "\n".join(lines)
+        return said if len(said) <= REPLYING_TO_CHARS else said[: REPLYING_TO_CHARS - 1].rstrip() + "…"
+    except Exception:
+        logger.debug("text_tools: couldn't read what they wrote", exc_info=True)
+        return ""
+
+
 def reached_person(tool_input: dict[str, Any]) -> Any:
     """Who a ``send_text`` reaches, on People (contacts included), or None (a
     group, someone not on People, an unknown conversation): for

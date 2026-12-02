@@ -664,6 +664,10 @@ def served(payload: dict[str, Any]) -> dict[str, Any]:
             {**d, "value": to_words.strip()} if isinstance(d, dict) and d.get("field") == "To" else d
             for d in out["details"]
         ]
+    they_wrote = payload.get("they_wrote")
+    if isinstance(they_wrote, str) and they_wrote.strip():
+        # A reply shows what it answers first, then the reply.
+        out["details"] = [{"field": "They wrote", "value": they_wrote.strip()}, *out["details"]]
     with contextlib.suppress(Exception):
         out.update(_named(payload, tool_input))
 

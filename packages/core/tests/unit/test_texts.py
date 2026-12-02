@@ -615,13 +615,15 @@ def test_a_card_from_the_turn_on_new_texts_sends_when_its_person_taps_it(
     # As the turn on their new texts holds it: no one asked in chat.
     as_turn_for(owner)
     kept = ttl.own_device_for("send_text", tool_input)
-    assert kept == {"acting_for": owner, "to_words": "Dana Ruiz"}
+    assert kept == {"acting_for": owner, "to_words": "Dana Ruiz", "they_wrote": "Friday works?"}
     assert ttl.own_device_for("message_person", {"person_id": 1}) == {}
     payload = {"held": True, "tool": "send_text", "input": tool_input, "mcp": False, **kept}
     shown = card_details.served(payload)
     assert {"field": "To", "value": "Dana Ruiz"} in [
         {"field": d.get("field"), "value": d.get("value")} for d in shown["details"]
     ]
+    # What they wrote comes first, then who it goes to and the reply.
+    assert shown["details"][0] == {"field": "They wrote", "value": "Friday works?"}
     assert conv.id not in json.dumps(shown["details"])
     # Someone else tapping it never sends from this person's phone.
     other = json.loads(asyncio.run(ttl.carry_out({**payload, "tapped_by": ids["teammate"]}, by_principal=False)))
@@ -630,6 +632,31 @@ def test_a_card_from_the_turn_on_new_texts_sends_when_its_person_taps_it(
     assert out["status"] == "on_its_way"
     taken = tx.take_send(owner)
     assert taken is not None and taken[0].text == "Hey, what's up?"
+
+
+def test_a_reply_card_shows_only_what_they_wrote_since_the_persons_last_text(
+    ids: dict[str, int], as_turn_for: Any,
+) -> None:
+    owner = ids["principal"]
+    _on(owner)
+    tx.record(owner, [_item("a", text="Old question")])
+    (conv,) = tx.conversations(owner)
+    as_turn_for(owner)
+    said = {"conversation_id": conv.id, "text": "Yes"}
+    # The person's own text closes what came before it.
+    tx.record(owner, [_item("b", text="You: answered already", outgoing=True, at=NOW + timedelta(minutes=1))])
+    assert text_tools.replying_to(said) == ""
+    assert "they_wrote" not in ttl.own_device_for("send_text", said)
+    tx.record(owner, [
+        _item("c", text="Can you do 3pm?", at=NOW + timedelta(minutes=2)),
+        _item("d", text="Or 4?", at=NOW + timedelta(minutes=3)),
+    ])
+    assert text_tools.replying_to(said) == "Can you do 3pm?\nOr 4?"
+    # A text to a number starts a conversation: nothing to show.
+    assert text_tools.replying_to({"to": "+15550100", "text": "Hi"}) == ""
+    # Another person's conversation is never read.
+    as_turn_for(ids["teammate"])
+    assert text_tools.replying_to(said) == ""
 
 
 def test_a_turn_that_read_mail_or_outside_words_weighs_a_text() -> None:
