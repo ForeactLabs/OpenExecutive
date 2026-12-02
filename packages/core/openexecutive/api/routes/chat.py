@@ -2360,6 +2360,7 @@ async def _run_chat_turn(
             # was gone on reload and the next turn, asked "what was the
             # error?", saw no failure at all.
             kept_note = ""
+            restored = False
             turn_failed = True
             if persist_turn is not None and not persisted.get("settled") and not client_disconnected:
                 # As the other ways out keep them: messages it took while it
@@ -2367,7 +2368,9 @@ async def _run_chat_turn(
                 if inbox is not None and not added_texts:
                     inbox.close()
                     added_texts.extend(inbox.taken_texts())
-                if first_reply and not full_response.strip():
+                # The page dropped the first reply on the rewrite: send it back too.
+                restored = bool(first_reply and not full_response.strip())
+                if restored:
                     full_response = first_reply
                 kept_note = f"\n\n{FAILED_TURN_NOTE}" if full_response.strip() else FAILED_TURN_NOTE
                 full_response = f"{full_response.rstrip()}{kept_note}"
@@ -2377,7 +2380,11 @@ async def _run_chat_turn(
                     logger.exception("chat: couldn't keep failed turn %s", turn_id)
             if kept_note and persisted.get("assistant_message_id"):
                 # Shown as the reply (what reload shows too), not an error.
-                kept = {"type": "chunk", "content": kept_note, "session_id": session.session_id}
+                kept = {
+                    "type": "chunk",
+                    "content": full_response if restored else kept_note,
+                    "session_id": session.session_id,
+                }
                 if live_turn:
                     chat_live.turn_event(session.session_id, live_key, kept)
                 yield f"data: {json.dumps(kept)}\n\n"

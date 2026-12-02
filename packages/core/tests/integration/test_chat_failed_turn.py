@@ -198,3 +198,33 @@ def test_reply_that_never_saves_does_not_ask_to_resend(
     assert error["message"] == chat_route.FAILED_TURN_NOTE
     history = session_store.load_messages(error["session_id"], db_path=temp_db)
     assert [m["role"] for m in history] == ["user"]
+
+
+def test_failure_mid_rewrite_streams_the_first_reply_back(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.orchestrator import executive as exec_mod
+
+    class _Rewrites:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def stream_chat(self, **_kwargs: Any) -> AsyncIterator[Any]:
+            yield "Draft A"
+            yield {"type": "rewrite"}
+            raise RuntimeError("400 from the model provider")
+
+    monkeypatch.setattr(exec_mod, "Executive", _Rewrites)
+    app = FastAPI()
+    app.include_router(chat_route.router)
+
+    events = _events(TestClient(app).post("/chat", json={"message": "hi"}).text)
+
+    expected = f"Draft A\n\n{chat_route.FAILED_TURN_NOTE}"
+    chunks = [e for e in events if e.get("type") == "chunk"]
+    assert chunks[-1]["content"] == expected
+    done = next(e for e in events if e.get("type") == "done")
+    history = session_store.load_messages(done["session_id"], db_path=temp_db)
+    assert history[-1]["content"] == expected
