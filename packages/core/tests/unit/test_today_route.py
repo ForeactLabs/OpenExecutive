@@ -3587,6 +3587,13 @@ def test_a_text_someone_else_asked_for_is_not_from_its_approvers_phone() -> None
     theirs = today_route._department_action_done(step(4), 1)
     assert theirs is not None and "Running ten minutes late" in theirs.done_title
     assert not theirs.own_device and today_route._sent_from(theirs) == "Curt Hale’s phone"
+    # An unattended run's text keeps whose phone, not their name.
+    unnamed = step(4)
+    unnamed.final_payload_json = _json.dumps(
+        {"tool": "send_text", "acting_for": 4, "input": {"to": "Dana Ruiz", "text": "Running late"}},
+    )
+    nameless = today_route._department_action_done(unnamed, 1)
+    assert nameless is not None and today_route._sent_from(nameless) == "their phone"
 
 
 def test_a_teammates_broken_mailbox_is_on_their_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1865,7 +1865,9 @@ def _department_action_done(instance: Any, viewer: int | None) -> ActivityItem |
         # always the one who said yes: "From your phone" only to them.
         on_device = take_the_lead.on_own_device(tool)
         own_device = on_device and take_the_lead.asker_of(tool, payload) == viewer
-        device_of = "" if own_device or not on_device else str(payload.get("requested_by") or "").strip() or "their"
+        device_of = "" if own_device or not on_device else (
+            str(payload.get("requested_by") or "").strip() or done_words.SOMEONE_ELSE
+        )
     except Exception:
         logger.warning("today: couldn't read approved step %s", instance.id, exc_info=True)
         return None

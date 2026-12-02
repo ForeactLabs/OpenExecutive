@@ -56,6 +56,8 @@ _DONE: tuple[tuple[str, str], ...] = (
 _NUMBER_AFTER_NAME = re.compile(r"(?<=\S) \(\+?[\d\s().-]{7,20}\)")
 _TO_A_NUMBER = ("Texted ", "Called ")
 SAID_MAX = 90
+# ``device_of`` for a phone whose owner's name the step didn't keep.
+SOMEONE_ELSE = "their"
 
 
 def split_yes(line: str) -> tuple[str, bool]:
@@ -123,7 +125,7 @@ def sent_from(
     if own_device:
         return "your phone"
     if device_of:
-        return f"{device_of}’s phone"
+        return "their phone" if device_of == SOMEONE_ELSE else f"{device_of}’s phone"
     if own_mailbox:
         return "your mailbox"
     if mailed:
