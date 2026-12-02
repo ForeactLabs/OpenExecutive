@@ -63,3 +63,13 @@ def test_a_text_handed_to_a_phone_on_a_yes_is_queued_not_sent() -> None:
     said = {"to": "Dana Ruiz", "text": "Running late"}
     assert done_words.step("send_text", said, "Text Dana Ruiz", queued=True) == "Queued a text to Dana Ruiz: “Running late”"
     assert done_words.step("send_text", said, "Text Dana Ruiz") == "Texted Dana Ruiz: “Running late”"
+
+
+@pytest.mark.parametrize(("line", "done"), [
+    ("Follow up daily from Dec 2, 9:00 AM: standup notes", "Set a daily follow-up from Dec 2, 9:00 AM: standup notes"),
+    ("Follow up weekly: the pipeline", "Set a weekly follow-up: the pipeline"),
+    ("Follow up monthly from Jan 1, 8:00 AM: the close", "Set a monthly follow-up from Jan 1, 8:00 AM: the close"),
+    ("Follow up repeating: the check", "Set a repeating follow-up: the check"),
+])
+def test_a_repeating_follow_up_says_so(line: str, done: str) -> None:
+    assert done_words.did(line) == done

@@ -54,6 +54,8 @@ _DONE: tuple[tuple[str, str], ...] = (
 # shows it so a wrong number is caught before the text goes; a row about
 # what went doesn't need it.
 _NUMBER_AFTER_NAME = re.compile(r"(?<=\S) \(\+?[\d\s().-]{7,20}\)")
+# How a repeating follow-up says so (``take_the_lead.title``).
+_REPEATS = frozenset({"daily", "weekly", "monthly", "repeating"})
 _TO_A_NUMBER = ("Texted ", "Called ")
 SAID_MAX = 90
 # ``device_of`` for a phone whose owner's name the step didn't keep.
@@ -79,9 +81,13 @@ def did(line: str) -> str:
             rest = text[len(order):]
             if order == "Follow up" and ":" not in rest:
                 break  # "Follow up with Pat" is not a follow-up it set.
+            often = rest.split(None, 1)[0].rstrip(":") if rest.strip() else ""
             if order == "Follow up" and rest.startswith(":"):
                 # No time on it: "Set a follow-up: the visit".
                 text = "Set a follow-up" + rest
+            elif order == "Follow up" and often in _REPEATS:
+                # "Set a daily follow-up from Dec 2, 9:00 AM: standup notes".
+                text = f"Set a {often} follow-up" + rest[len(often) + 1:]
             else:
                 text = done + rest
             break
