@@ -2972,22 +2972,28 @@ def _google_chat_space_named(tool: str, tool_input: dict[str, Any]) -> str:
         return ""
 
 
-def own_device_for(tool: str, tool_input: dict[str, Any]) -> dict[str, Any]:
+def own_device_for(tool: str, tool_input: dict[str, Any], *, card_of: int | None = None) -> dict[str, Any]:
     """For a step that only runs on the person's own device (``_OWN_DEVICE_TOOLS``):
     whose device it is (``acting_for``, read on the turn that holds it, when
-    that is known) and who it reaches in words (``to_words``). Empty for any
-    other step. Never raises."""
+    that is known) and who it reaches in words (``to_words``). On the card
+    of the person whose device it is (``card_of``), a reply also keeps
+    which of their kept texts it answers (``replying_to``, ids only: the
+    words are read when the card is shown, and never for anyone else).
+    Empty for any other step. Never raises."""
     if tool not in _OWN_DEVICE_TOOLS:
         return {}
     try:
-        from openexecutive.orchestrator.text_tools import _actor, recipient_words
+        from openexecutive.orchestrator.text_tools import _actor, recipient_words, replying_to
 
         actor, words = _actor(), recipient_words(tool_input)
+        own = isinstance(actor, int) and card_of == actor
+        answers = replying_to(tool_input) if own else []
     except Exception:
         return {}
     return {
         **({"acting_for": actor} if isinstance(actor, int) else {}),
         **({"to_words": words} if words else {}),
+        **({"replying_to": answers} if answers else {}),
     }
 
 
@@ -3137,7 +3143,7 @@ def hold(
         # A step that runs on the person's own device (a text from their
         # phone): whose it is, and who it reaches in words, since its input
         # names them by an id only the system reads (``card_details.served``).
-        **device,
+        **own_device_for(tool, tool_input, card_of=approver),
         "details": card_details(tool, tool_input, mcp=mcp),
         "fields": editable_fields(tool, tool_input, mcp=mcp),
         **({"allow": {"key": grant[0], "label": grant[1]}} if grant is not None else {}),
@@ -5021,7 +5027,10 @@ def as_you(
         return "rule"
 
 
-def in_app(action: str, label: str, does: str, *, topic: str | None = None, noticed: str | None = None) -> Hit | None:
+def in_app(
+    action: str, label: str, does: str, *, topic: str | None = None, noticed: str | None = None,
+    holds_more: bool = False,
+) -> Hit | None:
     """The one gate for a change to the app someone asked for in chat
     (``app_control.do_in_app``: pin, rename, delete, share, turn a setting
     on or off): why it waits on its person's card, or None when it runs.
@@ -5036,16 +5045,25 @@ def in_app(action: str, label: str, does: str, *, topic: str | None = None, noti
        rule lets it go. Hands-off runs it.
 
     ``label`` is what the action does ("Delete a chat for good"), the kind
-    of step In training allows. Never raises: an error holds."""
+    of step In training allows. Never raises: an error holds.
+
+    ``holds_more`` is a change that only makes more wait (a Waits rule the
+    person asks for in chat): it lets nothing go on its own, so 1-3 and 5
+    have nothing to weigh and it is done when asked, in that chat. What the
+    turn noticed (4) still decides, since outside text is not a person
+    asking."""
     name = f"{APP_STEP}{action}"
-    hit = _asked_hit(name, {"does": does, "label": label, **({"topic": topic} if topic else {})}, mcp=False)
-    if hit is not None:
-        return hit
+    if not holds_more:
+        hit = _asked_hit(name, {"does": does, "label": label, **({"topic": topic} if topic else {})}, mcp=False)
+        if hit is not None:
+            return hit
     try:
         from openexecutive.orchestrator import levels, outside_mode
 
         if noticed and levels.decide(noticed) == levels.CARD:
             return Hit(noticed, levels._WHY.get(noticed, "of something it read this turn"))
+        if holds_more:
+            return None
         if topic not in KINDS or levels.turn_level() == outside_mode.TRUST:
             return None
         released, _ = _released(list_rules([SCOPE_COMPANY]), does, [])
