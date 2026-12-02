@@ -101,6 +101,28 @@ def test_chat_hands_its_inbox_to_the_turn_and_closes_it_after() -> None:
     assert inbox.closed and not inbox.add("m2", "And invite Sam.")
 
 
+def test_chat_hands_its_inbox_to_a_reviewed_turn_too() -> None:
+    from openexecutive.orchestrator.turn_inbox import TurnInbox
+
+    inbox = TurnInbox()
+    seen: dict[str, Any] = {}
+
+    async def _committee(self: Executive, **kwargs: Any) -> AsyncIterator[Any]:
+        seen["inbox"] = kwargs.get("inbox")
+        seen["open"] = not kwargs["inbox"].closed
+        yield "reviewed"
+
+    with patch.object(Executive, "stream_chat_with_committee", new=_committee):
+        result = asyncio.run(
+            Executive().chat(
+                user_message="hi", session=_session(), committee_review=True, inbox=inbox
+            )
+        )
+    assert result == "reviewed"
+    assert seen["inbox"] is inbox and seen["open"]
+    assert inbox.closed
+
+
 def test_chat_without_an_inbox_passes_none_on() -> None:
     seen: dict[str, Any] = {}
 
