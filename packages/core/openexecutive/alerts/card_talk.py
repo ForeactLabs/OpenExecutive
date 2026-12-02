@@ -605,7 +605,12 @@ def _retitle(card: Alert, title: str, db_path: Path | None = None) -> None:
     card said first is kept beside its options."""
     from openexecutive.alerts import store
 
-    if card.id is None or not title or title == (card.headline or "").strip() or not came_in(card):
+    if card.id is None or not title or not came_in(card):
+        return
+    # As the card will say it (names, never ids), so what is kept beside
+    # the options is the title itself.
+    title = store._names_not_ids(title)[:200]
+    if not title or title == (card.headline or "").strip():
         return
     with _get_conn(db_path) as conn:
         ensure_schema(conn)

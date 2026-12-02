@@ -1219,6 +1219,23 @@ async def test_a_card_that_a_reply_never_went_out_keeps_its_title(db: Path, opti
     assert card is not None and card.headline == "An email from Dana Smith's address got no reply"
 
 
+async def test_a_title_line_with_an_id_is_kept_as_the_card_says_it(db: Path, options_model: dict[str, Any]) -> None:
+    import asyncio
+
+    options_model["data"] = {"happened": "Someone wrote.", "title": "person:9999 wants to know if Thursday works"}
+    aid = _card(db, "Re: Thursday", source="email")
+    await asyncio.gather(*card_talk._TASKS)
+    card = alert_store.get_alert(aid, db)
+    assert card is not None and card.headline == "a teammate wants to know if Thursday works"
+    with alert_store._get_conn(db) as conn:
+        kept = conn.execute("SELECT titled FROM alert_card_options WHERE alert_id = ?", (aid,)).fetchone()[0]
+    assert kept == card.headline
+    # The roster read for that id is not left for the next test.
+    from openexecutive.people import registry
+
+    registry.invalidate()
+
+
 async def test_a_source_added_to_what_came_in_is_titled(
     db: Path, options_model: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
