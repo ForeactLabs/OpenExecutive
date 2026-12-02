@@ -246,6 +246,20 @@ def test_an_ordinary_turn_does_not_make_the_links_again(roster: SimpleNamespace)
     assert links.documents_cited(["c1"]) == ["Plan.pdf"]
 
 
+def test_an_edit_of_the_same_length_is_followed_too(roster: SimpleNamespace) -> None:
+    people_store.upsert_person(full_name="Ann Wu", email="ann@southwind.example", kind="contact", company="Southwind")
+    _chat("c1", roster.principal, "Northwind renewal")
+    assert links.ensure_fresh()
+    north, south = _company("Northwind"), _company("Southwind")
+    assert ("thing", str(north), "names") in _links(links.KIND_CHAT, "c1")
+    conn = links._connect(None)
+    conn.execute("UPDATE sessions SET title = 'Southwind renewal' WHERE session_id = 'c1'")
+    conn.commit()
+    conn.close()
+    assert links.ensure_fresh()
+    assert _links(links.KIND_CHAT, "c1") == {("thing", str(south), "names")}
+
+
 def test_a_rebuild_keeps_a_link_someone_made(roster: SimpleNamespace) -> None:
     conn = links._connect(None)
     conn.execute(

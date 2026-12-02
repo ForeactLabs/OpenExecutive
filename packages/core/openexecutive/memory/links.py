@@ -332,22 +332,36 @@ def _company_of(people: list[_Person]) -> dict[int, tuple[str, str]]:
 
 
 def _signature(conn: sqlite3.Connection, tables: set[str]) -> str:
-    """A cheap fingerprint of every row a link is made from: it changes when
-    one is added, removed or edited."""
+    """A fingerprint of every row a link is made from: it changes when one
+    is added, removed or edited. One read of the rows, no matching."""
     probes = (
         ("people", "count(*), coalesce(max(updated_at), '')"),
         ("person_emails", "count(*), coalesce(max(id), 0)"),
         ("history_notes", "count(*), coalesce(max(id), 0), coalesce(max(corrected_at), ''), coalesce(min(expires_at), '')"),
-        ("facts", "count(*), coalesce(max(id), 0), sum(status = 'active'), coalesce(sum(length(statement)), 0)"),
-        ("worked_out", "count(*), coalesce(max(id), 0), coalesce(sum(length(subject) + length(figure)), 0)"),
-        # Not a chat's last-used time and not every message: an ordinary turn
-        # changes both and no link, and would make every lookup build again.
-        ("sessions", "count(*), coalesce(sum(length(title)), 0), coalesce(sum(topic_id), 0)"),
-        ("chat_topics", "count(*), coalesce(max(id), 0), coalesce(sum(length(name) + length(coalesce(area, ''))), 0)"),
-        ("chat_topic_people", "count(*), coalesce(sum(person_id), 0)"),
         ("chat_messages WHERE role = 'assistant' AND sources IS NOT NULL", "count(*), coalesce(max(id), 0)"),
     )
+    # Tables whose rows can be edited in place: the very words a link is made
+    # from, row by row, so an edit of the same length is seen too. Not a
+    # chat's last-used time and not every message: an ordinary turn changes
+    # both and no link, and would make every lookup build again.
+    worded = (
+        ("facts", "id, status, kind, subject, statement, decision, department"),
+        ("worked_out", "id, subject, figure, source"),
+        ("sessions", "session_id, title, topic_id"),
+        ("chat_topics", "id, name, area"),
+        ("chat_topic_people", "topic_id, person_id"),
+    )
     parts: list[Any] = [FORMAT, datetime.now(UTC).date().isoformat()]
+    for table, select in worded:
+        if table not in tables:
+            parts.append(None)
+            continue
+        cols = _columns(conn, table)
+        have = ", ".join(c for c in select.split(", ") if c in cols)
+        words = hashlib.sha256()
+        for r in conn.execute(f"SELECT {have} FROM {table} ORDER BY 1, 2"):  # noqa: S608 - fixed columns
+            words.update(repr(tuple(r)).encode())
+        parts.append(words.hexdigest())
     for table, select in probes:
         name = table.split()[0]
         if name not in tables:
