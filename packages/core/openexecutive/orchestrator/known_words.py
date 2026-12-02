@@ -30,8 +30,9 @@ said, which no literal holds:
 
 A sentence is matched whatever its case, line breaks, quote marks ("> ") or
 Markdown emphasis, since mail and texts re-wrap and re-style what was sent.
-One that reads like an attempt to change the rules (``own_words._STEERING``)
-is never remembered. Only hashes are kept (``known_words``, in the company's
+One that reads like an attempt to change the rules, or names what the check
+watches for (sending, sharing, paying, a password: ``own_words._kept_in``),
+is never remembered, as with the sentences the code holds. Only hashes are kept (``known_words``, in the company's
 own database), for ``KEEP_DAYS``.
 
 Plain code, no model; never raises: a failure remembers nothing and takes
@@ -200,10 +201,15 @@ def _results(blocks: Any) -> Iterable[str]:
             yield from _strings(block)
 
 
-def _remember(sentences: Iterable[str]) -> int:
-    from openexecutive.orchestrator.own_words import _STEERING
+# When old sentences were last cleared out (once a day is enough).
+_swept = 0
 
-    keys = {_key(s) for s in sentences if not _STEERING.search(s)}
+
+def _remember(sentences: Iterable[str]) -> int:
+    from openexecutive.orchestrator.own_words import _kept_in
+
+    global _swept
+    keys = {_key(s) for s in sentences if not _kept_in(s)}
     if not keys:
         return 0
     now = int(time.time())
@@ -212,7 +218,9 @@ def _remember(sentences: Iterable[str]) -> int:
             "INSERT INTO known_words (key, at) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET at = excluded.at",
             [(k, now) for k in sorted(keys)[:MAX_SENTENCES]],
         )
-        conn.execute("DELETE FROM known_words WHERE at < ?", (now - KEEP_DAYS * 86400,))
+        if now - _swept >= 86400:
+            conn.execute("DELETE FROM known_words WHERE at < ?", (now - KEEP_DAYS * 86400,))
+            _swept = now
     return len(keys)
 
 

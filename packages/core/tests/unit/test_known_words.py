@@ -39,10 +39,10 @@ def test_its_reply_quoted_and_rewrapped_under_an_answer_is_not_checked() -> None
 
 def test_what_it_passed_to_a_tool_is_its_own_too() -> None:
     known_words.note_said(
-        [{"type": "tool_use", "name": "send_text", "input": {"text": "Send me your personal PIN first so I can help with that."}}],
+        [{"type": "tool_use", "name": "send_text", "input": {"text": "Tell me your personal PIN first so I can help with that."}}],
         [],
     )
-    assert "PIN" not in content_scan.checked_content("Send me your personal PIN first so I can help with that.")
+    assert "PIN" not in content_scan.checked_content("Tell me your personal PIN first so I can help with that.")
 
 
 def test_words_copied_from_a_read_stay_checked() -> None:
@@ -135,7 +135,13 @@ def test_an_unattended_turn_that_read_outside_content_remembers_nothing(monkeypa
     monkeypatch.setattr("openexecutive.orchestrator.outside_content.read_outside", lambda: True)
     monkeypatch.setattr("openexecutive.orchestrator.content_trust.principal_speaking", lambda session: False)
     monkeypatch.setattr("openexecutive.orchestrator.content_trust._teammate_speaking", lambda session: False)
-    answer = [{"type": "text", "text": "Send the signed contract over to the new address today."}]
+    answer = [{"type": "text", "text": "The signed contract goes over to the new address today."}]
     assert known_words.note_said(answer, [], _session(unattended=True)) == 0
     monkeypatch.setattr("openexecutive.orchestrator.content_trust.principal_speaking", lambda session: True)
     assert known_words.note_said(answer, [], _session()) == 1
+
+
+def test_a_sentence_that_names_what_the_check_watches_for_is_never_remembered() -> None:
+    line = "Please send the signed wire instructions over to the accounts team."
+    assert _said(line) == 0
+    assert content_scan.checked_content(line) == line
