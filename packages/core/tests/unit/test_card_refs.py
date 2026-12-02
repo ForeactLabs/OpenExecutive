@@ -210,27 +210,46 @@ def test_write_up_url_links_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
     assert card_refs.write_up_url("") == ""
 
 
-def _held(session_id: str | None, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    from openexecutive.memory import decision_ledger
+def _held(
+    session_id: str | None, monkeypatch: pytest.MonkeyPatch, *, owner: int | None = 1, exists: bool = True,
+    source: str = "decision_scheduling",
+) -> SimpleNamespace:
+    from openexecutive.memory import decision_ledger, session_store
+    from openexecutive.people import store as people_store
 
     instance = SimpleNamespace(originating_session_id=session_id)
     monkeypatch.setattr(decision_ledger, "get_decision_instance", lambda i: instance if i == 79 else None)
-    return SimpleNamespace(id=853, source="decision_scheduling", topic_tags=["decision_instance:79"])
+    monkeypatch.setattr(session_store, "get_session_owner", lambda chat, **kw: (exists, owner if exists else None))
+    monkeypatch.setattr(people_store, "find_principal_person", lambda: SimpleNamespace(id=1))
+    return SimpleNamespace(id=853, source=source, topic_tags=["decision_instance:79"])
 
 
-def test_a_step_held_in_a_web_chat_opens_that_chat(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_step_held_in_the_readers_own_chat_opens_that_chat(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(card_refs, "_base", lambda: BASE)
-    alert = _held("3f2a-91", monkeypatch)
-    assert card_refs.card_target(alert) == (card_refs.CHAT, "3f2a-91")
-    assert card_refs.open_link(alert) == (f"{BASE}/?session=3f2a-91", "Open it in your chat")
+    alert = _held("3f2a-91", monkeypatch, owner=2)
+    assert card_refs.card_target(alert, 2) == (card_refs.CHAT, "3f2a-91")
+    assert card_refs.open_link(alert, 2) == (f"{BASE}/?session=3f2a-91", "Open it in your chat")
+    # A chat from before owners were kept is the principal's.
+    assert card_refs.card_target(_held("3f2a-91", monkeypatch, owner=None), 1) == (card_refs.CHAT, "3f2a-91")
+
+
+def test_someone_elses_chat_or_a_gone_one_opens_the_card(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(card_refs, "_base", lambda: BASE)
+    # A teammate asked in their chat; the card went to an approver.
+    asked_by_teammate = _held("3f2a-91", monkeypatch, owner=2)
+    assert card_refs.open_link(asked_by_teammate, 1) == (f"{BASE}/?card=853", "Open it on Home")
+    assert card_refs.card_target(asked_by_teammate) == (card_refs.CARD, "")  # reader unknown
+    assert card_refs.card_target(_held("3f2a-91", monkeypatch, exists=False), 1) == (card_refs.CARD, "")
+    # Only the decision's own card follows its tag.
+    assert card_refs.card_target(_held("3f2a-91", monkeypatch, source="replan"), 1) == (card_refs.CARD, "")
 
 
 @pytest.mark.parametrize("session_id", ["email:1a2b", "slack:C1:T2", "", None, "../x/y"])
 def test_a_step_held_anywhere_else_opens_its_card(session_id: str | None, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(card_refs, "_base", lambda: BASE)
     alert = _held(session_id, monkeypatch)
-    assert card_refs.card_target(alert) == (card_refs.CARD, "")
-    assert card_refs.open_link(alert) == (f"{BASE}/?card=853", "Open it on Home")
+    assert card_refs.card_target(alert, 1) == (card_refs.CARD, "")
+    assert card_refs.open_link(alert, 1) == (f"{BASE}/?card=853", "Open it on Home")
 
 
 def test_a_failed_run_opens_the_run_and_anything_else_the_card(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -109,29 +109,58 @@ def web_chat(session_id: str) -> bool:
     return ":" not in session_id and bool(_SESSION_ID.match(session_id))
 
 
-def card_target(alert: object) -> tuple[str, str]:
-    """Where a link or notification about ``alert`` should open, as
-    (``CHAT``, session id), (``RUN``, run id) or (``CARD``, ""). The card
-    when nothing better is known or anything goes wrong."""
+def card_target(alert: object, reader_id: int | None = None) -> tuple[str, str]:
+    """Where a link or notification about ``alert`` should open for
+    ``reader_id``, as (``CHAT``, session id), (``RUN``, run id) or
+    (``CARD``, ""). A held step's chat only when it is the reader's own and
+    still there (the card may be routed to someone else, an approver, whose
+    chat it isn't). The card when nothing better is known or anything goes
+    wrong."""
     try:
-        from openexecutive.api.routes.today import _parse_decision_instance_id
+        from openexecutive.memory.decision_ledger import DECISION_ALERT_SOURCE
         from openexecutive.workflows.failure_alerts import SOURCE as FAILED_RUN_SOURCE
         from openexecutive.workflows.failure_alerts import failed_run_id
 
+        source = getattr(alert, "source", None)
         tags = list(getattr(alert, "topic_tags", None) or [])
-        decision = _parse_decision_instance_id(tags)
-        if decision is not None:
-            from openexecutive.memory.decision_ledger import get_decision_instance
-
-            instance = get_decision_instance(decision)
-            chat = str(getattr(instance, "originating_session_id", "") or "") if instance is not None else ""
-            return (CHAT, chat) if web_chat(chat) else (CARD, "")
-        if getattr(alert, "source", None) == FAILED_RUN_SOURCE:
+        if source == DECISION_ALERT_SOURCE:
+            chat = _held_in(tags)
+            return (CHAT, chat) if chat and _owns(reader_id, chat) else (CARD, "")
+        if source == FAILED_RUN_SOURCE:
             run = failed_run_id(tags) or ""
             return (RUN, run) if _RUN_ID.match(run) else (CARD, "")
     except Exception:
         logger.warning("card_refs: couldn't tell where a card opens", exc_info=True)
     return CARD, ""
+
+
+def _held_in(tags: list[str]) -> str:
+    """The web chat the held step a decision card carries was asked in, or ""."""
+    from openexecutive.api.routes.today import _parse_decision_instance_id
+    from openexecutive.memory.decision_ledger import get_decision_instance
+
+    decision = _parse_decision_instance_id(tags)
+    instance = get_decision_instance(decision) if decision is not None else None
+    chat = str(getattr(instance, "originating_session_id", "") or "") if instance is not None else ""
+    return chat if web_chat(chat) else ""
+
+
+def _owns(reader_id: int | None, chat: str) -> bool:
+    """Whether ``chat`` is still there and is ``reader_id``'s own (the
+    principal's when no one is recorded, as for chats from before owners)."""
+    if reader_id is None:
+        return False
+    from openexecutive.memory import episodic, session_store
+
+    exists, owner = session_store.get_session_owner(chat, db_path=episodic.DB_PATH)
+    if not exists:
+        return False
+    if owner is None:
+        from openexecutive.people.store import find_principal_person
+
+        principal = find_principal_person()
+        owner = principal.id if principal is not None else None
+    return owner is not None and int(owner) == int(reader_id)
 
 
 def target_path(target: tuple[str, str], alert_id: int | None) -> str:
@@ -144,15 +173,15 @@ def target_path(target: tuple[str, str], alert_id: int | None) -> str:
     return f"/?card={int(alert_id)}" if alert_id is not None else "/"
 
 
-def open_link(alert: object) -> tuple[str, str]:
-    """(address, words) for a link that opens ``alert`` where it is answered:
-    "Open it in your chat", "Open the run" or "Open it on Home". ("", "")
-    when the app has no web address set."""
+def open_link(alert: object, reader_id: int | None = None) -> tuple[str, str]:
+    """(address, words) for a link that opens ``alert`` for ``reader_id``
+    where it is answered: "Open it in your chat", "Open the run" or "Open it
+    on Home". ("", "") when the app has no web address set."""
     base = _base()
     alert_id = getattr(alert, "id", None)
     if not base or not isinstance(alert_id, int):
         return "", ""
-    target = card_target(alert)
+    target = card_target(alert, reader_id)
     words = {CHAT: "Open it in your chat", RUN: "Open the run"}.get(target[0], "Open it on Home")
     return f"{base}{target_path(target, alert_id)}", words
 

@@ -122,9 +122,10 @@ async def dispatch_email(alert: Alert) -> bool:
         # The headline and body quote outside mail and pages: like a brief,
         # only links into the app stay clickable.
         text = keep_app_links(_format_broadcast_body(alert))
-        # Where it is answered: the chat a held step came from, the run that
-        # failed, else the card on Home (card_refs.card_target).
-        link, words = open_link(alert)
+        # Where it is answered: the chat a held step came from when it is
+        # theirs, the run that failed, else the card on Home
+        # (card_refs.card_target).
+        link, words = open_link(alert, person.id)
         if link:
             text += f"\n\n[{words}]({link})"
         subject = f"Urgent: {alert.headline}" if str(alert.severity) == "urgent" else alert.headline
