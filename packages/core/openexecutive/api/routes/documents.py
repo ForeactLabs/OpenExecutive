@@ -303,8 +303,9 @@ def _store(request: Request | None) -> Any:
     return ChromaDBStore(persist_directory=get_settings().vector_store_path)
 
 
-def _upload_domains(store: Any) -> dict[str, str]:
+def _upload_domains(store: Any, filename: str | None = None) -> dict[str, str]:
     """filename → domain for uploaded documents, from their chunks' metadata.
+    With ``filename``, only that document's chunks are read.
 
     The domain is only a label on the list; a store that cannot be read
     leaves the list untagged rather than failing it.
@@ -313,7 +314,10 @@ def _upload_domains(store: Any) -> dict[str, str]:
 
     domains: dict[str, str] = {}
     try:
-        rows = store.iter_chunk_metadata(ChromaDBStore.COMPANY_COLLECTION)
+        rows = store.iter_chunk_metadata(
+            ChromaDBStore.COMPANY_COLLECTION,
+            where={"filename": filename} if filename else None,
+        )
     except Exception:
         logger.exception("documents: could not read upload domains")
         return domains
@@ -422,7 +426,9 @@ def _keep_earlier(
     document added before the record was kept is put back where it was."""
     from openexecutive.knowledge.doc_record import keep_earlier
 
-    domain = _upload_domains(store).get(filename) if (docs_dir / filename).is_file() else None
+    domain = (
+        _upload_domains(store, filename).get(filename) if (docs_dir / filename).is_file() else None
+    )
     return keep_earlier(docs_dir, filename, how, who, domain=domain)
 
 
