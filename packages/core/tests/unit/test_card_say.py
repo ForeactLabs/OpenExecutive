@@ -6,7 +6,7 @@ carries out exactly the option picked."""
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -26,20 +26,25 @@ NEW = "Share your Launch folder with Alex as an editor and tell him it's there."
 
 
 @pytest.fixture()
-def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     db_path = tmp_path / "replan.db"
     monkeypatch.setattr(alert_store, "DB_PATH", db_path)
     monkeypatch.setattr(episodic, "DB_PATH", db_path)
     monkeypatch.setattr(lifecycle, "_ttl_settings", lambda: (3, 14))
     episodic.initialize_db(db_path)
     alert_store.initialize_db(db_path)
+    from openexecutive.people import registry as people_registry
     from openexecutive.people import store as people_store
 
     monkeypatch.setattr(people_store, "DB_PATH", db_path)
     people_store.initialize_db(db_path)
     replan._CALLS.clear()
     replan._CALLER_CALLS.clear()
-    return db_path
+    # Card words read names from the cached roster: no other test's people
+    # on the way in, and none of this one's left behind.
+    people_registry.invalidate()
+    yield db_path
+    people_registry.invalidate()
 
 
 @pytest.fixture(autouse=True)
