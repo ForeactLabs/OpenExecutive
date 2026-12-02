@@ -1150,3 +1150,8 @@ def test_a_cards_words_never_carry_a_person_id(db: Path) -> None:
     assert card.question == "What date should Dana Park use?"
     # The plan is what gets carried out: it keeps exactly who.
     assert card.suggested_action == f"Message person:{dana} the date"
+    # An id in brackets with no name before it still says who.
+    bare = alert_store.get_alert(_card(db, f"Follow up with (person:{dana}) on the deck"), db)
+    first = alert_store.get_alert(_card(db, f"Dana (person:{dana}) and Lee (person:9999) are waiting"), db)
+    assert bare is not None and bare.headline == "Follow up with Dana Park on the deck"
+    assert first is not None and first.headline == "Dana and Lee are waiting"

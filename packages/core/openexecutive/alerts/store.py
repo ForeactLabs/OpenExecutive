@@ -179,26 +179,38 @@ def _row_to_alert(row: sqlite3.Row) -> Alert:
 
 
 # An id the Executive works with ("person:12"), which is never a card's words.
-_PERSON_ID = re.compile(r"\s*\(\s*person:\d+\s*\)|\bperson:(\d+)\b")
+_PERSON_ID = re.compile(r"(\s*)\(\s*person:(\d+)\s*\)|\bperson:(\d+)\b")
 
 
 def _names_not_ids(text: str) -> str:
     """Card words with no person ids in them: "Dana (person:12)" reads
-    "Dana", and a bare "person:12" reads as that person's name ("a teammate"
-    when they can't be found)."""
+    "Dana", and an id with no name before it ("person:12", "with
+    (person:12)") reads as that person's name ("a teammate" when they can't
+    be found)."""
     if not text or "person:" not in text:
         return text
 
-    def name(match: re.Match[str]) -> str:
-        if match.group(1) is None:
-            return ""
+    def named(person_id: str) -> str:
         try:
             from openexecutive.people.registry import get_person
 
-            person = get_person(int(match.group(1)), include_contacts=True)
-            return (person.full_name if person is not None else "") or "a teammate"
+            person = get_person(int(person_id), include_contacts=True)
+            return (person.full_name if person is not None else "") or ""
         except Exception:
-            return "a teammate"
+            return ""
+
+    def name(match: re.Match[str]) -> str:
+        if match.group(2) is None:
+            return named(match.group(3)) or "a teammate"
+        # In brackets after a name, the name already says who.
+        who = named(match.group(2))
+        before = text[: match.start()].split()
+        last = before[-1].strip(",.;:").lower() if before else ""
+        if who:
+            said = last and last in who.lower().split()
+        else:
+            said = bool(before) and before[-1][:1].isupper() and not text[: match.start()].rstrip().endswith((".", ":"))
+        return "" if said else f"{match.group(1)}{who or 'a teammate'}"
 
     return _PERSON_ID.sub(name, text)
 
