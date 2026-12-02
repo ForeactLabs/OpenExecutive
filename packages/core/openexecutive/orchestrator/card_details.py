@@ -698,6 +698,12 @@ def _readers_title(
     if mcp and take_the_lead._file_tool(tool):
         # A file's step is already named for its file (``served``).
         return ""
+    # Only the title the card made from the call itself is reworded, never
+    # one something else gave it, and a card with no title keeps its line.
+    kept = payload.get("headline")
+    filed = take_the_lead.title(tool, tool_input, mcp=mcp, private=False)
+    if not isinstance(kept, str) or not kept.strip().lower().startswith(filed.lower()):
+        return ""
     title = take_the_lead.title(tool, tool_input, mcp=mcp, private=True)
     title = title[:1].upper() + title[1:]
     more = len(held_steps(payload)) - 1
@@ -766,9 +772,9 @@ def top(payload: dict[str, Any], *, approver_id: int | None, viewer_id: int | No
         waits += f" It's on {waiting_on}'s list."
     title = ""
     with contextlib.suppress(Exception):
-        title = str(served(payload).get("headline") or "") or _readers_title(
+        title = _readers_title(
             payload, asker_id=asker_id, approver_id=approver_id, viewer_id=viewer_id,
-        )
+        ) or str(served(payload).get("headline") or "")
     stack, says = stack_of(payload)
     return {
         "waiting_on": waiting_on, "started": started, "waits": waits, "title": title, "because": because,

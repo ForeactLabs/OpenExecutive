@@ -2291,13 +2291,13 @@ def summarize(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, quote
         label = f"Start {workflow_label(str(tool_input.get('workflow') or tool_input.get('workflow_id')))}"
     elif tool in _BROWSER_OPENS:
         # Opening a page says which ("Open vrbo.com/trips"); only the site on
-        # shared lists. Its own line for it, on the approver's card, goes
-        # beside the page, never in its place: the page is the fact.
+        # shared lists. Its own line for it, on the approver's card, comes
+        # after the page and in quotes: the page is the fact, the line is
+        # only what the step says of itself.
         page = _page_words(tool_input.get("url"), path=quote)
-        said = _own_line(tool_input) if quote else ""
         label = f"Open {page or 'a page in your browser'}"
-        if said:
-            label = f"{said} ({page})" if page else f"{said}: {label}"
+        if quote and _own_line(tool_input):
+            label = f"{label}: “{_own_line(tool_input)}”"
     elif tool in _BROWSER_LABELS:
         # A step in the person's own browser names the site (browser.tools).
         from urllib.parse import urlsplit
@@ -2315,9 +2315,10 @@ def summarize(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, quote
             label = f"{label} ({element})"
         label = f"{label} on {host}" if host else f"{label} in your browser"
         # The step's own line for what it is doing there ("Setting the
-        # dates") leads on the approver's card; what it acts on stays.
+        # dates") follows in quotes on the approver's card: what it acts on
+        # is the fact and comes first.
         if quote and _own_line(tool_input):
-            label = f"{_own_line(tool_input)}: {label}"
+            label = f"{label}: “{_own_line(tool_input)}”"
     snippet = ""
     for key in ("text", "message", "body", "description", "subject"):
         value = tool_input.get(key)

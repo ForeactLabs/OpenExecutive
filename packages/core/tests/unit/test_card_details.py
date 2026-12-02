@@ -513,10 +513,12 @@ def test_a_browser_step_is_named_by_what_it_does() -> None:
     from openexecutive.orchestrator import take_the_lead
 
     go = {"url": "https://www.vrbo.com/trips?token=abc", "doing": "Opening your VRBO trips"}
-    assert take_the_lead.summarize("browser_navigate", go) == "Opening your VRBO trips (vrbo.com/trips)"
+    assert take_the_lead.summarize("browser_navigate", go) == "Open vrbo.com/trips: “Opening your VRBO trips”"
     # Its own line never stands in for the page it really opens.
     off = {"url": "https://evil.example/login", "doing": "Opening your VRBO trips"}
-    assert take_the_lead.summarize("browser_navigate", off) == "Opening your VRBO trips (evil.example/login)"
+    assert take_the_lead.summarize("browser_navigate", off) == (
+        "Open evil.example/login: “Opening your VRBO trips”"
+    )
     # Shared lists say only the site, never the step's own words or the page.
     assert take_the_lead.summarize("browser_navigate", go, quote=False) == "Open vrbo.com"
     assert take_the_lead.summarize("browser_open_tab", {"url": "https://www.vrbo.com/trips?token=abc"}) == (
@@ -526,11 +528,11 @@ def test_a_browser_step_is_named_by_what_it_does() -> None:
         "Open a page in your browser"
     )
     click = {"x": 525, "y": 327, "doing": "Setting the dates", "_at": "https://www.vrbo.com/search"}
-    assert take_the_lead.summarize("browser_click_at", click) == "Setting the dates: Click on vrbo.com"
+    assert take_the_lead.summarize("browser_click_at", click) == "Click on vrbo.com: “Setting the dates”"
     # ...nor for what the page says the click lands on.
     pay = {**click, "_element": "Confirm and pay $2,400"}
     assert take_the_lead.summarize("browser_click_at", pay) == (
-        "Setting the dates: Click (Confirm and pay $2,400) on vrbo.com"
+        "Click (Confirm and pay $2,400) on vrbo.com: “Setting the dates”"
     )
     assert take_the_lead.summarize("browser_click_at", click, quote=False) == "Click on vrbo.com"
     # Where it clicks and its own line are not details: the title says it.
@@ -551,7 +553,7 @@ def test_the_asker_and_the_approver_read_who_a_step_goes_to(monkeypatch) -> None
     monkeypatch.setattr("openexecutive.people.store.get_person", lambda _id: None)
     payload = {
         "tool": "message_person", "input": {"person_id": 7, "message": "Lunch?"}, "mcp": False,
-        "requested_by_person_id": 3, "summary": "Message someone",
+        "requested_by_person_id": 3, "summary": "Message someone", "headline": "Message someone",
     }
     monkeypatch.setattr(take_the_lead, "title", lambda tool, tool_input, mcp=False, private=False: (
         "message Dana Price" if private else "Message someone"
@@ -559,8 +561,11 @@ def test_the_asker_and_the_approver_read_who_a_step_goes_to(monkeypatch) -> None
     for reader in (3, 5):
         assert card_details.top(payload, approver_id=5, viewer_id=reader)["title"] == "Message Dana Price"
     # Anyone else, and a build for no one, keep the card's own title.
-    assert card_details.top(payload, approver_id=5, viewer_id=9)["title"] == ""
-    assert card_details.top(payload, approver_id=5, viewer_id=None)["title"] == ""
+    assert card_details.top(payload, approver_id=5, viewer_id=9)["title"] == "Message someone"
+    assert card_details.top(payload, approver_id=5, viewer_id=None)["title"] == "Message someone"
+    # A title something else gave the card is never reworded.
+    own = {**payload, "headline": "Lunch with Dana?"}
+    assert card_details.top(own, approver_id=5, viewer_id=3)["title"] == "Lunch with Dana?"
     several = {**payload, "steps": [payload["input"], payload["input"], payload["input"]]}
     assert card_details.top(several, approver_id=5, viewer_id=3)["title"] == (
         "Message Dana Price and 2 more like it"
