@@ -1134,9 +1134,13 @@ async def test_a_card_that_asks_has_its_answers_as_it_is_made(db: Path, options_
 
 
 def test_a_cards_words_never_carry_a_person_id(db: Path) -> None:
+    from openexecutive.people import registry as people_registry
     from openexecutive.people import store as people_store
 
     dana = people_store.upsert_person(email="dana@example.com", full_name="Dana Park", db_path=db)
+    # The card's words read names from the cached roster, which an earlier
+    # test's people may still fill.
+    people_registry.invalidate()
     aid = _card(
         db, f"Dana Park (person:{dana}) is blocked",
         body=f"person:{dana} needs the launch date. person:9999 too.",
