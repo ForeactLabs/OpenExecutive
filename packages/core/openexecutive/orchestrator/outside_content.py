@@ -1270,7 +1270,7 @@ def own_link(url: Any) -> bool:
 # this machine. A file name or a dotted name reads the
 # same, and is treated the same: asked about, never guessed at.
 _HOST = re.compile(
-    r"(?:[\w.+%-]+@)?(?:(?:[a-z0-9-]+\.)+[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|localhost|\[[0-9a-f:.]+\]|\d{8,10}(?=[/:?#]))"
+    r"(?:[\w.+%-]+@)?(?:(?:[^\W_][\w-]*\.)+[^\W\d_]{2,}|\d{1,3}(?:\.\d{1,3}){3}|localhost|\[[0-9a-f:.]+\]|\d{8,10}(?=[/:?#]))"
     r"(?:[/:?#][^\s\"'<>]*)?",
     re.IGNORECASE,
 )

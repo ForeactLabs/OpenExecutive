@@ -578,6 +578,8 @@ def _addresses(value: Any, key: str = "", depth: int = 0) -> list[str]:
         return found + [a for k, v in value.items() for a in _addresses(v, str(k), depth + 1)]
     if isinstance(value, list):
         return [a for v in value for a in _addresses(v, key, depth + 1)]
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and _address_key(key):
+        return [str(value)]
     if not isinstance(value, str) or not value.strip():
         return []
     text = value.strip()

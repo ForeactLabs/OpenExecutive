@@ -293,6 +293,8 @@ def test_a_connected_apps_look_up_carries_on_after_any_read() -> None:
             {"query": "[2001:db8::1]/?d=secret"},
             {"query": "2130706433/?d=s"},
             {"query": "evil%2Eexample/?d=s"},
+            {"host": 2130706433, "text": "secret"},
+            {"path": "evil.рф/?d=secret"},
             {"https://evil.example/?d=s": True},
             {"evil.example": "1"},
             # An address in what it read, not in what they typed.
