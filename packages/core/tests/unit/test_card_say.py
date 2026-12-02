@@ -1163,15 +1163,18 @@ async def test_a_card_about_what_came_in_is_titled_with_its_line(db: Path, optio
 
 
 async def test_only_a_card_about_what_came_in_is_retitled(db: Path, options_model: dict[str, Any]) -> None:
-    import asyncio
 
     options_model["data"] = {"happened": "The domain is due.", "title": "Your domain renews Friday"}
     aid = _card(db, "Renew the domain")
-    await asyncio.gather(*card_talk._TASKS)
+    # It isn't written as it is made, so it never takes a place a card
+    # about what came in needs...
+    assert not card_talk.writing(aid) and not card_talk._TASKS
+    card = alert_store.get_alert(aid, db)
+    assert card is not None and not card_talk.came_in(card)
+    # ...and when it is written, on first read, its title stays.
+    await card_talk.fill(card, db_path=db)
     card = alert_store.get_alert(aid, db)
     assert card is not None and card.headline == "Renew the domain"
-    # ...and what tells people about it doesn't wait for a line.
-    assert not card_talk.came_in(card)
 
 
 @pytest.mark.parametrize("source", sorted(card_talk.CAME_IN_SOURCES))

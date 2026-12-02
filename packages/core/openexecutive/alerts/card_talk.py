@@ -723,9 +723,9 @@ def fill_soon(cards: list[Alert], talk: dict[int, CardTalk]) -> None:
 
 
 def fill_new(alert_id: int, *, db_path: Path | None = None) -> None:
-    """Start writing a new card's line and options as it is made: its
-    notification then carries its title line, and the person opening it
-    finds its answers there. A card the call didn't reach is written when
+    """Start writing a new card as it is made, when it asks or is about
+    something that came in: its notification then carries its title line,
+    and the person opening it finds its answers there. A card the call didn't reach is written when
     first read (``fill_soon``). Never raises."""
     try:
         loop = asyncio.get_running_loop()
@@ -735,7 +735,11 @@ def fill_new(alert_id: int, *, db_path: Path | None = None) -> None:
         from openexecutive.alerts import store
 
         card = store.get_alert(alert_id, db_path)
-        if card is None or card.superseded_by_alert_id is not None or kind_of(card) == "none":
+        if card is None or card.superseded_by_alert_id is not None:
+            return
+        # Only a card that asks, or one about what came in (its notice
+        # carries the line): any other card is written when first read.
+        if not (kind_of(card) == "ask" or (came_in(card) and kind_of(card) != "none")):
             return
         if alert_id in _FILLING or len(_FILLING) >= FILL_AT_ONCE:
             return
