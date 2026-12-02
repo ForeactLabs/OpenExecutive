@@ -559,13 +559,42 @@ def _addresses(value: Any, key: str = "", depth: int = 0) -> list[str]:
     return [*found, *sorted(outside_content.links_in(text)), *sorted(outside_content.hosts_in(text))]
 
 
+# A key that says whose space a read looks in (a bucket, an account, an
+# owner): a name there that the person didn't give could be someone else's
+# space, and the rest of the call would be seen there.
+_SPACE_KEY = re.compile(
+    r"(?:bucket|owner|account|tenant|org|organi[sz]ation|namespace|container|subscription)"
+    r"(?:id|ids|name|names|slug|key|s)?$"
+)
+
+
+def _spaces(value: Any, key: str = "", depth: int = 0) -> list[str]:
+    """Every value in a call's arguments under a key that names whose space
+    it looks in (``_SPACE_KEY``), as text. Fails closed past its depth."""
+    if depth > 8:
+        return ["?"]
+    if isinstance(value, dict):
+        return [s for k, v in value.items() for s in _spaces(v, str(k), depth + 1)]
+    if isinstance(value, list):
+        return [s for v in value for s in _spaces(v, key, depth + 1)]
+    if isinstance(value, str) and value.strip()[:1] in ("{", "["):
+        try:
+            return _spaces(json.loads(value), key, depth + 1)
+        except (ValueError, RecursionError):
+            pass
+    if value is None or isinstance(value, bool) or not _SPACE_KEY.search(re.sub(r"[^a-z]", "", key.lower())):
+        return []
+    return [str(value).strip()] if str(value).strip() else []
+
+
 def app_read_runs(call_input: Any) -> bool:
     """Whether a ``call_tool`` input is a connected app's look-up that
     carries on after the turn read someone's mail or text from outside: a
     tool that only reads (and not one that runs whatever it is given, a
     query or a statement), with no web address in its arguments but one the
     person wrote in their own message (``outside_content.own_address``), with
-    or without a scheme. Never raises; fails closed (False: the feature's own rule goes on as before)."""
+    or without a scheme, and no bucket, account or owner named but one they
+    wrote (``outside_content.own_name``). Never raises; fails closed (False: the feature's own rule goes on as before)."""
     try:
         if not isinstance(call_input, dict):
             return False
@@ -583,6 +612,8 @@ def app_read_runs(call_input: Any) -> bool:
             return False
         from openexecutive.orchestrator import outside_content
 
+        if not all(outside_content.own_name(s) for s in _spaces(arguments)):
+            return False
         return all(outside_content.own_address(a) for a in _addresses(arguments))
     except Exception:
         logger.debug("levels: couldn't tell whether a look-up carries on", exc_info=True)

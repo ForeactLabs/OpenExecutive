@@ -1296,6 +1296,21 @@ def own_address(token: Any) -> bool:
         return False
 
 
+def own_name(token: Any) -> bool:
+    """Whether ``token`` is a whole word (or run of words) the person typed
+    in their own message this turn, whatever its case: a name they gave, as
+    ``own_address`` says for an address. Never raises; False when unsure."""
+    try:
+        if not isinstance(token, str) or not token.strip():
+            return False
+        typed = _typed()
+        if typed is None:
+            return False
+        return re.search(r"(?<![\w.-])" + re.escape(token.strip()) + r"(?![\w-])", typed, re.IGNORECASE) is not None
+    except Exception:
+        return False
+
+
 async def check_mail_read(pinned: Any, result: Any) -> tuple[Any, str]:
     """Check what a read of the owner's own mail returned and record it on
     ``pinned`` (the turn's ``TurnDelegation``): ``mail_held`` under Careful,

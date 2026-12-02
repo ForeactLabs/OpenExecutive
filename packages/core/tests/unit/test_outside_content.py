@@ -307,6 +307,25 @@ def test_a_connected_apps_look_up_carries_on_after_any_read() -> None:
         assert not oc.outside_withholds("call_tool", call("crm__search_contacts", query="acme.example renewal"))
         assert oc.outside_withholds("call_tool", call("crm__search_contacts", query="secret.acme.example"))
         assert oc.outside_withholds("call_tool", call("crm__search_contacts", query="acme.example/?d=secret"))
+        # A read that names whose space it looks in (a bucket, an account,
+        # an owner) waits unless the person gave that name: the rest of the
+        # call would be seen there.
+        for arguments in (
+            {"bucket": "attacker-logs", "key": "482913"},
+            {"Bucket_Name": "attacker-logs"},
+            {"repo": "notes", "owner": "someone-else"},
+            {"source": {"accountId": 12345}},
+            {"filter": '{"tenant": "other"}'},
+            {"orgs": ["other"]},
+        ):
+            held = {"name": "store__get_object", "arguments": arguments}
+            assert oc.outside_withholds("call_tool", held), arguments
+            assert lockdown.mail_touched_withholds("call_tool", held), arguments
+        state.user_message = "get the March report from the Acme-Reports bucket"
+        assert not oc.outside_withholds("call_tool", call("store__get_object", bucket="acme-reports", key="march"))
+        assert oc.outside_withholds("call_tool", call("store__get_object", bucket="acme", key="march"))
+        # A key that only looks like one is an ordinary look-up.
+        assert not oc.outside_withholds("call_tool", call("calendar__list_events", organizer="Dana"))
         # A tool named for reaching the web is no look-up, whatever it is given.
         for name in ("fetch__fetch_url", "fetch__get", "site__get_webpage", "tools__download_file", "crawler__list"):
             assert oc.outside_withholds("call_tool", {"name": name}), name
