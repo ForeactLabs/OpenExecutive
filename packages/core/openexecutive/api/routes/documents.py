@@ -258,19 +258,20 @@ async def upload_document(
             if replaced:
                 await asyncio.to_thread(doc_record.undo_keep, company_docs_dir, replaced)
             raise
-        # Bookkeeping only: the upload has gone through either way.
-        try:
-            await asyncio.to_thread(
-                doc_record.record_added, company_docs_dir, safe_filename, who, domain=domain
-            )
-        except Exception:
-            logger.exception("documents: couldn't note who added %r", safe_filename)
+        # Logged first, and the bookkeeping run to its end: a request
+        # cancelled now still leaves who did it.
         _log_change(
             "replaced" if replaced else "added",
             safe_filename,
             who,
             set_aside_id=replaced["id"] if replaced else None,
         )
+        try:
+            await _through(
+                doc_record.record_added, company_docs_dir, safe_filename, who, domain=domain
+            )
+        except Exception:
+            logger.exception("documents: couldn't note who added %r", safe_filename)
 
         # Fire the proactive-alerts pipeline. Body is a best-effort excerpt
         # for triage context; PDFs/docx won't decode cleanly and that's fine —
