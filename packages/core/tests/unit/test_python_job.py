@@ -8,6 +8,7 @@ import asyncio
 import base64
 import json
 import os
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -864,6 +865,18 @@ def test_a_streamed_reply_needs_room_on_disk(company: Path, monkeypatch: pytest.
     _runner(monkeypatch, lambda r: httpx.Response(200, content=_streamed_reply({"result": "ok"}, [("a.bin", b"abc")])))
     body = asyncio.run(python_job.run_job("1", {}, timeout_s=30))
     assert "room on disk" in body["error"] and "_paths" not in body
+
+
+def test_bytes_other_replies_are_owed_count_against_the_room(company: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    free = shutil.disk_usage(company).free
+    monkeypatch.setattr(python_job, "_promised_bytes", free)
+    _runner(monkeypatch, lambda r: httpx.Response(200, content=_streamed_reply({"result": "ok"}, [("a.bin", b"abc")])))
+    assert "room on disk" in asyncio.run(python_job.run_job("1", {}, timeout_s=30))["error"]
+    monkeypatch.setattr(python_job, "_promised_bytes", 0)
+    assert "_paths" in asyncio.run(python_job.run_job("1", {}, timeout_s=30))
+    assert python_job._promised_bytes == 0
 
 
 def test_too_many_streamed_bytes_are_refused(company: Path, monkeypatch: pytest.MonkeyPatch) -> None:
