@@ -482,7 +482,10 @@ async def get_earlier_document(entry_id: str) -> CompanyDocContent:
     # parser by the file's own suffix.
     with tempfile.TemporaryDirectory() as tmp:
         named = Path(tmp) / filename
-        await asyncio.to_thread(shutil.copyfile, path, named)
+        try:
+            await asyncio.to_thread(shutil.copyfile, path, named)
+        except FileNotFoundError as exc:  # pruned since it was looked up
+            raise HTTPException(status_code=404, detail="Earlier copy not found") from exc
         try:
             content = await extract_text_from_file_async(named, busy_raises=True)
         except IsolatedError as exc:

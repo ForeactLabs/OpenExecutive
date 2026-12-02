@@ -575,3 +575,30 @@ def test_a_failed_replace_of_a_document_with_no_text_leaves_no_new_chunks(
     monkeypatch.setattr(documents, "_place", full)
     assert _upload(client, b"# Payroll v2").status_code == 500
     assert "plan.md" not in env["store"].filenames()
+
+
+def test_replacing_a_document_with_one_with_no_text_leaves_no_old_chunks(env: dict[str, Any]) -> None:
+    client = env["client"]
+    _upload(client, b"# Payroll v1")
+    assert "plan.md" in env["store"].filenames()
+
+    _upload(client, b"   ")
+    assert "plan.md" not in env["store"].filenames()
+
+
+def test_viewing_a_copy_pruned_since_it_was_looked_up_is_not_found(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = env["client"]
+    _upload(client, b"# Payroll")
+    kept = client.delete("/documents/plan.md").json()["earlier_id"]
+    real = documents._earlier_or_404
+
+    def then_pruned(entry_id: str) -> Any:
+        found = real(entry_id)
+        for f in (env["docs"] / doc_record.EARLIER_DIR).iterdir():
+            f.unlink()
+        return found
+
+    monkeypatch.setattr(documents, "_earlier_or_404", then_pruned)
+    assert client.get(f"/documents/earlier/{kept}").status_code == 404
