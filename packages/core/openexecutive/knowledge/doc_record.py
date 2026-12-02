@@ -103,7 +103,14 @@ def _read(docs_dir: Path) -> dict[str, Any]:
     except FileNotFoundError:
         data = {}
     except (OSError, ValueError):
-        logger.warning("doc_record: %s is unreadable; starting a new record", path, exc_info=True)
+        # Moved aside, not written over: the next write would otherwise drop
+        # every earlier copy's entry for good.
+        aside = path.with_name(f"{RECORD_NAME}.unreadable-{datetime.now(UTC):%Y%m%dT%H%M%S%f}")
+        logger.warning("doc_record: %s is unreadable; moved it to %s", path, aside.name, exc_info=True)
+        try:
+            path.replace(aside)
+        except OSError:
+            logger.warning("doc_record: couldn't move %s aside", path, exc_info=True)
         data = {}
     if not isinstance(data, dict):
         data = {}
@@ -155,11 +162,20 @@ def added_by(docs_dir: Path) -> dict[str, dict[str, Any]]:
         return dict(_read(docs_dir)["added"])
 
 
-def keep_earlier(docs_dir: Path, filename: str, how: How, who: Who) -> dict[str, Any] | None:
+def keep_earlier(
+    docs_dir: Path,
+    filename: str,
+    how: How,
+    who: Who,
+    *,
+    domain: str | None = None,
+) -> dict[str, Any] | None:
     """Copy ``filename`` aside before it is replaced or removed, and note who
     did it. Returns the earlier copy's entry, or None when there was no such
     document. Raises ``OSError`` when the copy can't be written, so the
-    caller doesn't go on to lose the only copy."""
+    caller doesn't go on to lose the only copy. ``domain`` is the domain the
+    document is indexed under now, for one added before this record was
+    kept (its record has none)."""
     current = docs_dir / filename
     if not current.is_file():
         return None
@@ -178,7 +194,7 @@ def keep_earlier(docs_dir: Path, filename: str, how: How, who: Who) -> dict[str,
             "at": _now(),
             "added_by": {"person_id": added.get("person_id"), "name": added.get("name")},
             "added_at": added.get("at"),
-            "domain": added.get("domain"),
+            "domain": added.get("domain") or domain,
         }
         data["earlier"].append(entry)
         _write(docs_dir, data)

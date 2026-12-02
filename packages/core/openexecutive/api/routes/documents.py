@@ -142,7 +142,7 @@ async def upload_document(
         # there now as an earlier copy first, so it can be put back.
         try:
             replaced = await asyncio.to_thread(
-                doc_record.keep_earlier, company_docs_dir, safe_filename, "replaced", who
+                _keep_earlier, store, company_docs_dir, safe_filename, "replaced", who
             )
         except OSError as exc:
             logger.exception("documents: couldn't keep the earlier copy of %r", safe_filename)
@@ -175,13 +175,26 @@ async def upload_document(
             if replaced:
                 await asyncio.to_thread(doc_record.undo_keep, company_docs_dir, replaced)
             raise unreadable_document_error(safe_filename, exc) from exc
+        except Exception:
+            if replaced:
+                await asyncio.to_thread(doc_record.undo_keep, company_docs_dir, replaced)
+            raise
 
         company_docs_dir.mkdir(parents=True, exist_ok=True)
         dest = company_docs_dir / safe_filename
-        await asyncio.to_thread(shutil.copyfile, tmp_path, dest)
-        await asyncio.to_thread(
-            doc_record.record_added, company_docs_dir, safe_filename, who, domain=domain
-        )
+        try:
+            await asyncio.to_thread(shutil.copyfile, tmp_path, dest)
+        except Exception:
+            if replaced:
+                await asyncio.to_thread(doc_record.undo_keep, company_docs_dir, replaced)
+            raise
+        # Bookkeeping only: the upload has gone through either way.
+        try:
+            await asyncio.to_thread(
+                doc_record.record_added, company_docs_dir, safe_filename, who, domain=domain
+            )
+        except Exception:
+            logger.exception("documents: couldn't note who added %r", safe_filename)
         _log_change(
             "replaced" if replaced else "added",
             safe_filename,
@@ -340,6 +353,18 @@ def _log_change(how: str, filename: str, who: Any, *, earlier_id: str | None = N
         logger.warning("documents: couldn't log the change to %r", filename, exc_info=True)
 
 
+def _keep_earlier(
+    store: Any, docs_dir: Path, filename: str, how: Any, who: Any
+) -> dict[str, Any] | None:
+    """``doc_record.keep_earlier``, with the domain the document is indexed
+    under now (from its chunks, as ``GET /documents`` reads it), so a
+    document added before the record was kept is put back where it was."""
+    from openexecutive.knowledge.doc_record import keep_earlier
+
+    domain = _upload_domains(store).get(filename) if (docs_dir / filename).is_file() else None
+    return keep_earlier(docs_dir, filename, how, who, domain=domain)
+
+
 def _entry_out(e: dict[str, Any]) -> dict[str, Any]:
     _by = e.get("by")
     by: dict[str, Any] = _by if isinstance(_by, dict) else {}
@@ -429,7 +454,7 @@ async def put_back_earlier_document(
                 raise HTTPException(status_code=404, detail="Earlier copy not found") from exc
             try:
                 replaced = await asyncio.to_thread(
-                    doc_record.keep_earlier, docs_dir, filename, "replaced", who
+                    _keep_earlier, _store(request), docs_dir, filename, "replaced", who
                 )
             except OSError as exc:
                 logger.exception("documents: couldn't keep the earlier copy of %r", filename)
@@ -450,8 +475,17 @@ async def put_back_earlier_document(
                 if replaced:
                     await asyncio.to_thread(doc_record.undo_keep, docs_dir, replaced)
                 raise unreadable_document_error(filename, exc) from exc
-            docs_dir.mkdir(parents=True, exist_ok=True)
-            await asyncio.to_thread(shutil.copyfile, staged, docs_dir / filename)
+            except Exception:
+                if replaced:
+                    await asyncio.to_thread(doc_record.undo_keep, docs_dir, replaced)
+                raise
+            try:
+                docs_dir.mkdir(parents=True, exist_ok=True)
+                await asyncio.to_thread(shutil.copyfile, staged, docs_dir / filename)
+            except Exception:
+                if replaced:
+                    await asyncio.to_thread(doc_record.undo_keep, docs_dir, replaced)
+                raise
 
         await asyncio.to_thread(doc_record.record_put_back, docs_dir, entry, who)
         await asyncio.to_thread(doc_record.forget_earlier, docs_dir, entry_id)
@@ -729,10 +763,13 @@ async def delete_document(
     async with doc_record.lock_for(safe):
         if not path.exists():
             raise HTTPException(status_code=404, detail="Document not found")
+        store = (
+            request.app.state.store
+            if request and hasattr(request.app.state, "store")
+            else ChromaDBStore(persist_directory=settings.vector_store_path)
+        )
         try:
-            kept = await asyncio.to_thread(
-                doc_record.keep_earlier, docs_dir, safe, "removed", who
-            )
+            kept = await asyncio.to_thread(_keep_earlier, store, docs_dir, safe, "removed", who)
         except OSError as exc:
             logger.exception("documents: couldn't keep the earlier copy of %r", safe)
             raise HTTPException(
@@ -740,11 +777,6 @@ async def delete_document(
                 detail=f"Couldn't keep a copy of {safe}, so it wasn't removed.",
             ) from exc
 
-        store = (
-            request.app.state.store
-            if request and hasattr(request.app.state, "store")
-            else ChromaDBStore(persist_directory=settings.vector_store_path)
-        )
         store.delete_documents(
             collection=ChromaDBStore.COMPANY_COLLECTION,
             where={"filename": safe},

@@ -581,6 +581,12 @@ def test_documents_takes_a_file_when_asked_and_without_drive(
     monkeypatch.setattr(save, "storage_for", lambda _g: None)
     docs.mkdir()
     (docs / "LOI.pdf").write_bytes(b"older")
+    from openexecutive.knowledge import doc_record
+
+    company.caller_person_id = 7
+    monkeypatch.setattr(
+        doc_record, "who_for_person", lambda pid: doc_record.Who(person_id=pid, name=f"Person {pid}")
+    )
     conversation_files.keep(company.session_id, {"half.pdf": b"half 1", "scan.png": b"img"})
     assert _save({"file": "file:half.pdf", "folder": FOLDER})["status"] == "no_storage"
     out = _save({"file": "file:half.pdf", "folder": "documents", "name": "LOI"})
@@ -588,6 +594,9 @@ def test_documents_takes_a_file_when_asked_and_without_drive(
     assert out["name"] == "LOI (2).pdf" and (docs / "LOI (2).pdf").read_bytes() == b"half 1"
     assert (docs / "LOI.pdf").read_bytes() == b"older"
     assert ingested[0]["source_name"] == "LOI (2).pdf" and ingested[0]["data"] == b"half 1"
+    # The Documents list names whose turn saved it (knowledge.doc_record).
+    assert doc_record.added_by(docs)["LOI (2).pdf"]["name"] == "Person 7"
+    assert "LOI.pdf" not in doc_record.added_by(docs)
     assert not any(n.endswith("create_drive_file") for n, _ in drive[1:])
     refused = _save({"file": "file:scan.png", "folder": "documents"})
     assert refused["status"] == "failed" and "PDF, Word" in refused["detail"]

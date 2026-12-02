@@ -316,3 +316,61 @@ async def test_pruning_leaves_a_name_mid_change_alone(tmp_path: Path, monkeypatc
     assert [e["how"] for e in doc_record.earlier_copies(docs)] == ["replaced"]
     doc_record.prune(docs)
     assert len(doc_record.earlier_copies(docs)) == 1
+
+
+def test_a_document_from_before_the_record_is_put_back_under_its_domain(env: dict[str, Any]) -> None:
+    """A document uploaded before who-added was kept has no record entry;
+    its domain comes from its chunks, so putting it back doesn't retag it."""
+    client = env["client"]
+    _upload(client, b"# Forecast", domain="finance")
+    (env["docs"] / doc_record.RECORD_NAME).unlink()
+
+    _upload(client, b"# Forecast v2", domain="general")
+    first = client.get("/documents/earlier").json()["earlier"][0]
+    put = client.post(f"/documents/earlier/{first['id']}/put-back")
+
+    assert put.status_code == 200, put.text
+    assert put.json()["domain"] == "finance"
+    assert all(m["domain"] == "finance" for m in env["store"].rows.values())
+
+
+def test_a_removed_document_from_before_the_record_keeps_its_domain(env: dict[str, Any]) -> None:
+    client = env["client"]
+    _upload(client, b"# Forecast", domain="finance")
+    (env["docs"] / doc_record.RECORD_NAME).unlink()
+
+    kept = client.delete("/documents/plan.md").json()["earlier_id"]
+
+    assert client.post(f"/documents/earlier/{kept}/put-back").json()["domain"] == "finance"
+
+
+def test_an_unreadable_record_is_moved_aside_not_written_over(tmp_path: Path) -> None:
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / doc_record.RECORD_NAME).write_text('{"earlier": [ truncated')
+
+    doc_record.record_added(docs, "plan.md", Who(name="Dana Reyes"))
+
+    aside = [p for p in docs.iterdir() if p.name.startswith(f"{doc_record.RECORD_NAME}.unreadable-")]
+    assert len(aside) == 1 and aside[0].read_text() == '{"earlier": [ truncated'
+    assert doc_record.added_by(docs)["plan.md"]["name"] == "Dana Reyes"
+
+
+def test_a_failed_index_after_setting_aside_takes_it_back(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.knowledge import loader
+
+    client = TestClient(env["client"].app, raise_server_exceptions=False)
+    _upload(client, b"v1")
+
+    async def broken(*a: Any, **k: Any) -> int:
+        raise RuntimeError("store down")
+
+    monkeypatch.setattr(loader, "ingest_file", broken)
+    env["caller"]["id"] = 2
+    assert _upload(client, b"v2").status_code == 500
+
+    assert (env["docs"] / "plan.md").read_bytes() == b"v1"
+    assert _listed(client)["plan.md"]["added_by"] == "Dana Reyes"
+    assert client.get("/documents/earlier").json()["earlier"] == []
