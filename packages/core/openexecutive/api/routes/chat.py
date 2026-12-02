@@ -1961,22 +1961,17 @@ async def _run_chat_turn(
                     return
                 if not is_first_turn:
                     update_session_timestamp(session.session_id)
-                # Once only: a failed turn calls this again after a save
-                # that broke between the person's rows and the reply.
-                if not persisted.get("user_saved"):
+                # The person's message, then the ones sent while it worked
+                # and folded into this reply, in the order they arrived.
+                # Each once: a failed turn calls this again, and a retry
+                # carries on after the last row that went in.
+                person_rows = [message, *added_texts]
+                for row in person_rows[persisted.get("user_saved", 0):]:
                     save_message(
-                        session.session_id, "user", message, sender_person_id=caller_person_id,
+                        session.session_id, "user", row, sender_person_id=caller_person_id,
                         sender_surface=line_surface,
                     )
-                    # Messages sent while it worked and folded into this
-                    # reply, in the order they arrived, before the reply
-                    # that answers them.
-                    for added_text in added_texts:
-                        save_message(
-                            session.session_id, "user", added_text, sender_person_id=caller_person_id,
-                            sender_surface=line_surface,
-                        )
-                    persisted["user_saved"] = 1
+                    persisted["user_saved"] = persisted.get("user_saved", 0) + 1
                 persisted["assistant_message_id"] = save_message(
                     session.session_id,
                     "assistant",
