@@ -125,3 +125,20 @@ def test_chat_closes_its_inbox_when_the_turn_fails() -> None:
     with patch.object(Executive, "stream_chat", new=_plain), pytest.raises(RuntimeError):
         asyncio.run(Executive().chat(user_message="hi", session=_session(), inbox=inbox))
     assert inbox.closed
+
+
+def test_chat_closes_its_inbox_when_it_fails_before_the_turn_starts() -> None:
+    from openexecutive.orchestrator.turn_inbox import TurnInbox
+    from openexecutive.people import reach
+
+    inbox = TurnInbox()
+    session = _session()
+    session.origin_channel = "slack"
+
+    def _locked(_session: Session) -> None:
+        raise RuntimeError("database is locked")
+
+    with patch.object(reach, "note_talked", new=_locked), pytest.raises(RuntimeError):
+        asyncio.run(Executive().chat(user_message="hi", session=session, inbox=inbox))
+    # A follow-up is refused, so the caller sends it as the next turn.
+    assert inbox.closed and not inbox.add("m1", "And invite Sam.")

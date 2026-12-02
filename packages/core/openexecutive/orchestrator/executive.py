@@ -4474,19 +4474,25 @@ class Executive:
             common_kwargs["standing_facts"] = standing_facts
         if inbox is not None:
             common_kwargs["inbox"] = inbox
-        # A chat app turn from the person's own account: messages to them go
-        # here next, unless they picked a channel (people.reach).
-        if session.origin_channel:
-            from openexecutive.people.reach import note_talked
+        try:
+            # A chat app turn from the person's own account: messages to them go
+            # here next, unless they picked a channel (people.reach).
+            if session.origin_channel:
+                from openexecutive.people.reach import note_talked
 
-            await asyncio.to_thread(note_talked, session)
-        # The files a chat app read for this message (turn_files.offer): bound
-        # for the turn and kept for the conversation, as a web upload is.
-        offered = turn_files.take_offered()
-        if offered:
-            from openexecutive.orchestrator import conversation_files
+                await asyncio.to_thread(note_talked, session)
+            # The files a chat app read for this message (turn_files.offer): bound
+            # for the turn and kept for the conversation, as a web upload is.
+            offered = turn_files.take_offered()
+            if offered:
+                from openexecutive.orchestrator import conversation_files
 
-            await asyncio.to_thread(conversation_files.keep, session.session_id, offered)
+                await asyncio.to_thread(conversation_files.keep, session.session_id, offered)
+        except BaseException:
+            # The turn never started: nothing will read its inbox.
+            if inbox is not None:
+                inbox.close()
+            raise
         stream = (
             self.stream_chat_with_committee(**common_kwargs)
             if committee_review
