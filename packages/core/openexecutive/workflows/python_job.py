@@ -82,7 +82,12 @@ _V8_FLAGS = "--max-old-space-size=256,--wasm-max-mem-pages=12288"
 _KEEP_DAYS = 7
 # All kept result files together; the oldest jobs go first past it. The
 # company volume also holds the database and the knowledge base.
-_KEEP_TOTAL_BYTES = 200 * 2**20
+_KEEP_TOTAL_BYTES = 500 * 2**20
+# A job on the remote runner may make bigger files (a video): they come
+# back after its result, each written to disk as it arrives, never held
+# whole in memory.
+_MAX_STREAMED_BYTES = 200 * 2**20
+_STREAM_CHUNK = 2**20
 # Jobs prune after they finish, outside the job slot.
 _prune_lock = threading.Lock()
 # One job at a time per process: each takes 200-450 MB while it runs.
@@ -341,19 +346,28 @@ async def _run_remote(
     worker reads (less its sandbox paths) plus the time and memory limits;
     the reply is the worker's result object, with ``usage`` ({peak_mb,
     cpu_ms}) measured by the runner. Never raises (cancellation aside); the
-    reply is read only up to the cap a local job's stdout has, and only its
-    known fields are kept."""
+    result object is read only up to the cap a local job's stdout has, and
+    only its known fields are kept.
+
+    The job asks for its result files after the result (``stream_files``):
+    the runner then sends the result object, a newline, and each file in
+    ``file_sizes``, exactly that many bytes, in order. Each is written to a
+    folder of its own under ``jobs_dir()`` as it arrives and comes back in
+    ``_paths`` (name -> path) with that folder in ``_staged``; a runner that
+    sends the files inside the result as before still works."""
     job = {
         "code": code,
         "inputs": inputs or {},
         "files": {n: base64.b64encode(b).decode() for n, b in files.items()},
-        "max_file_bytes": _MAX_OUTPUT_BYTES,
-        "max_total_bytes": _MAX_OUTPUT_BYTES,
+        "max_file_bytes": _MAX_STREAMED_BYTES,
+        "max_total_bytes": _MAX_STREAMED_BYTES,
         "max_files": _MAX_OUTPUT_FILES,
+        "stream_files": True,
         "timeout_s": timeout_s,
         "memory_mb": memory_mb,
     }
     usage: dict[str, int | None] = {"peak_mb": None, "cpu_ms": None}
+    staged: Path | None = None
     try:
         # The runner applies timeout_s to the job itself; the margin covers
         # sending the files and getting the results back.
@@ -371,22 +385,47 @@ async def _run_remote(
                     if turned_away:
                         failed["error"] = turned_away
                 return failed
+            chunks = resp.aiter_bytes(_STREAM_CHUNK)
             raw = bytearray()
-            async for chunk in resp.aiter_bytes():
+            rest: bytes | None = None
+            async for chunk in chunks:
+                cut = chunk.find(b"\n")
+                if cut >= 0:
+                    raw += chunk[:cut]
+                    rest = chunk[cut + 1:]
+                    break
                 raw += chunk
                 if len(raw) > _MAX_STDOUT_BYTES:
                     return {"error": "the job's output was too large; nothing was kept", "_usage": usage}
+            if len(raw) > _MAX_STDOUT_BYTES:
+                return {"error": "the job's output was too large; nothing was kept", "_usage": usage}
+            try:
+                body = json.loads(raw)
+            except ValueError:
+                body = None
+            if not isinstance(body, dict):
+                return {"error": "the job runner sent back something unreadable", "_usage": usage}
+            paths: dict[str, Path] = {}
+            if rest is not None:
+                sizes = _listed_sizes(body.get("file_sizes"))
+                if sizes is None:
+                    return {"error": "the job runner listed result files it couldn't send", "_usage": usage}
+                staged = jobs_dir() / ".incoming" / uuid.uuid4().hex
+                await asyncio.to_thread(staged.mkdir, parents=True, exist_ok=True)
+                paths = await _receive(sizes, rest, chunks, staged)
     except httpx.TimeoutException:
+        _drop(staged)
         return {"error": f"the job ran past its {int(timeout_s)} s limit", "_usage": usage}
     except httpx.HTTPError as exc:
+        _drop(staged)
         logger.warning("python job: runner unreachable: %s", type(exc).__name__)
         return {"error": "the job runner could not be reached", "_usage": usage}
-    try:
-        body = json.loads(raw)
-    except ValueError:
-        body = None
-    if not isinstance(body, dict):
-        return {"error": "the job runner sent back something unreadable", "_usage": usage}
+    except _CutOff:
+        _drop(staged)
+        return {"error": "the job's result files were cut off on the way back", "_usage": usage}
+    except BaseException:
+        _drop(staged)
+        raise
     reported = body.get("usage")
     if not isinstance(reported, dict):
         reported = {}
@@ -405,11 +444,76 @@ async def _run_remote(
         except (binascii.Error, ValueError):
             ok = False
         if not ok:
+            _drop(staged)
             return {"error": "the job runner sent back a file it couldn't read", "_usage": usage}
         out["files"] = sent
+    if staged is not None:
+        out["_paths"], out["_staged"] = paths, staged
     if isinstance(body.get("skipped"), list):
         out["skipped"] = [n for n in body["skipped"] if isinstance(n, str)][:_MAX_OUTPUT_FILES]
     return out
+
+
+class _CutOff(Exception):
+    """A streamed result file ended before its listed size."""
+
+
+def _listed_sizes(listed: Any) -> list[tuple[str, int]] | None:
+    """The runner's ``file_sizes`` as (name, size), or None when any entry
+    is unusable or they pass the limits: every byte after the result belongs
+    to some listed file, so one bad entry spoils the whole reply."""
+    if not isinstance(listed, list) or len(listed) > _MAX_OUTPUT_FILES:
+        return None
+    sizes: list[tuple[str, int]] = []
+    for item in listed:
+        if not (isinstance(item, list) and len(item) == 2):
+            return None
+        name, size = item
+        if not isinstance(size, int) or isinstance(size, bool) or size < 0 or not isinstance(name, str):
+            return None
+        sizes.append((name, size))
+    if sum(size for _, size in sizes) > _MAX_STREAMED_BYTES:
+        return None
+    return sizes
+
+
+async def _receive(
+    sizes: list[tuple[str, int]], first: bytes, chunks: Any, folder: Path,
+) -> dict[str, Path]:
+    """Write each listed file to ``folder`` from the reply's bytes, exactly
+    its size; a file not safely named is read past and not kept. Raises
+    ``_CutOff`` when the reply ends early."""
+    buffer = bytearray(first)
+    paths: dict[str, Path] = {}
+    for name, size in sizes:
+        keep = bool(_SAFE_NAME.match(name)) and name not in paths
+        path = folder / name
+        handle = await asyncio.to_thread(path.open, "wb") if keep else None
+        left = size
+        try:
+            while left:
+                if not buffer:
+                    try:
+                        buffer += await chunks.__anext__()
+                    except StopAsyncIteration:
+                        raise _CutOff(name) from None
+                    continue
+                piece = bytes(buffer[:left])
+                del buffer[:len(piece)]
+                left -= len(piece)
+                if handle is not None:
+                    await asyncio.to_thread(handle.write, piece)
+        finally:
+            if handle is not None:
+                await asyncio.to_thread(handle.close)
+        if keep:
+            paths[name] = path
+    return paths
+
+
+def _drop(folder: Path | None) -> None:
+    if folder is not None:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def _proc_usage(pid: int) -> dict[str, int | None]:
@@ -527,6 +631,12 @@ def _prune_unlocked(root: Path) -> None:
         return
     # Deno's cache from before jobs had a folder of their own.
     shutil.rmtree(root / ".deno", ignore_errors=True)
+    # Files still arriving from the runner stay; ones left by a restart go.
+    incoming = root / ".incoming"
+    if incoming.is_dir():
+        for child in incoming.iterdir():
+            if child.stat().st_mtime < time.time() - 86400:
+                shutil.rmtree(child, ignore_errors=True)
     cutoff = time.time() - _KEEP_DAYS * 86400
     jobs: list[tuple[float, int, Path]] = []
     for child in root.iterdir():
@@ -652,6 +762,8 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
     usage = body.pop("_usage", None) or {}
     reported_rss = body.pop("rss_mb", None)
     out_files = body.pop("files", None) or {}
+    out_paths: dict[str, Path] = body.pop("_paths", None) or {}
+    staged: Path | None = body.pop("_staged", None)
     reply: dict[str, Any] = {
         k: v for k, v in body.items() if k in ("result", "error", "printed", "skipped") and v
     }
@@ -669,6 +781,10 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
             decoded = {n: base64.b64decode(b) for n, b in encoded.items()}
             kept_bytes = sum(map(len, decoded.values()))
             reply.update(await _keep(decoded))
+    elif out_paths:
+        kept_bytes = sum([(await asyncio.to_thread(path.stat)).st_size for path in out_paths.values()])
+        reply.update(await _keep({}, out_paths))
+    _drop(staged)
     # After keeping, so the new files count toward the total.
     await asyncio.to_thread(_prune, jobs_dir())
     ok = "error" not in reply and "files_error" not in reply
@@ -799,47 +915,58 @@ def _meter(details: dict[str, Any]) -> None:
 _IMAGE_NAME = re.compile(r"\.(png|jpe?g|gif|webp)$", re.I)
 
 
-async def _keep(files: dict[str, bytes]) -> dict[str, Any]:
+async def _keep(files: dict[str, bytes], paths: dict[str, Path] | None = None) -> dict[str, Any]:
     """Store a job's result files and return their links for the reply. They
     are kept for the conversation too, so its later file tools find them by
-    handle (``conversation_files``)."""
+    handle (``conversation_files``), when small enough for it. ``paths``
+    are files already on disk (streamed from the runner): moved in, never
+    read whole except for that."""
     from openexecutive.orchestrator import conversation_files
     from openexecutive.orchestrator.schedule_tools import current_session
 
     job_id = uuid.uuid4().hex
     folder = jobs_dir() / job_id
     await asyncio.to_thread(folder.mkdir, parents=True, exist_ok=True)
+    sizes: dict[str, int] = {}
     for name, data in files.items():
         await asyncio.to_thread((folder / name).write_bytes, data)
+        sizes[name] = len(data)
+    small = dict(files)
+    for name, path in (paths or {}).items():
+        await asyncio.to_thread(os.replace, path, folder / name)
+        sizes[name] = (await asyncio.to_thread((folder / name).stat)).st_size
+        if sizes[name] <= conversation_files.MAX_FILE_BYTES:
+            small[name] = await asyncio.to_thread((folder / name).read_bytes)
     session_id = getattr(current_session.get(), "session_id", None)
     from openexecutive.orchestrator.file_refs import turn_used_mail_files
     from openexecutive.workflows.turn_files import safe_name
 
     kept = set(await asyncio.to_thread(
         functools.partial(
-            conversation_files.keep, str(session_id) if session_id else None, files,
+            conversation_files.keep, str(session_id) if session_id else None, small,
             from_mail=turn_used_mail_files(),
         )
     ))
-    def _entry(n: str, d: bytes) -> dict[str, Any]:
+    def _entry(n: str, size: int) -> dict[str, Any]:
         link = f"/api/backend/python-jobs/{job_id}/{urllib.parse.quote(n)}"
         # The line to put in the answer, ready made: an image shows inline,
         # any other file is a link that opens it.
         show = f"![{n}]({link})" if _IMAGE_NAME.search(n) else f"[{n}]({link})"
         return {
-            "name": n, "bytes": len(d), "link": link, "show": show,
+            "name": n, "bytes": size, "link": link, "show": show,
             **({"handle": f"file:{safe_name(n)}"} if safe_name(n) in kept else {}),
         }
 
     return {
-        "files": [_entry(n, d) for n, d in sorted(files.items())],
+        "files": [_entry(n, sizes[n]) for n in sorted(sizes)],
         "note": (
             "Put each file's `show` line in the answer exactly as it is: an image "
             "appears in the chat and any other file opens from it. Never write a "
             "handle (file:...) in the answer: it opens nothing for the reader. A "
             "handle is only for your own tools: it attaches the file to a draft "
             "(ghostwrite_email files) or saves it to a Drive folder (save_file); "
-            "do that yourself when they asked for it."
+            "do that yourself when they asked for it. A file with no handle is too "
+            "big to attach: share its link instead."
         ),
     }
 

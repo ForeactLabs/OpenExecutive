@@ -689,3 +689,83 @@ def test_the_executive_offers_the_runner_description(monkeypatch: pytest.MonkeyP
         python_job.offered_definition.cache_clear()
     assert tools[python_job.TOOL_NAME]["description"].endswith("Also installed here: plotly.")
     assert len(tools) == len(executive._ALL_SKILL_TOOLS)
+
+
+# --------------------------------------------------------------------------- #
+# Result files streamed after the runner's result
+# --------------------------------------------------------------------------- #
+
+
+def _streamed_reply(result: dict[str, Any], files: list[tuple[str, bytes]], *, cut: int = 0) -> bytes:
+    head = json.dumps({**result, "files": {}, "file_sizes": [[n, len(d)] for n, d in files]}).encode()
+    body = b"   " + head + b"\n" + b"".join(d for _, d in files)
+    return body[:len(body) - cut] if cut else body
+
+
+def test_streamed_result_files_are_written_to_disk_and_linked(company: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    video = bytes(range(256)) * 4000  # ~1 MB, across several chunks
+    monkeypatch.setattr(python_job, "_STREAM_CHUNK", 4096)
+    seen = _runner(monkeypatch, lambda r: httpx.Response(200, content=_streamed_reply(
+        {"result": "ok", "usage": {"peak_mb": 90, "cpu_ms": 10}},
+        [("promo.mp4", video), ("notes.txt", b"done"), ("../evil", b"x")],
+    )))
+    reply = _run({"code": "make()"})
+    sent = json.loads(seen[0].content)
+    assert sent["stream_files"] is True and sent["max_total_bytes"] == python_job._MAX_STREAMED_BYTES
+    by_name = {f["name"]: f for f in reply["files"]}
+    assert set(by_name) == {"promo.mp4", "notes.txt"}  # an unsafe name is read past, not kept
+    assert by_name["promo.mp4"]["bytes"] == len(video)
+    job_id = by_name["promo.mp4"]["link"].split("/")[-2]
+    assert (python_job.jobs_dir() / job_id / "promo.mp4").read_bytes() == video
+    assert (python_job.jobs_dir() / job_id / "notes.txt").read_bytes() == b"done"
+    # Nothing is left half-arrived.
+    assert not any((python_job.jobs_dir() / ".incoming").iterdir())
+
+
+def test_a_big_file_has_a_link_but_no_handle(company: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    from openexecutive.orchestrator import conversation_files
+
+    monkeypatch.setattr(conversation_files, "MAX_FILE_BYTES", 10)
+    _runner(monkeypatch, lambda r: httpx.Response(200, content=_streamed_reply(
+        {"result": "ok"}, [("big.mp4", b"x" * 50)],
+    )))
+    [entry] = _run({"code": "make()"})["files"]
+    assert entry["bytes"] == 50 and "handle" not in entry and entry["show"].startswith("[big.mp4](")
+
+
+@pytest.mark.parametrize(("listed", "cut", "message"), [
+    (None, 3, "cut off on the way back"),
+    ([["a.bin", -1]], 0, "listed result files it couldn't send"),
+    ([["a.bin", True]], 0, "listed result files it couldn't send"),
+    ("nope", 0, "listed result files it couldn't send"),
+])
+def test_a_broken_stream_keeps_nothing(
+    company: Path, monkeypatch: pytest.MonkeyPatch, listed: Any, cut: int, message: str,
+) -> None:
+    import httpx
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        content = _streamed_reply({"result": "ok"}, [("a.bin", b"abcdef")], cut=cut)
+        if listed is not None:
+            head = json.dumps({"result": "ok", "file_sizes": listed}).encode()
+            content = head + b"\nabcdef"
+        return httpx.Response(200, content=content)
+
+    _runner(monkeypatch, answer)
+    body = asyncio.run(python_job.run_job("1", {}, timeout_s=30))
+    assert message in body["error"] and "_paths" not in body
+    incoming = python_job.jobs_dir() / ".incoming"
+    assert not incoming.exists() or not any(incoming.iterdir())
+
+
+def test_too_many_streamed_bytes_are_refused(company: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    monkeypatch.setattr(python_job, "_MAX_STREAMED_BYTES", 5)
+    _runner(monkeypatch, lambda r: httpx.Response(200, content=_streamed_reply({"result": "ok"}, [("a.bin", b"abcdef")])))
+    body = asyncio.run(python_job.run_job("1", {}, timeout_s=30))
+    assert "couldn't send" in body["error"]
