@@ -1198,6 +1198,8 @@ async def test_a_card_that_came_in_is_written_while_others_are(
     options_model["data"] = {"happened": "Kyle wrote.", "title": "Kyle Reed wants to know if Thursday works"}
     aid = _card(db, "Re: Thursday? [REF-4471]", source="email")
     assert card_talk.writing(aid)
+    # ...and it takes none of theirs.
+    assert aid not in card_talk._FILLING
     await asyncio.gather(*card_talk._TASKS)
     card = alert_store.get_alert(aid, db)
     assert card is not None and card.headline == "Kyle Reed wants to know if Thursday works"

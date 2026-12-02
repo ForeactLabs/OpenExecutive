@@ -688,6 +688,7 @@ RETRY_AFTER_S = 600.0
 FILL_AT_ONCE = 4
 # ...and this many more for new cards about something that came in.
 NEW_AT_ONCE = 8
+_IN: set[int] = set()
 _MISSED: dict[int, float] = {}
 _TASKS: set[asyncio.Task[None]] = set()
 
@@ -704,7 +705,7 @@ def fill_soon(cards: list[Alert], talk: dict[int, CardTalk]) -> None:
         if len(_FILLING) >= FILL_AT_ONCE:
             return
         cid = card.id
-        if cid is None or cid in _FILLING or kind_of(card) == "none":
+        if cid is None or cid in _FILLING or cid in _IN or kind_of(card) == "none":
             continue
         if time.monotonic() - _MISSED.get(cid, float("-inf")) < RETRY_AFTER_S:
             continue
@@ -753,13 +754,14 @@ def fill_new(alert_id: int, *, db_path: Path | None = None) -> None:
         # carries the line): any other card is written when first read.
         if not (kind_of(card) == "ask" or (came_in(card) and kind_of(card) != "none")):
             return
-        if alert_id in _FILLING:
+        if alert_id in _FILLING or alert_id in _IN:
             return
-        # A card about what came in has its own allowance: cards being
-        # written on a read never cost it the line its notice goes out under.
-        if len(_NEW) >= NEW_AT_ONCE if came_in(card) else len(_FILLING) >= FILL_AT_ONCE:
+        # A card about what came in has its own allowance (``_IN``), apart
+        # from every other card's: neither costs the other its place.
+        being, most = (_IN, NEW_AT_ONCE) if came_in(card) else (_FILLING, FILL_AT_ONCE)
+        if len(being) >= most:
             return
-        _FILLING.add(alert_id)
+        being.add(alert_id)
 
         async def run(c: Alert = card) -> None:
             # A try that came to nothing records no miss: the first read
@@ -769,7 +771,7 @@ def fill_new(alert_id: int, *, db_path: Path | None = None) -> None:
             except Exception:
                 logger.warning("card options failed for new card %s", alert_id, exc_info=True)
             finally:
-                _FILLING.discard(alert_id)
+                being.discard(alert_id)
 
         task = loop.create_task(run())
         _TASKS.add(task)
@@ -789,7 +791,7 @@ TITLE_WAIT_S = 8.0
 
 def writing(alert_id: int) -> bool:
     """Whether the card's line and options are being written right now."""
-    return alert_id in _FILLING
+    return alert_id in _FILLING or alert_id in _IN
 
 
 async def titled(card: Alert, *, db_path: Path | None = None, timeout_s: float | None = None) -> Alert:
