@@ -869,6 +869,8 @@ def stack_of(payload: dict[str, Any]) -> tuple[str, str]:
 # A field ``step_words`` keeps: one short value. A call's brief or an
 # email's message is the step's working, not what it is.
 _STEP_VALUE_MAX = 90
+# Free text a step carries (by its plain label): left out however short.
+_STEP_FREE_TEXT = frozenset({"Brief", "Message", "Content", "Description", "Text", "Values"})
 _STEP_WORDS_MAX = 240
 
 
@@ -876,8 +878,8 @@ def step_words(payload: dict[str, Any], zone: tzinfo | None = None) -> str:
     """What a held step does, in one line of its short fields
     ("Who: Logan Brooks; To: (605) 555-0147; At: Thu Dec 3, 10:30 AM"), so
     a summary of the card can say what the decision is. A date and time
-    reads in the company's time zone; a long or many-line value (a message,
-    a call's brief) is left out. "" when nothing short is there."""
+    reads in the company's time zone; free text (a message, a call's brief)
+    and any long or many-line value are left out. "" when nothing short is there."""
     tool, tool_input = payload.get("tool"), payload.get("input")
     if not isinstance(tool, str) or not isinstance(tool_input, dict):
         return ""
@@ -885,7 +887,7 @@ def step_words(payload: dict[str, Any], zone: tzinfo | None = None) -> str:
     parts: list[str] = []
     for row in plain(tool, tool_input):
         value = row.get("value")
-        if not isinstance(value, str):
+        if not isinstance(value, str) or row.get("field") in _STEP_FREE_TEXT:
             continue
         shown = when(value, zone=zone) or " ".join(value.split())
         if not shown or "\n" in value.strip() or len(shown) > _STEP_VALUE_MAX:
