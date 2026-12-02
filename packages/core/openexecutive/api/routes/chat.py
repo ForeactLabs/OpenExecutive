@@ -2362,6 +2362,13 @@ async def _run_chat_turn(
             kept_note = ""
             turn_failed = True
             if persist_turn is not None and not persisted.get("settled") and not client_disconnected:
+                # As the other ways out keep them: messages it took while it
+                # worked, and the first reply when a rewrite had no word yet.
+                if inbox is not None and not added_texts:
+                    inbox.close()
+                    added_texts.extend(inbox.taken_texts())
+                if first_reply and not full_response.strip():
+                    full_response = first_reply
                 kept_note = f"\n\n{FAILED_TURN_NOTE}" if full_response.strip() else FAILED_TURN_NOTE
                 full_response = f"{full_response.rstrip()}{kept_note}"
                 try:
