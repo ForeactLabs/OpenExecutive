@@ -359,9 +359,10 @@ class Alert(BaseModel):
     tidied_reason: str = ""
     # The ask that made this card (``alerts.origin``): whose turn it was,
     # their own words, and the web chat it came from ('' when another app).
-    origin_person_id: int | None = None
-    origin_ask: str = ""
-    origin_session_id: str = ""
+    # Never serialized: only the card's view says it, to whom it may.
+    origin_person_id: int | None = Field(default=None, exclude=True)
+    origin_ask: str = Field(default="", exclude=True)
+    origin_session_id: str = Field(default="", exclude=True)
 
 
 class UserPreferences(BaseModel):

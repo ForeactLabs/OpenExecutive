@@ -102,6 +102,9 @@ def test_insert_alert_stores_the_turns_ask(tmp_path: Path) -> None:
     proposal = proposal_item(card)
     assert proposal.origin_person_id == DANA
     assert "origin_ask" not in proposal.model_dump()
+    # Nor does a route that returns the alert itself (ack, snooze, reopen).
+    dumped = card.model_dump(mode="json")
+    assert not {"origin_person_id", "origin_ask", "origin_session_id"} & dumped.keys()
 
 
 # --- what the card says ----------------------------------------------------
