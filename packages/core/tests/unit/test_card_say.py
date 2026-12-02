@@ -1243,6 +1243,30 @@ async def test_a_title_line_with_an_id_is_kept_as_the_card_says_it(db: Path, opt
     registry.invalidate()
 
 
+async def test_a_card_joined_while_it_is_written_is_written_once_more(
+    db: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    calls: list[str] = []
+
+    async def model(turn: str) -> dict[str, Any]:
+        calls.append(turn)
+        await asyncio.sleep(0.01)
+        return {"happened": "Kyle wrote.", "title": "Kyle Reed wants to know if Thursday works"}
+
+    monkeypatch.setattr(card_talk, "_call_model", model)
+    aid = _card(db, "Thursday?", source="email")
+    await asyncio.sleep(0)
+    # A newer card joins it while its line is being written.
+    alert_store.update_alert_content(aid, headline="Re: Thursday?", db_path=db)
+    card_talk.fill_new(aid, db_path=db)
+    await asyncio.gather(*card_talk._TASKS)
+    card = alert_store.get_alert(aid, db)
+    assert len(calls) == 2
+    assert card is not None and card.headline == "Kyle Reed wants to know if Thursday works"
+
+
 async def test_a_source_added_to_what_came_in_is_titled(
     db: Path, options_model: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
 ) -> None:

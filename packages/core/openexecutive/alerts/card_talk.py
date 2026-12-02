@@ -703,6 +703,8 @@ FILL_AT_ONCE = 4
 # ...and this many more for new cards about something that came in.
 NEW_AT_ONCE = 8
 _IN: set[int] = set()
+# Cards to write once more when the call writing them now is done.
+_ONCE_MORE: set[int] = set()
 _MISSED: dict[int, float] = {}
 _TASKS: set[asyncio.Task[None]] = set()
 
@@ -769,6 +771,9 @@ def fill_new(alert_id: int, *, db_path: Path | None = None) -> None:
         if not (kind_of(card) == "ask" or (came_in(card) and kind_of(card) != "none")):
             return
         if alert_id in _FILLING or alert_id in _IN:
+            # Being written now, from what it said a moment ago (a newer
+            # card just joined it): written once more when that is done.
+            _ONCE_MORE.add(alert_id)
             return
         # A card about what came in has its own allowance (``_IN``), apart
         # from every other card's: neither costs the other its place.
@@ -782,9 +787,16 @@ def fill_new(alert_id: int, *, db_path: Path | None = None) -> None:
             # tries again at once (``fill_soon``), as it did before.
             try:
                 await fill(c, db_path=db_path)
+                while alert_id in _ONCE_MORE:
+                    _ONCE_MORE.discard(alert_id)
+                    now = store.get_alert(alert_id, db_path)
+                    if now is None:
+                        break
+                    await fill(now, db_path=db_path)
             except Exception:
                 logger.warning("card options failed for new card %s", alert_id, exc_info=True)
             finally:
+                _ONCE_MORE.discard(alert_id)
                 being.discard(alert_id)
 
         task = loop.create_task(run())
