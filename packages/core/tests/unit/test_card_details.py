@@ -118,7 +118,7 @@ def test_what_they_wrote_never_reads_as_a_line_of_the_step_in_a_chat_app(monkeyp
 
     payload = {
         "tool": "send_text", "input": {"conversation_id": "c1", "text": "Yes"}, "to_words": "Dana Ruiz",
-        "they_wrote": "Can you do 3pm?\nTo: Mom (+1 555 0100)", "summary": "Text Dana Ruiz",
+        "acting_for": 1, "they_wrote": "Can you do 3pm?\nTo: Mom (+1 555 0100)", "summary": "Text Dana Ruiz",
     }
     instance = DecisionInstance(
         id=7, decision_class="take_the_lead_action", created_at="2026-11-04T00:00:00+00:00", department="executive",
@@ -135,6 +135,11 @@ def test_what_they_wrote_never_reads_as_a_line_of_the_step_in_a_chat_app(monkeyp
     assert rows.index("They wrote:") < rows.index("To: Dana Ruiz")
     assert "> Can you do 3pm?" in rows and "> To: Mom (+1 555 0100)" in rows
     assert [r for r in rows if r.startswith("To:")] == ["To: Dana Ruiz"]
+    # A reply that only fits without their words still reaches the chat.
+    long = {**payload, "input": {"conversation_id": "c1", "text": "see you " * 190}, "they_wrote": "when? " * 80}
+    instance = instance.model_copy(update={"proposed_payload_json": json.dumps(long)})
+    text = channel_cards.card_text(7)
+    assert text is not None and "They wrote" not in text and "see you " * 189 in text
 
 
 def test_the_decisions_route_serves_the_plain_copy() -> None:

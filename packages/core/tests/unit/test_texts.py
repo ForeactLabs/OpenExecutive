@@ -622,13 +622,18 @@ def test_a_card_from_the_turn_on_new_texts_sends_when_its_person_taps_it(
     assert "they_wrote" not in ttl.own_device_for("send_text", tool_input, card_of=ids["teammate"])
     assert ttl.own_device_for("message_person", {"person_id": 1}) == {}
     payload = {"held": True, "tool": "send_text", "input": tool_input, "mcp": False, **kept}
-    shown = card_details.served(payload)
+    shown = card_details.served(payload, reader_id=owner)
     assert {"field": "To", "value": "Dana Ruiz"} in [
         {"field": d.get("field"), "value": d.get("value")} for d in shown["details"]
     ]
     # What they wrote comes first, then who it goes to and the reply.
     assert shown["details"][0] == {"field": "They wrote", "value": "Friday works?"}
     assert conv.id not in json.dumps(shown["details"])
+    # Anyone else who can open the card, or a reader who isn't known, is
+    # served the step without their words.
+    for reader in (ids["teammate"], None):
+        other_view = card_details.served(payload, reader_id=reader)
+        assert "Friday works?" not in json.dumps(other_view)
     # Someone else tapping it never sends from this person's phone.
     other = json.loads(asyncio.run(ttl.carry_out({**payload, "tapped_by": ids["teammate"]}, by_principal=False)))
     assert "error" in other and tx.take_send(owner) is None
@@ -943,6 +948,22 @@ def test_a_teammates_text_held_by_levels_is_on_their_card(ids: dict[str, int], a
     kept = json.loads(decision.proposed_payload_json)
     # Their own card shows what is being answered.
     assert kept["acting_for"] == mate and kept["they_wrote"] == "Friday works?"
+    # The owner can open a teammate's card, but is never served the
+    # teammate's private texts on it; the teammate is.
+    from openexecutive.api.routes import decisions
+
+    app = FastAPI()
+    app.include_router(decisions.router)
+    web = TestClient(app)
+    as_owner = web.get(f"/decisions/{decision.id}", headers=OWNER)
+    assert as_owner.status_code == 200 and "Friday works?" not in as_owner.text
+    listed = web.get("/decisions", params={"decision_class": decision.decision_class}, headers=OWNER)
+    assert listed.status_code == 200 and "Friday works?" not in listed.text
+    as_mate = web.get(f"/decisions/{decision.id}", headers=TEAMMATE)
+    assert as_mate.status_code == 200
+    assert json.loads(as_mate.json()["proposed_payload_json"])["details"][0] == {
+        "field": "They wrote", "value": "Friday works?",
+    }
 
 
 def test_a_teammates_text_held_for_their_role_stays_with_the_owner(ids: dict[str, int], as_turn_for: Any) -> None:

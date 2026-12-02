@@ -13131,7 +13131,8 @@ delegation:
     (take_the_lead._asker). A reply's card, only when it is its phone owner's own, also keeps they_wrote
     (text_tools.replying_to: their texts since the person's last one, the
     latest three), which card_details.served shows first as "They wrote",
-    above who it goes to and the reply. A held text is always on its phone owner's own
+    above who it goes to and the reply, and only to that person (served's
+    reader_id equal to acting_for; /decisions passes the caller). A held text is always on its phone owner's own
     card, whatever held it (In training, Careful, a Waits rule, someone
     outside the team; a hold for the asker's role, NOT_OWNER or READ_ONLY,
     stays with the owner): take_the_lead.card_of and levels._approver both
