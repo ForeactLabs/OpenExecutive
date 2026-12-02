@@ -137,6 +137,9 @@ def _no_card_answers_model(monkeypatch: pytest.MonkeyPatch):
         raise RuntimeError("no card answers model in tests")
 
     monkeypatch.setattr(card_talk, "_call_model", no_model)
+    # What one test's cards left behind never keeps another's from being filled.
+    monkeypatch.setattr(card_talk, "_MISSED", {})
+    monkeypatch.setattr(card_talk, "_FILLING", set())
 
 
 @pytest.fixture(autouse=True)

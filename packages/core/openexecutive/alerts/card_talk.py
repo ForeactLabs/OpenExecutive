@@ -666,12 +666,12 @@ def fill_new(alert_id: int, *, db_path: Path | None = None) -> None:
         _FILLING.add(alert_id)
 
         async def run(c: Alert = card) -> None:
+            # A try that came to nothing records no miss: the first read
+            # tries again at once (``fill_soon``), as it did before.
             try:
-                if await fill(c, db_path=db_path) is None and not _moved_on(c, db_path):
-                    _MISSED[alert_id] = time.monotonic()
+                await fill(c, db_path=db_path)
             except Exception:
                 logger.warning("card options failed for new card %s", alert_id, exc_info=True)
-                _MISSED[alert_id] = time.monotonic()
             finally:
                 _FILLING.discard(alert_id)
 
