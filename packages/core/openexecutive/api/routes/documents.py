@@ -777,11 +777,17 @@ async def delete_document(
                 detail=f"Couldn't keep a copy of {safe}, so it wasn't removed.",
             ) from exc
 
-        store.delete_documents(
-            collection=ChromaDBStore.COMPANY_COLLECTION,
-            where={"filename": safe},
-        )
-        path.unlink()
+        try:
+            store.delete_documents(
+                collection=ChromaDBStore.COMPANY_COLLECTION,
+                where={"filename": safe},
+            )
+            path.unlink()
+        except Exception:
+            # Still there: take the set-aside back.
+            if kept:
+                await asyncio.to_thread(doc_record.undo_keep, docs_dir, kept)
+            raise
     await asyncio.to_thread(doc_record.prune_quietly, docs_dir)
     _log_change("removed", safe, who, earlier_id=kept["id"] if kept else None)
     return {"deleted": safe, "earlier_id": kept["id"] if kept else None}

@@ -374,3 +374,19 @@ def test_a_failed_index_after_setting_aside_takes_it_back(
     assert (env["docs"] / "plan.md").read_bytes() == b"v1"
     assert _listed(client)["plan.md"]["added_by"] == "Dana Reyes"
     assert client.get("/documents/earlier").json()["earlier"] == []
+
+
+def test_a_failed_delete_takes_the_set_aside_back(env: dict[str, Any]) -> None:
+    client = TestClient(env["client"].app, raise_server_exceptions=False)
+    _upload(client, b"v1")
+
+    def broken(*a: Any, **k: Any) -> None:
+        raise RuntimeError("store down")
+
+    env["store"].delete_documents = broken
+    env["caller"]["id"] = 2
+    assert client.delete("/documents/plan.md").status_code == 500
+
+    assert (env["docs"] / "plan.md").read_bytes() == b"v1"
+    assert _listed(client)["plan.md"]["added_by"] == "Dana Reyes"
+    assert client.get("/documents/earlier").json()["earlier"] == []
