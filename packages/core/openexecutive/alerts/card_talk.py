@@ -565,8 +565,10 @@ def parse(data: dict[str, Any], card: Alert) -> tuple[str, list[CardOption]]:
 # whatever the model wrote for another card. Texts here make no card of
 # their own (the turn on them does, ``delegation.texts_watch``); code that
 # makes a card for a text or a call under its own source adds it here.
+# A card that a reply never went out (``unanswered_email``) is not one: its
+# title says what went wrong and whose address the mail claims.
 CAME_IN_SOURCES: set[str] = {
-    "email", "mailbox", "unanswered_email", "slack", "telegram", "discord", "google_chat",
+    "email", "mailbox", "slack", "telegram", "discord", "google_chat",
 }
 
 

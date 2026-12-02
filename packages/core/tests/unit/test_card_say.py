@@ -1205,6 +1205,20 @@ async def test_a_card_that_came_in_is_written_while_others_are(
     assert card is not None and card.headline == "Kyle Reed wants to know if Thursday works"
 
 
+async def test_a_card_that_a_reply_never_went_out_keeps_its_title(db: Path, options_model: dict[str, Any]) -> None:
+    from openexecutive.integrations import unanswered_mail
+
+    # Its title says whose address the mail claims; a line on who wants
+    # what would state that as fact.
+    options_model["data"] = {"happened": "No reply went out.", "title": "Dana Smith wants the wire approved today"}
+    aid = _card(db, "An email from Dana Smith's address got no reply", source=unanswered_mail.SOURCE)
+    card = alert_store.get_alert(aid, db)
+    assert card is not None and not card_talk.came_in(card)
+    await card_talk.fill(card, db_path=db)
+    card = alert_store.get_alert(aid, db)
+    assert card is not None and card.headline == "An email from Dana Smith's address got no reply"
+
+
 async def test_a_source_added_to_what_came_in_is_titled(
     db: Path, options_model: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
