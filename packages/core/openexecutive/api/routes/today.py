@@ -1130,6 +1130,10 @@ class ActivityItem(BaseModel):
     # ``summary`` to its one reader (a held step they approved: what the
     # text said). Never served.
     done_title: str = Field(default="", exclude=True)
+    # Whose phone a text went from when it isn't the reader's (they said yes
+    # to a step someone else asked for): "From Curt Hale’s phone". Never
+    # served.
+    device_of: str = Field(default="", exclude=True)
     # What it sent was an email, when ``mail_to`` isn't kept for the row.
     mailed: bool = Field(default=False, exclude=True)
     # The chat a step ran in and the card it went through, so Done for you
@@ -1859,7 +1863,9 @@ def _department_action_done(instance: Any, viewer: int | None) -> ActivityItem |
         sent = mailed or take_the_lead.is_message_send(tool)
         # A text goes from the phone of whoever asked for it, who is not
         # always the one who said yes: "From your phone" only to them.
-        own_device = take_the_lead.on_own_device(tool) and take_the_lead.asker_of(tool, payload) == viewer
+        on_device = take_the_lead.on_own_device(tool)
+        own_device = on_device and take_the_lead.asker_of(tool, payload) == viewer
+        device_of = "" if own_device or not on_device else str(payload.get("requested_by") or "").strip() or "their"
     except Exception:
         logger.warning("today: couldn't read approved step %s", instance.id, exc_info=True)
         return None
@@ -1871,8 +1877,9 @@ def _department_action_done(instance: Any, viewer: int | None) -> ActivityItem |
         department=instance.department or None,
         at=instance.resolved_at or instance.created_at,
         done_title=done_title[:240],
-        sent=sent or own_device,
+        sent=sent or on_device,
         own_device=own_device,
+        device_of=device_of,
         mailed=mailed,
     )
 
@@ -3373,6 +3380,7 @@ def _sent_from(item: ActivityItem) -> str:
         mailed=bool(item.mail_to) or item.mailed,
         sent=item.sent,
         executive=_executive_name(),
+        device_of=item.device_of,
     )
 
 

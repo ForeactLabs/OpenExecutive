@@ -111,13 +111,19 @@ def step(tool: str, tool_input: dict[str, Any], line: str) -> str:
     return title
 
 
-def sent_from(*, own_mailbox: bool, own_device: bool, mailed: bool, sent: bool, executive: str) -> str:
+def sent_from(
+    *, own_mailbox: bool, own_device: bool, mailed: bool, sent: bool, executive: str, device_of: str = "",
+) -> str:
     """Where what a row sent went out from, as its note reads after "From":
     "your mailbox", "your phone", "<the Executive>'s mailbox", the
-    Executive's name for a message it sent in a chat app. "" when the row
-    sent nothing: there is nothing to say then."""
+    Executive's name for a message it sent in a chat app. A text that went
+    from someone else's phone (``device_of``: the reader said yes to it,
+    another person asked) is "Curt Hale’s phone". "" when the row sent
+    nothing: there is nothing to say then."""
     if own_device:
         return "your phone"
+    if device_of:
+        return f"{device_of}’s phone"
     if own_mailbox:
         return "your mailbox"
     if mailed:

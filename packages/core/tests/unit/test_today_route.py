@@ -3573,7 +3573,7 @@ def test_a_text_someone_else_asked_for_is_not_from_its_approvers_phone() -> None
     from types import SimpleNamespace
 
     def step(asker: int) -> SimpleNamespace:
-        payload = {"tool": "send_text", "requested_by_person_id": asker,
+        payload = {"tool": "send_text", "requested_by_person_id": asker, "requested_by": "Curt Hale",
                    "input": {"to": "Dana Ruiz", "text": "Running ten minutes late"}}
         return SimpleNamespace(
             id=8, status="approved_unchanged", resolver_person_id=1, department="logistics",
@@ -3586,7 +3586,7 @@ def test_a_text_someone_else_asked_for_is_not_from_its_approvers_phone() -> None
     assert today_route._sent_from(own) == "your phone"
     theirs = today_route._department_action_done(step(4), 1)
     assert theirs is not None and "Running ten minutes late" in theirs.done_title
-    assert not theirs.own_device and today_route._sent_from(theirs) == ""
+    assert not theirs.own_device and today_route._sent_from(theirs) == "Curt Hale’s phone"
 
 
 def test_a_teammates_broken_mailbox_is_on_their_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

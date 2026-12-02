@@ -172,6 +172,8 @@ def sent_from_chat(person_id: int, since: datetime, *, limit: int = 50, db_path:
             f"SELECT id, sent_at, session_id, created_at FROM {DRAFTS_TABLE} "  # noqa: S608 — constant table name
             "WHERE person_id = ? AND source = ? AND from_executive = 0 "
             "AND sent_message_id IS NOT NULL AND sent_at IS NOT NULL AND sent_at >= ? "
+            # One a workflow wrote for them to send has no conversation.
+            "AND COALESCE(session_id, '') != '' "
             "ORDER BY sent_at DESC LIMIT ?",
             (person_id, SOURCE_CHAT, since.isoformat(), limit),
         ).fetchall()
