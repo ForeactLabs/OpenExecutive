@@ -1188,6 +1188,21 @@ async def test_every_source_that_came_in_is_titled(db: Path, options_model: dict
     assert card is not None and card.headline == "Kyle Reed wants to know if Thursday works"
 
 
+async def test_a_card_that_came_in_is_written_while_others_are(
+    db: Path, options_model: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    # Every place for cards written on a read is taken.
+    monkeypatch.setattr(card_talk, "_FILLING", set(range(9000, 9000 + card_talk.FILL_AT_ONCE)))
+    options_model["data"] = {"happened": "Kyle wrote.", "title": "Kyle Reed wants to know if Thursday works"}
+    aid = _card(db, "Re: Thursday? [REF-4471]", source="email")
+    assert card_talk.writing(aid)
+    await asyncio.gather(*card_talk._TASKS)
+    card = alert_store.get_alert(aid, db)
+    assert card is not None and card.headline == "Kyle Reed wants to know if Thursday works"
+
+
 async def test_a_source_added_to_what_came_in_is_titled(
     db: Path, options_model: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
 ) -> None:

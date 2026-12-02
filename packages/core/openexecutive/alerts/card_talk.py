@@ -676,6 +676,8 @@ _FILLING: set[int] = set()
 RETRY_AFTER_S = 600.0
 # At most this many calls run at once; the rest start on a later read.
 FILL_AT_ONCE = 4
+# ...and this many more for new cards about something that came in.
+NEW_AT_ONCE = 8
 _MISSED: dict[int, float] = {}
 _TASKS: set[asyncio.Task[None]] = set()
 
@@ -741,7 +743,11 @@ def fill_new(alert_id: int, *, db_path: Path | None = None) -> None:
         # carries the line): any other card is written when first read.
         if not (kind_of(card) == "ask" or (came_in(card) and kind_of(card) != "none")):
             return
-        if alert_id in _FILLING or len(_FILLING) >= FILL_AT_ONCE:
+        if alert_id in _FILLING:
+            return
+        # A card about what came in has its own allowance: cards being
+        # written on a read never cost it the line its notice goes out under.
+        if len(_NEW) >= NEW_AT_ONCE if came_in(card) else len(_FILLING) >= FILL_AT_ONCE:
             return
         _FILLING.add(alert_id)
 
