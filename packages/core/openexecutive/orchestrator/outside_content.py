@@ -1178,8 +1178,10 @@ def _sender_address(value: Any) -> str:
     return match.group(0) if match else _LEFT_OUT
 
 
-# An opening tag of the kind adapters wrap added text in.
-_OPEN_TAG = re.compile(r"<[a-z_]+\b[^>]*>")
+# An opening tag of the kind adapters wrap added text in: a bare name, or a
+# name and attributes. Never a link or address in angle brackets
+# (``<https://…|label>`` as Slack writes one, ``Name <a@b.example>``).
+_OPEN_TAG = re.compile(r"<[a-z_]+(?:\s[^>]*)?>")
 _LINK = re.compile(r"https?://[^\s<>\"'`{}|\\^\[\]]+", re.IGNORECASE)
 
 
