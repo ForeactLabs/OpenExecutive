@@ -734,35 +734,6 @@ def only_to_owner(tool_name: str, tool_input: Any) -> bool:
         return False
 
 
-def note_to_asker(tool_name: str, tool_input: Any, reason: str, session: Any = None) -> dict[str, Any] | None:
-    """A note card (``create_alert``) that would wait because of what the
-    turn read, as the same note for the person asking alone, or None when it
-    isn't one. Unrouted, a note card is read by more than the one who asked
-    (the team, or the owner too for a teammate's); routed to them it reaches
-    nobody else, so waiting for their OK would only show them what it says
-    (as ``only_to_owner``). Only for a note that names no department and no
-    other person, on a turn a surface proved is theirs. Never raises; None
-    on any error."""
-    try:
-        if tool_name != "create_alert" or reason not in (OUTSIDE, OUTSIDE_READ) or not isinstance(tool_input, dict):
-            return None
-        if str(tool_input.get("department") or "").strip():
-            return None
-        from openexecutive.orchestrator import speaker as speaker_mod
-
-        asking = speaker_mod.speaker(session)
-        own = getattr(asking, "id", None)
-        if not isinstance(own, int) or isinstance(own, bool):
-            return None
-        routed = tool_input.get("assigned_to_person_id")
-        if routed is not None and (isinstance(routed, bool) or routed != own):
-            return None
-        return {**tool_input, "assigned_to_person_id": own}
-    except Exception:
-        logger.debug("levels: couldn't tell whether a note only reaches the one asking", exc_info=True)
-        return None
-
-
 # Steps whose result is only for the turn that asked: it reads the answer
 # and goes on. By the time anyone taps Approve that turn has ended, so a card
 # could only show the output to someone who never asked for it. Held, the
