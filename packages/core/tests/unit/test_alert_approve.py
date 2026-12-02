@@ -511,6 +511,8 @@ def test_opening_a_card_thats_only_to_know_reads_it(
     monkeypatch.setattr(episodic, "DB_PATH", db)
     episodic.initialize_db(db)
     people_store.initialize_db(db)
+    # Whoever may tap Got it on an unrouted card is who reads it.
+    monkeypatch.setattr(alerts_route, "_caller_clears_anything", lambda request: caller["principal"])
     to_know = _insert(db, "Acme moved its launch", needs="fyi", suggested_action="")
     to_do = _insert(db, "Look into Acme's earnings")
     theirs = _insert(db, "Beta moved its launch", needs="fyi", suggested_action="", routed_to_person_id=2)

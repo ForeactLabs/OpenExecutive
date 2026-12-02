@@ -1238,7 +1238,7 @@ async def card_seen(alert_id: int, request: Request) -> SeenResponse:
     existing = _visible_alert(alert_id, request)
     # Whose read counts: the person it is for (unrouted, whoever clears those).
     routed = existing.routed_to_person_id
-    theirs = routed == _caller_person_id(request) if routed is not None else _caller_is_principal(request)
+    theirs = routed == _caller_person_id(request) if routed is not None else _caller_clears_anything(request)
     if existing.status not in ("unread", "read") or not theirs:
         return SeenResponse(cleared=False)
     card = await asyncio.to_thread(one_card, existing, _caller_viewer(request))
