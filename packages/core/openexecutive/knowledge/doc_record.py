@@ -54,22 +54,28 @@ _LOCK = threading.Lock()
 # waits on it, so the map doesn't grow with every name ever changed, and a
 # later loop that reuses a dead loop's id never inherits its lock.
 _NAME_LOCKS: weakref.WeakValueDictionary[tuple[int, str], asyncio.Lock] = weakref.WeakValueDictionary()
+# Guards _NAME_LOCKS itself: the loop adds to it while a prune in a worker
+# thread reads it.
+_NAME_LOCKS_GUARD = threading.Lock()
 
 
 def lock_for(filename: str) -> asyncio.Lock:
     """The lock a change to ``filename`` holds from setting the current
     version aside to writing the record."""
     key = (id(asyncio.get_running_loop()), filename)
-    lock = _NAME_LOCKS.get(key)
-    if lock is None:
-        lock = asyncio.Lock()
-        _NAME_LOCKS[key] = lock
+    with _NAME_LOCKS_GUARD:
+        lock = _NAME_LOCKS.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            _NAME_LOCKS[key] = lock
     return lock
 
 
 def _changing(filename: str) -> bool:
     """Whether a change to ``filename`` is under way on any loop."""
-    return any(name == filename and lock.locked() for (_, name), lock in list(_NAME_LOCKS.items()))
+    with _NAME_LOCKS_GUARD:
+        held = list(_NAME_LOCKS.items())
+    return any(name == filename and lock.locked() for (_, name), lock in held)
 
 
 @dataclass(frozen=True, slots=True)
