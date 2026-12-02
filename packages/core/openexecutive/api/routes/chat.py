@@ -55,6 +55,8 @@ FAILED_TURN_NOTE = (
     "Something went wrong on my side and this answer stopped before I finished. "
     "Ask again and I'll pick it up from here."
 )
+# Shown when even that couldn't be saved: nothing of the turn is kept.
+FAILED_TURN_UNSAVED = "Something went wrong and your message wasn't saved. Please send it again."
 
 _sessions: dict[str, Any] = {}
 
@@ -2384,7 +2386,7 @@ async def _run_chat_turn(
             else:
                 error = json.dumps({
                     "type": "error",
-                    "message": FAILED_TURN_NOTE,
+                    "message": FAILED_TURN_UNSAVED,
                     "session_id": session.session_id,
                 })
                 yield f"data: {error}\n\n"
