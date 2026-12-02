@@ -149,7 +149,8 @@ def _team_member_raising(session: Any) -> Person | None:
     if speaker is not None:
         return speaker
     owner_id = _workflow_owner.get()
-    if owner_id is None:
+    carried = owner_id is None
+    if carried:
         from openexecutive.orchestrator import take_the_lead
 
         owner_id = take_the_lead.carried_for()
@@ -164,7 +165,13 @@ def _team_member_raising(session: Any) -> Person | None:
         owner = None
     if owner is None:
         return Person(id=owner_id, full_name="", kind="team")
-    return None if owner.is_principal else owner
+    if owner.is_principal:
+        return None
+    # A card's asker is whoever asked: only a team member still on the team
+    # raises it as theirs, as a speaker would (``department_gate.speaker``).
+    if carried and (owner.archived or owner.kind != "team"):
+        return None
+    return owner
 
 
 def _origin_for(speaker: Person | None, tool_input: dict[str, Any]) -> tuple[str, str, str, str]:

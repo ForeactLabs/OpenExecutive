@@ -889,6 +889,11 @@ def test_a_teammates_held_note_is_their_card_and_their_tap_raises_it_as_theirs(t
     assert event.raised_by_person_id == sam.id and event.source == TEAM_RAISED_SOURCE
     assert event.external_id != "m-1" and event.private is not True
     assert not ttl.carrying_out() and ttl.carried_for() is None
+    # Archived before anyone taps: no longer a team member raising it.
+    people_store.archive_person(sam.id)
+    people_registry.invalidate()
+    later = _raise_from_card(payload, by_principal=True)
+    assert later.raised_by_person_id is None and later.source != TEAM_RAISED_SOURCE
 
 
 def test_a_note_held_on_a_private_turn_stays_the_owners_alone(team: dict[str, Person]) -> None:
