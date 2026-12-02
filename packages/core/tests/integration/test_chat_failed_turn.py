@@ -120,3 +120,45 @@ def test_failed_turn_done_frame_is_marked_failed(
     app.include_router(chat_route.router)
     events = _events(TestClient(app).post("/chat", json={"message": "hi"}).text)
     assert next(e for e in events if e.get("type") == "done").get("failed") is True
+
+
+def test_reply_save_that_breaks_keeps_the_message_once(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reply's save breaks after the person's row is in: the retry saves
+    the note but never the person's message a second time."""
+    import sqlite3
+
+    from openexecutive.orchestrator import executive as exec_mod
+
+    class _Answers:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def stream_chat(self, **_kwargs: Any) -> AsyncIterator[str]:
+            yield "Fine answer."
+
+    monkeypatch.setattr(exec_mod, "Executive", _Answers)
+    real_save = session_store.save_message
+    broke: list[bool] = []
+
+    def _save(session_id: str, role: str, content: str, *args: Any, **kwargs: Any) -> Any:
+        if role == "assistant" and not broke:
+            broke.append(True)
+            raise sqlite3.OperationalError("database is locked")
+        return real_save(session_id, role, content, *args, **kwargs)
+
+    monkeypatch.setattr(session_store, "save_message", _save)
+    app = FastAPI()
+    app.include_router(chat_route.router)
+
+    events = _events(TestClient(app).post("/chat", json={"message": "Hello there"}).text)
+
+    done = next(e for e in events if e.get("type") == "done")
+    assert done.get("failed") is True
+    history = session_store.load_messages(done["session_id"], db_path=temp_db)
+    assert [m["role"] for m in history] == ["user", "assistant"]
+    assert history[0]["content"] == "Hello there"
+    assert history[1]["content"].endswith(chat_route.FAILED_TURN_NOTE)
