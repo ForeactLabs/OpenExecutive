@@ -19,10 +19,10 @@ said, which no literal holds:
   card) is remembered by a hash, unless the same sentence is in anything
   that came before it (a tool's result, the message it answers, an earlier
   turn). A sentence copied from a read is the read's author's, not the
-  Executive's, and stays checked wherever it turns up. A turn that has read
-  outside content remembers only when a team member is speaking and the
-  check passed every one of those reads as clean (none flagged, too big or
-  of a kind it can't check).
+  Executive's, and stays checked wherever it turns up. Only a turn where
+  a proven team member is speaking remembers, and one that has read outside
+  content only when the check passed every one of those reads as clean
+  (none flagged, too big or of a kind it can't check).
 - ``note_asked``: on a turn where the owner or a teammate is speaking on a
   surface that proved it is them, the sentences of their own message (never
   a quote, a forward or an attached file in it) are remembered the same way.
@@ -241,17 +241,16 @@ def _team_speaking(session: Any) -> bool:
 def note_said(answer: Any, messages: Any, session: Any = None) -> int:
     """Remember the sentences of one round's ``answer`` (its content blocks:
     text, and the inputs of its tool calls) that are not in anything that
-    came before it (``messages``). A turn that has read outside content
-    remembers only when a team member is speaking (``session``) and the check
-    passed every one of those reads as clean: what it writes after a read
-    may be the read's words in another form (corrected, translated), and
-    then the check has already read them once. Returns how many. Never
-    raises."""
+    came before it (``messages``). Only on a turn where a team member is
+    speaking (``session``): anyone else's message may be put into other
+    words by the answer. And only when the check passed every outside read
+    of the turn as clean: what it writes after a read may be the read's
+    words in another form (corrected, translated), and then the check has
+    already read them once. Returns how many. Never raises."""
     try:
         from openexecutive.orchestrator import outside_content
 
-        clean = outside_content.reads_came_back_clean()
-        if clean is not None and not (clean and _team_speaking(session)):
+        if not _team_speaking(session) or outside_content.reads_came_back_clean() is False:
             return 0
         written: list[str] = []
         for block in answer if isinstance(answer, list) else []:

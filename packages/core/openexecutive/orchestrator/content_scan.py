@@ -437,7 +437,8 @@ async def _scan(content: Any, *, model: str | None, entries: int) -> Verdict:
 
     try:
         await own_words.warm()
-        content = checked_content(content)
+        # Off the loop: it looks the read's sentences up (known_words).
+        content = await asyncio.to_thread(checked_content, content)
         if content is None or (isinstance(content, str) and not content.strip()):
             return CLEAN
         if isinstance(content, str) and len(content) > MAX_CHARS:
