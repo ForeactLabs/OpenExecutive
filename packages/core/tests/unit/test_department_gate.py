@@ -910,3 +910,19 @@ def test_a_note_held_on_a_private_turn_stays_the_owners_alone(team: dict[str, Pe
     # private as it would have been raised on that turn.
     assert event.private is True and event.raised_by_person_id is None
     assert not ttl.carried_private()
+
+
+def test_a_note_raised_from_its_card_is_never_asked_which_card_it_joins(
+    team: dict[str, Person], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # No turn is there to answer: with the person's other cards open, the
+    # tap still raises it.
+    from openexecutive.alerts import one_card
+
+    monkeypatch.setattr(one_card, "open_cards_from", lambda *a, **k: [(7, "Invoice 4417", "")])
+    held = json.loads(levels.hold("create_alert", dict(_NOTE), mcp=False, reason=levels.OWN_MAIL,
+                                  session=_ask_as(team["owner"])))
+    instance = ledger.get_decision_instance(held["decision_instance_id"])
+    assert instance is not None
+    event = _raise_from_card(json.loads(instance.proposed_payload_json), by_principal=True)
+    assert event.joins_alert_id is None
