@@ -334,6 +334,17 @@ def test_a_lookup_with_no_note_leaves_the_conversation_as_it_was(roster: SimpleN
     assert session_store.session_mail_private("live") is False
 
 
+def test_the_newest_facts_are_the_ones_kept(roster: SimpleNamespace) -> None:
+    total = lt.MAX_FACTS + 10
+    for n in range(1, total + 1):
+        facts.record_fact(subject=f"Dana Lee topic t{n:02d}", statement=f"Dana Lee agreed point p{n:02d}.",
+                          source_quote=f"point p{n:02d}")
+    result = _look_up(_web(roster.principal), "Dana Lee")["result"]
+    kept = [n for n in range(1, total + 1) if f"point p{n:02d}." in result]
+    assert kept == list(range(11, total + 1))
+    assert result.index(f"p{total:02d}.") < result.index("p11.")
+
+
 def test_a_company_lists_who_works_there_and_what_names_it_or_them(roster: SimpleNamespace) -> None:
     _dana_everywhere(roster)
     facts.record_fact(subject="Northwind terms", statement="Northwind pays net 45.", source_quote="net 45")

@@ -117,16 +117,19 @@ def _person_line(person: Any, company: str) -> str:
 def _fact_lines(ids: list[str], reader: int) -> list[str]:
     from openexecutive.memory import facts
 
-    lines: list[str] = []
+    found: list[Any] = []
     for raw in ids:
-        if len(lines) >= MAX_FACTS:
-            break
         try:
             fact = facts.get_fact(int(raw))
         except Exception:  # noqa: BLE001 - a row that can't be read is left out
             continue
         if fact is None or fact.status != "active" or not facts.readable(fact, reader):
             continue
+        found.append(fact)
+    # Newest first, then the cut: the index's own order is not by date.
+    found.sort(key=lambda f: (f.created_at, f.id), reverse=True)
+    lines: list[str] = []
+    for fact in found[:MAX_FACTS]:
         label = "decided" if fact.decision else "fact"
         if fact.decision and fact.department:
             label += f", {_clean(fact.department, 40)}"
