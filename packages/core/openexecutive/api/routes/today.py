@@ -3394,6 +3394,11 @@ def _sent_from(item: ActivityItem) -> str:
     )
 
 
+# The longest a chat turn runs, so the longest after a draft was written
+# that its own answer is saved.
+_DRAFTS_TURN = timedelta(minutes=5)
+
+
 def _chat_said_of_draft(session_id: str, written_at: str, sent_at: str) -> str:
     """The first sentence of the answer that offered an email chat wrote
     ("Here is the note to Dana Price about Friday."), for that email's row
@@ -3410,7 +3415,10 @@ def _chat_said_of_draft(session_id: str, written_at: str, sent_at: str) -> str:
     try:
         for saved_at, content in answers_with_times(session_id):
             saved = _parse_aware(saved_at)
-            if saved is not None and written <= saved <= sent:
+            # Its own turn's answer: saved before that turn's time ran out.
+            # A turn that was stopped saved none, and a later one is about
+            # something else.
+            if saved is not None and written <= saved <= min(sent, written + _DRAFTS_TURN):
                 return first_sentence(content) or ""
     except Exception:
         logger.warning("today: couldn't read what a chat said of its draft", exc_info=True)

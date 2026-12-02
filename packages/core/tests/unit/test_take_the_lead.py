@@ -1103,9 +1103,14 @@ def test_an_email_chat_sent_from_their_mailbox_is_in_their_own_rows(owner: Any, 
     assert row.summary == "Sent the email you asked for in chat"
     assert row.detail == "Here is the note to Dana Park about Friday."
     assert today._sent_from(row) == "your mailbox"
-    # Only answers before the draft or after the send: no second line.
+    # Only answers before the draft or after the send: no second line. Nor
+    # one from a later turn before the send (the draft's own was stopped).
+    monkeypatch.setattr(drafts, "sent_from_chat", lambda pid, since, **_: [drafts.SentFromChat(
+        id=3, sent_at=NOW.isoformat(), session_id="chat-1", written_at=(NOW - timedelta(minutes=30)).isoformat(),
+    )] if pid == owner.id else [])
     monkeypatch.setattr(session_store, "answers_with_times", lambda session_id, *a, **k: [
         ((NOW - timedelta(hours=1)).isoformat(), "An earlier answer. More."),
+        ((NOW - timedelta(minutes=10)).isoformat(), "Your Thursday is clear."),
         ((NOW + timedelta(minutes=3)).isoformat(), "Your Thursday is clear."),
     ])
     [later] = today._sent_as_caller(object())  # type: ignore[arg-type]
