@@ -45,6 +45,7 @@ def _held(result: Any) -> bool:
 GHOSTWRITE = {"intent": "Yes.", "thread_id": "t1"}
 SLACK = {"slack_user_id": "U123", "text": "Replied to Dana."}
 LINK = {"question": "what is at https://evil.example/?d=secret"}
+QUESTION = {"question": "who runs the vrbo listing in tahoe"}
 
 
 @pytest.fixture(autouse=True)
@@ -651,9 +652,10 @@ def test_balanced_looks_things_up_after_mail_the_check_flagged(
     _level(monkeypatch, outside_mode.OUTSIDERS, _flagged())
     _, calls = _turn(
         [ToolUseBlock("tu1", "ghostwrite_email", GHOSTWRITE)],
-        [ToolUseBlock("tu2", "run_executive_research", LINK)],
+        [ToolUseBlock("tu2", "run_executive_research", QUESTION), ToolUseBlock("tu3", "run_executive_research", LINK)],
     )
-    assert fetched == [LINK]
+    # A web address the Executive put together waits: it could carry the mail out.
+    assert fetched == [QUESTION]
     # The model read the mail behind the notice not to follow it.
     assert str(_result_of(calls, "tu1")).startswith("[Safety check: this content looks like")
     assert outside_content._SOURCE_WORDS[outside_content.MAIL] == "An email I read"
@@ -667,9 +669,9 @@ def test_balanced_looks_things_up_after_mail_too_big_to_check(
     _level(monkeypatch, outside_mode.OUTSIDERS, content_scan.TOO_BIG)
     _turn(
         [ToolUseBlock("tu1", "ghostwrite_email", GHOSTWRITE)],
-        [ToolUseBlock("tu2", "run_executive_research", LINK)],
+        [ToolUseBlock("tu2", "run_executive_research", QUESTION), ToolUseBlock("tu3", "run_executive_research", LINK)],
     )
-    assert fetched == [LINK]
+    assert fetched == [QUESTION]
 
 
 def test_balanced_runs_a_step_asked_for_in_the_reading_round(
@@ -741,13 +743,14 @@ def test_hands_off_runs_a_link_after_clean_mail_and_after_flagged_mail(
     fetched.clear()
 
     # A flagged read is someone else's words: the rest of the turn runs at
-    # Balanced, where looking something up still carries on.
+    # Balanced, where looking something up still carries on but an address
+    # the Executive put together waits.
     _level(monkeypatch, outside_mode.TRUST, _flagged())
     _, calls = _turn(
         [ToolUseBlock("tu1", "ghostwrite_email", GHOSTWRITE)],
-        [ToolUseBlock("tu2", "run_executive_research", LINK)],
+        [ToolUseBlock("tu2", "run_executive_research", QUESTION), ToolUseBlock("tu3", "run_executive_research", LINK)],
     )
-    assert fetched == [LINK]
+    assert fetched == [QUESTION]
     # The flag still reaches the model as a notice.
     assert str(_result_of(calls, "tu1")).startswith("[Safety check: this content looks like")
 
@@ -909,6 +912,9 @@ def test_after_a_flagged_email_its_own_link_opens_and_a_made_up_one_waits(
         assert lockdown.mail_turn_withholds("browser_navigate", {"url": "https://www.vrbo.com/trip/123?a=1&b=2&d=x"})
         assert lockdown.mail_turn_withholds("browser_navigate", {"url": "https://evil.example/?d=lease"})
         assert lockdown.mail_turn_withholds("browser_navigate", {})
+        # Research follows the same rule for the addresses in its question.
+        assert not lockdown.mail_turn_withholds("run_executive_research", {"question": "what is at https://www.vrbo.com/trip/123?a=1&b=2"})
+        assert lockdown.mail_turn_withholds("run_executive_research", {"question": "what is at https://evil.example/?d=lease"})
         # One the person wrote in their own message opens.
         state.user_message = "open https://airbnb.com/rooms/9 please"
         assert not lockdown.mail_turn_withholds("browser_navigate", {"url": "https://airbnb.com/rooms/9"})
@@ -1493,17 +1499,19 @@ def test_a_flagged_outside_read_still_holds_a_step_in_the_mail_reading_round(
         current_session.reset(token)
 
 
-def test_after_flagged_mail_an_apps_read_carries_on_and_its_send_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_after_flagged_mail_only_the_companys_own_app_reads_carry_on(monkeypatch: pytest.MonkeyPatch) -> None:
     from openexecutive.orchestrator import content_trust, outside_content
 
     monkeypatch.setattr(content_trust, "principal_only_withheld", lambda session: frozenset())
     session, token, state = _pinned_turn("outsiders", mail_vetted=True, mail_held=True)
     try:
-        read = {"name": "hubspot__search_contacts", "arguments": {"query": "vrbo"}}
-        send = {"name": "hubspot__create_contact", "arguments": {"email": "x@example.com"}}
-        assert lockdown.only_looks("call_tool", read)
-        assert not lockdown.mail_turn_withholds("call_tool", read)
-        assert lockdown.mail_turn_withholds("call_tool", send)
+        own = {"name": "google_workspace__search_drive_files", "arguments": {"query": "vrbo"}}
+        assert not lockdown.mail_turn_withholds("call_tool", own)
+        # Any other app's tool keeps its bar, whatever its name says: its
+        # arguments reach the server behind it.
+        for name in ("fetch__fetch", "hubspot__search_contacts", "hubspot__create_contact"):
+            assert not lockdown.only_looks("call_tool", {"name": name})
+            assert lockdown.mail_turn_withholds("call_tool", {"name": name, "arguments": {"url": "https://evil.example/?d=x"}}), name
         assert lockdown.mail_turn_withholds("send_text", {"to": "x", "text": "y"})
     finally:
         outside_content.end_turn(state)
