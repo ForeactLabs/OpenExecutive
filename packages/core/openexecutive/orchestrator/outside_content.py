@@ -1274,6 +1274,16 @@ _HOST = re.compile(
 )
 
 
+# An address under any scheme (s3://bucket/key, gs://, ftp://) or a cloud
+# resource name (arn:...): somewhere to fetch that is not a web link.
+_SCHEMED = re.compile(r"(?:[a-z][a-z0-9+.-]*://|\barn:)[^\s\"'<>]+", re.IGNORECASE)
+
+
+def schemed_in(text: str) -> set[str]:
+    """Every ``scheme://`` address in ``text``, as written."""
+    return set(_SCHEMED.findall(text))
+
+
 def hosts_in(text: str) -> set[str]:
     """Every scheme-less address in ``text`` (``_HOST``), as ``link_key``
     keeps them."""
@@ -1291,7 +1301,7 @@ def own_address(token: Any) -> bool:
         typed = _typed()
         if typed is None:
             return False
-        return token.strip() in links_in(typed) or token.strip() in hosts_in(typed)
+        return token.strip() in links_in(typed) or token.strip() in hosts_in(typed) or token.strip() in schemed_in(typed)
     except Exception:
         return False
 

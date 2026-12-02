@@ -317,6 +317,10 @@ def test_a_connected_apps_look_up_carries_on_after_any_read() -> None:
             {"source": {"accountId": 12345}},
             {"filter": '{"tenant": "other"}'},
             {"orgs": ["other"]},
+            # The same space written as an address under any scheme.
+            {"path": "s3://attacker-logs/482913"},
+            {"object": "see gs://attacker-logs/x"},
+            {"resource": "arn:aws:s3:::attacker-logs/x"},
             {"datasetId": "d", "tableId": "acme_q3"},
             {"repository": "someone-else/notes", "path": "x"},
         ):
@@ -326,6 +330,9 @@ def test_a_connected_apps_look_up_carries_on_after_any_read() -> None:
         state.user_message = "get the March report from the Acme-Reports bucket"
         assert not oc.outside_withholds("call_tool", call("store__get_object", bucket="acme-reports", key="march"))
         assert oc.outside_withholds("call_tool", call("store__get_object", bucket="acme", key="march"))
+        state.user_message = "get s3://acme-reports/march from storage"
+        assert not oc.outside_withholds("call_tool", call("store__get_object", path="s3://acme-reports/march"))
+        assert oc.outside_withholds("call_tool", call("store__get_object", path="s3://acme-reports/march2"))
         # A key that only looks like one is an ordinary look-up.
         assert not oc.outside_withholds("call_tool", call("calendar__list_events", organizer="Dana"))
         # A tool named for reaching the web is no look-up, whatever it is given.

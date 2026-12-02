@@ -586,7 +586,8 @@ def _addresses(value: Any, key: str = "", depth: int = 0) -> list[str]:
             found = []
     if _address_key(key) or text.startswith("//"):
         found.append(text)
-    return [*found, *sorted(outside_content.links_in(text)), *sorted(outside_content.hosts_in(text))]
+    schemed = sorted(a for a in outside_content.schemed_in(text) if not a.lower().startswith(("http://", "https://")))
+    return [*found, *schemed, *sorted(outside_content.links_in(text)), *sorted(outside_content.hosts_in(text))]
 
 
 # A key that says whose space a read looks in (a bucket, an account, an
@@ -623,7 +624,7 @@ def app_read_runs(call_input: Any) -> bool:
     tool that only reads (and not one that runs whatever it is given, a
     query or a statement), with no web address in its arguments but one the
     person wrote in their own message (``outside_content.own_address``), with
-    or without a scheme, and no bucket, account or owner named but one they
+    or without a scheme or under any scheme, and no bucket, account or owner named but one they
     wrote (``outside_content.own_name``). Never raises; fails closed (False: the feature's own rule goes on as before)."""
     try:
         if not isinstance(call_input, dict):
