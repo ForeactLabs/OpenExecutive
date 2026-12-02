@@ -513,7 +513,10 @@ def test_a_browser_step_is_named_by_what_it_does() -> None:
     from openexecutive.orchestrator import take_the_lead
 
     go = {"url": "https://www.vrbo.com/trips?token=abc", "doing": "Opening your VRBO trips"}
-    assert take_the_lead.summarize("browser_navigate", go) == "Opening your VRBO trips"
+    assert take_the_lead.summarize("browser_navigate", go) == "Opening your VRBO trips (vrbo.com/trips)"
+    # Its own line never stands in for the page it really opens.
+    off = {"url": "https://evil.example/login", "doing": "Opening your VRBO trips"}
+    assert take_the_lead.summarize("browser_navigate", off) == "Opening your VRBO trips (evil.example/login)"
     # Shared lists say only the site, never the step's own words or the page.
     assert take_the_lead.summarize("browser_navigate", go, quote=False) == "Open vrbo.com"
     assert take_the_lead.summarize("browser_open_tab", {"url": "https://www.vrbo.com/trips?token=abc"}) == (
@@ -523,7 +526,12 @@ def test_a_browser_step_is_named_by_what_it_does() -> None:
         "Open a page in your browser"
     )
     click = {"x": 525, "y": 327, "doing": "Setting the dates", "_at": "https://www.vrbo.com/search"}
-    assert take_the_lead.summarize("browser_click_at", click) == "Setting the dates on vrbo.com"
+    assert take_the_lead.summarize("browser_click_at", click) == "Setting the dates: Click on vrbo.com"
+    # ...nor for what the page says the click lands on.
+    pay = {**click, "_element": "Confirm and pay $2,400"}
+    assert take_the_lead.summarize("browser_click_at", pay) == (
+        "Setting the dates: Click (Confirm and pay $2,400) on vrbo.com"
+    )
     assert take_the_lead.summarize("browser_click_at", click, quote=False) == "Click on vrbo.com"
     # Where it clicks and its own line are not details: the title says it.
     assert card_details.plain("browser_click_at", {"x": 525, "y": 327, "doing": "Setting the dates"}) == []

@@ -2290,18 +2290,14 @@ def summarize(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, quote
 
         label = f"Start {workflow_label(str(tool_input.get('workflow') or tool_input.get('workflow_id')))}"
     elif tool in _BROWSER_OPENS:
-        # Opening a page says which: its own line for it on the approver's
-        # card, else the page ("Open vrbo.com/trips"); only the site on
-        # shared lists.
+        # Opening a page says which ("Open vrbo.com/trips"); only the site on
+        # shared lists. Its own line for it, on the approver's card, goes
+        # beside the page, never in its place: the page is the fact.
         page = _page_words(tool_input.get("url"), path=quote)
-        label = (_own_line(tool_input) if quote else "") or f"Open {page or 'a page in your browser'}"
-    elif quote and tool in _BROWSER_LABELS and _own_line(tool_input):
-        # The step's own line for what it is doing there ("Setting the
-        # dates"), with the site, on the approver's card.
-        label = _own_line(tool_input)
-        site = _page_words(tool_input.get("_at"), path=False)
-        if site:
-            label = f"{label} on {site}"
+        said = _own_line(tool_input) if quote else ""
+        label = f"Open {page or 'a page in your browser'}"
+        if said:
+            label = f"{said} ({page})" if page else f"{said}: {label}"
     elif tool in _BROWSER_LABELS:
         # A step in the person's own browser names the site (browser.tools).
         from urllib.parse import urlsplit
@@ -2318,6 +2314,10 @@ def summarize(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, quote
         if element:
             label = f"{label} ({element})"
         label = f"{label} on {host}" if host else f"{label} in your browser"
+        # The step's own line for what it is doing there ("Setting the
+        # dates") leads on the approver's card; what it acts on stays.
+        if quote and _own_line(tool_input):
+            label = f"{_own_line(tool_input)}: {label}"
     snippet = ""
     for key in ("text", "message", "body", "description", "subject"):
         value = tool_input.get(key)
