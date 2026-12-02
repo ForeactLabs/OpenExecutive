@@ -6,6 +6,12 @@ pick), and "Or tell me…". This module keeps the parts that aren't the
 card's own fields:
 
 - ``happened``: one line on why the card exists;
+- a title for a card about something that came in from someone (an email,
+  a text, a call, a message): one line that starts with who and says what
+  they want or what happened ("Kyle Reed wants to know if Thursday at 2
+  works"). It becomes the card's headline, once (:func:`_retitle`), so the
+  card, its notification and every list read the same; what the card said
+  before stays under it;
 - ``options``: two or three ways to go, each a few words for its button and,
   on a card that waits for an OK, the plan Approve then carries out. The
   first is always the card's own plan. On a card that asks something, each
@@ -48,6 +54,9 @@ logger = logging.getLogger(__name__)
 
 TOOL_NAME = "card_options"
 HAPPENED_MAX_CHARS = 200
+# The line a card about something that came in is titled with. A little
+# room past what the model is asked for, so a near miss is kept whole.
+TITLE_MAX_CHARS = 110
 LABEL_MAX_CHARS = 48
 PLAN_MAX_CHARS = 600
 TURN_MAX_CHARS = 600
@@ -81,6 +90,14 @@ SYSTEM = (
     "- happened: one short plain sentence on what happened that made this "
     "card, as facts (who sent what, what came in, what is due), and only "
     "what the card says. No advice, no question, at most 200 characters.\n"
+    "- title: only when the card is about something that came in from "
+    "someone (an email, a text, a call, a message): one line that starts "
+    "with who and says what they want or what happened, the way you would "
+    "tell it out loud (\"Kyle Reed wants to know if Thursday at 2 works\", "
+    "\"Twilio sent a verification code that expires in 15 minutes\"). Who "
+    "is their name as the card gives it, or their number or address when it "
+    "gives no name. No links, no ids or reference numbers, not when it "
+    "arrived, at most 90 characters. Empty for every other card.\n"
     "- label: a few words for the button that carries out the current plan, "
     "as a command from the person (\"Ask Alex\", \"Send the reply\"). At "
     "most 6 words.\n"
@@ -119,11 +136,12 @@ def _tool() -> dict[str, Any]:
             "type": "object",
             "properties": {
                 "happened": {"type": "string"},
+                "title": {"type": "string"},
                 "label": {"type": "string"},
                 "others": {"type": "array", "items": option},
                 "answers": {"type": "array", "items": {"type": "string"}},
             },
-            "required": ["happened", "label", "others", "answers"],
+            "required": ["happened", "title", "label", "others", "answers"],
         },
     }
 
@@ -201,15 +219,20 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_alert_card_turns_alert
             ON alert_card_turns(alert_id, id);
     """)
-    have = {row["name"] for row in conn.execute("PRAGMA table_info(alert_card_turns)")}
-    for col, ddl in (("state", "TEXT NOT NULL DEFAULT ''"), ("session_id", "TEXT")):
-        if col not in have:
-            try:
-                conn.execute(f"ALTER TABLE alert_card_turns ADD COLUMN {col} {ddl}")
-            except sqlite3.OperationalError as exc:
-                # Another connection added it first.
-                if "duplicate column" not in str(exc).lower():
-                    raise
+    for table, cols in (
+        ("alert_card_turns", (("state", "TEXT NOT NULL DEFAULT ''"), ("session_id", "TEXT"))),
+        # What the card was titled before its line took over (``_retitle``).
+        ("alert_card_options", (("titled_from", "TEXT"),)),
+    ):
+        have = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+        for col, ddl in cols:
+            if col not in have:
+                try:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+                except sqlite3.OperationalError as exc:
+                    # Another connection added it first.
+                    if "duplicate column" not in str(exc).lower():
+                        raise
 
 
 def _now() -> str:
@@ -534,6 +557,38 @@ def parse(data: dict[str, Any], card: Alert) -> tuple[str, list[CardOption]]:
     return happened, options[:OPTIONS_MAX]
 
 
+def title_of(data: dict[str, Any]) -> str:
+    """The line to title the card with, from the model's call: one plain
+    line with no link in it, else "" (the card keeps its title)."""
+    from openexecutive.orchestrator.turn_live import plain_line
+
+    raw = data.get("title")
+    if not isinstance(raw, str) or "://" in raw or "www." in raw:
+        return ""
+    if len(" ".join(raw.split())) > TITLE_MAX_CHARS:
+        return ""
+    return plain_line(raw, TITLE_MAX_CHARS + 2).removesuffix("…")
+
+
+def _retitle(card: Alert, title: str, db_path: Path | None = None) -> None:
+    """Title the card with its line, once: a later fill (a changed plan)
+    leaves the title be. What it said before is kept beside its options."""
+    from openexecutive.alerts import store
+
+    if card.id is None or not title or title == (card.headline or "").strip():
+        return
+    with _get_conn(db_path) as conn:
+        ensure_schema(conn)
+        took = conn.execute(
+            "UPDATE alert_card_options SET titled_from = ? WHERE alert_id = ? AND titled_from IS NULL "
+            # Only while the card still says what the line was written from.
+            "AND EXISTS (SELECT 1 FROM alerts WHERE id = ? AND headline = ?)",
+            (card.headline or "", card.id, card.id, card.headline or ""),
+        ).rowcount
+    if took:
+        store.update_alert_content(card.id, headline=title, db_path=db_path)
+
+
 async def _call_model(turn: str) -> dict[str, Any]:
     from openexecutive.agents.utility_fast import get_fast_model
     from openexecutive.audit.usage import log_model_usage
@@ -580,6 +635,8 @@ async def fill(card: Alert, *, db_path: Path | None = None) -> CardTalk | None:
         card.id, (card.suggested_action or "").strip(), happened, options,
         keep_said=True, while_plan_is=card.suggested_action or "", db_path=db_path,
     )
+    if kept:
+        _retitle(card, title_of(data), db_path)
     if not kept or not happened:
         # Tried again later (after RETRY_AFTER_S), so the card gets its line.
         return None
@@ -647,10 +704,10 @@ def fill_soon(cards: list[Alert], talk: dict[int, CardTalk]) -> None:
 
 
 def fill_new(alert_id: int, *, db_path: Path | None = None) -> None:
-    """Start writing a new card's tap answers as it is made, when it asks
-    something (``kind_of`` "ask"): the person opening it from a notification
-    finds them there. Other cards are still written when first read
-    (``fill_soon``), which also retries this one. Never raises."""
+    """Start writing a new card's line and options as it is made: its
+    notification then carries its title line, and the person opening it
+    finds its answers there. A card the call didn't reach is written when
+    first read (``fill_soon``). Never raises."""
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
@@ -659,7 +716,7 @@ def fill_new(alert_id: int, *, db_path: Path | None = None) -> None:
         from openexecutive.alerts import store
 
         card = store.get_alert(alert_id, db_path)
-        if card is None or card.superseded_by_alert_id is not None or kind_of(card) != "ask":
+        if card is None or card.superseded_by_alert_id is not None or kind_of(card) == "none":
             return
         if alert_id in _FILLING or len(_FILLING) >= FILL_AT_ONCE:
             return
@@ -680,6 +737,11 @@ def fill_new(alert_id: int, *, db_path: Path | None = None) -> None:
         task.add_done_callback(_TASKS.discard)
     except Exception:
         logger.warning("card options: couldn't start for new card %s", alert_id, exc_info=True)
+
+
+def writing(alert_id: int) -> bool:
+    """Whether the card's line and options are being written right now."""
+    return alert_id in _FILLING
 
 
 # --- talking about the card -------------------------------------------------

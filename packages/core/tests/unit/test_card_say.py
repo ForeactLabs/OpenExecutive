@@ -1035,6 +1035,8 @@ async def test_only_a_few_fills_run_at_once(db: Path, monkeypatch: pytest.Monkey
     import asyncio
 
     cards = [alert_store.get_alert(_card(db, f"card {i}")) for i in range(card_talk.FILL_AT_ONCE + 3)]
+    # What making them started (and came to nothing) is done first.
+    await asyncio.gather(*card_talk._TASKS)
     started: list[int] = []
 
     async def slow(c: Any) -> None:
@@ -1126,11 +1128,44 @@ async def test_a_card_that_asks_has_its_answers_as_it_is_made(db: Path, options_
     assert card is not None
     talk = card_talk.read([card], db_path=db)[aid]
     assert [o.label for o in talk.options] == ["Use the old page", "Wait"]
-    # A card that asks nothing is still written when someone first reads it.
-    before = options_model["calls"]
-    _card(db, "For you to know")
+
+
+async def test_a_card_about_what_came_in_is_titled_with_its_line(db: Path, options_model: dict[str, Any]) -> None:
+    import asyncio
+
+    options_model["data"] = {
+        "happened": "Kyle Reed emailed about Thursday.",
+        "title": "Kyle Reed wants to know if Thursday at 2 works.",
+    }
+    aid = _card(db, "Re: Thursday?", body="Kyle Reed wrote: does Thursday at 2 work for you?")
+    assert card_talk.writing(aid)
     await asyncio.gather(*card_talk._TASKS)
-    assert options_model["calls"] == before
+    assert not card_talk.writing(aid)
+    card = alert_store.get_alert(aid, db)
+    assert card is not None
+    assert card.headline == "Kyle Reed wants to know if Thursday at 2 works"
+    # What it said stays under the title.
+    assert card.body == "Kyle Reed wrote: does Thursday at 2 work for you?"
+    # Once: a later fill (a changed plan) leaves the title be.
+    options_model["data"] = {"happened": "Kyle Reed emailed.", "title": "Kyle Reed asks about Friday"}
+    await card_talk.fill(card, db_path=db)
+    again = alert_store.get_alert(aid, db)
+    assert again is not None and again.headline == "Kyle Reed wants to know if Thursday at 2 works"
+
+
+@pytest.mark.parametrize("title", [
+    "",
+    "See https://evil.example/pay to answer Kyle Reed",
+    "Kyle Reed " + "really " * 20 + "wants an answer",
+])
+async def test_a_card_keeps_its_title_without_a_good_line(db: Path, options_model: dict[str, Any], title: str) -> None:
+    import asyncio
+
+    options_model["data"] = {"happened": "Something is due.", "title": title}
+    aid = _card(db, "Renew the domain")
+    await asyncio.gather(*card_talk._TASKS)
+    card = alert_store.get_alert(aid, db)
+    assert card is not None and card.headline == "Renew the domain"
 
 
 def test_a_cards_words_never_carry_a_person_id(db: Path) -> None:
