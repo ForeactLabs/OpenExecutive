@@ -298,11 +298,6 @@ class TurnOutside:
     # budget, or a kind nothing can check): ``reads_came_back_clean``.
     outside_read: bool = False
     unvetted: bool = False
-    # Web addresses in what this turn read and the check passed as clean
-    # (``_noted``: the owner's mail and anything from outside), as
-    # ``link_key`` keeps them. A flagged or unchecked read adds none: its
-    # links are the ones its words chose (``read_or_own_link``).
-    read_links: set[str] = field(default_factory=set)
 
     @property
     def read(self) -> bool:
@@ -766,7 +761,7 @@ async def _check(state: TurnOutside, content: Any) -> Any:
         state.unvetted = True
         return content_scan.TOO_BIG
     state.scans += cost
-    return _noted(state, await _unvetted_on_error(state, content_scan.scan(content)), content)
+    return _noted(state, await _unvetted_on_error(state, content_scan.scan(content)))
 
 
 async def _check_list(state: TurnOutside, entries: list[Any]) -> Any:
@@ -779,7 +774,7 @@ async def _check_list(state: TurnOutside, entries: list[Any]) -> Any:
         state.unvetted = True
         return content_scan.TOO_BIG
     state.scans += cost
-    return _noted(state, await _unvetted_on_error(state, content_scan.scan_list(entries)), entries)
+    return _noted(state, await _unvetted_on_error(state, content_scan.scan_list(entries)))
 
 
 async def _unvetted_on_error(state: TurnOutside, check: Any) -> Any:
@@ -790,15 +785,11 @@ async def _unvetted_on_error(state: TurnOutside, check: Any) -> Any:
         raise
 
 
-def _noted(state: TurnOutside, verdict: Any, content: Any = None) -> Any:
+def _noted(state: TurnOutside, verdict: Any) -> Any:
     """``verdict``, with the turn noted as having read something the check
-    did not pass as clean. The web addresses in ``content`` are kept
-    (``read_links``) only when the check passed it as clean: a flagged
-    read's links are the ones its words chose."""
+    did not pass as clean."""
     if getattr(verdict, "flagged", True) or getattr(verdict, "unchecked", True):
         state.unvetted = True
-    elif content is not None:
-        state.read_links |= links_in(content)
     return verdict
 
 
@@ -1187,15 +1178,23 @@ def _sender_address(value: Any) -> str:
     return match.group(0) if match else _LEFT_OUT
 
 
+# Any block of someone else's words in a message, whatever its source.
+_ANY_UNTRUSTED_BLOCK = re.compile(r"<untrusted_content\b[^>]*>.*?(?:</untrusted_content>|\Z)", re.DOTALL)
 _LINK = re.compile(r"https?://[^\s<>\"'`{}|\\^\[\]]+", re.IGNORECASE)
 
 
 def link_key(url: str) -> str:
-    """A web address found in text, as ``read_links`` keeps it: trimmed of
-    the punctuation a sentence puts after it, and nothing else. An address a
-    step opens is compared as it is (``read_or_own_link``), so two spellings
-    of one link are two addresses."""
-    return str(url).strip().rstrip(".,;:!?)'\"")
+    """A web address found in text: trimmed of the punctuation a sentence
+    puts after it, and nothing else (a closing bracket stays when the
+    address opens one, as in ``…/Mercury_(planet)``). An address a step
+    opens is compared as it is (``own_link``), so two spellings of one link
+    are two addresses."""
+    key = str(url).strip()
+    while key and key[-1] in ".,;:!?)'\"":
+        if key[-1] == ")" and key.count("(") >= key.count(")"):
+            break
+        key = key[:-1]
+    return key
 
 
 def _strings(value: Any) -> list[str]:
@@ -1213,8 +1212,8 @@ def _strings(value: Any) -> list[str]:
 
 
 def links_in(value: Any) -> set[str]:
-    """Every web address in ``value`` (text, or a tool's JSON result), as
-    ``link_key`` keeps them. Never raises."""
+    """Every web address in ``value`` (text, or JSON), as ``link_key``
+    keeps them. Never raises."""
     try:
         found: set[str] = set()
         for text in _strings(value):
@@ -1225,20 +1224,21 @@ def links_in(value: Any) -> set[str]:
         return set()
 
 
-def read_or_own_link(url: Any) -> bool:
-    """Whether ``url`` is, character for character, an address in something
-    this turn read that the check passed as clean (the owner's mail, or
-    anything from outside), or one the person wrote in their own message: opening it sends out nothing the
-    Executive put together itself. Never raises; False when unsure."""
+def own_link(url: Any) -> bool:
+    """Whether ``url`` is, character for character, a web address the person
+    wrote in their own message this turn: opening it sends out nothing the
+    Executive, or anything it read, chose. A link from something the turn
+    read is not one, even a read the check passed as clean: which of them
+    to open is a choice a planted instruction could make, and a choice
+    carries words out. Never raises; False when unsure."""
     try:
         state = current()
         if state is None or not isinstance(url, str) or not url.strip():
             return False
-        key = url.strip()
-        if key in state.read_links:
-            return True
         words = state.own_words if state.own_words is not None else state.user_message
-        return key in links_in(words or "")
+        # What the message quotes or forwards is someone else's words.
+        words = _ANY_UNTRUSTED_BLOCK.sub(" ", str(words or ""))
+        return url.strip() in links_in(words)
     except Exception:
         return False
 

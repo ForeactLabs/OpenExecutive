@@ -37,8 +37,7 @@ read is checked for attempts to steer the Executive
 Careful holds all of it after any mail read; Balanced holds all of it only
 once a mail read was flagged or too big to check, or while a read waits for
 its check (``mail_lock_holds``), and even then not what only looks
-(``levels.look_runs``: opening a page whose address the mail held or the
-person wrote), which carries on below Careful; Hands-off holds none of it on the principal's own turn. Below Hands-off, a mail read keeps the posts to
+(``levels.look_runs``: opening a page whose address the person wrote), which carries on below Careful; Hands-off holds none of it on the principal's own turn. Below Hands-off, a mail read keeps the posts to
 everyone and the roster and authority changes (``MAIL_PRIVATE_WITHHELD_TOOLS``)
 waiting even once the check cleared it: they would spread the owner's private
 mail. On Hands-off they run like anything else.
