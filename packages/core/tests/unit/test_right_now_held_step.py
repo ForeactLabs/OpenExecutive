@@ -17,6 +17,10 @@ import pytest
 
 from openexecutive.briefing.header_context import render_header_context
 from openexecutive.briefing.live_signals import LiveSignals
+from openexecutive.briefing.narrative import (
+    BRIEFING_NARRATIVE_SOLO_SYSTEM,
+    BRIEFING_NARRATIVE_SYSTEM,
+)
 from openexecutive.orchestrator.card_details import step_words
 
 NY = ZoneInfo("America/New_York")
@@ -94,11 +98,13 @@ def test_the_header_reads_held_steps_for_their_cards(monkeypatch: pytest.MonkeyP
     assert len(seen) == 1
 
 
-def test_only_who_may_open_the_decision_gets_its_step(tmp_path: Path) -> None:
+def test_only_who_may_open_the_decision_gets_its_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from openexecutive.memory import decision_ledger, episodic
     from openexecutive.orchestrator import card_details
 
     db = tmp_path / "held.db"
+    # own_chat reads episodic.DB_PATH itself.
+    monkeypatch.setattr(episodic, "DB_PATH", db)
     episodic.initialize_db(db)
     decision = decision_ledger.create_decision_instance(
         decision_class="take_the_lead_action", department="", originating_session_id=None,
@@ -130,3 +136,21 @@ def test_an_older_held_step_still_says_what_it_is() -> None:
         live=LiveSignals(), activity=[], now=NOW, tz=NY,
     )
     assert "Call to Logan Brooks (the step: " in ctx.text
+
+
+def test_now_is_a_time_not_a_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.api.routes import today as today_route
+    from openexecutive.briefing import live_signals
+    from openexecutive.memory import workspace_settings
+
+    monkeypatch.setattr(workspace_settings, "get_user_timezone", lambda: NY)
+    monkeypatch.setattr(live_signals, "gather_live_signals", lambda *_a, **_kw: LiveSignals())
+    _signals, _window, now_label = today_route._header_live(include_private=False, now=NOW)
+    assert now_label == "Wednesday 02 December, some time after 15:00 local time"
+    assert "16:00" not in now_label and "between" not in now_label
+
+
+@pytest.mark.parametrize("prompt", [BRIEFING_NARRATIVE_SYSTEM, BRIEFING_NARRATIVE_SOLO_SYSTEM])
+def test_the_prompt_keeps_now_from_becoming_a_deadline(prompt: str) -> None:
+    assert "NOW is only when you are writing: never a deadline" in prompt
+    assert "says what the decision is" in prompt
