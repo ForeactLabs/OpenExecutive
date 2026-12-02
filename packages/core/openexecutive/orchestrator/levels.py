@@ -492,35 +492,38 @@ _FETCH_NAME = re.compile(r"fetch|url|uri|http|web|brows|crawl|scrap|download|nav
 
 
 def _addresses(value: Any, key: str = "", depth: int = 0) -> list[str]:
-    """Every string in a call's arguments that names somewhere to fetch: a
-    value under a key that says so, or one that reads like a web address."""
+    """Everything in a call's arguments that could name somewhere to fetch:
+    a whole value under a key that says so, and any web address or
+    scheme-less host (``outside_content.hosts_in``) in a key or a value."""
+    from openexecutive.orchestrator import outside_content
+
     if depth > 8:
         return ["?"]
     if isinstance(value, dict):
-        return [a for k, v in value.items() for a in _addresses(v, str(k), depth + 1)]
+        found = [a for k in value for a in _addresses(str(k), "", depth + 1)]
+        return found + [a for k, v in value.items() for a in _addresses(v, str(k), depth + 1)]
     if isinstance(value, list):
         return [a for v in value for a in _addresses(v, key, depth + 1)]
     if not isinstance(value, str) or not value.strip():
         return []
     text = value.strip()
+    found = []
     if text[:1] in "{[":
         try:
-            return _addresses(json.loads(text), key, depth + 1)
+            found = _addresses(json.loads(text), key, depth + 1)
         except (ValueError, RecursionError):
-            pass
-    lowered = text.lower()
-    named = bool(_ADDRESS_KEY.search(re.sub(r"[^a-z]", "", key.lower())))
-    if named or "://" in lowered or lowered.startswith(("//", "www.")):
-        return [text]
-    return []
+            found = []
+    if _ADDRESS_KEY.search(re.sub(r"[^a-z]", "", key.lower())) or text.startswith("//"):
+        found.append(text)
+    return [*found, *sorted(outside_content.links_in(text)), *sorted(outside_content.hosts_in(text))]
 
 
 def app_read_runs(call_input: Any) -> bool:
     """Whether a ``call_tool`` input is a connected app's look-up that
     carries on after the turn read someone's mail or text from outside: a
     tool that only reads, with no web address in its arguments but one the
-    person wrote in their own message (``outside_content.own_link``). Never
-    raises; fails closed (False: the feature's own rule goes on as before)."""
+    person wrote in their own message (``outside_content.own_address``), with
+    or without a scheme. Never raises; fails closed (False: the feature's own rule goes on as before)."""
     try:
         if not isinstance(call_input, dict):
             return False
@@ -538,7 +541,7 @@ def app_read_runs(call_input: Any) -> bool:
             return False
         from openexecutive.orchestrator import outside_content
 
-        return all(outside_content.own_link(a) for a in _addresses(arguments))
+        return all(outside_content.own_address(a) for a in _addresses(arguments))
     except Exception:
         logger.debug("levels: couldn't tell whether a look-up carries on", exc_info=True)
         return False
