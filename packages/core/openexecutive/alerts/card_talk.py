@@ -598,6 +598,17 @@ def title_of(data: dict[str, Any]) -> str:
     return line
 
 
+def _keeps_its_words(card: Alert) -> bool:
+    """A card on a sensitive matter keeps its words as written
+    (``alerts.review`` reads them to tell it is one). True when unsure."""
+    try:
+        from openexecutive.alerts.review import _is_sensitive
+
+        return _is_sensitive(card)
+    except Exception:
+        return True
+
+
 def _retitle(card: Alert, title: str, db_path: Path | None = None) -> None:
     """Title the card with its line. A later fill (a changed plan) leaves a
     title that is still its line be; one that something else replaced since
@@ -605,7 +616,7 @@ def _retitle(card: Alert, title: str, db_path: Path | None = None) -> None:
     card said first is kept beside its options."""
     from openexecutive.alerts import store
 
-    if card.id is None or not title or not came_in(card):
+    if card.id is None or not title or not came_in(card) or _keeps_its_words(card):
         return
     # As the card will say it (names, never ids), so what is kept beside
     # the options is the title itself.

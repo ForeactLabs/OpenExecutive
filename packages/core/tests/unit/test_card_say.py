@@ -1307,6 +1307,16 @@ async def test_a_lost_title_line_is_tried_once_not_on_every_read(db: Path, optio
     assert not card_talk._TASKS and not card_talk.writing(aid)
 
 
+async def test_a_card_on_a_sensitive_matter_keeps_its_title(db: Path, options_model: dict[str, Any]) -> None:
+    import asyncio
+
+    options_model["data"] = {"happened": "Dana wrote.", "title": "Dana sent the list for review"}
+    aid = _card(db, "Board pack for Thursday", source="email", topic_tags=["board"])
+    await asyncio.gather(*card_talk._TASKS)
+    card = alert_store.get_alert(aid, db)
+    assert card is not None and card.headline == "Board pack for Thursday"
+
+
 async def test_a_source_added_to_what_came_in_is_titled(
     db: Path, options_model: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
