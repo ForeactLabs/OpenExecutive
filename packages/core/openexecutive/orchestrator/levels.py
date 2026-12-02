@@ -491,7 +491,9 @@ _ADDRESS_WORDS = frozenset({
 _ADDRESS_ENDING = re.compile(r"(?:url|uri|href|webhook|endpoint|hostname)s?$")
 # A tool (or its server) named for reaching the web is not a look-up in the
 # app's own data, whatever it is given.
-_FETCH_NAME = re.compile(r"fetch|url|uri|http|web|brows|crawl|scrap|download|navigat|visit|curl|proxy", re.IGNORECASE)
+_FETCH_WORD = re.compile(
+    r"(?:url|uri|https?|web|webpage|website|curl|proxy)s?$|(?:fetch|brows|crawl|scrap|download|navigat|visit)"
+)
 _WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 
 
@@ -629,7 +631,7 @@ def app_read_runs(call_input: Any) -> bool:
         named = call_input.get("name")
         if not isinstance(named, str) or not named or acts("call_tool", call_input):
             return False
-        if _FETCH_NAME.search(named):
+        if any(_FETCH_WORD.match(w) for w in _words(named)):
             return False
         arguments = call_input.get("arguments")
         if isinstance(arguments, str):

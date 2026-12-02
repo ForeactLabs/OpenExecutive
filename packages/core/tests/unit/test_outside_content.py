@@ -356,6 +356,8 @@ def test_a_connected_apps_look_up_carries_on_after_any_read() -> None:
         # name or words merely contain one still runs.
         for runs in (
             call("gong__list_calls", id="1"),
+            call("github__list_security_alerts", state="open"),
+            call("zoom__list_webinars"),
             call("gong__get_call_transcript", id="1"),
             call("zendesk__search_requests", text="refund"),
             call("plans__get_drawings", id="1"),
