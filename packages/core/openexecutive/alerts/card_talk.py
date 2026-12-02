@@ -221,8 +221,9 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     """)
     for table, cols in (
         ("alert_card_turns", (("state", "TEXT NOT NULL DEFAULT ''"), ("session_id", "TEXT"))),
-        # What the card was titled before its line took over (``_retitle``).
-        ("alert_card_options", (("titled_from", "TEXT"),)),
+        # What the card was titled before its line took over, and the line
+        # (``_retitle``).
+        ("alert_card_options", (("titled_from", "TEXT"), ("titled", "TEXT"))),
     ):
         have = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
         for col, ddl in cols:
@@ -571,8 +572,10 @@ def title_of(data: dict[str, Any]) -> str:
 
 
 def _retitle(card: Alert, title: str, db_path: Path | None = None) -> None:
-    """Title the card with its line, once: a later fill (a changed plan)
-    leaves the title be. What it said before is kept beside its options."""
+    """Title the card with its line. A later fill (a changed plan) leaves a
+    title that is still its line be; one that something else replaced since
+    (a newer card that joined it brought its own) is written again. What the
+    card said first is kept beside its options."""
     from openexecutive.alerts import store
 
     if card.id is None or not title or title == (card.headline or "").strip():
@@ -580,10 +583,11 @@ def _retitle(card: Alert, title: str, db_path: Path | None = None) -> None:
     with _get_conn(db_path) as conn:
         ensure_schema(conn)
         took = conn.execute(
-            "UPDATE alert_card_options SET titled_from = ? WHERE alert_id = ? AND titled_from IS NULL "
+            "UPDATE alert_card_options SET titled_from = COALESCE(titled_from, ?), titled = ? "
+            "WHERE alert_id = ? AND (titled IS NULL OR titled != ?) "
             # Only while the card still says what the line was written from.
             "AND EXISTS (SELECT 1 FROM alerts WHERE id = ? AND headline = ?)",
-            (card.headline or "", card.id, card.id, card.headline or ""),
+            (card.headline or "", title, card.id, card.headline or "", card.id, card.headline or ""),
         ).rowcount
     if took:
         store.update_alert_content(card.id, headline=title, db_path=db_path)
@@ -735,13 +739,40 @@ def fill_new(alert_id: int, *, db_path: Path | None = None) -> None:
         task = loop.create_task(run())
         _TASKS.add(task)
         task.add_done_callback(_TASKS.discard)
+        _NEW[alert_id] = task
+        task.add_done_callback(lambda _t: _NEW.pop(alert_id, None))
     except Exception:
         logger.warning("card options: couldn't start for new card %s", alert_id, exc_info=True)
+
+
+# The call writing each new card, while it runs (``fill_new``).
+_NEW: dict[int, asyncio.Task[None]] = {}
+# How long what tells people about a new card waits for its title line. The
+# call usually takes a second or two; past this the card goes out as made.
+TITLE_WAIT_S = 8.0
 
 
 def writing(alert_id: int) -> bool:
     """Whether the card's line and options are being written right now."""
     return alert_id in _FILLING
+
+
+async def titled(card: Alert, *, db_path: Path | None = None, timeout_s: float | None = None) -> Alert:
+    """``card`` once its title line is written, for what tells people about
+    a new card: waits (at most ``timeout_s``) for the call ``fill_new``
+    started (``TITLE_WAIT_S`` by default), then reads the card again. The card as given when no call is
+    running or it takes too long. Never raises."""
+    task = _NEW.get(card.id) if card.id is not None else None
+    if task is None or not writing(card.id or -1):
+        return card
+    try:
+        from openexecutive.alerts import store
+
+        await asyncio.wait({task}, timeout=TITLE_WAIT_S if timeout_s is None else timeout_s)
+        return store.get_alert(card.id or -1, db_path) or card
+    except Exception:
+        logger.warning("card options: couldn't wait for card %s", card.id, exc_info=True)
+        return card
 
 
 # --- talking about the card -------------------------------------------------

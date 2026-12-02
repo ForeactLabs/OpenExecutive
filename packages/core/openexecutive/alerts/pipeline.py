@@ -471,6 +471,11 @@ async def evaluate_and_dispatch(
             return decision, alert_id
         alert = survivor
 
+    # A card about something that came in goes out under its title line
+    # (alerts.card_talk), not the subject it was made from.
+    from openexecutive.alerts import card_talk
+
+    alert = await card_talk.titled(alert, db_path=path)
     await dispatcher.dispatch_all(
         alert,
         effective_channels,

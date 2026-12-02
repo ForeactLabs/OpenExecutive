@@ -1151,6 +1151,13 @@ async def test_a_card_about_what_came_in_is_titled_with_its_line(db: Path, optio
     await card_talk.fill(card, db_path=db)
     again = alert_store.get_alert(aid, db)
     assert again is not None and again.headline == "Kyle Reed wants to know if Thursday at 2 works"
+    # A title something else replaced since (a newer card joined it) is written again.
+    alert_store.update_alert_content(aid, headline="Re: Re: Thursday?", db_path=db)
+    joined = alert_store.get_alert(aid, db)
+    assert joined is not None
+    await card_talk.fill(joined, db_path=db)
+    last = alert_store.get_alert(aid, db)
+    assert last is not None and last.headline == "Kyle Reed asks about Friday"
 
 
 @pytest.mark.parametrize("title", [

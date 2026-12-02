@@ -255,6 +255,33 @@ def _count_dispatches(monkeypatch) -> list:
     return calls
 
 
+def test_pipeline_tells_people_about_a_card_under_its_title_line(monkeypatch, db: Path) -> None:
+    from openexecutive.alerts import card_talk, dispatcher, pipeline
+
+    _stub_triage(monkeypatch, dedup_key=None)
+    sent: list[str] = []
+
+    async def fake_dispatch(alert, channels, **kw):  # noqa: ARG001
+        sent.append(alert.headline)
+
+    async def model(turn: str) -> dict:  # noqa: ARG001
+        await asyncio.sleep(0.01)
+        return {"happened": "Kyle Reed emailed.", "title": "Kyle Reed wants to know if Thursday at 2 works"}
+
+    monkeypatch.setattr(dispatcher, "dispatch_all", fake_dispatch)
+    monkeypatch.setattr(card_talk, "_call_model", model)
+
+    async def run() -> None:
+        await pipeline.evaluate_and_dispatch(AlertEvent(source="email", external_id="k", body="x"), db_path=db)
+        # A call that takes too long: the card goes out as it was made.
+        monkeypatch.setattr(card_talk, "TITLE_WAIT_S", 0.0)
+        await pipeline.evaluate_and_dispatch(AlertEvent(source="email", external_id="l", body="x"), db_path=db)
+        await asyncio.gather(*card_talk._TASKS)
+
+    asyncio.run(run())
+    assert sent == ["Kyle Reed wants to know if Thursday at 2 works", "Stub"]
+
+
 def test_pipeline_routes_person_only_from_the_explicit_field(monkeypatch, db: Path) -> None:
     from openexecutive.alerts import pipeline
 
