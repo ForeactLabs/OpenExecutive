@@ -402,7 +402,7 @@ caching:
     an unattended, private, read-only or replay turn either way, except a
     tool registered unattended_read=True (read_only too): it is offered on an
     unattended run a team person set up themselves (Session.set_by_person_id,
-    set by the scheduler for a follow-up whose setter is on the team) where
+    set by the scheduler when the row's created_by_person_id is a team person) where
     its own offered agrees (extensions.offered_unattended_tools). Runs started
     by outside mail or texts never set it.
     That

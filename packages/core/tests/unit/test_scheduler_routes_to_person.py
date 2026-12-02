@@ -752,20 +752,30 @@ def test_proactive_trigger_runs_as_an_unattended_session() -> None:
     assert session.set_by_person_id is None
 
 
-@pytest.mark.parametrize(("kind", "expected"), [("team", 7), ("contact", None)])
-def test_a_follow_up_a_team_person_set_runs_under_their_name(kind: str, expected: int | None) -> None:
-    """A follow-up someone on the team set is marked as theirs
+@pytest.mark.parametrize(
+    ("kind", "queued_by", "expected"),
+    [("team", 7, 7), ("contact", 7, None), ("team", None, None)],
+    ids=["a teammate queued it", "a contact", "no record of who queued it"],
+)
+def test_a_follow_up_a_team_person_set_runs_under_their_name(
+    kind: str, queued_by: int | None, expected: int | None
+) -> None:
+    """A follow-up someone on the team queued is marked as theirs
     (``set_by_person_id``), so it reads the apps their own turn could; one a
-    contact set is not."""
+    contact set is not, nor one whose row doesn't say who queued it (a
+    stranger's conversation is saved under the principal)."""
     from types import SimpleNamespace
 
     action = _make_action(channel="slack_dm", channel_ref="U123")
+    action.created_by_person_id = queued_by
     owner = SimpleNamespace(id=7, kind=kind)
     with patch(
         "openexecutive.orchestrator.executive.Executive.chat",
         new_callable=AsyncMock,
     ) as mock_chat, patch(
         "openexecutive.scheduler.runner._followup_owner", return_value=owner,
+    ), patch(
+        "openexecutive.scheduler.runner._run_teammate_followup", new=AsyncMock(return_value=False),
     ), patch(
         "openexecutive.scheduler.runner._own_ref", return_value=False,
     ), patch(

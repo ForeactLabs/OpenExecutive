@@ -1294,9 +1294,11 @@ async def _execute_action(
             # text: the loop withholds the principal-only tools
             # (schedule_tools.UNATTENDED_WITHHELD_TOOLS, e.g. create_goal).
             unattended=True,
-            # A follow-up someone on the team set reads what their own turn
-            # could (extensions.offered_unattended_tools).
-            set_by_person_id=_team_setter(owner),
+            # A follow-up someone on the team queued from their own turn
+            # reads what that turn could (extensions.offered_unattended_tools).
+            # Only the row's own record of who queued it counts: a follow-up
+            # queued in a stranger's conversation has none.
+            set_by_person_id=_team_setter(owner) if action.created_by_person_id is not None else None,
         )
 
         retrieved_context = retrieve(query=action.intent_text)
