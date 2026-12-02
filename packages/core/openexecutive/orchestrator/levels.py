@@ -433,9 +433,13 @@ def acts(tool: str, tool_input: Any) -> bool:
 # sends, shares and changes nothing, so it never waits for what the turn
 # read, whatever the source (their own mail, a page, a file, a connected
 # app), on any level below Careful. A web address can carry words out, so
-# once what was read is suspect a page opens only at an address the read
-# itself held or the person wrote (``outside_content.read_or_own_link``);
-# one the Executive put together itself waits like any other step. Research
+# once what was read is suspect a page opens only at an address the person
+# wrote or one in a read the check passed as clean
+# (``outside_content.read_or_own_link``). One the Executive put together
+# itself waits like any other step, and so does one only a flagged or
+# unchecked read held: those are the links its words chose, and opening
+# them in the person's signed-in browser, or opening some and not others,
+# is how a planted instruction would act or carry words out. Research
 # is not a look (its synthesis can message people and schedule follow-ups),
 # and a connected app's tool keeps its own bar: its arguments go to whatever
 # server sits behind it, whatever its name says. This is the one place that
@@ -454,8 +458,8 @@ def look_runs(tool: str, tool_input: Any, *, suspect: bool = True) -> bool:
     from outside because it only looks: a ``LOOKS`` step, below Careful (or
     on the turn the person said go), on a turn with safety state. When what
     the turn read is ``suspect`` (flagged, too big to check, or not checked
-    yet; the default) a page opens only at an address the read held or the
-    person wrote. Never raises; fails closed (False: the feature's own rule
+    yet; the default) a page opens only at an address the person wrote or
+    one in a read the check passed as clean. Never raises; fails closed (False: the feature's own rule
     and ``decide`` go on as before)."""
     try:
         if not looks(tool, tool_input):

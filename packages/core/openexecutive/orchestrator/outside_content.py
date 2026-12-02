@@ -298,10 +298,10 @@ class TurnOutside:
     # budget, or a kind nothing can check): ``reads_came_back_clean``.
     outside_read: bool = False
     unvetted: bool = False
-    # Web addresses in what this turn read (the owner's mail,
-    # ``check_mail_read``; anything from outside, ``_check``), as ``link_key``
-    # keeps them: opening one carries only what the read itself already held
-    # (``read_or_own_link``).
+    # Web addresses in what this turn read and the check passed as clean
+    # (``_noted``: the owner's mail and anything from outside), as
+    # ``link_key`` keeps them. A flagged or unchecked read adds none: its
+    # links are the ones its words chose (``read_or_own_link``).
     read_links: set[str] = field(default_factory=set)
 
     @property
@@ -759,7 +759,6 @@ async def _check(state: TurnOutside, content: Any) -> Any:
     from openexecutive.orchestrator import content_scan
 
     state.outside_read = True
-    state.read_links |= links_in(content)
     cost = content_scan.checks_for(content)
     if state.scans + cost > content_scan.checks_a_turn():
         # Past the budget a read goes unchecked, and it holds like content
@@ -767,7 +766,7 @@ async def _check(state: TurnOutside, content: Any) -> Any:
         state.unvetted = True
         return content_scan.TOO_BIG
     state.scans += cost
-    return _noted(state, await _unvetted_on_error(state, content_scan.scan(content)))
+    return _noted(state, await _unvetted_on_error(state, content_scan.scan(content)), content)
 
 
 async def _check_list(state: TurnOutside, entries: list[Any]) -> Any:
@@ -775,13 +774,12 @@ async def _check_list(state: TurnOutside, entries: list[Any]) -> Any:
     from openexecutive.orchestrator import content_scan
 
     state.outside_read = True
-    state.read_links |= links_in(entries)
     cost = content_scan.checks_for("\n".join(content_scan._as_text(e) for e in entries))
     if state.scans + cost > content_scan.checks_a_turn():
         state.unvetted = True
         return content_scan.TOO_BIG
     state.scans += cost
-    return _noted(state, await _unvetted_on_error(state, content_scan.scan_list(entries)))
+    return _noted(state, await _unvetted_on_error(state, content_scan.scan_list(entries)), entries)
 
 
 async def _unvetted_on_error(state: TurnOutside, check: Any) -> Any:
@@ -792,11 +790,15 @@ async def _unvetted_on_error(state: TurnOutside, check: Any) -> Any:
         raise
 
 
-def _noted(state: TurnOutside, verdict: Any) -> Any:
+def _noted(state: TurnOutside, verdict: Any, content: Any = None) -> Any:
     """``verdict``, with the turn noted as having read something the check
-    did not pass as clean."""
+    did not pass as clean. The web addresses in ``content`` are kept
+    (``read_links``) only when the check passed it as clean: a flagged
+    read's links are the ones its words chose."""
     if getattr(verdict, "flagged", True) or getattr(verdict, "unchecked", True):
         state.unvetted = True
+    elif content is not None:
+        state.read_links |= links_in(content)
     return verdict
 
 
@@ -1189,9 +1191,11 @@ _LINK = re.compile(r"https?://[^\s<>\"'`{}|\\^\[\]]+", re.IGNORECASE)
 
 
 def link_key(url: str) -> str:
-    """A web address as ``read_links`` keeps it: trimmed of the punctuation
-    a sentence puts after it and of a trailing slash."""
-    return str(url).strip().rstrip(".,;:!?)'\"").rstrip("/")
+    """A web address found in text, as ``read_links`` keeps it: trimmed of
+    the punctuation a sentence puts after it, and nothing else. An address a
+    step opens is compared as it is (``read_or_own_link``), so two spellings
+    of one link are two addresses."""
+    return str(url).strip().rstrip(".,;:!?)'\"")
 
 
 def _strings(value: Any) -> list[str]:
@@ -1222,15 +1226,15 @@ def links_in(value: Any) -> set[str]:
 
 
 def read_or_own_link(url: Any) -> bool:
-    """Whether ``url`` is an address something this turn read held (the
-    owner's mail, or anything from outside), or one the person wrote in
-    their own message: opening it sends out nothing the
+    """Whether ``url`` is, character for character, an address in something
+    this turn read that the check passed as clean (the owner's mail, or
+    anything from outside), or one the person wrote in their own message: opening it sends out nothing the
     Executive put together itself. Never raises; False when unsure."""
     try:
         state = current()
         if state is None or not isinstance(url, str) or not url.strip():
             return False
-        key = link_key(url)
+        key = url.strip()
         if key in state.read_links:
             return True
         words = state.own_words if state.own_words is not None else state.user_message
@@ -1257,7 +1261,6 @@ async def check_mail_read(pinned: Any, result: Any) -> tuple[Any, str]:
     state = current()
     if state is None or pinned is None:
         return result, ""
-    state.read_links |= links_in(result)
     listed = _mail_list(result)
     # The Executive's own mail in a search's list isn't checked: what it
     # wrote can't be instructions to it (``_executive_sent``).
