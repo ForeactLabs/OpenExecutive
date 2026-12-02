@@ -344,6 +344,40 @@ def test_reading_a_note_keeps_the_conversation_the_speakers(roster: SimpleNamesp
     assert session.turn_delegation.touched_mail is True
 
 
+def _a_chat_that_read_the_mailbox(roster: SimpleNamespace) -> None:
+    _chat("mail", roster.principal, "Dana Lee renewal thread",
+          sources={"sources": [{"kind": "email", "title": "Re: renewal terms", "url": ""}]})
+    session_store.mark_mail_private("mail", roster.principal)
+    _chat("plain", roster.principal, "Dana Lee offsite",
+          sources={"sources": [{"kind": "document", "title": "Offsite plan.pdf", "url": ""}]})
+
+
+def test_a_chat_that_read_the_mailbox_keeps_the_conversation_the_speakers(roster: SimpleNamespace) -> None:
+    _a_chat_that_read_the_mailbox(roster)
+    _chat("live", roster.principal, "Chat")
+    session = _web(roster.principal, session_id="live")
+    result = _look_up(session, "Dana Lee")["result"]
+    assert "Dana Lee renewal thread" in result and "Re: renewal terms" in result
+    assert session_store.session_mail_private("live") is True
+    assert session.turn_delegation.touched_mail is True
+
+
+def test_a_chat_that_read_the_mailbox_stays_out_where_the_turn_cannot_be_kept(roster: SimpleNamespace) -> None:
+    _a_chat_that_read_the_mailbox(roster)
+    _note(roster.principal, "Promised Dana the price list on Friday.", "price list on Friday",
+          "Dana Lee <dana@northwind.example>")
+    _chat("live", roster.principal, "Chat")
+    session = _web(roster.principal, session_id="live")
+    with patch("openexecutive.orchestrator.history_tools._keep_private", return_value=False):
+        out = _look_up(session, "Dana Lee")
+    result = out["result"]
+    assert "renewal thread" not in result and "Re: renewal terms" not in result
+    assert "price list on Friday" not in result and "notes" not in out
+    # A chat that read no mailbox, and what it cited, still come back.
+    assert "Dana Lee offsite" in result and "Offsite plan.pdf" in result
+    assert session_store.session_mail_private("live") is False
+
+
 def test_a_lookup_with_no_note_leaves_the_conversation_as_it_was(roster: SimpleNamespace) -> None:
     facts.record_fact(subject="Dana Lee", statement="Dana Lee signs off.", source_quote="signs off")
     _chat("live", roster.principal, "Chat")
