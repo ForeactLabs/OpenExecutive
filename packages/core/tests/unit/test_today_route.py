@@ -3136,9 +3136,17 @@ def test_done_for_you_leaves_out_what_is_not_done_for_them(
         today_route.ActivityItem(kind="scheduled_action_done", summary="Call the bank",
                                  actor="executive", target="Sam", department=None, at=now),
         today_route.ActivityItem(kind="took_the_lead", summary="Text JR (4075550100) (after a yes)",
-                                 actor="executive", target=None, department=None, at=now),
+                                 actor="executive", target=None, department=None, at=now, decision_id=77),
     ]))
-    people_store.upsert_person(full_name="Jordan", is_principal=True, email="jordan@example.com", db_path=db)
+    jordan = people_store.upsert_person(
+        full_name="Jordan", is_principal=True, email="jordan@example.com", db_path=db,
+    )
+    # Jordan said yes to the step's card.
+    from openexecutive.memory import decision_ledger
+
+    monkeypatch.setattr(decision_ledger, "get_decision_instance", lambda instance_id, *a, **k: SimpleNamespace(
+        resolver_person_id=jordan if isinstance(jordan, int) else jordan.id,
+    ) if instance_id == 77 else None)
     people_store.upsert_person(full_name="Sam", email="sam@example.com", db_path=db)
     client = _make_client()
     rows = client.get("/today", headers={"x-caller-email": "jordan@example.com"}).json()["done_for_you"]
@@ -3151,6 +3159,8 @@ def test_done_for_you_leaves_out_what_is_not_done_for_them(
     theirs = client.get("/today", headers={"x-caller-email": "sam@example.com"}).json()["done_for_you"]
     assert "Wrote the weekly sales report" not in {r["title"] for r in theirs}
     assert "Reminded Sam about the invoice" not in {r["title"] for r in theirs}
+    # The step reaches a teammate too, but they didn't say yes to it.
+    assert [r["approved"] for r in theirs if r["title"] == "Texted JR"] == [False]
     assert client.get("/today/done", headers={"x-caller-email": "sam@example.com"}).json() == theirs
 
 

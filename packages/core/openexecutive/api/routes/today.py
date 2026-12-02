@@ -3335,6 +3335,9 @@ def _done_for_you(request: Request, caller: int | None, now: datetime) -> list[D
         # What was done, as done ("Texted Dana Ruiz", not "Text Dana Ruiz
         # (after a yes)"): that they said yes first is the row's note.
         line, approved = done_words.split_yes(item.summary or item.kind)
+        # "You said yes first" only to the one who said it: the row of a
+        # step someone else approved reaches others too.
+        approved = approved and _said_yes(item, caller)
         # Only a step's own line is an order to say as done. Any other row's
         # words are its own (a reminder's "Call the bank" is what it told
         # someone, not something it did).
@@ -3363,6 +3366,24 @@ def _done_for_you(request: Request, caller: int | None, now: datetime) -> list[D
         row.title = you.title_to_reader(row.title, names)
         row.detail = you.to_reader(row.detail, names)
     return rows
+
+
+def _said_yes(item: ActivityItem, caller: int | None) -> bool:
+    """Whether the reader is the one who approved ``item``'s step. A held
+    step's own row is only ever its approver's (``_department_action_done``);
+    a Take the lead row is checked against its card. Never raises."""
+    if item.kind == "decision_resolved":
+        return True
+    if not item.decision_id:
+        return False
+    try:
+        from openexecutive.memory import decision_ledger
+
+        card = decision_ledger.get_decision_instance(int(item.decision_id))
+        return card is not None and card.resolver_person_id == caller
+    except Exception:
+        logger.warning("today: couldn't read who approved a step", exc_info=True)
+        return False
 
 
 # The rows whose summary is a step's line (``take_the_lead.summarize``).
