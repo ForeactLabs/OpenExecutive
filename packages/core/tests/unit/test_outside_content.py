@@ -642,6 +642,40 @@ def test_a_turn_for_mail_from_outside_people_writes_nothing_but_an_alert(
     assert [r["details"]["sources"] for r in rows] == [[oc.SENDER]]
 
 
+def test_a_note_for_the_one_asking_runs_after_a_read_and_reaches_only_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After a read, a note card that names nobody else runs, routed to the
+    person asking alone. One for a department is still told it didn't run."""
+    notes: list[dict[str, Any]] = []
+
+    async def alert(tool_input: dict[str, Any]) -> str:
+        notes.append(tool_input)
+        return json.dumps({"status": "alert_scheduled"})
+
+    monkeypatch.setitem(ex._ALL_SKILL_HANDLERS, "create_alert", alert)
+    owner = people_store.upsert_person(full_name="Olivia Owner", is_principal=True, email="olivia@co.example")
+    session = Session(session_id="web-1", from_web_chat=True, caller_person_id=owner, web_caller_signed_in=True)
+    mine = {"subject": "Renewal is due", "body": "The page says Friday."}
+    token = current_session.set(session)
+    try:
+        provider = _run(
+            [ToolUseBlock("tu1", "call_tool", READ_DOC)],
+            [
+                ToolUseBlock("tu2", "create_alert", mine),
+                ToolUseBlock("tu3", "create_alert", {**mine, "department": "marketing"}),
+            ],
+            gateway=_Gateway(), session=session,
+        )
+    finally:
+        current_session.reset(token)
+    assert notes == [{**mine, "assigned_to_person_id": owner}]
+    assert "alert_scheduled" in _result(provider, "tu2")
+    assert "was not run here" in _result(provider, "tu3")
+    # What the model wrote is kept as it wrote it: only the call that ran was routed.
+    assert "assigned_to_person_id" not in mine
+
+
 def test_a_read_holds_the_writes_beside_it_but_runs_itself() -> None:
     gateway = _Gateway()
     provider = _run([ToolUseBlock("tu1", "call_tool", READ_DOC), ToolUseBlock("tu2", "call_tool", SEND)], gateway=gateway)

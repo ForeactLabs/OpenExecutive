@@ -3344,6 +3344,17 @@ class Executive:
                 if levels.decide(reason) == levels.CARD
                 and not levels.only_to_owner(tu["name"], tu["input"])
             ]
+            # A note card for the person asking alone reaches nobody else, so
+            # it runs, routed to them (levels.note_to_asker).
+            own_notes = {
+                tu["id"]: routed for tu, reason in held_uses
+                if (routed := levels.note_to_asker(tu["name"], tu["input"], reason)) is not None
+            }
+            if own_notes:
+                held_uses = [(tu, reason) for tu, reason in held_uses if tu["id"] not in own_notes]
+                skill_tool_uses = [
+                    {**tu, "input": own_notes[tu["id"]]} if tu["id"] in own_notes else tu for tu in skill_tool_uses
+                ]
             held_ids = {tu["id"] for tu, _ in held_uses}
             if held_ids:
                 skill_tool_uses = [tu for tu in skill_tool_uses if tu["id"] not in held_ids]
