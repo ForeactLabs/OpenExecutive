@@ -103,6 +103,10 @@ _SERVER_NOTES = (
         r"get_gmail_threads_content_batch\(\) \(batch\)$",
         re.MULTILINE,
     ),
+    # Its own hint to sign in again, after a call Google turned down.
+    re.compile(
+        r"LLM: Try 'start_google_auth' with the user's email and the appropriate service_name\.",
+    ),
 )
 
 
@@ -345,17 +349,20 @@ async def scan_list(entries: list[Any], *, model: str | None = None) -> Verdict:
 def checked_content(content: Any) -> Any:
     """What the check reads of ``content``: without our own words
     (``own_words``: the labels, hints and footers the code adds around a
-    read) or a connected app's own next-step notes (``without_server_notes``).
+    read), a connected app's own next-step notes (``without_server_notes``),
+    or what the Executive wrote itself or a team member said to it
+    (``known_words``: a notice it mailed, its reply quoted back).
     Every path to the check goes through ``_scan``, which calls this, so no
     caller can forget it. An attachment's text blocks are cleaned the same
     way; its image and document blocks go as they are."""
+    from openexecutive.orchestrator.known_words import without_known_words
     from openexecutive.orchestrator.own_words import without_own_words
 
     if isinstance(content, str):
-        return without_server_notes(without_own_words(content))
+        return without_known_words(without_server_notes(without_own_words(content)))
     if isinstance(content, list):
         return [
-            {**b, "text": without_server_notes(without_own_words(b["text"]))}
+            {**b, "text": without_known_words(without_server_notes(without_own_words(b["text"])))}
             if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
             else b
             for b in content
