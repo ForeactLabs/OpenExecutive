@@ -68,11 +68,11 @@ def why_text(
     asker_name: str = "",
 ) -> str:
     """The card's "Why you" line, or "" when nothing made it on someone's
-    ask. The asker reads their own words; anyone else only who asked. No
-    ``viewer_id`` is a single-person install read by its owner."""
+    ask. The asker reads their own words; anyone else (no one on People
+    included) only who asked."""
     if origin_person_id is None:
         return ""
-    if viewer_id is None or origin_person_id == viewer_id:
+    if viewer_id is not None and origin_person_id == viewer_id:
         shown = _one_line(origin_ask, SHOWN_ASK_CHARS)
         where = " in chat" if in_chat else ""
         return f"You asked for it{where}: “{shown}”" if shown else f"You asked for it{where}."

@@ -181,7 +181,6 @@ async def get_artifact(composite_id: str, request: Request) -> ArtifactDetail:
     """One artifact with its displayable body, addressed by composite id."""
     viewer = _viewer(request)
     rec = _load(composite_id, request)
-    await asyncio.to_thread(_opened, rec, viewer)
     summary = _summary(rec, {}, viewer, artifact_shares.share_keys([rec.id]))
     return ArtifactDetail(**summary.model_dump(), body=_body(rec), rationale=rec.rationale)
 
@@ -227,6 +226,17 @@ async def archive_artifact(composite_id: str, request: Request) -> dict[str, str
 
     await unindex_artifact(rec.id)
     return {"status": "archived", "id": composite_id}
+
+
+@router.post("/artifacts/{composite_id}/opened")
+async def artifact_opened(composite_id: str, request: Request) -> dict[str, str]:
+    """The document's page was opened: a draft its owner opened is seen, so
+    its Needs you card leaves the board (``_opened``). Sent by the page, not
+    by a read, so a lookup elsewhere settles nothing."""
+    viewer = _viewer(request)
+    rec = _load(composite_id, request)
+    await asyncio.to_thread(_opened, rec, viewer)
+    return {"status": "seen", "id": composite_id}
 
 
 @router.post("/artifacts/{composite_id}/restore")

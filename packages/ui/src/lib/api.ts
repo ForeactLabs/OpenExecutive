@@ -4070,6 +4070,16 @@ export async function getArtifact(id: string): Promise<ArtifactDetail> {
   return res.json();
 }
 
+/** The document's page was opened: its Needs you card leaves the board
+ *  (POST /artifacts/{id}/opened). Best effort: the page shows either way. */
+export async function markArtifactOpened(id: string): Promise<void> {
+  try {
+    await fetch(`${API_BASE}/artifacts/${encodeURIComponent(id)}/opened`, { method: "POST" });
+  } catch {
+    // The card stays until Skip; nothing for the reader to do.
+  }
+}
+
 export async function archiveArtifact(id: string): Promise<void> {
   const res = await fetch(
     `${API_BASE}/artifacts/${encodeURIComponent(id)}/archive`,

@@ -325,7 +325,7 @@ def _examples() -> dict[str, Any]:
         kw = dict(kw)
         assignee = kw.pop("assignee_name", "")
         it = item(**kw)
-        it.view = card_view(it, assignee_name=assignee, now=NOW)
+        it.view = card_view(it, assignee_name=assignee, now=NOW, viewer_id=1)
         out[name] = it.model_dump(mode="json")
     return out
 

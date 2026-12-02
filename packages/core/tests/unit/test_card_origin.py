@@ -129,6 +129,12 @@ def test_an_ask_from_another_app_says_so_without_a_link() -> None:
     assert why.session_id == ""
 
 
+def test_a_reader_not_on_people_never_reads_the_words() -> None:
+    why = card_view(item(), now=NOW, viewer_id=None, asker_name="Dana Ruiz").why
+    assert why is not None
+    assert why.text == "Dana asked for it." and why.session_id == ""
+
+
 def test_a_card_nobody_asked_for_has_no_why() -> None:
     assert card_view(item(origin_person_id=None, origin_ask=""), now=NOW, viewer_id=DANA).why is None
 
@@ -170,7 +176,7 @@ async def test_opening_your_document_takes_its_card_off_the_board(
 ) -> None:
     aid = _draft(db, DANA)
     monkeypatch.setattr(artifacts_route, "_viewer", lambda request: Viewer(person_id=DANA))
-    await artifacts_route.get_artifact(f"alert:{aid}", object())  # type: ignore[arg-type]
+    await artifacts_route.artifact_opened(f"alert:{aid}", object())  # type: ignore[arg-type]
     card = alerts_store.get_alert(aid, db_path=db)
     assert card is not None and card.status == "read"
 
@@ -180,15 +186,37 @@ async def test_the_principal_opening_their_unowned_draft_settles_it(
 ) -> None:
     aid = _draft(db, None)
     monkeypatch.setattr(artifacts_route, "_viewer", lambda request: Viewer(person_id=1, is_principal=True))
-    await artifacts_route.get_artifact(f"alert:{aid}", object())  # type: ignore[arg-type]
+    await artifacts_route.artifact_opened(f"alert:{aid}", object())  # type: ignore[arg-type]
     card = alerts_store.get_alert(aid, db_path=db)
     assert card is not None and card.status == "read"
+
+
+async def test_reading_the_document_elsewhere_settles_nothing(
+    db: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    aid = _draft(db, DANA)
+    monkeypatch.setattr(artifacts_route, "_viewer", lambda request: Viewer(person_id=DANA))
+    await artifacts_route.get_artifact(f"alert:{aid}", object())  # type: ignore[arg-type]
+    card = alerts_store.get_alert(aid, db_path=db)
+    assert card is not None and card.status == "unread"
+
+
+async def test_someone_elses_open_leaves_the_owners_card(
+    db: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    aid = _draft(db, None)
+    # A teammate who can't see the principal's draft gets a 404 and changes nothing.
+    monkeypatch.setattr(artifacts_route, "_viewer", lambda request: Viewer(person_id=LEE))
+    with pytest.raises(Exception):  # noqa: B017 - the route's not-found
+        await artifacts_route.artifact_opened(f"alert:{aid}", object())  # type: ignore[arg-type]
+    card = alerts_store.get_alert(aid, db_path=db)
+    assert card is not None and card.status == "unread"
 
 
 async def test_an_answered_card_stays_as_it_was(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     aid = _draft(db, DANA)
     alerts_store.set_status(aid, "dismissed", db_path=db)
     monkeypatch.setattr(artifacts_route, "_viewer", lambda request: Viewer(person_id=DANA))
-    await artifacts_route.get_artifact(f"alert:{aid}", object())  # type: ignore[arg-type]
+    await artifacts_route.artifact_opened(f"alert:{aid}", object())  # type: ignore[arg-type]
     card = alerts_store.get_alert(aid, db_path=db)
     assert card is not None and card.status == "dismissed"

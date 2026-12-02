@@ -368,7 +368,7 @@ def why_you(item: Any, viewer_id: int | None, asker_name: str = "") -> CardWhy |
     )
     if not text:
         return None
-    own = viewer_id is None or asker == viewer_id
+    own = viewer_id is not None and asker == viewer_id
     return CardWhy(text=text, session_id=session_id if own else "")
 
 
