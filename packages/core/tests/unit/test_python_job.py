@@ -884,6 +884,11 @@ def test_an_old_format_reply_ending_in_a_newline_still_works(company: Path, monk
     assert body["result"] == "3" and body["files"] == {"out.txt": "ZG9uZQ=="} and "_paths" not in body
     _runner(monkeypatch, lambda r: httpx.Response(200, content=old + b"junk"))
     assert "unreadable" in asyncio.run(python_job.run_job("1", {}, timeout_s=30))["error"]
+    # Written over several lines, or after a blank line, it still reads.
+    pretty = b"\n" + json.dumps({"result": "3", "files": {"out.txt": "ZG9uZQ=="}}, indent=2).encode()
+    _runner(monkeypatch, lambda r: httpx.Response(200, content=pretty))
+    body = asyncio.run(python_job.run_job("1+2", {}, timeout_s=30))
+    assert body["result"] == "3" and body["files"] == {"out.txt": "ZG9uZQ=="}
 
 
 def test_files_inside_and_after_the_result_are_kept_together(company: Path, monkeypatch: pytest.MonkeyPatch) -> None:

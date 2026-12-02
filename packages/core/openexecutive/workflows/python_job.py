@@ -408,6 +408,21 @@ async def _run_remote(
                 body = json.loads(raw)
             except ValueError:
                 body = None
+            if body is None and rest is not None:
+                # Not one line of JSON: an old-format reply written over
+                # several lines (no file bytes follow those). Read it whole.
+                raw += b"\n" + rest
+                async for chunk in chunks:
+                    raw += chunk
+                    if len(raw) > _MAX_STDOUT_BYTES:
+                        return {"error": "the job's output was too large; nothing was kept", "_usage": usage}
+                rest = None
+                try:
+                    body = json.loads(raw)
+                except ValueError:
+                    body = None
+                if isinstance(body, dict) and "file_sizes" in body:
+                    body = None
             if not isinstance(body, dict):
                 return {"error": "the job runner sent back something unreadable", "_usage": usage}
             paths: dict[str, Path] = {}
