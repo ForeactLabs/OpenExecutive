@@ -128,17 +128,27 @@ def test_a_chat_in_a_focus_area_moves_into_a_chat_in_the_same_area(people: dict[
     assert _filed(sid) == (area, "owner")
 
 
-def test_a_moved_chat_keeps_an_automatic_topic_and_an_unfiled_one_stays_unfiled(people: dict[str, int]) -> None:
+def test_a_model_picked_topic_is_left_for_the_backfill_and_an_ungrouped_chat_stays_ungrouped(
+    people: dict[str, int],
+) -> None:
     from openexecutive.memory import chat_topics
 
+    # The model filed it under Sentry; the moved turns are about something
+    # else, so the new chat waits for the backfill to file it by its title.
     sid = _sentry_then_stripe(people["alex"])
-    topic, _ = chat_topics.set_auto_topic(sid, people["alex"], "Sentry")
+    chat_topics.set_auto_topic(sid, people["alex"], "Sentry")
     assert chat_branch.move_turns(sid, _reply_ids(sid)[1], "web-2", "Stripe", "", people["alex"]) is not None
-    assert _filed("web-2") == (topic, "auto")
+    assert _filed("web-2") == (None, None)
 
+    # The owner took this chat out of every topic: its move stays out too.
     other = _sentry_then_stripe(people["alex"], "web-9")
+    assert chat_topics.file_session(other, people["alex"], topic_id=None)
     assert chat_branch.move_turns(other, _reply_ids(other)[1], "web-10", "Stripe", "", people["alex"]) is not None
-    assert _filed("web-10") == (None, None)
+    assert _filed("web-10") == (None, "owner")
+
+    plain = _sentry_then_stripe(people["alex"], "web-11")
+    assert chat_branch.move_turns(plain, _reply_ids(plain)[1], "web-12", "Stripe", "", people["alex"]) is not None
+    assert _filed("web-12") == (None, None)
 
 
 def test_the_whole_chat_or_a_foreign_reply_moves_nothing(people: dict[str, int]) -> None:

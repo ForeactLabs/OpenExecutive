@@ -32,8 +32,8 @@ def move_turns(
 
     The turn starts after the reply before it, so a person's message and its
     answer always move together. Who the old chat is shared with can read
-    the new one too, and the new chat is filed under the old one's topic or
-    focus area. Returns ``{"move_id", "message_count"}``, or None when
+    the new one too, and where the owner filed the old chat (a focus area,
+    a topic, or none) holds for the new one. Returns ``{"move_id", "message_count"}``, or None when
     ``from_reply_id`` is not one of the chat's replies or the move would
     take the whole chat (there is nothing to move it away from)."""
     now = datetime.now(UTC).isoformat()
@@ -78,16 +78,16 @@ def move_turns(
             "host_wrote = (SELECT host_wrote FROM sessions WHERE session_id = ?) WHERE session_id = ?",
             (session_id, session_id, new_session_id),
         )
-        # The new chat stays where the old one was filed: a chat in one of
-        # its owner's focus areas or topics keeps its moved turns there,
-        # filed the same way (the owner's own filing stays theirs). Only for
-        # the owner's own move, since a topic is one person's.
+        # Where the owner filed the old chat (one of their focus areas or
+        # topics, or none) holds for the new one too, so a chat in a focus
+        # area stays in it. A topic the model picked is not carried: the talk
+        # changed topic, so the new chat is left for the backfill to file by
+        # its own title. Only on the owner's own move: a topic is one person's.
         conn.execute(
-            "UPDATE sessions SET (topic_id, topic_source) = "
-            "(SELECT topic_id, topic_source FROM sessions WHERE session_id = ? AND caller_person_id = ?) "
-            "WHERE session_id = ? AND EXISTS "
-            "(SELECT 1 FROM sessions WHERE session_id = ? AND caller_person_id = ? AND topic_id IS NOT NULL)",
-            (session_id, owner_person_id, new_session_id, session_id, owner_person_id),
+            "UPDATE sessions SET topic_id = (SELECT topic_id FROM sessions WHERE session_id = ?), "
+            "topic_source = 'owner' WHERE session_id = ? AND EXISTS "
+            "(SELECT 1 FROM sessions WHERE session_id = ? AND caller_person_id = ? AND topic_source = 'owner')",
+            (session_id, new_session_id, session_id, owner_person_id),
         )
         conn.execute(
             "UPDATE chat_messages SET session_id = ? WHERE session_id = ? AND id > ?",
