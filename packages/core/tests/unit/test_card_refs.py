@@ -208,3 +208,37 @@ def test_write_up_url_links_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(card_refs, "_base", lambda: "https://app.example.com")
     assert card_refs.write_up_url("run:r1") == "https://app.example.com/artifacts/run%3Ar1"
     assert card_refs.write_up_url("") == ""
+
+
+def _held(session_id: str | None, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    from openexecutive.memory import decision_ledger
+
+    instance = SimpleNamespace(originating_session_id=session_id)
+    monkeypatch.setattr(decision_ledger, "get_decision_instance", lambda i: instance if i == 79 else None)
+    return SimpleNamespace(id=853, source="decision_scheduling", topic_tags=["decision_instance:79"])
+
+
+def test_a_step_held_in_a_web_chat_opens_that_chat(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(card_refs, "_base", lambda: BASE)
+    alert = _held("3f2a-91", monkeypatch)
+    assert card_refs.card_target(alert) == (card_refs.CHAT, "3f2a-91")
+    assert card_refs.open_link(alert) == (f"{BASE}/?session=3f2a-91", "Open it in your chat")
+
+
+@pytest.mark.parametrize("session_id", ["email:1a2b", "slack:C1:T2", "", None, "../x/y"])
+def test_a_step_held_anywhere_else_opens_its_card(session_id: str | None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(card_refs, "_base", lambda: BASE)
+    alert = _held(session_id, monkeypatch)
+    assert card_refs.card_target(alert) == (card_refs.CARD, "")
+    assert card_refs.open_link(alert) == (f"{BASE}/?card=853", "Open it on Home")
+
+
+def test_a_failed_run_opens_the_run_and_anything_else_the_card(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(card_refs, "_base", lambda: BASE)
+    failed = SimpleNamespace(id=5, source="workflow_failed", topic_tags=["failed_run:r-1", "failed_run:r-2"])
+    assert card_refs.open_link(failed) == (f"{BASE}/jobs/runs/r-2", "Open the run")
+    plain = SimpleNamespace(id=6, source="email", topic_tags=[])
+    assert card_refs.card_target(plain) == (card_refs.CARD, "")
+    assert card_refs.target_path(card_refs.card_target(plain), 6) == "/?card=6"
+    monkeypatch.setattr(card_refs, "_base", lambda: "")
+    assert card_refs.open_link(plain) == ("", "")
