@@ -114,8 +114,11 @@ def _plain(text: str) -> tuple[str, list[int]]:
             if out and out[-1] in " \n":
                 continue
             ch = " "
-        out.append(ch.lower())
-        places.append(i)
+        # Lower case can be longer than the character ("İ" is two): each
+        # character kept has its own place, or a cut lands further along.
+        for lowered in ch.lower():
+            out.append(lowered)
+            places.append(i)
     return "".join(out), places
 
 
