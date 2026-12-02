@@ -628,7 +628,10 @@ _SPACE_WORDS = frozenset(
 
 def _spaces(value: Any, key: str = "", depth: int = 0) -> list[str]:
     """Every value in a call's arguments under a key that names whose space
-    it looks in (``_SPACE_KEY``), as text. Fails closed past its depth."""
+    it looks in (``_SPACE_KEY``), as text. Fails closed past its depth.
+    Known limit: only the key says so. A space written into a plain path
+    ("name/rest" under ``path``) reads like any file path and is not held:
+    holding every path would stop ordinary file look-ups."""
     if depth > 8:
         return ["?"]
     inside = bool(_words(key) & _SPACE_WORDS) or _SPACE_KEY.search(re.sub(r"[^a-z]", "", key.lower())) is not None
