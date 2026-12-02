@@ -84,6 +84,7 @@ REL_FOCUS = "focus"
 REL_CITED = "cited"
 
 _WORD = re.compile(r"[^\W_]+(?:['’&.-][^\W_]+)*")
+_BRACKETED = re.compile(r"\([^)]*\)|\[[^\]]*\]")
 _ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 # A one-word company name is matched as written ("Apple", never "apple"),
 # and only when it is this long.
@@ -257,7 +258,8 @@ class Names:
         """The people a note's ``counterpart`` names ("Dana <dana@x>, Sam"):
         each part by its address first, then by its name."""
         found: set[int] = set()
-        for part in re.split(r"[,;]", counterpart or ""):
+        # Without what is in brackets: "JR (Sam's son)" is JR.
+        for part in re.split(r"[,;]", _BRACKETED.sub(" ", counterpart or "")):
             address = _ADDRESS.search(part)
             if address and address.group(0).casefold() in self.by_address:
                 found.add(self.by_address[address.group(0).casefold()])
