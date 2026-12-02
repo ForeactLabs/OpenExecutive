@@ -114,11 +114,18 @@ def _person_line(person: Any, company: str) -> str:
     return f"{_clean(person.full_name, 80)}{kind}" + (f": {what}" if what else "")
 
 
+def _newest(ids: list[str], keep: int) -> list[str]:
+    """The newest of ``ids`` (row ids rise with time), four for each one a
+    lookup keeps: room for rows the reader may not read or that are retired,
+    and a bound on how many rows one lookup loads."""
+    return [str(n) for n in sorted({int(raw) for raw in ids if raw.isdigit()}, reverse=True)[: keep * 4]]
+
+
 def _fact_lines(ids: list[str], reader: int) -> list[str]:
     from openexecutive.memory import facts
 
     found: list[Any] = []
-    for raw in ids:
+    for raw in _newest(ids, MAX_FACTS):
         try:
             fact = facts.get_fact(int(raw))
         except Exception:  # noqa: BLE001 - a row that can't be read is left out
@@ -174,7 +181,7 @@ def _notes(ids: list[str], session: Any, reader: int) -> list[Any]:
     person = recall_person(session)
     if person is None or person.id != reader:
         return []
-    notes = [n for n in (history.get_note(reader, int(raw)) for raw in ids if raw.isdigit()) if n is not None]
+    notes = [n for n in (history.get_note(reader, int(raw)) for raw in _newest(ids, MAX_NOTES)) if n is not None]
     notes.sort(key=lambda n: (n.occurred_at, n.id), reverse=True)
     return notes[:MAX_NOTES]
 
