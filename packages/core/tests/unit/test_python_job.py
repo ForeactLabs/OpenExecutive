@@ -764,6 +764,42 @@ def test_a_broken_stream_keeps_nothing(
     assert not incoming.exists() or not any(incoming.iterdir())
 
 
+@pytest.mark.parametrize(("content", "message"), [
+    # Files listed, but the reply stops at the result.
+    (json.dumps({"result": "ok", "file_sizes": [["v.mp4", 3]]}).encode(), "cut off on the way back"),
+    # A listed size too small: bytes follow the last file.
+    (json.dumps({"result": "ok", "file_sizes": [["v.mp4", 3]]}).encode() + b"\nabcd", "didn't match"),
+])
+def test_a_reply_that_doesnt_match_its_list_keeps_nothing(
+    company: Path, monkeypatch: pytest.MonkeyPatch, content: bytes, message: str,
+) -> None:
+    import httpx
+
+    _runner(monkeypatch, lambda r: httpx.Response(200, content=content))
+    body = asyncio.run(python_job.run_job("1", {}, timeout_s=30))
+    assert message in body["error"] and "_paths" not in body
+    incoming = python_job.jobs_dir() / ".incoming"
+    assert not incoming.exists() or not any(incoming.iterdir())
+
+
+def test_a_streamed_file_never_replaces_one_sent_inside_the_result(
+    company: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+
+    head = json.dumps({"result": "ok", "files": {"chart.png": "ZG9uZQ=="}, "file_sizes": [["chart.png", 3]]}).encode()
+    _runner(monkeypatch, lambda r: httpx.Response(200, content=head + b"\nabc"))
+    [entry] = _run({"code": "make()"})["files"]
+    assert (python_job.jobs_dir() / entry["link"].split("/")[-2] / "chart.png").read_bytes() == b"done"
+    # Inside and after together may not pass the file count.
+    many = json.dumps({
+        "result": "ok", "files": {"a.txt": "ZG9uZQ=="},
+        "file_sizes": [[f"f{i}.bin", 0] for i in range(python_job._MAX_OUTPUT_FILES)],
+    }).encode()
+    _runner(monkeypatch, lambda r: httpx.Response(200, content=many + b"\n"))
+    assert "couldn't send" in asyncio.run(python_job.run_job("1", {}, timeout_s=30))["error"]
+
+
 def test_too_many_streamed_bytes_are_refused(company: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import httpx
 

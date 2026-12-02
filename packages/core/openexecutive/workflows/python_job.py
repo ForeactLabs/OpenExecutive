@@ -420,13 +420,18 @@ async def _run_remote(
                 if trailing.strip():
                     return {"error": "the job runner sent back something unreadable", "_usage": usage}
                 rest = None
+            if rest is None and body.get("file_sizes"):
+                # Files were listed but none of their bytes came.
+                raise _CutOff("")
             if rest is not None:
                 sizes = _listed_sizes(body.get("file_sizes"))
-                if sizes is None:
+                sent_inside = body.get("files")
+                inline: dict[str, Any] = sent_inside if isinstance(sent_inside, dict) else {}
+                if sizes is None or len(inline) + len(sizes) > _MAX_OUTPUT_FILES:
                     return {"error": "the job runner listed result files it couldn't send", "_usage": usage}
                 staged = jobs_dir() / ".incoming" / uuid.uuid4().hex
                 await asyncio.to_thread(staged.mkdir, parents=True, exist_ok=True)
-                paths = await _receive(sizes, rest, chunks, staged)
+                paths = await _receive(sizes, rest, chunks, staged, taken=set(inline))
     except httpx.TimeoutException:
         await _drop(staged)
         return {"error": f"the job ran past its {int(timeout_s)} s limit", "_usage": usage}
@@ -437,6 +442,9 @@ async def _run_remote(
     except _CutOff:
         await _drop(staged)
         return {"error": "the job's result files were cut off on the way back", "_usage": usage}
+    except _Overrun:
+        await _drop(staged)
+        return {"error": "the job's result files didn't match their listed sizes", "_usage": usage}
     except BaseException:
         await _drop(staged)
         raise
@@ -472,6 +480,10 @@ class _CutOff(Exception):
     """A streamed result file ended before its listed size."""
 
 
+class _Overrun(Exception):
+    """Bytes came after the last listed result file: a size was wrong."""
+
+
 def _listed_sizes(listed: Any) -> list[tuple[str, int]] | None:
     """The runner's ``file_sizes`` as (name, size), or None when any entry
     is unusable or they pass the limits: every byte after the result belongs
@@ -493,14 +505,17 @@ def _listed_sizes(listed: Any) -> list[tuple[str, int]] | None:
 
 async def _receive(
     sizes: list[tuple[str, int]], first: bytes, chunks: Any, folder: Path,
+    *, taken: frozenset[str] | set[str] = frozenset(),
 ) -> dict[str, Path]:
     """Write each listed file to ``folder`` from the reply's bytes, exactly
-    its size; a file not safely named is read past and not kept. Raises
-    ``_CutOff`` when the reply ends early."""
+    its size; a file not safely named, or named like one already sent inside
+    the result (``taken``), is read past and not kept. Raises ``_CutOff``
+    when the reply ends early and ``_Overrun`` when bytes follow the last
+    file."""
     buffer = bytearray(first)
     paths: dict[str, Path] = {}
     for name, size in sizes:
-        keep = bool(_SAFE_NAME.match(name)) and name not in paths
+        keep = bool(_SAFE_NAME.match(name)) and name not in paths and name not in taken
         path = folder / name
         handle = await asyncio.to_thread(path.open, "wb") if keep else None
         left = size
@@ -522,6 +537,11 @@ async def _receive(
                 await asyncio.to_thread(handle.close)
         if keep:
             paths[name] = path
+    if buffer:
+        raise _Overrun()
+    async for chunk in chunks:
+        if chunk:
+            raise _Overrun()
     return paths
 
 
