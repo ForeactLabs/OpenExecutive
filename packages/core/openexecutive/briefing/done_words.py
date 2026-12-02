@@ -1,0 +1,121 @@
+"""How a row in Home's Done for you reads: what was done and for whom, in
+the past tense ("Texted Dana Ruiz: “Running ten minutes late”"), never the
+order the step was given ("Send a text (after a yes)").
+
+A step's own line (``take_the_lead.summarize``) is written for its card,
+before it runs: "Email Leo Park", "Follow up Dec 2, 9:00 AM: …". Once it has
+run, Done for you says it as done (``did``). That someone said yes first is
+a note on the row (``DoneRow.approved``), not part of what was done, so the
+"(after a yes)" the activity feed ends such a line with comes off here
+(``split_yes``). ``step`` writes the fuller line for the person who approved
+a held step, from the step itself: only they see it.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+AFTER_A_YES = "(after a yes)"
+
+# The order a step's line opens with, and how it reads once done. Longest
+# first, so "Follow up" is tried before a bare verb.
+_DONE: tuple[tuple[str, str], ...] = (
+    ("Follow up", "Set a follow-up for"),
+    ("Send", "Sent"),
+    ("Text", "Texted"),
+    ("Message", "Messaged"),
+    ("Email", "Emailed"),
+    ("Call", "Called"),
+    ("Reply", "Replied"),
+    ("Draft", "Drafted"),
+    ("Create", "Created"),
+    ("Make", "Made"),
+    ("Update", "Updated"),
+    ("Add", "Added"),
+    ("Write", "Wrote"),
+    ("Delete", "Deleted"),
+    ("Remove", "Removed"),
+    ("Book", "Booked"),
+    ("Schedule", "Scheduled"),
+    ("Cancel", "Cancelled"),
+    ("Share", "Shared"),
+    ("Post", "Posted"),
+    ("Invite", "Invited"),
+    ("Move", "Moved"),
+    ("Rename", "Renamed"),
+    ("Merge", "Merged"),
+    ("Start", "Started"),
+    ("Open", "Opened"),
+    ("Save", "Saved"),
+    ("Set", "Set"),
+)
+# A phone number in brackets after a name ("JR (4075550100)"): the card
+# shows it so a wrong number is caught before the text goes; a row about
+# what went doesn't need it.
+_NUMBER_AFTER_NAME = re.compile(r"(?<=\S) \(\+?[\d\s().-]{7,20}\)")
+SAID_MAX = 90
+
+
+def split_yes(line: str) -> tuple[str, bool]:
+    """``line`` without the feed's "(after a yes)", and whether it had it."""
+    text = (line or "").strip()
+    if text.endswith(AFTER_A_YES):
+        return text[: -len(AFTER_A_YES)].rstrip(), True
+    return text, False
+
+
+def did(line: str) -> str:
+    """A step's line as something done: "Send a text" is "Sent a text",
+    "Text JR (4075550100)" is "Texted JR", "Follow up Dec 2, 9:00 AM: the
+    visit" is "Set a follow-up for Dec 2, 9:00 AM: the visit". A line that
+    opens with no order it knows is kept as it is."""
+    text, _ = split_yes(line)
+    for order, done in _DONE:
+        if text == order or text.startswith(order + " ") or text.startswith(order + ":"):
+            rest = text[len(order):]
+            if order == "Follow up" and rest.startswith(":"):
+                # No time on it: "Set a follow-up: the visit".
+                text = "Set a follow-up" + rest
+            else:
+                text = done + rest
+            break
+    return _NUMBER_AFTER_NAME.sub("", text)
+
+
+def _quote(value: Any) -> str:
+    words = " ".join(str(value).split()) if isinstance(value, str) else ""
+    if not words:
+        return ""
+    return words if len(words) <= SAID_MAX else words[: SAID_MAX - 1].rstrip() + "…"
+
+
+def step(tool: str, tool_input: dict[str, Any], line: str) -> str:
+    """The row for a held step its reader approved, from the step itself:
+    ``line`` as done, then what a text or message said ("Texted Dana Ruiz:
+    “Running ten minutes late”"). An email already reads as who it went to
+    and its subject, and a file write as the job it did."""
+    title = did(line)
+    if tool in ("send_text", "message_person") and "“" not in title:
+        said = _quote(tool_input.get("text") or tool_input.get("message"))
+        if said:
+            title = f"{title}: “{said}”"
+    elif title.startswith("Emailed ") and ": " not in title:
+        subject = _quote(tool_input.get("subject"))
+        if subject:
+            title = f"{title}: {subject}"
+    return title
+
+
+def sent_from(*, own_mailbox: bool, own_device: bool, mailed: bool, sent: bool, executive: str) -> str:
+    """Where what a row sent went out from, as its note reads after "From":
+    "your mailbox", "your phone", "<the Executive>'s mailbox", the
+    Executive's name for a message it sent in a chat app. "" when the row
+    sent nothing: there is nothing to say then."""
+    if own_device:
+        return "your phone"
+    if own_mailbox:
+        return "your mailbox"
+    if mailed:
+        return f"{executive}’s mailbox"
+    return executive if sent else ""

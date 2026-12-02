@@ -1077,6 +1077,33 @@ def test_sent_as_you_rows_are_the_callers_own(owner: Any, monkeypatch: pytest.Mo
     assert today._sent_as_caller(object()) == []  # type: ignore[arg-type]
 
 
+def test_an_email_chat_sent_from_their_mailbox_is_in_their_own_rows(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An email asked for in a chat and sent from the person's own mailbox
+    is theirs in Done for you: the row says what the chat said of it, opens
+    that chat, and notes it went from their mailbox."""
+    from datetime import timedelta
+
+    from openexecutive.api.routes import chat, today
+    from openexecutive.delegation import drafts
+    from openexecutive.memory import session_store
+
+    sent = drafts.SentFromChat(id=3, sent_at=NOW.isoformat(), session_id="chat-1")
+    monkeypatch.setattr(handle_it, "handled", lambda pid, **_: [])
+    monkeypatch.setattr(drafts, "sent_from_chat", lambda pid, since, **_: [sent] if pid == owner.id else [])
+    monkeypatch.setattr(session_store, "answers_with_times", lambda session_id, *a, **k: [
+        ((NOW - timedelta(hours=1)).isoformat(), "An earlier answer. More."),
+        ((NOW + timedelta(seconds=8)).isoformat(), "I sent “Friday” from your mailbox to Dana Park. It says ten works."),
+    ])
+    monkeypatch.setattr(chat, "_resolve_caller_person_id", lambda request: owner.id)
+    [row] = today._sent_as_caller(object())  # type: ignore[arg-type]
+    assert row.kind == "sent_as_you" and row.session_id == "chat-1"
+    assert row.summary == "Sent the email you asked for in chat"
+    assert row.detail == "I sent “Friday” from your mailbox to Dana Park."
+    assert today._sent_from(row) == "your mailbox"
+    monkeypatch.setattr(chat, "_resolve_caller_person_id", lambda request: owner.id + 99)
+    assert today._sent_as_caller(object()) == []  # type: ignore[arg-type]
+
+
 # ── waking on what comes in ───────────────────────────────────────────────────
 
 

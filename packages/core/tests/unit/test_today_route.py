@@ -3293,10 +3293,10 @@ def test_held_back_page_lines_are_the_principals_alone(
 def test_done_for_you_says_how_why_and_what_came_of_what_it_did_as_me(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A row As me did reads "When <what woke it>", tagged with whose name
-    it went out in ("Sent as …" for an email or message, "Done as …"
-    otherwise); a step for a standing job names the job instead; a message to
-    someone who has answered says when."""
+    """A row As me did reads "When <what woke it>", with where what it sent
+    went out from (the Executive's mailbox for an email, its name for a
+    message; nothing when it sent nothing); a step for a standing job names
+    the job instead; a message to someone who has answered says when."""
     from openexecutive.orchestrator import take_the_lead
 
     db = tmp_path / "done_line.db"
@@ -3331,11 +3331,12 @@ def test_done_for_you_says_how_why_and_what_came_of_what_it_did_as_me(
         if r["kind"] == "took_the_lead"
     ]
     rows = {r["title"]: r["detail"] for r in done}
-    # An email's title already says it went; whose name is the row's tag.
+    # An email's title already says it went; where from is the row's note.
     assert rows["Emailed Riley Park: Cell warranty terms"] == "When the goal “Ramp gate” slipped · Sent"
-    tags = {r["title"]: r["as_tag"] for r in done}
-    assert tags["Emailed Riley Park: Cell warranty terms"].startswith("Sent as ")
-    assert tags["Messaged Riley Park"].startswith("Sent as ")
+    froms = {r["title"]: r["sent_from"] for r in done}
+    assert froms["Emailed Riley Park: Cell warranty terms"].endswith("’s mailbox")
+    assert froms["Messaged Riley Park"] and "mailbox" not in froms["Messaged Riley Park"]
+    assert not any(r["approved"] for r in done)
     line = rows["Messaged Riley Park"]
     assert "For your standing work: Keep the dealer onboarding moving" in line
     assert "Riley answered at" in line
@@ -3556,6 +3557,10 @@ def test_an_approved_department_step_is_in_its_approvers_done_for_you_only() -> 
     item = today_route._department_action_done(step, 1)
     assert item is not None and item.summary.endswith("(after a yes)")
     assert item.summary.startswith("Email ") and "Hi Dana" not in item.summary
+    # Done for you says it as done, with its subject, and where it went from.
+    assert item.done_title.startswith("Emailed ") and item.done_title.endswith(": Re: Dock")
+    assert "after a yes" not in item.done_title and "Hi Dana" not in item.done_title
+    assert today_route._sent_from(item).endswith("’s mailbox")
     assert today_route._department_action_done(step, 5) is None  # someone else's yes
     assert today_route._department_action_done(SimpleNamespace(**{**vars(step), "status": "rejected"}), 1) is None
 
