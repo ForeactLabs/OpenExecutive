@@ -842,22 +842,29 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
 
     from openexecutive.workflows import python_job_later
 
+    # Read now, while this turn is still the one asking: a long job's reply
+    # is written after the turn has ended.
+    read_outside = save_as is not None and _read_outside_this_turn()
     if not python_job_later.can_carry_on():
         return await _run_and_reply(
-            code, files, attached, inputs, saved, save_as, tool_input, timeout_s=settings.python_job_timeout_s,
+            code, files, attached, inputs, saved, save_as, tool_input,
+            timeout_s=settings.python_job_timeout_s, read_outside=read_outside,
         )
     # A web chat with a job runner: a long job keeps going on its own after
     # a minute, and its result is posted in the chat when it ends.
     timeout_s = max(settings.python_job_timeout_s, settings.python_job_background_timeout_s)
     return await python_job_later.wait_or_carry_on(
-        _run_and_reply(code, files, attached, inputs, saved, save_as, tool_input, timeout_s=timeout_s),
+        _run_and_reply(
+            code, files, attached, inputs, saved, save_as, tool_input,
+            timeout_s=timeout_s, read_outside=read_outside,
+        ),
         label=python_job_later.label_of(tool_input.get("label")),
     )
 
 
 async def _run_and_reply(
     code: str, files: dict[str, bytes], attached: list[str], inputs: dict[str, Any], saved: Any,
-    save_as: Any, tool_input: dict[str, Any], *, timeout_s: float,
+    save_as: Any, tool_input: dict[str, Any], *, timeout_s: float, read_outside: bool,
 ) -> str:
     """Run the job and write the tool's reply: its result, kept files and
     links, and the saved tool. Never raises (cancellation aside)."""
@@ -919,7 +926,7 @@ async def _run_and_reply(
             logger.warning("python job: run of %r not recorded", saved.name, exc_info=True)
         reply["saved_tool"] = {"name": saved.name, "version": saved.version}
     elif save_as is not None:
-        if _read_outside_this_turn():
+        if read_outside:
             # A kept tool lasts and its description reaches later turns: not
             # on a turn whose words may be someone else's.
             reply["save_error"] = (

@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import dataclasses
 import json
 import logging
 import sqlite3
@@ -123,9 +122,10 @@ async def wait_or_carry_on(work: Coroutine[Any, Any, str], *, label: str) -> str
         job_id=uuid.uuid4().hex, session_id=str(session.session_id),
         person_id=getattr(session, "caller_person_id", None), label=label, started=time.monotonic(),
     )
+    asker = _asker(session)
     await asyncio.to_thread(_record, job)
     _tasks.add(task)
-    task.add_done_callback(lambda t: _start(_after(t, job, session)))
+    task.add_done_callback(lambda t: _start(_after(t, job, asker)))
     return json.dumps({
         "running": True,
         "label": label,
@@ -146,13 +146,24 @@ class _Job:
     started: float
 
 
+# What the follow-up turn keeps of the asking turn, read while that turn is
+# still the chat's: who asked (their cards, their level) and what privacy hid
+# from it. Nothing else carries over: the chat's live session belongs to
+# whoever speaks next, and its trust sets to their turn.
+_KEPT = ("company_profile", "caller_person_id", "shared_chat", "private_to", "private_to_principal", "documents_viewer")
+
+
+def _asker(session: Any) -> dict[str, Any]:
+    return {name: getattr(session, name, None) for name in _KEPT}
+
+
 def _start(coro: Coroutine[Any, Any, None]) -> None:
     task = asyncio.get_running_loop().create_task(coro)
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
 
 
-async def _after(task: asyncio.Task[str], job: _Job, session: Any) -> None:
+async def _after(task: asyncio.Task[str], job: _Job, asker: dict[str, Any]) -> None:
     """Post the job's result in its chat and tell the listeners. Never raises."""
     _tasks.discard(task)
     try:
@@ -163,7 +174,7 @@ async def _after(task: asyncio.Task[str], job: _Job, session: Any) -> None:
             reply = json.dumps({"error": "the job failed on the server before it could finish"})
         else:
             reply = task.result()
-        text = await _carry_on(job, session, reply)
+        text = await _carry_on(job, asker, reply)
     except Exception:
         logger.exception("python job: couldn't post a long job's result in %s", job.session_id)
         text = ""
@@ -191,11 +202,16 @@ def _ok(reply: str) -> bool:
 
 
 def _prompt(job: _Job, reply: str, minutes: int) -> str:
+    from openexecutive.orchestrator.content_trust import wrap_untrusted
+
+    # What a job printed can quote the files it read, so it is read like any
+    # outside text (``outside_content`` checks a python_job block), and the
+    # level decides what follows from it.
     return (
         "[PYTHON JOB FINISHED]\n"
         f"The Python job you started in this chat ({job.label}) has finished after about {minutes} "
         "minute(s), while the person went on with other things. Its result, as run_python_job returns it:\n"
-        f"{reply}\n\n"
+        f"{wrap_untrusted(reply, source='python_job')}\n\n"
         "Write the reply that posts it in this chat now: what came out, in a sentence or two, with each "
         "file's `show` line exactly as it is. If it failed, say so plainly and what you'd try instead. "
         "Then, if this chat set out a next step that was waiting on this job, do it now as you would on "
@@ -203,7 +219,7 @@ def _prompt(job: _Job, reply: str, minutes: int) -> str:
     )
 
 
-async def _carry_on(job: _Job, session: Any, reply: str) -> str:
+async def _carry_on(job: _Job, asker: dict[str, Any], reply: str) -> str:
     """One unattended turn in the job's chat, as the person who asked: what
     it posted, or "" when the chat is gone or nothing was posted."""
     from openexecutive.api.routes.chat import _acquire_session_turn, _release_session_turn
@@ -214,12 +230,12 @@ async def _carry_on(job: _Job, session: Any, reply: str) -> str:
         job.session_id, settings.chat_stream_timeout_s + settings.committee_extra_timeout_s
     )
     try:
-        return await _post(job, session, reply)
+        return await _post(job, asker, reply)
     finally:
         _release_session_turn(job.session_id, lock)
 
 
-async def _post(job: _Job, session: Any, reply: str) -> str:
+async def _post(job: _Job, asker: dict[str, Any], reply: str) -> str:
     from openexecutive.api import chat_live
     from openexecutive.memory import episodic
     from openexecutive.memory.session_store import (
@@ -231,16 +247,28 @@ async def _post(job: _Job, session: Any, reply: str) -> str:
     from openexecutive.orchestrator.executive import REFUSED_REPLY, Executive
     from openexecutive.orchestrator.mcp_gateway import ensure_active_gateway
     from openexecutive.orchestrator.schedule_tools import current_session
+    from openexecutive.orchestrator.session import Session
 
     path = episodic.DB_PATH
     if await asyncio.to_thread(get_session_metadata, job.session_id, path) is None:
         return ""  # the chat was deleted while the job ran
     history = await asyncio.to_thread(load_messages, job.session_id, path)
-    # The asking turn's session, as that person in that chat, but nobody is
-    # there to answer inline now: what waits goes on their list.
-    carried = dataclasses.replace(
-        session, conversation_history=history, unattended=True, notes_text="", notes_context="",
-        turn_ask="", steps_held=0, answering_card=None, replay=False, replay_calls=[],
+    # A fresh unattended session in that chat, for the person who asked:
+    # nobody is there to answer inline, so what waits goes on their list, as
+    # for a follow-up they queued. Not the web chat's own: that turn proved
+    # who was speaking, and this one has no speaker.
+    who = asker.get("caller_person_id")
+    carried = Session(
+        session_id=job.session_id,
+        company_profile=asker.get("company_profile"),
+        conversation_history=history,
+        unattended=True,
+        caller_person_id=who,
+        set_by_person_id=who,
+        shared_chat=asker.get("shared_chat") is True,
+        private_to=asker.get("private_to"),
+        private_to_principal=asker.get("private_to_principal") is True,
+        documents_viewer=asker.get("documents_viewer"),
     )
     minutes = max(1, round((time.monotonic() - job.started) / 60))
     answer = ""

@@ -206,10 +206,11 @@ _FETCH_TOOLS: dict[str, str] = {
 _ATTACHMENT_MARK = re.compile(r"\[Attached: |\((?:Attached|Skipped|Could not)\b")
 
 # Someone else's words the turn quotes: what the owner's own mail quotes or
-# forwards, as the email poller labels it, and the person's new texts
-# (``delegation.texts_watch``).
+# forwards, as the email poller labels it, the person's new texts
+# (``delegation.texts_watch``), and what a long Python job printed from the
+# files it read (``workflows.python_job_later``).
 _QUOTED_BLOCK = re.compile(
-    r'<untrusted_content source="(?:email_quoted|text_message)"[^>]*>(.*?)</untrusted_content>', re.DOTALL
+    r'<untrusted_content source="(?:email_quoted|text_message|python_job)"[^>]*>(.*?)</untrusted_content>', re.DOTALL
 )
 
 # A Google or Microsoft 365 tool whose own name (after the server prefix)
