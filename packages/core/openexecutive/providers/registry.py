@@ -177,10 +177,14 @@ def thinking_dropped_from(messages: list[dict[str, Any]], start: int) -> None:
     A thinking block is signed over everything before it, so once an
     earlier message changes (an older screenshot or page look left out) the
     API refuses it as "bound to a different conversation". Leaving out the
-    block and every later one is the API's own remedy; the turns' text and
-    calls stay. Each changed turn is a new dict, so a message the caller
+    block and every later one is the API's own remedy, the newest turn's
+    included; the turns' text and calls stay. Where two messages in a row
+    share a role (the API joins them) every turn's thinking goes, as that
+    remedy says. Each changed turn is a new dict, so a message the caller
     still holds is never edited in place.
     """
+    if any(a.get("role") == b.get("role") for a, b in zip(messages, messages[1:], strict=False)):
+        start = 0
     for index in range(max(0, start), len(messages)):
         message = messages[index]
         content = message.get("content")
