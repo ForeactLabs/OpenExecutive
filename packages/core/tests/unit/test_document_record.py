@@ -421,3 +421,27 @@ def test_a_put_back_that_went_through_succeeds_even_if_its_record_fails(
     assert (env["docs"] / "plan.md").read_bytes() == b"v1"
     # Used up all the same, so a second Put back can't double it.
     assert client.get("/documents/earlier").json()["earlier"] == []
+
+
+def test_a_copy_that_fails_partway_leaves_the_old_version_whole(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The new version is copied beside the document and renamed over it,
+    so a full disk mid-copy can't empty the document and its copy both."""
+    import shutil
+
+    client = TestClient(env["client"].app, raise_server_exceptions=False)
+    _upload(client, b"the old version")
+    real = shutil.copyfile
+
+    def half(src: Any, dst: Any, *a: Any, **k: Any) -> Any:
+        if Path(dst).parent == env["docs"]:
+            Path(dst).write_bytes(b"")
+            raise OSError(28, "No space left on device")
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr(shutil, "copyfile", half)
+    assert _upload(client, b"the new version").status_code == 500
+
+    assert (env["docs"] / "plan.md").read_bytes() == b"the old version"
+    assert not [p for p in env["docs"].iterdir() if p.name.startswith(".placing-")]

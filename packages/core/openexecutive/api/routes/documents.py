@@ -74,6 +74,21 @@ def unreadable_document_error(name: str, exc: Exception) -> HTTPException:
     return HTTPException(status_code=422, detail=f"Could not read {name}: {reason}.")
 
 
+def _place(src: Path, dest: Path) -> None:
+    """Put ``src`` at ``dest`` in one step: copied beside it under a dotfile
+    name (which the listing skips), then renamed over it. A copy that fails
+    leaves ``dest`` exactly as it was, never emptied or half-written."""
+    import secrets
+
+    tmp = dest.with_name(f".placing-{secrets.token_hex(6)}{dest.suffix}")
+    try:
+        shutil.copyfile(src, tmp)
+        tmp.replace(dest)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def _read_head(path: Path, size: int) -> bytes:
     with path.open("rb") as f:
         return f.read(size)
@@ -183,7 +198,7 @@ async def upload_document(
         company_docs_dir.mkdir(parents=True, exist_ok=True)
         dest = company_docs_dir / safe_filename
         try:
-            await asyncio.to_thread(shutil.copyfile, tmp_path, dest)
+            await asyncio.to_thread(_place, tmp_path, dest)
         except Exception:
             if replaced:
                 await asyncio.to_thread(doc_record.undo_keep, company_docs_dir, replaced)
@@ -489,7 +504,7 @@ async def put_back_earlier_document(
                 raise
             try:
                 docs_dir.mkdir(parents=True, exist_ok=True)
-                await asyncio.to_thread(shutil.copyfile, staged, docs_dir / filename)
+                await asyncio.to_thread(_place, staged, docs_dir / filename)
             except Exception:
                 if replaced:
                     await asyncio.to_thread(doc_record.undo_keep, docs_dir, replaced)
