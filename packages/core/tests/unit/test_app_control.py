@@ -729,6 +729,22 @@ def test_a_waits_rule_asked_in_chat_is_added_in_training_on_careful_and_under_a_
     assert len(take_the_lead.list_rules([take_the_lead.SCOPE_COMPANY])) == 2
 
 
+def test_a_waits_rule_after_reading_outside_text_still_waits(
+    roster: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Outside text is not a person asking: a Waits rule asked for in a
+    turn that read some still leaves a card."""
+    from openexecutive.orchestrator import levels, take_the_lead
+
+    monkeypatch.setattr(app_control, "_noticed", lambda _s: levels.OUTSIDE_READ)
+    monkeypatch.setattr(levels, "decide", lambda reason, **_: levels.CARD)
+    out = _run(app_control.handle_do_in_app,
+               {"action": "add_waits_rule", "id": "new", "value": "words: the"}, _web(roster["owner"], "s-out"))
+    assert out["status"] == "waiting_for_approval", out
+    assert out["card"] == "Add a rule that always waits: words: the"
+    assert take_the_lead.list_rules([take_the_lead.SCOPE_COMPANY]) == []
+
+
 def test_a_card_never_shows_the_models_id_hint() -> None:
     action = app_control.CATALOG.actions["add_department"]
     assert app_control.card_text(action, "", "Sales") == "Add a department → “Sales”"
