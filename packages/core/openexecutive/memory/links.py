@@ -262,6 +262,12 @@ class Names:
         # brackets stays, since it still says who.
         # A part that is all brackets ("(Dana Lee)") keeps its words.
         for whole in re.split(r"[,;](?![^(\[]*[)\]])", counterpart or ""):
+            # As written first: a name on People can hold brackets itself
+            # ("Robert (Bob) Smith").
+            as_written = self._full.get(name_key(whole))
+            if as_written is not None:
+                found.add(as_written)
+                continue
             part = _BRACKETED.sub(lambda m: " ".join(["", *_ADDRESS.findall(m.group(0)), ""]), whole)
             if not part.strip():
                 part = re.sub(r"[()\[\]]", " ", whole)
