@@ -510,8 +510,16 @@ def test_only_a_text_the_row_shows_whole_may_be_done_from_the_row() -> None:
 
 
 def test_a_browser_step_is_named_by_what_it_does() -> None:
+    from openexecutive.browser import tools as browser_tools
     from openexecutive.orchestrator import take_the_lead
 
+    # Every browser step that can wait for an OK may say what it is for.
+    assert browser_tools.SAYS_DOING == browser_tools.CARDS
+    assert all("doing" in browser_tools.TOOLS[t]["input_schema"]["properties"] for t in browser_tools.SAYS_DOING)
+    # ...and that line never reaches the browser.
+    assert browser_tools._args("browser_click_at", {"x": 1, "y": 2, "doing": "Setting the dates"}) == (
+        {"x": 1, "y": 2}, "",
+    )
     go = {"url": "https://www.vrbo.com/trips?token=abc", "doing": "Opening your VRBO trips"}
     assert take_the_lead.summarize("browser_navigate", go) == "Open vrbo.com/trips: “Opening your VRBO trips”"
     # Its own line never stands in for the page it really opens.
