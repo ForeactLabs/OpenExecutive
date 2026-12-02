@@ -1294,6 +1294,9 @@ async def _execute_action(
             # text: the loop withholds the principal-only tools
             # (schedule_tools.UNATTENDED_WITHHELD_TOOLS, e.g. create_goal).
             unattended=True,
+            # A follow-up someone on the team set reads what their own turn
+            # could (extensions.offered_unattended_tools).
+            set_by_person_id=_team_setter(owner),
         )
 
         retrieved_context = retrieve(query=action.intent_text)
@@ -1423,6 +1426,14 @@ def _own_ref(person: Person, channel: str, channel_ref: str) -> bool:
 # hears.
 _SINCE_MAX_MESSAGES = 30
 _SINCE_MAX_CHARS = 300
+
+
+def _team_setter(person: Person | None) -> int | None:
+    """``person``'s id when they are on the team: who set a follow-up, for
+    ``Session.set_by_person_id``. None for a contact or nobody."""
+    if person is None or person.id is None or getattr(person, "kind", "team") != "team":
+        return None
+    return int(person.id)
 
 
 def _followup_owner(action: ScheduledAction) -> Person | None:
@@ -1772,6 +1783,7 @@ async def _run_teammate_followup(
             company_profile=profile if not profile.is_empty() else None,
             unattended=True,
             run_for_person_id=creator.id,
+            set_by_person_id=_team_setter(creator),
         )
         origin = action.originating_session_id or ""
         episodic_context = format_for_prompt(session_id=origin) if origin else ""
