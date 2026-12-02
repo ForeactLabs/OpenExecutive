@@ -31,6 +31,7 @@ import re
 import shutil
 import subprocess
 import tomllib
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
@@ -172,8 +173,14 @@ def _lock() -> dict:
     return tomllib.loads(_read(CORE_DIR / "uv.lock"))
 
 
-def _newest_locked_upload() -> str:
-    """When the newest file in uv.lock was published, as uv's ``exclude-newer`` reads it."""
+def _resolve_as_of_the_lock(directory: Path) -> dict[str, str]:
+    """Make a sync in ``directory`` resolve as of when its uv.lock was written.
+
+    uv re-resolves before it reports a stale lock, and a release published
+    since the lock was written can fail to build there and hide the message.
+    The cutoff goes in the copied lock as well as the environment: uv calls a
+    lock stale when the two differ, whatever pyproject.toml says.
+    """
     uploads = [
         artifact["upload-time"]
         for package in _lock()["package"]
@@ -181,7 +188,18 @@ def _newest_locked_upload() -> str:
         if "upload-time" in artifact
     ]
     assert uploads, "uv.lock records no upload times"
-    return max(uploads)
+    newest = max(datetime.fromisoformat(upload.replace("Z", "+00:00")) for upload in uploads)
+    # One second past the newest file, so that file is never the one cut off.
+    cutoff = (newest.replace(microsecond=0) + timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    lock = directory / "uv.lock"
+    text = _read(lock)
+    assert "\n[options]" not in text, "uv.lock has its own [options]; set the cutoff there instead"
+    first_package = text.index("[[package]]")
+    lock.write_text(
+        f'{text[:first_package]}[options]\nexclude-newer = "{cutoff}"\n\n{text[first_package:]}',
+        encoding="utf-8",
+    )
+    return {"UV_EXCLUDE_NEWER": cutoff}
 
 
 def _runtime_closure() -> set[str]:
@@ -241,15 +259,15 @@ def test_stale_lock_fails_the_sync(tmp_path: Path) -> None:
     _require_uv()
     layer = _dependency_layer()
     _materialize_layer(layer, tmp_path)
+    as_of_the_lock = _resolve_as_of_the_lock(tmp_path)
+    fresh = _dry_run(layer, tmp_path, as_of_the_lock)
+    assert fresh.returncode == 0, f"sync refused the lock before pyproject changed:\n{fresh.stderr}"
     pyproject = tmp_path / "pyproject.toml"
     stale = _read(pyproject).replace(
         "dependencies = [", 'dependencies = [\n    "stripe>=10.0.0",', 1
     )
     pyproject.write_text(stale, encoding="utf-8")
-    # uv re-resolves before it reports the stale lock, and a release published
-    # since the lock was written can fail to build there and hide the message.
-    # Resolving as of the lock's newest file keeps the answer the same each run.
-    result = _dry_run(layer, tmp_path, {"UV_EXCLUDE_NEWER": _newest_locked_upload()})
+    result = _dry_run(layer, tmp_path, as_of_the_lock)
     assert result.returncode != 0, "sync accepted a lockfile that no longer matches pyproject.toml"
     assert "needs to be updated" in result.stderr, result.stderr
 
