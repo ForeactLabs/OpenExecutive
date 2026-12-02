@@ -558,6 +558,11 @@ def _runs_what_it_is_given(named: str, arguments: Any, depth: int = 0) -> bool:
         return any(_runs_what_it_is_given(named, v, depth + 1) for v in arguments)
     if not isinstance(arguments, str):
         return False
+    # Text too long to read for a statement counts as one (fail closed).
+    from openexecutive.orchestrator import outside_content
+
+    if len(arguments) > outside_content._HOST_SCAN:
+        return True
     if arguments.strip()[:1] in "{[":
         try:
             if _runs_what_it_is_given(named, json.loads(arguments), depth + 1):

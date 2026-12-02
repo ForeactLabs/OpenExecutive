@@ -436,6 +436,7 @@ def test_a_connected_apps_look_up_carries_on_after_any_read() -> None:
         assert not oc.outside_withholds("call_tool", call("crm__search_contacts", text="ab" * 3500))
         assert not oc.outside_withholds("call_tool", call("crm__search_contacts", text="a1_" * 2500))
         assert oc.outside_withholds("call_tool", call("crm__search_contacts", text="a." * 30000))
+        assert oc.outside_withholds("call_tool", call("crm__search_contacts", text="(select " * 16000))
         assert time.monotonic() - started < 2
         # Unreadable input fails closed.
         assert not levels.app_read_runs(None)
