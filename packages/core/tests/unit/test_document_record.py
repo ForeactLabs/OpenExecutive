@@ -390,3 +390,14 @@ def test_a_failed_delete_takes_the_set_aside_back(env: dict[str, Any]) -> None:
     assert (env["docs"] / "plan.md").read_bytes() == b"v1"
     assert _listed(client)["plan.md"]["added_by"] == "Dana Reyes"
     assert client.get("/documents/earlier").json()["earlier"] == []
+
+
+def test_a_document_with_a_long_name_can_still_be_replaced_and_deleted(env: dict[str, Any]) -> None:
+    """Copies are named by id on disk, so a name near the 255-byte limit
+    still fits."""
+    client = env["client"]
+    name = "a" * 240 + ".md"
+    assert _upload(client, b"v1", name=name).status_code == 200
+    assert _upload(client, b"v2", name=name).status_code == 200
+    assert client.delete(f"/documents/{name}").status_code == 200
+    assert [e["filename"] for e in client.get("/documents/earlier").json()["earlier"]] == [name, name]

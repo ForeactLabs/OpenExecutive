@@ -2045,7 +2045,7 @@ knowledge:
 
         Any teammate may add, replace or delete these, and they are read as
         curated, so knowledge.doc_record keeps docs/.record.json (who added
-        each one) and docs/.earlier/ (a copy of each document replaced by a
+        each one) and docs/.earlier/ (a copy, named by its id, of each document replaced by a
         same-name upload or deleted, with who did it; after each change the
         newest 10 per name are kept and any older than 90 days go).
         GET /documents/earlier lists them, GET /documents/earlier/{id} reads

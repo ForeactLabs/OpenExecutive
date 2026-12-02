@@ -11,7 +11,9 @@ Both live beside the documents, in names the listing skips
 (``loader._company_doc_names`` leaves out dotfiles and folders):
 
 - ``.record.json``: ``{"added": {filename: entry}, "earlier": [entry, ...]}``
-- ``.earlier/<id>__<filename>``: the earlier copies' files.
+- ``.earlier/<id><suffix>``: the earlier copies' files. The record holds
+  each one's filename, so the name on disk stays short whatever the
+  document's name is.
 
 After each change, ``prune`` keeps the newest ``KEEP_PER_DOCUMENT`` earlier
 copies of each name and removes any older than ``KEEP_DAYS``. Anyone may also
@@ -182,7 +184,7 @@ def keep_earlier(
     entry_id = f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}-{secrets.token_hex(3)}"
     earlier_dir = docs_dir / EARLIER_DIR
     earlier_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(current, earlier_dir / f"{entry_id}__{filename}")
+    shutil.copyfile(current, earlier_dir / _copy_name(entry_id, filename))
     with _LOCK:
         data = _read(docs_dir)
         added = data["added"].pop(filename, None) or {}
@@ -275,11 +277,16 @@ def find_earlier(docs_dir: Path, entry_id: str) -> dict[str, Any] | None:
     return None
 
 
+def _copy_name(entry_id: str, filename: str) -> str:
+    """An earlier copy's name on disk: its id and the document's suffix."""
+    return f"{entry_id}{Path(filename).suffix.lower()}"
+
+
 def earlier_path(docs_dir: Path, entry: dict[str, Any]) -> Path | None:
     """The earlier copy's file, or None when it is gone or its name isn't a
     bare filename (a hand-edited record can't point outside the folder)."""
     entry_id, filename = str(entry.get("id") or ""), str(entry.get("filename") or "")
-    name = f"{entry_id}__{filename}"
+    name = _copy_name(entry_id, filename)
     if (
         not entry_id
         or not filename
