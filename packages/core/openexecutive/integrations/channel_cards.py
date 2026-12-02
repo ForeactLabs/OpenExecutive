@@ -305,6 +305,12 @@ def card_text(decision_id: int, instance: Any = None) -> str | None:
         lines += ["", WHY_IT_WAITS, top["waits"][:300], "", WILL_DO]
         for detail in shown.get("details") or []:
             value = str(detail.get("value") or "")
+            if detail.get("field") == card_details.THEY_WROTE:
+                # The other side's words, each line marked as a quote, so a
+                # line of theirs ("To: …") never reads as one of the step's.
+                lines.append(f"{detail['field']}:")
+                lines += [f"> {line}" for line in value.splitlines() if line.strip()]
+                continue
             if detail.get("href"):
                 value = f"{value} ({detail['href']})"
             lines.append(f"{detail['field']}: {value}")

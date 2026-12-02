@@ -21,6 +21,9 @@ from openexecutive.memory import workspace_settings
 # A served payload keeps a field's value up to this long; longer (a file's
 # bytes) is left out of what the page downloads. Approve reads the stored row.
 SERVED_MAX = 20_000
+# The detail that quotes the other side on a reply's card: their words, so a
+# page that prints details as lines sets them apart (``channel_cards``).
+THEY_WROTE = "They wrote"
 
 # Who a Google Workspace call runs as: always the Executive's own account,
 # which the gateway checks (``_check_acting_account``). For any other app it
@@ -667,7 +670,7 @@ def served(payload: dict[str, Any]) -> dict[str, Any]:
     they_wrote = payload.get("they_wrote")
     if isinstance(they_wrote, str) and they_wrote.strip():
         # A reply shows what it answers first, then the reply.
-        out["details"] = [{"field": "They wrote", "value": they_wrote.strip()}, *out["details"]]
+        out["details"] = [{"field": THEY_WROTE, "value": they_wrote.strip()}, *out["details"]]
     with contextlib.suppress(Exception):
         out.update(_named(payload, tool_input))
 
