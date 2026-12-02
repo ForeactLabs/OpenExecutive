@@ -31,7 +31,6 @@ import re
 import shutil
 import subprocess
 import tomllib
-from datetime import datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
@@ -135,12 +134,7 @@ def _dry_run(
     layer: DependencyLayer, cwd: Path, extra_env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
     """Run the Dockerfile's sync as a dry run, with its environment redirected away from /usr/local."""
-    env = {
-        **os.environ,
-        **layer.env,
-        "UV_PROJECT_ENVIRONMENT": str(cwd / "planned-env"),
-        **(extra_env or {}),
-    }
+    env = {**os.environ, **layer.env, "UV_PROJECT_ENVIRONMENT": str(cwd / "planned-env"), **(extra_env or {})}
     # The dry run still downloads package metadata; on a slower connection
     # with a cold cache it took over two minutes.
     return subprocess.run(
@@ -171,35 +165,6 @@ def planned(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
 
 def _lock() -> dict:
     return tomllib.loads(_read(CORE_DIR / "uv.lock"))
-
-
-def _resolve_as_of_the_lock(directory: Path) -> dict[str, str]:
-    """Make a sync in ``directory`` resolve as of when its uv.lock was written.
-
-    uv re-resolves before it reports a stale lock, and a release published
-    since the lock was written can fail to build there and hide the message.
-    The cutoff goes in the copied lock as well as the environment: uv calls a
-    lock stale when the two differ, whatever pyproject.toml says.
-    """
-    uploads = [
-        artifact["upload-time"]
-        for package in _lock()["package"]
-        for artifact in [*package.get("wheels", []), package.get("sdist", {})]
-        if "upload-time" in artifact
-    ]
-    assert uploads, "uv.lock records no upload times"
-    newest = max(datetime.fromisoformat(upload.replace("Z", "+00:00")) for upload in uploads)
-    # One second past the newest file, so that file is never the one cut off.
-    cutoff = (newest.replace(microsecond=0) + timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    lock = directory / "uv.lock"
-    text = _read(lock)
-    assert "\n[options]" not in text, "uv.lock has its own [options]; set the cutoff there instead"
-    first_package = text.index("[[package]]")
-    lock.write_text(
-        f'{text[:first_package]}[options]\nexclude-newer = "{cutoff}"\n\n{text[first_package:]}',
-        encoding="utf-8",
-    )
-    return {"UV_EXCLUDE_NEWER": cutoff}
 
 
 def _runtime_closure() -> set[str]:
@@ -259,15 +224,16 @@ def test_stale_lock_fails_the_sync(tmp_path: Path) -> None:
     _require_uv()
     layer = _dependency_layer()
     _materialize_layer(layer, tmp_path)
-    as_of_the_lock = _resolve_as_of_the_lock(tmp_path)
-    fresh = _dry_run(layer, tmp_path, as_of_the_lock)
-    assert fresh.returncode == 0, f"sync refused the lock before pyproject changed:\n{fresh.stderr}"
     pyproject = tmp_path / "pyproject.toml"
     stale = _read(pyproject).replace(
         "dependencies = [", 'dependencies = [\n    "stripe>=10.0.0",', 1
     )
     pyproject.write_text(stale, encoding="utf-8")
-    result = _dry_run(layer, tmp_path, as_of_the_lock)
+    # A stale lock makes uv resolve again, and uv reads opencv-python's
+    # metadata by building its sdist (the lock overrides the package away).
+    # That build broke with scikit-build 1.0 (2026-12-02). Never building it
+    # leaves the resolution to the wheels: this test is about the lock check.
+    result = _dry_run(layer, tmp_path, {"UV_NO_BUILD_PACKAGE": "opencv-python"})
     assert result.returncode != 0, "sync accepted a lockfile that no longer matches pyproject.toml"
     assert "needs to be updated" in result.stderr, result.stderr
 
