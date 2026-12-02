@@ -1270,7 +1270,7 @@ def own_link(url: Any) -> bool:
 # this machine. A file name or a dotted name reads the
 # same, and is treated the same: asked about, never guessed at.
 _HOST = re.compile(
-    r"(?:[\w.+%-]+@)?(?:(?:[^\W_][\w-]*\.)+[^\W\d_]{2,}|\d{1,3}(?:\.\d{1,3}){3}|localhost|\[[0-9a-f:.]+\]"
+    r"(?<![\w.+%@-])(?:[\w.+%-]+@)?(?:(?:[^\W_][\w-]*\.)+[^\W\d_]{2,}|\d{1,3}(?:\.\d{1,3}){3}|localhost|\[[0-9a-f:.]+\]"
     r"|(?<![\w:.])(?:(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}"
     r"|(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?)(?![\w:])"
     r"|(?:\d{8,10}|0x[0-9a-f]{2,8}(?:\.[0-9a-fx]+){0,3}|\d{1,3}(?:\.\d{1,8}){1,2})(?=[/:?#]))"
@@ -1281,7 +1281,7 @@ _HOST = re.compile(
 
 # An address under any scheme (s3://bucket/key, gs://, ftp://) or a cloud
 # resource name (arn:...): somewhere to fetch that is not a web link.
-_SCHEMED = re.compile(r"(?:[a-z][a-z0-9+.-]*://|\barn:)[^\s\"'<>]+", re.IGNORECASE)
+_SCHEMED = re.compile(r"(?:(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://|\barn:)[^\s\"'<>]+", re.IGNORECASE)
 
 
 def schemed_in(text: str) -> set[str]:
@@ -1289,9 +1289,14 @@ def schemed_in(text: str) -> set[str]:
     return set(_SCHEMED.findall(text))
 
 
+_HOST_SCAN = 8000
+
+
 def hosts_in(text: str) -> set[str]:
     """Every scheme-less address in ``text`` (``_HOST``), as ``link_key``
-    keeps them."""
+    keeps them. Only the first ``_HOST_SCAN`` characters are read: a caller
+    that must not miss one treats longer text as an address itself."""
+    text = text[:_HOST_SCAN]
     return {link_key(m.group(0)) for m in _HOST.finditer(text)}
 
 

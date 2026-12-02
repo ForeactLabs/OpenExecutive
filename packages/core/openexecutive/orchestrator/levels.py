@@ -586,6 +586,9 @@ def _addresses(value: Any, key: str = "", depth: int = 0) -> list[str]:
         return []
     # Look-alike letters and stops fold to the plain ones a resolver reads.
     text = unicodedata.normalize("NFKC", value.strip()).replace("\u3002", ".")
+    # Text too long to read for addresses counts as one (fail closed).
+    if len(text) > outside_content._HOST_SCAN:
+        return [text]
     found = []
     if text[:1] in "{[":
         try:
