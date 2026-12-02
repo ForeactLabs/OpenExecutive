@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sqlite3
 import uuid
 from datetime import UTC, datetime
@@ -177,6 +178,31 @@ def _row_to_alert(row: sqlite3.Row) -> Alert:
     return Alert(**d)
 
 
+# An id the Executive works with ("person:12"), which is never a card's words.
+_PERSON_ID = re.compile(r"\s*\(\s*person:\d+\s*\)|\bperson:(\d+)\b")
+
+
+def _names_not_ids(text: str) -> str:
+    """Card words with no person ids in them: "Dana (person:12)" reads
+    "Dana", and a bare "person:12" reads as that person's name ("a teammate"
+    when they can't be found)."""
+    if not text or "person:" not in text:
+        return text
+
+    def name(match: re.Match[str]) -> str:
+        if match.group(1) is None:
+            return ""
+        try:
+            from openexecutive.people.registry import get_person
+
+            person = get_person(int(match.group(1)), include_contacts=True)
+            return (person.full_name if person is not None else "") or "a teammate"
+        except Exception:
+            return "a teammate"
+
+    return _PERSON_ID.sub(name, text)
+
+
 def insert_alert(
     *,
     source: str,
@@ -204,6 +230,8 @@ def insert_alert(
     (``alerts.one_card.place``): it may join an open card on its topic, and a
     card that joined is closed and never sent (``dispatcher.dispatch_all``)."""
     tags = json.dumps(topic_tags or [])
+    headline, body = _names_not_ids(headline), _names_not_ids(body)
+    suggested_action, question = _names_not_ids(suggested_action), _names_not_ids(question)
     # Made on a person's own turn: the card keeps whose ask it was, so it can
     # say why it's there (alerts.origin).
     from openexecutive.alerts.origin import from_turn
@@ -258,6 +286,11 @@ def insert_alert(
         from openexecutive.alerts import one_card
 
         one_card.place(alert_id, db_path=db_path)
+        # A card that asks something has its tap answers the first time it
+        # is opened, not the second (alerts.card_talk).
+        from openexecutive.alerts import card_talk
+
+        card_talk.fill_new(alert_id, db_path=db_path)
     return alert_id
 
 

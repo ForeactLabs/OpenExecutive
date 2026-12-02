@@ -60,6 +60,7 @@
         }
       ],
       "chips": [],
+      "clears_on_open": false,
       "description": "It lapses Friday.",
       "document": false,
       "finds": [],
@@ -155,6 +156,7 @@
         }
       ],
       "chips": [],
+      "clears_on_open": false,
       "description": "A 60-second script.",
       "document": true,
       "finds": [],
@@ -251,6 +253,7 @@
         }
       ],
       "chips": [],
+      "clears_on_open": false,
       "description": "It lapses Friday.",
       "document": false,
       "finds": [],
@@ -353,6 +356,7 @@
         }
       ],
       "chips": [],
+      "clears_on_open": false,
       "description": "It lapses Friday.",
       "document": false,
       "finds": [],
@@ -459,6 +463,7 @@
         }
       ],
       "chips": [],
+      "clears_on_open": false,
       "description": "For the board pack.",
       "document": true,
       "finds": [],
@@ -558,6 +563,7 @@
           "tone": "amber"
         }
       ],
+      "clears_on_open": false,
       "description": "It lapses Friday.",
       "document": false,
       "finds": [],
@@ -683,6 +689,7 @@
         }
       ],
       "chips": [],
+      "clears_on_open": false,
       "description": "It lapses Friday.",
       "document": false,
       "finds": [],
@@ -787,6 +794,7 @@
         }
       ],
       "chips": [],
+      "clears_on_open": false,
       "description": "It lapses Friday.",
       "document": false,
       "finds": [],
@@ -886,6 +894,7 @@
         }
       ],
       "chips": [],
+      "clears_on_open": true,
       "description": "It lapses Friday.",
       "document": false,
       "finds": [],
@@ -981,6 +990,7 @@
         }
       ],
       "chips": [],
+      "clears_on_open": false,
       "description": "It lapses Friday.",
       "document": false,
       "finds": [],
@@ -1065,6 +1075,7 @@
       "as_me": false,
       "buttons": [],
       "chips": [],
+      "clears_on_open": false,
       "description": "",
       "document": false,
       "finds": [],
@@ -1158,6 +1169,7 @@
         }
       ],
       "chips": [],
+      "clears_on_open": false,
       "description": "It lapses Friday.",
       "document": false,
       "finds": [],
@@ -1236,6 +1248,7 @@
       "as_me": false,
       "buttons": [],
       "chips": [],
+      "clears_on_open": false,
       "description": "",
       "document": false,
       "finds": [],
@@ -1340,6 +1353,7 @@
         }
       ],
       "chips": [],
+      "clears_on_open": false,
       "description": "It lapses Friday.",
       "document": false,
       "finds": [],
@@ -1439,6 +1453,7 @@
         }
       ],
       "chips": [],
+      "clears_on_open": false,
       "description": "It lapses Friday.",
       "document": false,
       "finds": [],
@@ -1538,6 +1553,7 @@
         }
       ],
       "chips": [],
+      "clears_on_open": false,
       "description": "It lapses Friday.",
       "document": false,
       "finds": [],
@@ -1637,6 +1653,7 @@
         }
       ],
       "chips": [],
+      "clears_on_open": true,
       "description": "",
       "document": false,
       "finds": [],
@@ -1736,6 +1753,7 @@
           "tone": "amber"
         }
       ],
+      "clears_on_open": false,
       "description": "It lapses Friday.",
       "document": false,
       "finds": [],
@@ -1839,6 +1857,7 @@
         }
       ],
       "chips": [],
+      "clears_on_open": true,
       "description": "It lapses Friday.",
       "document": false,
       "finds": [],
@@ -1932,6 +1951,7 @@
         }
       ],
       "chips": [],
+      "clears_on_open": false,
       "description": "Matches the October order.",
       "document": false,
       "finds": [],
