@@ -649,7 +649,11 @@ def _prune_unlocked(root: Path) -> None:
     incoming = root / ".incoming"
     if incoming.is_dir():
         for child in incoming.iterdir():
-            if child.stat().st_mtime < time.time() - 86400:
+            try:
+                arrived = child.stat().st_mtime
+            except FileNotFoundError:
+                continue  # kept or dropped by its job since iterdir()
+            if arrived < time.time() - 86400:
                 shutil.rmtree(child, ignore_errors=True)
     cutoff = time.time() - _KEEP_DAYS * 86400
     jobs: list[tuple[float, int, Path]] = []
