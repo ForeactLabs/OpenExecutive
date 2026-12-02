@@ -3164,6 +3164,39 @@ def test_done_for_you_leaves_out_what_is_not_done_for_them(
     assert client.get("/today/done", headers={"x-caller-email": "sam@example.com"}).json() == theirs
 
 
+def test_an_email_chat_sent_is_a_served_row_that_opens_its_chat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The served Done for you row for an email asked for in chat and sent
+    from the reader's own mailbox: its chat to open, the mailbox note and
+    the sentence that offered it."""
+    from openexecutive.delegation import drafts, handle_it
+    from openexecutive.memory import session_store
+
+    db = tmp_path / "chat_sent.db"
+    _setup_isolated_db(db, monkeypatch)
+    now = datetime.now(UTC)
+    jordan = people_store.upsert_person(
+        full_name="Jordan", is_principal=True, email="jordan@example.com", db_path=db,
+    )
+    jordan_id = jordan if isinstance(jordan, int) else jordan.id
+    monkeypatch.setattr(today_route, "_build_activity", lambda *a, **k: today_route.ActivityResponse(items=[]))
+    monkeypatch.setattr(handle_it, "handled", lambda pid, **_: [])
+    monkeypatch.setattr(drafts, "sent_from_chat", lambda pid, since, **_: [drafts.SentFromChat(
+        id=3, sent_at=(now - timedelta(minutes=5)).isoformat(), session_id="chat-1",
+        written_at=(now - timedelta(minutes=9)).isoformat(),
+    )] if pid == jordan_id else [])
+    monkeypatch.setattr(session_store, "answers_with_times", lambda session_id, *a, **k: [
+        ((now - timedelta(minutes=8)).isoformat(), "Here is the note to Dana Park about Friday. Tap Send."),
+    ])
+    rows = _make_client().get("/today", headers={"x-caller-email": "jordan@example.com"}).json()["done_for_you"]
+    [row] = [r for r in rows if r["kind"] == "sent_as_you"]
+    assert row["title"] == "Sent the email you asked for in chat"
+    assert row["session_id"] == "chat-1" and row["sent_from"] == "your mailbox"
+    assert row["detail"] == "Here is the note to Dana Park about Friday."
+    assert row["approved"] is False
+
+
 def test_a_teammate_sees_the_teams_work_in_done_for_you_as_activity_shows_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
