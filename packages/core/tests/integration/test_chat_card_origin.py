@@ -111,3 +111,18 @@ def test_nothing_outlives_the_turn(temp_db: Path, made: dict[str, Any]) -> None:
     _turn({"message": "Make a demo video"})
     with set_session(made["session"]):
         assert from_turn() is None
+
+
+def test_an_uploaded_files_text_is_not_the_ask(temp_db: Path, made: dict[str, Any]) -> None:
+    app = FastAPI()
+    app.include_router(chat_route.router)
+    resp = TestClient(app).post(
+        "/chat/upload",
+        data={"message": "draft a memo from this"},
+        files=[("files", ("q3.txt", b"Q3 revenue fell 12% against plan", "text/plain"))],
+    )
+    assert resp.status_code == 200
+    card = alerts_store.get_alert(made["card"])
+    assert card is not None and card.origin_person_id == ME
+    assert card.origin_ask.startswith("draft a memo from this")
+    assert "revenue" not in card.origin_ask
