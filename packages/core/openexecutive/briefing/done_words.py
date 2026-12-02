@@ -54,6 +54,7 @@ _DONE: tuple[tuple[str, str], ...] = (
 # shows it so a wrong number is caught before the text goes; a row about
 # what went doesn't need it.
 _NUMBER_AFTER_NAME = re.compile(r"(?<=\S) \(\+?[\d\s().-]{7,20}\)")
+_TO_A_NUMBER = ("Texted ", "Called ")
 SAID_MAX = 90
 
 
@@ -80,7 +81,10 @@ def did(line: str) -> str:
             else:
                 text = done + rest
             break
-    return _NUMBER_AFTER_NAME.sub("", text)
+    # Only on a text or a call: "(2025-2026)" after a sheet's name stays.
+    if text.startswith(_TO_A_NUMBER):
+        text = _NUMBER_AFTER_NAME.sub("", text)
+    return text
 
 
 def _quote(value: Any) -> str:

@@ -47,3 +47,9 @@ def test_where_it_went_from() -> None:
     assert done_words.sent_from(own_mailbox=False, own_device=False, mailed=True, sent=True, **said) == "Ada’s mailbox"
     assert done_words.sent_from(own_mailbox=False, own_device=False, mailed=False, sent=True, **said) == "Ada"
     assert done_words.sent_from(own_mailbox=False, own_device=False, mailed=False, sent=False, **said) == ""
+
+
+def test_brackets_that_are_not_a_phone_number_stay() -> None:
+    assert done_words.did("Write 6 rows to Budget (2025-2026)") == "Wrote 6 rows to Budget (2025-2026)"
+    assert done_words.did("Update the plan (2026-12-02)") == "Updated the plan (2026-12-02)"
+    assert done_words.did("Text JR (4075550100)") == "Texted JR"
