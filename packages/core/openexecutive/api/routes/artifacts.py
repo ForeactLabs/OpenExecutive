@@ -181,6 +181,7 @@ async def get_artifact(composite_id: str, request: Request) -> ArtifactDetail:
     """One artifact with its displayable body, addressed by composite id."""
     viewer = _viewer(request)
     rec = _load(composite_id, request)
+    await asyncio.to_thread(_opened, rec, viewer)
     summary = _summary(rec, {}, viewer, artifact_shares.share_keys([rec.id]))
     return ArtifactDetail(**summary.model_dump(), body=_body(rec), rationale=rec.rationale)
 
@@ -315,6 +316,27 @@ async def shared_document(key: str, response: Response) -> SharedDocument:
 # -----------------------------------------------------------------------------
 # Helpers
 # -----------------------------------------------------------------------------
+
+
+def _opened(rec: ArtifactRecord, viewer: Viewer) -> None:
+    """A draft its owner opened is seen: its Needs you card ("Open it")
+    leaves the board, as Skip would, and the document stays in Made for
+    you. Someone else's look at it leaves the owner's card as it is."""
+    if rec.kind != "draft" or rec.status != "unread":
+        return
+    own = (
+        rec.owner_person_id == viewer.person_id
+        if rec.owner_person_id is not None
+        else viewer.is_principal
+    )
+    if not own:
+        return
+    from openexecutive.alerts.store import set_status_if_open
+
+    try:
+        set_status_if_open(int(rec.id.split(":", 1)[1]), "read")
+    except Exception:
+        logger.warning("artifacts: couldn't mark %s seen", rec.id, exc_info=True)
 
 
 def _viewer(request: Request) -> Viewer:

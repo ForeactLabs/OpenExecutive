@@ -1816,6 +1816,9 @@ async def _run_chat_turn(
                 turn_id, session.session_id, message,
                 person_id=caller_person_id, sender_surface=line_surface,
             )
+            # A card this turn makes says it came from these words
+            # (``alerts.origin``).
+            session.turn_ask = message
             if live_turn:
                 chat_live.turn_started(
                     session.session_id,

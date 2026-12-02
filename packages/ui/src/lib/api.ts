@@ -6235,7 +6235,16 @@ export interface CardFind {
   url: string;
 }
 
+// Why the reader is getting a card, from the ask that made it
+// (briefing.card_view.CardWhy): "You asked for it in chat: “…”".
+// `session_id` is the reader's own chat it came from ("" when none to open).
+export interface CardWhy {
+  text: string;
+  session_id: string;
+}
+
 export interface CardView {
+  why?: CardWhy | null;
   kind: "new_sender" | "lead" | "held" | "ask" | "rerun" | "document" | "signal" | "decision" | "proposal";
   panel: "" | "new_sender" | "lead" | "held";
   routed_to: string;

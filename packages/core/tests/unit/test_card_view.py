@@ -312,6 +312,10 @@ EXAMPLES: dict[str, dict[str, Any]] = {
     "held": {"decision_instance_id": 3, "topic_tags": ["decision_class:department_action"]},
     "waiting_on": {"waiting_on": "Sam Lee", "body": "Renew the vendor contract. Matches the October order."},
     "due": {"due_at": (NOW + timedelta(days=3, hours=1)).isoformat()},
+    "asked": {
+        "topic_tags": ["artifact"], "suggested_action": "A 60-second script.",
+        "origin_person_id": 1, "origin_ask": "Make a demo video", "origin_session_id": "chat-1",
+    },
 }
 
 

@@ -357,6 +357,11 @@ class Alert(BaseModel):
     # (``alerts.lifecycle.settle``). None / '' otherwise.
     tidied_at: str | None = None
     tidied_reason: str = ""
+    # The ask that made this card (``alerts.origin``): whose turn it was,
+    # their own words, and the web chat it came from ('' when another app).
+    origin_person_id: int | None = None
+    origin_ask: str = ""
+    origin_session_id: str = ""
 
 
 class UserPreferences(BaseModel):
