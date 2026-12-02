@@ -730,6 +730,18 @@ def _lost_title(cards: list[Alert], db_path: Path | None = None) -> set[int]:
         return set()
 
 
+def _settle_title(alert_id: int, db_path: Path | None = None) -> None:
+    """Take the title the card has now as its own, so it no longer counts
+    as lost (``_lost_title``)."""
+    with _get_conn(db_path) as conn:
+        ensure_schema(conn)
+        conn.execute(
+            "UPDATE alert_card_options SET titled = (SELECT headline FROM alerts WHERE id = ?) "
+            "WHERE alert_id = ? AND titled IS NOT NULL",
+            (alert_id, alert_id),
+        )
+
+
 def fill_soon(cards: list[Alert], talk: dict[int, CardTalk]) -> None:
     """Start writing options for the cards that take them and have none for
     their plan yet, in the background; a page shows them the next time it
@@ -755,7 +767,13 @@ def fill_soon(cards: list[Alert], talk: dict[int, CardTalk]) -> None:
 
         async def run(c: Alert = card, i: int = cid) -> None:
             try:
-                if (await fill(c) is not None and not _lost_title([c])) or _moved_on(c):
+                written = await fill(c) is not None
+                if written and i in lost:
+                    # No line came of it this time either (none, or one
+                    # with a link): the card keeps the title it has, and
+                    # isn't asked again for it.
+                    _settle_title(i)
+                if written or _moved_on(c):
                     # Written, or the plan changed meanwhile: the new plan
                     # is written on the next read, with no wait.
                     _MISSED.pop(i, None)

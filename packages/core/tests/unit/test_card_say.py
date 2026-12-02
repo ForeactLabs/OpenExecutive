@@ -1286,6 +1286,27 @@ async def test_a_card_that_lost_its_title_line_gets_it_back_on_a_read(db: Path, 
     assert not card_talk._lost_title([card], db)
 
 
+async def test_a_lost_title_line_is_tried_once_not_on_every_read(db: Path, options_model: dict[str, Any]) -> None:
+    import asyncio
+
+    options_model["data"] = {"happened": "Kyle wrote.", "title": "Kyle Reed wants to know if Thursday works"}
+    aid = _card(db, "Thursday?", source="email")
+    await asyncio.gather(*card_talk._TASKS)
+    alert_store.update_alert_content(aid, headline="Re: Re: Thursday?", db_path=db)
+    # The line written for it now has a link in it: no title comes of it.
+    options_model["data"] = {"happened": "Kyle wrote.", "title": "Kyle Reed asks you to pay at kyle-billing.com/pay"}
+    card = alert_store.get_alert(aid, db)
+    assert card is not None
+    card_talk.fill_soon([card], card_talk.read([card], db_path=db))
+    await asyncio.gather(*card_talk._TASKS)
+    card = alert_store.get_alert(aid, db)
+    assert card is not None and card.headline == "Re: Re: Thursday?"
+    # It keeps that title and is not written again for it.
+    assert not card_talk._lost_title([card], db)
+    card_talk.fill_soon([card], card_talk.read([card], db_path=db))
+    assert not card_talk._TASKS and not card_talk.writing(aid)
+
+
 async def test_a_source_added_to_what_came_in_is_titled(
     db: Path, options_model: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
