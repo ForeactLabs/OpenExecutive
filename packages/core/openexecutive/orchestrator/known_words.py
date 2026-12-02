@@ -16,10 +16,11 @@ said, which no literal holds:
 
 - ``note_said``: after each round of a turn, every sentence of the model's
   answer (its text and what it passed to its tools: a mail's body, a text, a
-  card) is remembered by a hash, unless the same sentence is in what the
-  turn read (a tool's result, the message it answers). A sentence copied
-  from a read is the read's author's, not the Executive's, and stays checked
-  wherever it turns up.
+  card) is remembered by a hash, unless the same sentence is in anything
+  that came before it (a tool's result, the message it answers, an earlier
+  turn). A sentence copied from a read is the read's author's, not the
+  Executive's, and stays checked wherever it turns up. A turn that has read
+  outside content with no team member speaking remembers nothing.
 - ``note_asked``: on a turn where the owner or a teammate is speaking on a
   surface that proved it is them, the sentences of their own message (never
   a quote, a forward or an attached file in it) are remembered the same way.
@@ -180,18 +181,15 @@ def _strings(value: Any) -> Iterable[str]:
 
 
 def _read_text(messages: Any, answer: Any = None) -> str:
-    """What the turn read: every user message and tool result in
-    ``messages``, and what a search the model ran itself gave back (a block
-    of its own answer that is a tool's result), never the Executive's own
-    words."""
+    """What was there before this round's answer: everything in ``messages``
+    (the message it answers, each tool's result, and the earlier turns, whose
+    replies may repeat a read no longer kept beside them), and what a search
+    the model ran itself gave back (a block of its own answer that is a
+    tool's result)."""
     parts: list[str] = []
     for message in messages if isinstance(messages, list) else []:
-        if not isinstance(message, dict):
-            continue
-        if message.get("role") == "user":
+        if isinstance(message, dict):
             parts.extend(_strings(message.get("content")))
-        else:
-            parts.extend(_results(message.get("content")))
     parts.extend(_results(answer))
     return "\n".join(parts)
 
@@ -218,11 +216,30 @@ def _remember(sentences: Iterable[str]) -> int:
     return len(keys)
 
 
-def note_said(answer: Any, messages: Any) -> int:
+def _team_speaking(session: Any) -> bool:
+    """Whether the owner or a teammate is speaking on a surface that proved
+    it is them, in a chat only they write in."""
+    from openexecutive.orchestrator.content_trust import _teammate_speaking, principal_speaking
+
+    if session is None:
+        return False
+    if getattr(session, "from_host", False) is True or getattr(session, "shared_chat", False) is True:
+        return False
+    return bool(principal_speaking(session) or _teammate_speaking(session))
+
+
+def note_said(answer: Any, messages: Any, session: Any = None) -> int:
     """Remember the sentences of one round's ``answer`` (its content blocks:
-    text, and the inputs of its tool calls) that are not in what the turn
-    read (``messages``). Returns how many. Never raises."""
+    text, and the inputs of its tool calls) that are not in anything that
+    came before it (``messages``). A turn that has read outside content with
+    no team member speaking (``session``) remembers nothing: what it writes
+    there may be the read's words in another form. Returns how many. Never
+    raises."""
     try:
+        from openexecutive.orchestrator import outside_content
+
+        if outside_content.read_outside() and not _team_speaking(session):
+            return 0
         written: list[str] = []
         for block in answer if isinstance(answer, list) else []:
             if not isinstance(block, dict):
@@ -250,13 +267,7 @@ def note_asked(session: Any, message: str) -> int:
     that someone else wrote (a quote, a forward, an attached file). Returns
     how many. Never raises."""
     try:
-        from openexecutive.orchestrator.content_trust import _teammate_speaking, principal_speaking
-
-        if session is None or not isinstance(message, str) or not message.strip():
-            return 0
-        if getattr(session, "from_host", False) is True or getattr(session, "shared_chat", False) is True:
-            return 0
-        if not (principal_speaking(session) or _teammate_speaking(session)):
+        if not isinstance(message, str) or not message.strip() or not _team_speaking(session):
             return 0
         own = _BLOCK.sub(" ", message)
         marked = _ATTACHED.search(own)

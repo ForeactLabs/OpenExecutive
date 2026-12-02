@@ -2893,7 +2893,9 @@ class Executive:
             # What it wrote this round is its own: read again later (a notice
             # it mailed, its reply quoted back), the content check leaves it
             # out (orchestrator.known_words).
-            await asyncio.to_thread(known_words.note_said, response_content, current_messages)
+            await asyncio.to_thread(
+                known_words.note_said, response_content, current_messages, current_session.get(),
+            )
             rounds.extend(_round_parts(
                 round_sep_text,
                 full_text,
