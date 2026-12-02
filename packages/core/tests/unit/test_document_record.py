@@ -155,9 +155,7 @@ def test_only_the_newest_copies_of_a_name_are_kept(
         _upload(client, f"v{n}".encode())
     _upload(client, b"other", name="other.md")
 
-    earlier = client.get("/documents/earlier").json()["earlier"]
-    texts = [client.get(f"/documents/earlier/{e['id']}").json()["content"].strip() for e in earlier]
-    assert texts == ["v2", "v1"]
+    assert _texts(client) == ["v2", "v1"]
     assert len(list((env["docs"] / doc_record.EARLIER_DIR).iterdir())) == 2
 
 
@@ -200,3 +198,101 @@ def test_an_unreadable_new_version_leaves_the_old_one_and_its_record(
 def test_a_record_pointing_outside_the_folder_is_ignored(tmp_path: Path) -> None:
     entry = {"id": "../../x", "filename": "plan.md"}
     assert doc_record.earlier_path(tmp_path, entry) is None
+
+
+def _texts(client: TestClient) -> list[str]:
+    earlier = client.get("/documents/earlier").json()["earlier"]
+    return [client.get(f"/documents/earlier/{e['id']}").json()["content"].strip() for e in earlier]
+
+
+def test_putting_back_the_oldest_copy_of_a_full_list_keeps_it(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Setting the current version aside used to prune the oldest copy,
+    which could be the one being put back: it was lost and the call 500'd."""
+    monkeypatch.setattr(doc_record, "KEEP_PER_DOCUMENT", 2)
+    client = env["client"]
+    for n in range(3):
+        _upload(client, f"v{n}".encode())
+    oldest = client.get("/documents/earlier").json()["earlier"][-1]
+    assert client.get(f"/documents/earlier/{oldest['id']}").json()["content"].strip() == "v0"
+
+    resp = client.post(f"/documents/earlier/{oldest['id']}/put-back")
+
+    assert resp.status_code == 200, resp.text
+    assert (env["docs"] / "plan.md").read_bytes() == b"v0"
+    assert _texts(client) == ["v2", "v1"]
+
+
+def test_an_unreadable_version_of_a_full_list_loses_no_copy(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.knowledge import loader
+    from openexecutive.knowledge.isolated import IsolatedError
+
+    monkeypatch.setattr(doc_record, "KEEP_PER_DOCUMENT", 2)
+    client = env["client"]
+    for n in range(3):
+        _upload(client, f"v{n}".encode())
+
+    async def unreadable(*a: Any, **k: Any) -> int:
+        raise IsolatedError("ValueError")
+
+    monkeypatch.setattr(loader, "ingest_file", unreadable)
+    assert _upload(client, b"v3").status_code == 422
+    assert _texts(client) == ["v1", "v0"]
+
+
+async def test_changes_to_one_name_run_one_at_a_time(env: dict[str, Any]) -> None:
+    """Two put-backs at once each set the same current version aside, and
+    the second then wrote over the first one's, losing it."""
+    import httpx
+
+    client = env["client"]
+    for n in (1, 2, 3):
+        _upload(client, f"v{n}".encode())
+    ids = [e["id"] for e in client.get("/documents/earlier").json()["earlier"]]
+
+    import asyncio
+
+    transport = httpx.ASGITransport(app=client.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
+        results = await asyncio.gather(
+            *(ac.post(f"/documents/earlier/{i}/put-back") for i in ids)
+        )
+
+    assert all(r.status_code == 200 for r in results)
+    current = (env["docs"] / "plan.md").read_text()
+    assert sorted([current, *_texts(client)]) == ["v1", "v2", "v3"]
+
+
+def test_copies_older_than_the_keep_window_go(env: dict[str, Any]) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    client = env["client"]
+    _upload(client, b"v1")
+    _upload(client, b"v2")
+    assert len(client.get("/documents/earlier").json()["earlier"]) == 1
+
+    later = datetime.now(UTC) + timedelta(days=doc_record.KEEP_DAYS + 1)
+    doc_record.prune(env["docs"], now=later)
+
+    assert client.get("/documents/earlier").json()["earlier"] == []
+    assert list((env["docs"] / doc_record.EARLIER_DIR).iterdir()) == []
+
+
+def test_an_earlier_copy_can_be_deleted_for_good(env: dict[str, Any]) -> None:
+    client = env["client"]
+    _upload(client, b"# Payroll")
+    kept = client.delete("/documents/plan.md").json()["earlier_id"]
+
+    assert client.delete(f"/documents/earlier/{kept}").status_code == 200
+
+    assert client.get("/documents/earlier").json()["earlier"] == []
+    assert list((env["docs"] / doc_record.EARLIER_DIR).iterdir()) == []
+    assert env["events"][-1][2]["how"] == "discarded"
+    assert client.delete(f"/documents/earlier/{kept}").status_code == 404
+
+
+def test_a_record_naming_a_dotfile_is_ignored(tmp_path: Path) -> None:
+    assert doc_record.earlier_path(tmp_path, {"id": "x", "filename": ".record.json"}) is None

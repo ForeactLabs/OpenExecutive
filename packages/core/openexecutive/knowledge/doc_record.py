@@ -13,19 +13,24 @@ Both live beside the documents, in names the listing skips
 - ``.record.json``: ``{"added": {filename: entry}, "earlier": [entry, ...]}``
 - ``.earlier/<id>__<filename>``: the earlier copies' files.
 
-The newest ``KEEP_PER_DOCUMENT`` earlier copies of each name are kept; older
-ones are removed when a newer one is kept.
+After each change, ``prune`` keeps the newest ``KEEP_PER_DOCUMENT`` earlier
+copies of each name and removes any older than ``KEEP_DAYS``. Anyone may also
+delete an earlier copy for good (``forget_earlier``).
+
+A change to one document name runs under ``lock_for(filename)``, so two
+changes to the same name can't both set the same version aside.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import secrets
 import shutil
 import threading
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
@@ -34,10 +39,23 @@ logger = logging.getLogger(__name__)
 RECORD_NAME = ".record.json"
 EARLIER_DIR = ".earlier"
 KEEP_PER_DOCUMENT = 10
+KEEP_DAYS = 90
 
 How = Literal["replaced", "removed"]
 
 _LOCK = threading.Lock()
+# One per document name, for the whole of a change to it (the API is one
+# process, one event loop).
+_NAME_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+def lock_for(filename: str) -> asyncio.Lock:
+    """The lock a change to ``filename`` holds from setting the current
+    version aside to writing the record."""
+    lock = _NAME_LOCKS.get(filename)
+    if lock is None:
+        lock = _NAME_LOCKS[filename] = asyncio.Lock()
+    return lock
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,19 +173,41 @@ def keep_earlier(docs_dir: Path, filename: str, how: How, who: Who) -> dict[str,
             "domain": added.get("domain"),
         }
         data["earlier"].append(entry)
-        data["earlier"] = _prune(earlier_dir, data["earlier"], filename)
         _write(docs_dir, data)
     return entry
 
 
-def _prune(earlier_dir: Path, entries: list[Any], filename: str) -> list[Any]:
-    """Keep the newest ``KEEP_PER_DOCUMENT`` copies of ``filename``."""
-    same = [e for e in entries if isinstance(e, dict) and e.get("filename") == filename]
-    drop = same[:-KEEP_PER_DOCUMENT] if len(same) > KEEP_PER_DOCUMENT else []
-    for e in drop:
-        (earlier_dir / f"{e['id']}__{filename}").unlink(missing_ok=True)
-    dropped = {id(e) for e in drop}
-    return [e for e in entries if id(e) not in dropped]
+def prune(docs_dir: Path, now: datetime | None = None) -> None:
+    """Remove earlier copies past the newest ``KEEP_PER_DOCUMENT`` of their
+    name, or older than ``KEEP_DAYS``. Run after a change has gone through,
+    never in the middle of one, so it can't take the copy being put back."""
+    cutoff = (now or datetime.now(UTC)) - timedelta(days=KEEP_DAYS)
+    with _LOCK:
+        data = _read(docs_dir)
+        seen: dict[str, int] = {}
+        keep: list[Any] = []
+        drop: list[dict[str, Any]] = []
+        for e in reversed(data["earlier"]):
+            if not isinstance(e, dict):
+                continue
+            name = str(e.get("filename") or "")
+            seen[name] = seen.get(name, 0) + 1
+            try:
+                at = datetime.fromisoformat(str(e.get("at")))
+            except ValueError:
+                at = None
+            if seen[name] > KEEP_PER_DOCUMENT or (at is not None and at < cutoff):
+                drop.append(e)
+            else:
+                keep.append(e)
+        if not drop:
+            return
+        for e in drop:
+            path = earlier_path(docs_dir, e)
+            if path is not None:
+                path.unlink(missing_ok=True)
+        data["earlier"] = list(reversed(keep))
+        _write(docs_dir, data)
 
 
 def earlier_copies(docs_dir: Path) -> list[dict[str, Any]]:
@@ -181,7 +221,11 @@ def earlier_copies(docs_dir: Path) -> list[dict[str, Any]]:
         path = earlier_path(docs_dir, e)
         if path is None:
             continue
-        out.append({**e, "size_bytes": path.stat().st_size})
+        try:
+            size = path.stat().st_size
+        except FileNotFoundError:
+            continue  # removed since the record was read
+        out.append({**e, "size_bytes": size})
     return out
 
 
@@ -199,7 +243,14 @@ def earlier_path(docs_dir: Path, entry: dict[str, Any]) -> Path | None:
     bare filename (a hand-edited record can't point outside the folder)."""
     entry_id, filename = str(entry.get("id") or ""), str(entry.get("filename") or "")
     name = f"{entry_id}__{filename}"
-    if not entry_id or not filename or Path(name).name != name or name.startswith("."):
+    if (
+        not entry_id
+        or not filename
+        or filename.startswith(".")
+        or Path(filename).name != filename
+        or Path(name).name != name
+        or name.startswith(".")
+    ):
         return None
     path = docs_dir / EARLIER_DIR / name
     return path if path.is_file() else None
@@ -225,7 +276,8 @@ def undo_keep(docs_dir: Path, entry: dict[str, Any]) -> None:
 
 
 def forget_earlier(docs_dir: Path, entry_id: str) -> None:
-    """Drop an earlier copy that was put back (its file and its entry)."""
+    """Drop an earlier copy for good (its file and its entry): one that was
+    put back, or one someone deleted from the list."""
     with _LOCK:
         data = _read(docs_dir)
         keep: list[Any] = []

@@ -874,6 +874,13 @@ export async function getEarlierDocument(id: string): Promise<CompanyDocContent>
   return res.json();
 }
 
+export async function deleteEarlierDocument(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/documents/earlier/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error("Failed to delete the earlier copy");
+}
+
 export async function putBackEarlierDocument(id: string): Promise<void> {
   const res = await fetch(`${API_BASE}/documents/earlier/${encodeURIComponent(id)}/put-back`, {
     method: "POST",

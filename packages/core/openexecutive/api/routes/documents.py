@@ -121,6 +121,8 @@ async def upload_document(
 
     who = _who(request)
     replaced = None
+    name_lock = doc_record.lock_for(safe_filename)
+    await name_lock.acquire()
 
     try:
         from openexecutive.config import get_settings
@@ -218,8 +220,10 @@ async def upload_document(
             )
 
     finally:
+        name_lock.release()
         tmp_path.unlink(missing_ok=True)
 
+    await asyncio.to_thread(doc_record.prune, company_docs_dir)
     return DocumentUploadResponse(
         filename=safe_filename,
         chunks_indexed=chunks_indexed,
@@ -319,6 +323,7 @@ def _log_change(how: str, filename: str, who: Any, *, earlier_id: str | None = N
             "replaced": "uploaded a new version of",
             "removed": "removed",
             "put_back": "put back an earlier copy of",
+            "discarded": "deleted an earlier copy of",
         }
         log_event(
             "company_document_changed",
@@ -406,49 +411,73 @@ async def put_back_earlier_document(
     from openexecutive.knowledge.loader import UPLOAD_DOMAINS, ingest_file
     from openexecutive.knowledge.store import ChromaDBStore
 
-    entry, path = _earlier_or_404(entry_id)
+    entry, _path = _earlier_or_404(entry_id)
     filename = str(entry["filename"])
-    domain = entry.get("domain") if entry.get("domain") in UPLOAD_DOMAINS else "general"
     docs_dir = _docs_dir()
     who = _who(request)
-    try:
-        replaced = await asyncio.to_thread(
-            doc_record.keep_earlier, docs_dir, filename, "replaced", who
-        )
-    except OSError as exc:
-        logger.exception("documents: couldn't keep the earlier copy of %r", filename)
-        raise HTTPException(
-            status_code=500,
-            detail=f"Couldn't keep a copy of the {filename} there now, so nothing was changed.",
-        ) from exc
+    async with doc_record.lock_for(filename):
+        # Read again under the lock: another change may have used it up.
+        entry, path = _earlier_or_404(entry_id)
+        domain = entry.get("domain") if entry.get("domain") in UPLOAD_DOMAINS else "general"
+        with tempfile.TemporaryDirectory() as tmp:
+            # Staged before anything changes, so the copy being put back is
+            # in hand whatever happens to the earlier copies after this.
+            staged = Path(tmp) / filename
+            try:
+                await asyncio.to_thread(shutil.copyfile, path, staged)
+            except FileNotFoundError as exc:
+                raise HTTPException(status_code=404, detail="Earlier copy not found") from exc
+            try:
+                replaced = await asyncio.to_thread(
+                    doc_record.keep_earlier, docs_dir, filename, "replaced", who
+                )
+            except OSError as exc:
+                logger.exception("documents: couldn't keep the earlier copy of %r", filename)
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Couldn't keep a copy of the {filename} there now, so nothing was changed.",
+                ) from exc
+            try:
+                chunks_indexed = await ingest_file(
+                    path=staged,
+                    store=_store(request),
+                    domain=str(domain),
+                    collection=ChromaDBStore.COMPANY_COLLECTION,
+                    source_name=filename,
+                    busy_raises=True,
+                )
+            except IsolatedError as exc:
+                if replaced:
+                    await asyncio.to_thread(doc_record.undo_keep, docs_dir, replaced)
+                raise unreadable_document_error(filename, exc) from exc
+            docs_dir.mkdir(parents=True, exist_ok=True)
+            await asyncio.to_thread(shutil.copyfile, staged, docs_dir / filename)
 
-    with tempfile.TemporaryDirectory() as tmp:
-        staged = Path(tmp) / filename
-        await asyncio.to_thread(shutil.copyfile, path, staged)
-        try:
-            chunks_indexed = await ingest_file(
-                path=staged,
-                store=_store(request),
-                domain=str(domain),
-                collection=ChromaDBStore.COMPANY_COLLECTION,
-                source_name=filename,
-                busy_raises=True,
-            )
-        except IsolatedError as exc:
-            if replaced:
-                await asyncio.to_thread(doc_record.undo_keep, docs_dir, replaced)
-            raise unreadable_document_error(filename, exc) from exc
-        docs_dir.mkdir(parents=True, exist_ok=True)
-        await asyncio.to_thread(shutil.copyfile, staged, docs_dir / filename)
-
-    await asyncio.to_thread(doc_record.record_put_back, docs_dir, entry, who)
-    await asyncio.to_thread(doc_record.forget_earlier, docs_dir, entry_id)
+        await asyncio.to_thread(doc_record.record_put_back, docs_dir, entry, who)
+        await asyncio.to_thread(doc_record.forget_earlier, docs_dir, entry_id)
+    await asyncio.to_thread(doc_record.prune, docs_dir)
     _log_change(
         "put_back", filename, who, earlier_id=replaced["id"] if replaced else None
     )
     return DocumentUploadResponse(
         filename=filename, chunks_indexed=chunks_indexed, domain=str(domain), status="indexed"
     )
+
+
+@router.delete("/documents/earlier/{entry_id}")
+async def delete_earlier_document(
+    entry_id: str,
+    request: Request = None,  # type: ignore[assignment]
+) -> dict:
+    """Delete an earlier copy for good, like deleting a document."""
+    from openexecutive.knowledge import doc_record
+
+    entry, _path = _earlier_or_404(entry_id)
+    filename = str(entry["filename"])
+    async with doc_record.lock_for(filename):
+        await asyncio.to_thread(doc_record.forget_earlier, _docs_dir(), entry_id)
+    _log_change("discarded", filename, _who(request), earlier_id=entry_id)
+    return {"deleted": entry_id}
 
 
 # ---------------------------------------------------------------------------
@@ -697,24 +726,30 @@ async def delete_document(
     from openexecutive.knowledge import doc_record
 
     who = _who(request)
-    try:
-        kept = await asyncio.to_thread(doc_record.keep_earlier, docs_dir, safe, "removed", who)
-    except OSError as exc:
-        logger.exception("documents: couldn't keep the earlier copy of %r", safe)
-        raise HTTPException(
-            status_code=500,
-            detail=f"Couldn't keep a copy of {safe}, so it wasn't removed.",
-        ) from exc
+    async with doc_record.lock_for(safe):
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="Document not found")
+        try:
+            kept = await asyncio.to_thread(
+                doc_record.keep_earlier, docs_dir, safe, "removed", who
+            )
+        except OSError as exc:
+            logger.exception("documents: couldn't keep the earlier copy of %r", safe)
+            raise HTTPException(
+                status_code=500,
+                detail=f"Couldn't keep a copy of {safe}, so it wasn't removed.",
+            ) from exc
 
-    store = (
-        request.app.state.store
-        if request and hasattr(request.app.state, "store")
-        else ChromaDBStore(persist_directory=settings.vector_store_path)
-    )
-    store.delete_documents(
-        collection=ChromaDBStore.COMPANY_COLLECTION,
-        where={"filename": safe},
-    )
-    path.unlink()
+        store = (
+            request.app.state.store
+            if request and hasattr(request.app.state, "store")
+            else ChromaDBStore(persist_directory=settings.vector_store_path)
+        )
+        store.delete_documents(
+            collection=ChromaDBStore.COMPANY_COLLECTION,
+            where={"filename": safe},
+        )
+        path.unlink()
+    await asyncio.to_thread(doc_record.prune, docs_dir)
     _log_change("removed", safe, who, earlier_id=kept["id"] if kept else None)
     return {"deleted": safe, "earlier_id": kept["id"] if kept else None}

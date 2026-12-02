@@ -6,6 +6,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   deleteDocument,
+  deleteEarlierDocument,
   getDocument,
   getEarlierDocument,
   listEarlierDocuments,
@@ -256,6 +257,18 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
     }
   }
 
+  async function handleDeleteEarlier(e: EarlierDoc) {
+    if (!confirm(`Delete this earlier copy of "${e.filename}" for good? It can't be put back after this.`))
+      return;
+    setError(null);
+    try {
+      await deleteEarlierDocument(e.id);
+      setEarlier((prev) => prev.filter((x) => x.id !== e.id));
+    } catch {
+      setError("Failed to delete the earlier copy");
+    }
+  }
+
   async function handlePutBack(e: EarlierDoc) {
     const current = uploads.some((d) => d.filename === e.filename);
     const note = current
@@ -493,6 +506,7 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
                   loading={viewLoading === `earlier:${e.id}`}
                   onView={() => handleViewEarlier(e)}
                   onPutBack={() => handlePutBack(e)}
+                  onDelete={() => handleDeleteEarlier(e)}
                 />
               ))}
             </ul>
@@ -677,11 +691,13 @@ function EarlierRow({
   loading,
   onView,
   onPutBack,
+  onDelete,
 }: {
   doc: EarlierDoc;
   loading: boolean;
   onView: () => void;
   onPutBack: () => void;
+  onDelete: () => void;
 }) {
   const details = [earlierLine(doc)];
   if (doc.added_by) details.push(`first added by ${doc.added_by}`);
@@ -702,6 +718,10 @@ function EarlierRow({
         <Button size="sm" className="!h-10" onClick={onPutBack} disabled={loading}>
           Put back
         </Button>
+        <OverflowMenu
+          items={[{ label: "Delete for good", danger: true, onSelect: onDelete }]}
+          label={`More actions for this copy of ${doc.filename}`}
+        />
       </div>
     </li>
   );

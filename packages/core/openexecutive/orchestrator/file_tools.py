@@ -311,16 +311,8 @@ async def _documents(item: Any, name: str) -> dict[str, Any]:
     """Into the company's Documents, as ``POST /documents`` would put it: the
     file in ``company/docs`` and its text in the company collection. A name
     already there gets " (2)" rather than replacing that document."""
-    import asyncio
-    import tempfile
-    from pathlib import Path
-
     from openexecutive.api.routes.documents import ALLOWED_EXTENSIONS
-    from openexecutive.config import get_settings
-    from openexecutive.knowledge.isolated import IsolatedError
-    from openexecutive.knowledge.loader import ingest_file
-    from openexecutive.knowledge.store import ChromaDBStore
-    from openexecutive.orchestrator.mail_file_save import SaveFailed, _free_name
+    from openexecutive.orchestrator.mail_file_save import SaveFailed
 
     name = PurePath(name).name
     suffix = PurePath(name).suffix.lower()
@@ -328,6 +320,25 @@ async def _documents(item: Any, name: str) -> dict[str, Any]:
         raise SaveFailed(
             "Documents take only PDF, Word, Excel, CSV, Markdown and text files."
         )
+    from openexecutive.knowledge.doc_record import lock_for
+
+    # Under the name's lock, so a save and an upload of the same name can't
+    # both take it (``knowledge.doc_record``).
+    async with lock_for(name):
+        return await _documents_locked(item, name, suffix)
+
+
+async def _documents_locked(item: Any, name: str, suffix: str) -> dict[str, Any]:
+    import asyncio
+    import tempfile
+    from pathlib import Path
+
+    from openexecutive.config import get_settings
+    from openexecutive.knowledge.isolated import IsolatedError
+    from openexecutive.knowledge.loader import ingest_file
+    from openexecutive.knowledge.store import ChromaDBStore
+    from openexecutive.orchestrator.mail_file_save import SaveFailed, _free_name
+
     docs = get_settings().company_profile_path.parent / "docs"
     docs.mkdir(parents=True, exist_ok=True)
     name = _free_name(name, {p.name.lower() for p in docs.iterdir()})
