@@ -134,12 +134,16 @@ async def upload_document(
     tmp_path = await _stage_upload(file, ext)
     from openexecutive.knowledge import doc_record
 
-    who = _who(request)
     replaced = None
     name_lock = doc_record.lock_for(safe_filename)
-    await name_lock.acquire()
+    locked = False
 
     try:
+        # Inside the try, so a client gone while waiting still has its
+        # staged file removed.
+        who = _who(request)
+        await name_lock.acquire()
+        locked = True
         from openexecutive.config import get_settings
         from openexecutive.knowledge.isolated import IsolatedError
         from openexecutive.knowledge.loader import ingest_file
@@ -248,7 +252,8 @@ async def upload_document(
             )
 
     finally:
-        name_lock.release()
+        if locked:
+            name_lock.release()
         tmp_path.unlink(missing_ok=True)
 
     await asyncio.to_thread(doc_record.prune_quietly, company_docs_dir)
