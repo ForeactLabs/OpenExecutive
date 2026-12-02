@@ -905,6 +905,16 @@ def test_a_note_held_on_a_private_turn_stays_the_owners_alone(team: dict[str, Pe
     assert instance is not None and instance.approver_person_id == owner.id
     payload = json.loads(instance.proposed_payload_json)
     assert payload["private_turn"] is True
+    # Who it goes to is the first thing the card says, with or without what
+    # the note says.
+    assert payload["summary"] == "Flag for the sales department to review: Invoice 4417 is overdue"
+    assert ttl.title("create_alert", {**_NOTE, "department": "sales"}, private=True) == (
+        "Flag something for the sales department to review"
+    )
+    assert ttl.summarize("create_alert", {**_NOTE, "assigned_to_person_id": team["sam"].id}) == (
+        "Flag for Sam Seller to review: Invoice 4417 is overdue"
+    )
+    assert {"field": "Department", "value": "sales"} in payload["details"]
     event = _raise_from_card(payload, by_principal=True)
     # The owner's own note: no one else is named as raising it, and it is
     # private as it would have been raised on that turn.

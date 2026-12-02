@@ -2272,11 +2272,17 @@ def summarize(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, quote
             pass
     elif tool == "create_calendar_event" and tool_input.get("title"):
         label = f"Book {tool_input.get('title')}"
-    elif quote and tool == "create_alert" and str(tool_input.get("subject") or "").strip():
-        # Its headline, on the approver's own card; what it says in full
-        # shows under it.
-        subject = " ".join(str(tool_input["subject"]).split())
-        return f"Flag for review: {subject if len(subject) <= 120 else subject[:119].rstrip() + '…'}"[:240]
+    elif tool == "create_alert":
+        # Who it goes to, always: a note can go to a whole department, and
+        # the one approving reads that before anything else. Then its
+        # headline, on the approver's own card; what it says in full shows
+        # under it.
+        to = _note_reader(tool_input)
+        subject = " ".join(str(tool_input.get("subject") or "").split()) if quote else ""
+        if not subject:
+            return (f"Flag something for {to} to review" if to else label)[:240]
+        subject = subject if len(subject) <= 120 else subject[:119].rstrip() + "…"
+        return (f"Flag for {to} to review: {subject}" if to else f"Flag for review: {subject}")[:240]
     elif quote and tool == "schedule_followup" and (tool_input.get("title") or tool_input.get("intent")):
         # What the follow-up is about and when, on the approver's own card
         # (the plain line on shared lists stays "Set a follow-up"):
@@ -2337,6 +2343,28 @@ def summarize(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, quote
         snippet = snippet if len(snippet) <= 120 else snippet[:117] + "…"
         return f"{label}: “{snippet}”"[:240]
     return label[:240]
+
+
+def _note_reader(tool_input: dict[str, Any]) -> str:
+    """Who a note for review (``create_alert``) names as its reader: the
+    department and the person it is assigned to, as the card says them; ""
+    when it names neither. Never raises."""
+    readers: list[str] = []
+    dept = " ".join(str(tool_input.get("department") or "").split())[:60]
+    if dept:
+        readers.append(f"the {dept} department")
+    assigned = tool_input.get("assigned_to_person_id")
+    if assigned is not None:
+        name = ""
+        try:
+            from openexecutive.people.store import get_person
+
+            person = get_person(int(assigned))
+            name = (person.full_name or person.email or "").strip() if person is not None else ""
+        except Exception:
+            name = ""
+        readers.append(name[:80] or "someone not on People")
+    return " and ".join(readers)
 
 
 def _when_words(value: Any) -> str:
