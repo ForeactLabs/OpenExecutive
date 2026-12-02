@@ -8,6 +8,7 @@ the 16:00 end of this window": NOW read "between 15:00 and 16:00".
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -75,16 +76,51 @@ def test_the_header_reads_held_steps_for_their_cards(monkeypatch: pytest.MonkeyP
     alert = SimpleNamespace(source=decision_ledger.DECISION_ALERT_SOURCE)
     monkeypatch.setattr(store, "get_alert", lambda alert_id: alert if alert_id == 1 else None)
     monkeypatch.setattr(decision_ledger, "instance_id_of", lambda a: 7 if a is alert else None)
-    monkeypatch.setattr(card_details, "held_payload", lambda d: CALL if d == 7 else None)
+    seen: list[tuple[int, int | None, bool]] = []
+
+    def _payload(d: int, *, viewer_id: int | None, principal: bool) -> dict[str, Any] | None:
+        seen.append((d, viewer_id, principal))
+        return CALL if d == 7 else None
+
+    monkeypatch.setattr(card_details, "held_payload", _payload)
     data: dict[str, Any] = {"proposals": [
         {"alert_id": 1, "source": decision_ledger.DECISION_ALERT_SOURCE, "headline": "Call to Logan Brooks"},
         # Not a held step's card: never read.
         {"alert_id": 2, "source": "triage", "headline": "Acme wrote in"},
     ]}
-    out = today_route._with_held_steps(data, NY)
+    out = today_route._with_held_steps(data, NY, viewer_id=4, principal=True)
     assert "Thu Dec 3, 10:30 AM" in out["proposals"][0]["step"]
     assert "step" not in out["proposals"][1]
     assert "step" not in data["proposals"][0]  # the snapshot itself is left as it was
+    assert seen == [(7, 4, True)]
+    # The whole-company header (no reader) never reads a held step.
+    assert today_route._with_held_steps(data, NY, viewer_id=None, principal=False) is data
+    assert len(seen) == 1
+
+
+def test_only_who_may_open_the_decision_gets_its_step(tmp_path: Path) -> None:
+    from openexecutive.memory import decision_ledger, episodic
+    from openexecutive.orchestrator import card_details
+
+    db = tmp_path / "held.db"
+    episodic.initialize_db(db)
+    decision = decision_ledger.create_decision_instance(
+        decision_class="take_the_lead_action", department="", originating_session_id=None,
+        proposed_payload={**CALL, "requested_by_person_id": 4}, idempotency_key=None,
+        gate_mode="", approver_person_id=5, confidence=None, db_path=db,
+    )
+
+    def read(viewer_id: int | None, principal: bool) -> dict[str, Any] | None:
+        with pytest.MonkeyPatch.context() as mp:
+            real = decision_ledger.get_decision_instance
+            mp.setattr(decision_ledger, "get_decision_instance", lambda i: real(i, db_path=db))
+            return card_details.held_payload(decision, viewer_id=viewer_id, principal=principal)
+
+    assert read(4, False) is not None  # asked for it
+    assert read(5, False) is not None  # its OK is theirs
+    assert read(None, True) is not None  # the principal
+    assert read(9, False) is None  # anyone else
+    assert read(None, False) is None
 
 
 def test_now_is_a_time_not_a_window(monkeypatch: pytest.MonkeyPatch) -> None:

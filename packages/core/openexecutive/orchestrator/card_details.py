@@ -895,9 +895,11 @@ def step_words(payload: dict[str, Any], zone: tzinfo | None = None) -> str:
     return line if len(line) <= _STEP_WORDS_MAX else line[: _STEP_WORDS_MAX - 1].rstrip() + "…"
 
 
-def held_payload(decision_id: int) -> dict[str, Any] | None:
-    """A held step's stored payload by its decision, or None when it can't
-    be read."""
+def held_payload(decision_id: int, *, viewer_id: int | None, principal: bool) -> dict[str, Any] | None:
+    """A held step's stored payload by its decision, for a reader who may
+    open that decision: the principal, or the person who asked for it or
+    whose OK it waits for (as ``GET /decisions/{id}``). None for anyone
+    else, or when it can't be read."""
     from openexecutive.memory.decision_ledger import get_decision_instance
 
     try:
@@ -905,7 +907,14 @@ def held_payload(decision_id: int) -> dict[str, Any] | None:
         payload = json.loads(instance.proposed_payload_json or "") if instance is not None else None
     except Exception:
         return None
-    return payload if isinstance(payload, dict) else None
+    if not isinstance(payload, dict) or instance is None:
+        return None
+    if principal:
+        return payload
+    asker = payload.get("requested_by_person_id") or payload.get("asked_by_person_id")
+    if viewer_id is not None and viewer_id in (instance.approver_person_id, asker):
+        return payload
+    return None
 
 
 def held_top(decision_id: int, viewer_id: int | None) -> dict[str, str] | None:

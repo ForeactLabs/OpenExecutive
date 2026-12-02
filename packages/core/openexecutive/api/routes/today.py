@@ -2649,7 +2649,9 @@ def _header_context(
     )
     standing_facts = render_facts_for_prompt(reader=facts_reader)
 
-    today_data = _with_held_steps(today_data, tz)
+    today_data = _with_held_steps(
+        today_data, tz, viewer_id=getattr(viewer, "id", None), principal=own,
+    )
 
     def render(activity: list[dict[str, Any]]) -> HeaderContext:
         return render_header_context(
@@ -2690,11 +2692,16 @@ def _header_context(
     return ctx.text, activity
 
 
-def _with_held_steps(today_data: dict[str, Any], tz: tzinfo) -> dict[str, Any]:
+def _with_held_steps(
+    today_data: dict[str, Any], tz: tzinfo, *, viewer_id: int | None, principal: bool,
+) -> dict[str, Any]:
     """``today_data`` with each held step's card carrying what the step does
     (``card_details.step_words``) under ``step``, so Right now can say what
     the decision is: a held step's own title is often only "Call to Dana".
-    The proposals are already the reader's own. Never raises."""
+    Only for a reader who may open that step's decision (``held_payload``):
+    the whole-company header gets none. Never raises."""
+    if not principal and viewer_id is None:
+        return today_data
     from openexecutive.alerts.store import get_alert
     from openexecutive.memory.decision_ledger import DECISION_ALERT_SOURCE, instance_id_of
     from openexecutive.orchestrator.card_details import held_payload, step_words
@@ -2714,7 +2721,10 @@ def _with_held_steps(today_data: dict[str, Any], tz: tzinfo) -> dict[str, Any]:
             try:
                 alert = get_alert(alert_id)
                 decision = instance_id_of(alert) if alert is not None else None
-                payload = held_payload(decision) if decision is not None else None
+                payload = (
+                    held_payload(decision, viewer_id=viewer_id, principal=principal)
+                    if decision is not None else None
+                )
                 step = step_words(payload, tz) if payload else ""
             except Exception:
                 logger.warning("today: couldn't read a held step for Right now", exc_info=True)
