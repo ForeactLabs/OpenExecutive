@@ -616,6 +616,8 @@ def _retitle(card: Alert, title: str, db_path: Path | None = None) -> None:
         ensure_schema(conn)
         took = conn.execute(
             "UPDATE alert_card_options SET titled_from = COALESCE(titled_from, ?), titled = ? "
+            # Not while the card's headline is the line already kept (a later
+            # fill leaves it be); a headline something else brought is not it.
             "WHERE alert_id = ? AND (titled IS NULL OR titled != ?) "
             # Only while the card still says what the line was written from.
             "AND EXISTS (SELECT 1 FROM alerts WHERE id = ? AND headline = ?)",

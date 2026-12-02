@@ -1160,6 +1160,13 @@ async def test_a_card_about_what_came_in_is_titled_with_its_line(db: Path, optio
     await card_talk.fill(joined, db_path=db)
     last = alert_store.get_alert(aid, db)
     assert last is not None and last.headline == "Kyle Reed asks about Friday"
+    # ...also when the line written for it is the one it had before.
+    alert_store.update_alert_content(aid, headline="Re: Re: Re: Thursday?", db_path=db)
+    joined = alert_store.get_alert(aid, db)
+    assert joined is not None
+    await card_talk.fill(joined, db_path=db)
+    last = alert_store.get_alert(aid, db)
+    assert last is not None and last.headline == "Kyle Reed asks about Friday"
 
 
 async def test_only_a_card_about_what_came_in_is_retitled(db: Path, options_model: dict[str, Any]) -> None:
