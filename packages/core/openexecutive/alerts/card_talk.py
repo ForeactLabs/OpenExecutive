@@ -830,7 +830,8 @@ def fill_new(alert_id: int, *, db_path: Path | None = None) -> None:
         _TASKS.add(task)
         task.add_done_callback(_TASKS.discard)
         _NEW[alert_id] = task
-        task.add_done_callback(lambda _t: _NEW.pop(alert_id, None))
+        # Only its own entry: a call started for the card since stays.
+        task.add_done_callback(lambda t: _NEW.pop(alert_id, None) if _NEW.get(alert_id) is t else None)
     except Exception:
         logger.warning("card options: couldn't start for new card %s", alert_id, exc_info=True)
 

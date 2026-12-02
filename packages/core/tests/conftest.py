@@ -141,6 +141,8 @@ def _no_card_answers_model(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(card_talk, "_MISSED", {})
     monkeypatch.setattr(card_talk, "_FILLING", set())
     monkeypatch.setattr(card_talk, "_IN", set())
+    monkeypatch.setattr(card_talk, "_NEW", {})
+    monkeypatch.setattr(card_talk, "_ONCE_MORE", set())
 
 
 @pytest.fixture(autouse=True)
