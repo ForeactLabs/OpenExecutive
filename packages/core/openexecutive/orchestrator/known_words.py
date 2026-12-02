@@ -252,6 +252,10 @@ def note_said(answer: Any, messages: Any, session: Any = None) -> int:
 
         if not _team_speaking(session) or outside_content.reads_came_back_clean() is False:
             return 0
+        # The turn before this one read something the check flagged: this
+        # answer may be about it ("what does that line say, fixed up?").
+        if outside_content.pending_flags(session):
+            return 0
         written: list[str] = []
         for block in answer if isinstance(answer, list) else []:
             if not isinstance(block, dict):
