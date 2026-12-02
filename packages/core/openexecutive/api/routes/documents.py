@@ -141,7 +141,7 @@ async def upload_document(
     try:
         # Inside the try, so a client gone while waiting still has its
         # staged file removed.
-        who = _who(request)
+        who = await _who(request)
         await name_lock.acquire()
         locked = True
         from openexecutive.config import get_settings
@@ -334,15 +334,19 @@ def _docs_dir() -> Path:
     return get_settings().company_profile_path.parent / "docs"
 
 
-def _who(request: Request | None) -> Any:
-    """Who is making this change, from the signed-in caller."""
+async def _who(request: Request | None) -> Any:
+    """Who is making this change, from the signed-in caller. The People
+    reads run off the event loop."""
     from openexecutive.knowledge.doc_record import Who, who_for_person
 
     if request is None:
         return Who()
     from openexecutive.api.routes.chat import _resolve_caller_person_id
 
-    return who_for_person(_resolve_caller_person_id(request))
+    def look_up() -> Any:
+        return who_for_person(_resolve_caller_person_id(request))
+
+    return await asyncio.to_thread(look_up)
 
 
 def _log_change(
@@ -436,7 +440,7 @@ async def get_earlier_document(entry_id: str) -> CompanyDocContent:
     from openexecutive.knowledge.isolated import IsolatedError
     from openexecutive.knowledge.loader import extract_text_from_file_async
 
-    entry, path = _earlier_or_404(entry_id)
+    entry, path = await asyncio.to_thread(_earlier_or_404, entry_id)
     filename = str(entry["filename"])
     # Read through a copy named like the document: the readers pick the
     # parser by the file's own suffix.
@@ -464,13 +468,13 @@ async def put_back_earlier_document(
     from openexecutive.knowledge.loader import UPLOAD_DOMAINS, ingest_file
     from openexecutive.knowledge.store import ChromaDBStore
 
-    entry, _path = _earlier_or_404(entry_id)
+    entry, _path = await asyncio.to_thread(_earlier_or_404, entry_id)
     filename = str(entry["filename"])
     docs_dir = _docs_dir()
-    who = _who(request)
+    who = await _who(request)
     async with doc_record.lock_for(filename):
         # Read again under the lock: another change may have used it up.
-        entry, path = _earlier_or_404(entry_id)
+        entry, path = await asyncio.to_thread(_earlier_or_404, entry_id)
         domain = entry.get("domain") if entry.get("domain") in UPLOAD_DOMAINS else "general"
         with tempfile.TemporaryDirectory() as tmp:
             # Staged before anything changes, so the copy being put back is
@@ -542,11 +546,11 @@ async def delete_earlier_document(
     """Delete an earlier copy for good, like deleting a document."""
     from openexecutive.knowledge import doc_record
 
-    entry, _path = _earlier_or_404(entry_id)
+    entry, _path = await asyncio.to_thread(_earlier_or_404, entry_id)
     filename = str(entry["filename"])
     async with doc_record.lock_for(filename):
         await asyncio.to_thread(doc_record.forget_earlier, _docs_dir(), entry_id)
-    _log_change("discarded", filename, _who(request), earlier_id=entry_id)
+    _log_change("discarded", filename, await _who(request), earlier_id=entry_id)
     return {"deleted": entry_id}
 
 
@@ -795,7 +799,7 @@ async def delete_document(
     # Kept as an earlier copy first, so it can be put back.
     from openexecutive.knowledge import doc_record
 
-    who = _who(request)
+    who = await _who(request)
     async with doc_record.lock_for(safe):
         if not path.exists():
             raise HTTPException(status_code=404, detail="Document not found")
