@@ -991,6 +991,7 @@ async def _keep(files: dict[str, bytes], paths: dict[str, Path] | None = None) -
         await asyncio.to_thread((folder / name).write_bytes, data)
         sizes[name] = len(data)
     small = dict(files)
+    unread: list[str] = []
     for name, path in (paths or {}).items():
         await asyncio.to_thread(os.replace, path, folder / name)
         sizes[name] = (await asyncio.to_thread((folder / name).stat)).st_size
@@ -1000,7 +1001,11 @@ async def _keep(files: dict[str, bytes], paths: dict[str, Path] | None = None) -
         if (sizes[name] <= conversation_files.MAX_FILE_BYTES
                 and sum(map(len, small.values())) + sizes[name] <= held):
             small[name] = await asyncio.to_thread((folder / name).read_bytes)
+        else:
+            unread.append(name)
     session_id = getattr(current_session.get(), "session_id", None)
+    # A file too big to read here still replaces an older one of its name.
+    await asyncio.to_thread(conversation_files.drop, str(session_id) if session_id else None, unread)
     from openexecutive.orchestrator.file_refs import turn_used_mail_files
     from openexecutive.workflows.turn_files import safe_name
 

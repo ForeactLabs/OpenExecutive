@@ -757,6 +757,30 @@ def test_streamed_files_read_for_the_conversation_stay_under_the_inline_cap(
     assert read == [{"a.txt": b"aaaa"}]
 
 
+def test_a_streamed_file_too_big_to_keep_drops_the_older_copy_of_its_name(
+    company: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import types
+
+    import httpx
+
+    from openexecutive.orchestrator import conversation_files
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    assert conversation_files.keep("s1", {"report.csv": b"old"}) == ["report.csv"]
+    monkeypatch.setattr(python_job, "_MAX_OUTPUT_BYTES", 2)
+    _runner(monkeypatch, lambda r: httpx.Response(200, content=_streamed_reply(
+        {"result": "ok"}, [("report.csv", b"newer")],
+    )))
+    token = current_session.set(types.SimpleNamespace(session_id="s1"))
+    try:
+        [entry] = _run({"code": "make()"})["files"]
+    finally:
+        current_session.reset(token)
+    assert "handle" not in entry
+    assert not (conversation_files._folder("s1") / "report.csv").exists()
+
+
 @pytest.mark.parametrize(("listed", "cut", "message"), [
     (None, 3, "cut off on the way back"),
     ([["a.bin", -1]], 0, "listed result files it couldn't send"),
