@@ -621,8 +621,13 @@ def _retitle(card: Alert, title: str, db_path: Path | None = None) -> None:
             "AND EXISTS (SELECT 1 FROM alerts WHERE id = ? AND headline = ?)",
             (card.headline or "", title, card.id, card.headline or "", card.id, card.headline or ""),
         ).rowcount
-    if took:
-        store.update_alert_content(card.id, headline=title, db_path=db_path)
+        if took:
+            # In the same write, and only over that headline: one a newer
+            # card brought meanwhile stays.
+            conn.execute(
+                "UPDATE alerts SET headline = ? WHERE id = ? AND headline = ?",
+                (title, card.id, card.headline or ""),
+            )
 
 
 async def _call_model(turn: str) -> dict[str, Any]:
