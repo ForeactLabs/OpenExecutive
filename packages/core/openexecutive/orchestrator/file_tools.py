@@ -320,15 +320,23 @@ async def _documents(item: Any, name: str) -> dict[str, Any]:
         raise SaveFailed(
             "Documents take only PDF, Word, Excel, CSV, Markdown and text files."
         )
+    from openexecutive.config import get_settings
     from openexecutive.knowledge.doc_record import lock_for
+    from openexecutive.orchestrator.mail_file_save import _free_name
 
-    # Under the name's lock, so a save and an upload of the same name can't
-    # both take it (``knowledge.doc_record``).
-    async with lock_for(name):
-        return await _documents_locked(item, name, suffix)
+    docs = get_settings().company_profile_path.parent / "docs"
+    docs.mkdir(parents=True, exist_ok=True)
+    # Under the lock of the name it is written as, checked again once held,
+    # so a save and an upload of that name can't both take it
+    # (``knowledge.doc_record``).
+    while True:
+        free = _free_name(name, {p.name.lower() for p in docs.iterdir()})
+        async with lock_for(free):
+            if not (docs / free).exists():
+                return await _documents_locked(item, docs, free, suffix)
 
 
-async def _documents_locked(item: Any, name: str, suffix: str) -> dict[str, Any]:
+async def _documents_locked(item: Any, docs: Any, name: str, suffix: str) -> dict[str, Any]:
     import asyncio
     import tempfile
     from pathlib import Path
@@ -337,11 +345,8 @@ async def _documents_locked(item: Any, name: str, suffix: str) -> dict[str, Any]
     from openexecutive.knowledge.isolated import IsolatedError
     from openexecutive.knowledge.loader import ingest_file
     from openexecutive.knowledge.store import ChromaDBStore
-    from openexecutive.orchestrator.mail_file_save import SaveFailed, _free_name
+    from openexecutive.orchestrator.mail_file_save import SaveFailed
 
-    docs = get_settings().company_profile_path.parent / "docs"
-    docs.mkdir(parents=True, exist_ok=True)
-    name = _free_name(name, {p.name.lower() for p in docs.iterdir()})
     # Staged next to the documents, so the move into place stays on one
     # filesystem; written there before it is indexed, so the index never
     # holds a document that isn't on disk.
