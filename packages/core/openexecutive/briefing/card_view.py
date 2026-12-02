@@ -539,8 +539,11 @@ def card_view(
     else:
         primary = rerun or nudge or workflow
 
-    # Got it is all there is to do with it: reading it is the same.
-    only_to_know = got_it and primary is dismiss
+    # Got it is all there is to do with it, so reading it is the same: never
+    # a card that still offers a step (a nudge, a run, a link to open).
+    only_to_know = got_it and primary is dismiss and not any(
+        (rerun, open_run, nudge, workflow, edit_approve, open_in_app)
+    )
     buttons: list[CardButton] = []
     if primary is not None:
         buttons.append(primary.model_copy(update={"place": "primary"}))
