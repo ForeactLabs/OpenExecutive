@@ -337,21 +337,25 @@ def _signature(conn: sqlite3.Connection, tables: set[str]) -> str:
         ("history_notes", "count(*), coalesce(max(id), 0), coalesce(max(corrected_at), ''), coalesce(min(expires_at), '')"),
         ("facts", "count(*), coalesce(max(id), 0), sum(status = 'active'), coalesce(sum(length(statement)), 0)"),
         ("worked_out", "count(*), coalesce(max(id), 0), coalesce(sum(length(subject) + length(figure)), 0)"),
-        ("sessions", "count(*), coalesce(max(updated_at), ''), coalesce(sum(length(title)), 0)"),
+        # Not a chat's last-used time and not every message: an ordinary turn
+        # changes both and no link, and would make every lookup build again.
+        ("sessions", "count(*), coalesce(sum(length(title)), 0), coalesce(sum(topic_id), 0)"),
         ("chat_topics", "count(*), coalesce(max(id), 0), coalesce(sum(length(name) + length(coalesce(area, ''))), 0)"),
         ("chat_topic_people", "count(*), coalesce(sum(person_id), 0)"),
-        ("chat_messages", "count(*), coalesce(max(id), 0)"),
+        ("chat_messages WHERE role = 'assistant' AND sources IS NOT NULL", "count(*), coalesce(max(id), 0)"),
     )
     parts: list[Any] = [FORMAT, datetime.now(UTC).date().isoformat()]
     for table, select in probes:
-        if table not in tables:
+        name = table.split()[0]
+        if name not in tables:
             parts.append(None)
             continue
         try:
             parts.append(list(conn.execute(f"SELECT {select} FROM {table}").fetchone()))  # noqa: S608 - fixed probes
         except sqlite3.Error:
-            # A database from before one of these columns: count the rows.
-            parts.append(list(conn.execute(f"SELECT count(*) FROM {table}").fetchone()))  # noqa: S608
+            # A database from before one of these columns: count the rows
+            # (or, where the probe filters on the column, nothing links).
+            parts.append(None if name != table else list(conn.execute(f"SELECT count(*) FROM {name}").fetchone()))  # noqa: S608
     return hashlib.sha256(json.dumps(parts, default=str).encode()).hexdigest()
 
 
@@ -477,12 +481,19 @@ def rebuild(*, db_path: Path | None = None, now: datetime | None = None) -> int:
     moment = (now or datetime.now(UTC)).astimezone(UTC).isoformat()
     conn = _connect(db_path)
     try:
-        conn.execute("BEGIN IMMEDIATE")
+        # The write lock is held only for the two short writes, never for
+        # the scan between them: chat, audit and note writes share this file.
         tables = _tables(conn)
+        # Taken before the scan, so a row that changes during it makes the
+        # next lookup build again.
+        signature = _signature(conn, tables)
         people = _read_people(conn, tables)
         companies = _company_of(people)
+        conn.execute("BEGIN IMMEDIATE")
         things = _sync_things(conn, companies, moment)
+        conn.commit()
         links = _make_links(conn, tables, Names(people, things), companies, moment)
+        conn.execute("BEGIN IMMEDIATE")
         conn.execute(f"DELETE FROM {LINKS_TABLE} WHERE made_by = ?", (MADE_BY_CODE,))  # noqa: S608
         conn.executemany(
             f"INSERT OR IGNORE INTO {LINKS_TABLE} "  # noqa: S608
@@ -492,7 +503,7 @@ def rebuild(*, db_path: Path | None = None, now: datetime | None = None) -> int:
         conn.execute(
             f"INSERT INTO {META_TABLE} (key, value) VALUES ('signature', ?) "  # noqa: S608
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            (_signature(conn, tables),),
+            (signature,),
         )
         conn.commit()
         return len(links)

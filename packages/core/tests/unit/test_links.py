@@ -228,6 +228,24 @@ def test_the_index_follows_the_rows(roster: SimpleNamespace) -> None:
     assert set(links.names().things) == {"southwind"}
 
 
+def test_an_ordinary_turn_does_not_make_the_links_again(roster: SimpleNamespace) -> None:
+    _chat("c1", roster.principal, "Chat")
+    assert links.ensure_fresh()
+    with patch.object(links, "rebuild", wraps=links.rebuild) as made:
+        session_store.save_message("c1", "user", "another question")
+        session_store.save_message("c1", "assistant", "another answer")
+        assert links.ensure_fresh()
+        assert made.call_count == 0
+        # A reply that cited a document is a new link.
+        session_store.save_message(
+            "c1", "assistant", "see the plan",
+            sources=json.dumps({"sources": [{"kind": "document", "title": "Plan.pdf", "url": ""}]}),
+        )
+        assert links.ensure_fresh()
+        assert made.call_count == 1
+    assert links.documents_cited(["c1"]) == ["Plan.pdf"]
+
+
 def test_a_rebuild_keeps_a_link_someone_made(roster: SimpleNamespace) -> None:
     conn = links._connect(None)
     conn.execute(
