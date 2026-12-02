@@ -159,6 +159,11 @@ def _words(text: str) -> list[str]:
     return _WORD.findall(text or "")
 
 
+def _own(text: str) -> str:
+    """``text`` without a possessive ending: "Lee's" -> "Lee"."""
+    return text[:-2] if text.endswith(("'s", "’s", "'S", "’S")) else text
+
+
 @dataclass(frozen=True)
 class _Person:
     id: int
@@ -270,15 +275,21 @@ class Names:
         if not words:
             return set(), set()
         people: set[int] = set()
-        things = {self._thing_words[w.strip(".")] for w in words if w.strip(".") in self._thing_words}
+        things: set[int] = set()
+        # A name is found as written and as a possessive ("Dana Lee's").
+        for w in words:
+            for form in (w.strip("."), _own(w).strip(".")):
+                if form in self._thing_words:
+                    things.add(self._thing_words[form])
         folded = [w.casefold().strip(".") for w in words]
         for size in self._phrase_sizes:
             for start in range(len(folded) - size + 1):
                 phrase = " ".join(folded[start:start + size])
-                if phrase in self._person_phrases:
-                    people.add(self._person_phrases[phrase])
-                if phrase in self._thing_phrases:
-                    things.add(self._thing_phrases[phrase])
+                for form in (phrase, _own(phrase)):
+                    if form in self._person_phrases:
+                        people.add(self._person_phrases[form])
+                    if form in self._thing_phrases:
+                        things.add(self._thing_phrases[form])
         return people, things
 
 

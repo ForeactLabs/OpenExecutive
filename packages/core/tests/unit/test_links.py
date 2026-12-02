@@ -228,6 +228,15 @@ def test_a_one_word_company_is_matched_only_as_written(roster: SimpleNamespace) 
     assert _links(links.KIND_FACT, proper.id) == {(links.KIND_THING, str(_company("Target")), links.REL_NAMES)}
 
 
+def test_a_possessive_still_names_them(roster: SimpleNamespace) -> None:
+    fact, _ = facts.record_fact(subject="Renewal", statement="Dana Lee's renewal slips to Q3; Northwind’s pricing holds.",
+                                source_quote="slips to Q3")
+    links.rebuild()
+    assert _links(links.KIND_FACT, fact.id) == {
+        ("person", str(roster.dana), "names"), ("thing", str(_company("Northwind")), "names"),
+    }
+
+
 def test_a_first_name_alone_in_free_text_links_nobody(roster: SimpleNamespace) -> None:
     fact, _ = facts.record_fact(subject="Dinner", statement="Dana prefers Thursdays.", source_quote="Thursdays")
     links.rebuild()
