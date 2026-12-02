@@ -589,19 +589,21 @@ async def put_back_earlier_document(
                 raise
 
         # Bookkeeping only: the put-back has gone through either way.
+        # Logged first, and the bookkeeping run to its end: a request
+        # cancelled now still leaves who did it.
+        _log_change(
+            "put_back",
+            filename,
+            who,
+            earlier_id=entry_id,
+            set_aside_id=replaced["id"] if replaced else None,
+        )
         try:
-            await asyncio.to_thread(doc_record.forget_earlier, docs_dir, entry_id)
-            await asyncio.to_thread(doc_record.record_put_back, docs_dir, entry, who)
+            await _through(doc_record.forget_earlier, docs_dir, entry_id)
+            await _through(doc_record.record_put_back, docs_dir, entry, who)
         except Exception:
             logger.exception("documents: couldn't record putting back %r", filename)
     await asyncio.to_thread(doc_record.prune_quietly, docs_dir)
-    _log_change(
-        "put_back",
-        filename,
-        who,
-        earlier_id=entry_id,
-        set_aside_id=replaced["id"] if replaced else None,
-    )
     return DocumentUploadResponse(
         filename=filename, chunks_indexed=chunks_indexed, domain=str(domain), status="indexed"
     )
@@ -617,11 +619,12 @@ async def delete_earlier_document(
 
     entry, _path = await asyncio.to_thread(_earlier_or_404, entry_id)
     filename = str(entry["filename"])
+    who = await _who(request)
     async with doc_record.lock_for(filename):
         # Read again under the lock: a put-back may have used it up.
         await asyncio.to_thread(_earlier_or_404, entry_id)
-        await asyncio.to_thread(doc_record.forget_earlier, _docs_dir(), entry_id)
-    _log_change("discarded", filename, await _who(request), earlier_id=entry_id)
+        await _through(doc_record.forget_earlier, _docs_dir(), entry_id)
+        _log_change("discarded", filename, who, earlier_id=entry_id)
     return {"deleted": entry_id}
 
 
@@ -907,6 +910,6 @@ async def delete_document(
             if kept:
                 await asyncio.to_thread(doc_record.undo_keep, docs_dir, kept)
             raise
+        _log_change("removed", safe, who, set_aside_id=kept["id"] if kept else None)
     await asyncio.to_thread(doc_record.prune_quietly, docs_dir)
-    _log_change("removed", safe, who, set_aside_id=kept["id"] if kept else None)
     return {"deleted": safe, "earlier_id": kept["id"] if kept else None}
