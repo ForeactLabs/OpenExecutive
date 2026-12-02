@@ -709,14 +709,37 @@ _MISSED: dict[int, float] = {}
 _TASKS: set[asyncio.Task[None]] = set()
 
 
+def _lost_title(cards: list[Alert], db_path: Path | None = None) -> set[int]:
+    """The cards about what came in whose title is no longer the line kept
+    for them: something else replaced it (a newer card that joined) and no
+    call wrote it again. Never raises."""
+    ids = [c.id for c in cards if c.id is not None and came_in(c)]
+    if not ids:
+        return set()
+    try:
+        with _get_conn(db_path) as conn:
+            ensure_schema(conn)
+            rows = conn.execute(
+                "SELECT o.alert_id FROM alert_card_options o JOIN alerts a ON a.id = o.alert_id "
+                f"WHERE o.alert_id IN ({','.join('?' * len(ids))}) AND o.titled IS NOT NULL AND o.titled != a.headline",
+                ids,
+            ).fetchall()
+        return {int(r["alert_id"]) for r in rows}
+    except Exception:
+        logger.warning("card options: couldn't check title lines", exc_info=True)
+        return set()
+
+
 def fill_soon(cards: list[Alert], talk: dict[int, CardTalk]) -> None:
     """Start writing options for the cards that take them and have none for
     their plan yet, in the background; a page shows them the next time it
-    reads the card. Never raises."""
+    reads the card. A card about what came in that lost its title line is
+    written again the same way. Never raises."""
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return
+    lost = _lost_title(cards)
     for card in cards:
         if len(_FILLING) >= FILL_AT_ONCE:
             return
@@ -726,13 +749,13 @@ def fill_soon(cards: list[Alert], talk: dict[int, CardTalk]) -> None:
         if time.monotonic() - _MISSED.get(cid, float("-inf")) < RETRY_AFTER_S:
             continue
         have = talk.get(cid)
-        if have is not None and have.written:
+        if have is not None and have.written and cid not in lost:
             continue
         _FILLING.add(cid)
 
         async def run(c: Alert = card, i: int = cid) -> None:
             try:
-                if await fill(c) is not None or _moved_on(c):
+                if (await fill(c) is not None and not _lost_title([c])) or _moved_on(c):
                     # Written, or the plan changed meanwhile: the new plan
                     # is written on the next read, with no wait.
                     _MISSED.pop(i, None)
@@ -770,10 +793,14 @@ def fill_new(alert_id: int, *, db_path: Path | None = None) -> None:
         # carries the line): any other card is written when first read.
         if not (kind_of(card) == "ask" or (came_in(card) and kind_of(card) != "none")):
             return
-        if alert_id in _FILLING or alert_id in _IN:
+        if alert_id in _IN:
             # Being written now, from what it said a moment ago (a newer
             # card just joined it): written once more when that is done.
             _ONCE_MORE.add(alert_id)
+            return
+        if alert_id in _FILLING:
+            # A read is writing it; a title it loses meanwhile is written
+            # again on the next read (``_lost_title``).
             return
         # A card about what came in has its own allowance (``_IN``), apart
         # from every other card's: neither costs the other its place.

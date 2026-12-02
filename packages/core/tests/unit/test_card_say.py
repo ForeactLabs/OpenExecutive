@@ -1267,6 +1267,25 @@ async def test_a_card_joined_while_it_is_written_is_written_once_more(
     assert card is not None and card.headline == "Kyle Reed wants to know if Thursday works"
 
 
+async def test_a_card_that_lost_its_title_line_gets_it_back_on_a_read(db: Path, options_model: dict[str, Any]) -> None:
+    import asyncio
+
+    options_model["data"] = {"happened": "Kyle wrote.", "title": "Kyle Reed wants to know if Thursday works"}
+    aid = _card(db, "Thursday?", source="email")
+    await asyncio.gather(*card_talk._TASKS)
+    # A newer card joined it and no call wrote its line again (none had a place).
+    alert_store.update_alert_content(aid, headline="Re: Re: Thursday?", db_path=db)
+    card = alert_store.get_alert(aid, db)
+    assert card is not None and card_talk._lost_title([card], db) == {aid}
+    talk = card_talk.read([card], db_path=db)
+    assert talk[aid].written
+    card_talk.fill_soon([card], talk)
+    await asyncio.gather(*card_talk._TASKS)
+    card = alert_store.get_alert(aid, db)
+    assert card is not None and card.headline == "Kyle Reed wants to know if Thursday works"
+    assert not card_talk._lost_title([card], db)
+
+
 async def test_a_source_added_to_what_came_in_is_titled(
     db: Path, options_model: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
