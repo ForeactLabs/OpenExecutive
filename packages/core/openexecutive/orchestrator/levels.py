@@ -439,8 +439,8 @@ def acts(tool: str, tool_input: Any) -> bool:
 # turn read: opening it in the person's signed-in browser, or opening some
 # links and not others, is how a planted instruction would act or carry
 # words out. Research is not a look (its synthesis can message people and
-# schedule follow-ups), and a connected app's tool keeps its own bar: its
-# arguments go to whatever server sits behind it, whatever its name says.
+# schedule follow-ups), and a connected app's look-up has its own answer
+# (``app_read_runs`` below).
 # This is the one place that says what a look is; features ask ``look_runs``
 # and keep no list of their own.
 PAGE_OPENS: frozenset[str] = frozenset({"browser_navigate", "browser_open_tab"})
@@ -475,6 +475,72 @@ def look_runs(tool: str, tool_input: Any, *, suspect: bool = True) -> bool:
         return outside_content.own_link(url)
     except Exception:
         logger.debug("levels: couldn't tell whether a look carries on", exc_info=True)
+        return False
+
+
+# A look-up in a connected app (a ``call_tool`` whose tool only reads,
+# ``acts``) sends, shares and changes nothing: its words go to the app the
+# person connected, which already holds their data, so it carries on after
+# any read, on every level, like the Google and Microsoft 365 reads always
+# have. Not when it carries a web address the person didn't type: an app
+# that fetches an address would take the turn's words anywhere. This is the
+# one answer for it; the mail rule and the outside-read rule both ask it.
+_ADDRESS_KEY = re.compile(r"url|uri|href|link|endpoint|webhook|host|domain")
+# A tool (or its server) named for reaching the web is not a look-up in the
+# app's own data, whatever it is given.
+_FETCH_NAME = re.compile(r"fetch|url|uri|http|web|brows|crawl|scrap|download|navigat|visit|curl|proxy", re.IGNORECASE)
+
+
+def _addresses(value: Any, key: str = "", depth: int = 0) -> list[str]:
+    """Every string in a call's arguments that names somewhere to fetch: a
+    value under a key that says so, or one that reads like a web address."""
+    if depth > 8:
+        return ["?"]
+    if isinstance(value, dict):
+        return [a for k, v in value.items() for a in _addresses(v, str(k), depth + 1)]
+    if isinstance(value, list):
+        return [a for v in value for a in _addresses(v, key, depth + 1)]
+    if not isinstance(value, str) or not value.strip():
+        return []
+    text = value.strip()
+    if text[:1] in "{[":
+        try:
+            return _addresses(json.loads(text), key, depth + 1)
+        except (ValueError, RecursionError):
+            pass
+    lowered = text.lower()
+    named = bool(_ADDRESS_KEY.search(re.sub(r"[^a-z]", "", key.lower())))
+    if named or "://" in lowered or lowered.startswith(("//", "www.")):
+        return [text]
+    return []
+
+
+def app_read_runs(call_input: Any) -> bool:
+    """Whether a ``call_tool`` input is a connected app's look-up that
+    carries on after the turn read someone's mail or text from outside: a
+    tool that only reads, with no web address in its arguments but one the
+    person wrote in their own message (``outside_content.own_link``). Never
+    raises; fails closed (False: the feature's own rule goes on as before)."""
+    try:
+        if not isinstance(call_input, dict):
+            return False
+        named = call_input.get("name")
+        if not isinstance(named, str) or not named or acts("call_tool", call_input):
+            return False
+        if _FETCH_NAME.search(named):
+            return False
+        arguments = call_input.get("arguments")
+        if isinstance(arguments, str):
+            arguments = json.loads(arguments) if arguments.strip() else {}
+        if arguments is None:
+            return True
+        if not isinstance(arguments, dict):
+            return False
+        from openexecutive.orchestrator import outside_content
+
+        return all(outside_content.own_link(a) for a in _addresses(arguments))
+    except Exception:
+        logger.debug("levels: couldn't tell whether a look-up carries on", exc_info=True)
         return False
 
 

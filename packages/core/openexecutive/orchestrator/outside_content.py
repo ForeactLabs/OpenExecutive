@@ -1715,7 +1715,14 @@ def outside_withholds(tool_name: str, tool_input: Any, *, pending: Any = ()) -> 
 
         return not speaker_named_contact(tool_input)
     if tool_name == "call_tool":
-        return not outside_allows_mcp_call(tool_input)
+        if outside_allows_mcp_call(tool_input):
+            return False
+        # A connected app's look-up carries on too (``levels.app_read_runs``).
+        # Never for mail from someone not in People: the one asking there is
+        # the sender, and the reply is theirs to read.
+        from openexecutive.orchestrator import levels
+
+        return answers_off_team_mail() or not levels.app_read_runs(tool_input)
     from openexecutive.delegation.lockdown import mail_touched_withholds
 
     return mail_touched_withholds(tool_name, tool_input)
