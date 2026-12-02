@@ -2194,8 +2194,8 @@ def _own_line(tool_input: dict[str, Any]) -> str:
     from openexecutive.orchestrator import turn_live
 
     # The model's words: one line, no control or direction marks.
-    said = turn_live.plain_line(tool_input.get("doing"), 101)
-    return said.removesuffix("…") if len(said) < 101 else said
+    said = turn_live.plain_line(tool_input.get("doing"), 102).removesuffix("…")
+    return said if len(said) <= 100 else said[:99].rstrip() + "…"
 
 
 def _page_words(url: Any, *, path: bool = True) -> str:

@@ -411,9 +411,10 @@ def plain(tool: str, tool_input: Any) -> list[dict[str, Any]]:
             from openexecutive.orchestrator.take_the_lead import _when_words
 
             at = _when_words(value)
-            if at and "When" not in seen:
-                out.append({"field": "When", "value": at})
-                seen.add("When")
+            if at:
+                if "When" not in seen:
+                    out.append({"field": "When", "value": at})
+                    seen.add("When")
                 continue
         if norm in _PEOPLE_IDS and value not in (None, "", [], {}):
             names = _names(value)
