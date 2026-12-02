@@ -3152,6 +3152,7 @@ def hold(
         # Who what the step makes stays private to when it runs: the same as
         # on the turn that held it (``kept_for``).
         **kept_for(),
+        **private_turn_for(),
         # Who asked, the owner included, for the card's "You asked" /
         # "Olivia asked" (``card_details.top``); a step no one asked for has
         # none and reads "I started this".
@@ -3832,11 +3833,14 @@ def asker_of(tool: str, payload: dict[str, Any]) -> int | None:
     return _asker(tool, payload)
 
 
-# The held step being carried out right now: who asked for it, and whether
-# the turn that held it was private to the principal. A step that records
+# The held step being carried out right now: who asked for it, whether the
+# turn that held it was private to the principal, and the sender whose mail
+# that turn answered when they are not in People. A step that records
 # whose it is (a note for review) reads these, since a tap runs with nobody
 # speaking. They say nothing about whether a step runs.
-_CARRIED: ContextVar[tuple[int | None, bool] | None] = ContextVar("take_the_lead_carried", default=None)
+_CARRIED: ContextVar[tuple[int | None, bool, str | None] | None] = ContextVar(
+    "take_the_lead_carried", default=None,
+)
 
 
 def carrying_out() -> bool:
@@ -3859,17 +3863,37 @@ def carried_private() -> bool:
     return carried is not None and carried[1]
 
 
+def carried_off_team_from() -> str | None:
+    """While a held step is carried out, the sender whose mail the turn that
+    held it answered, when they are not in People (``private_turn_for``);
+    None for any other turn. What such a step makes is for the principal
+    alone and names that sender, as on the turn itself."""
+    carried = _CARRIED.get()
+    return carried[2] if carried is not None else None
+
+
 def private_turn_for() -> dict[str, Any]:
-    """What a held step's card records about a turn private to the principal
-    (mail only they may read): carried out later, with no chat, what it
-    makes is still theirs alone (``carried_private``). Never raises."""
+    """What a held step's card records about its turn, for what the step
+    makes when carried out later with no chat: ``private_turn`` when the
+    turn was private to the principal (mail only they may read,
+    ``carried_private``), and ``off_team_from``, the sender, when it
+    answered mail from someone not in People (``carried_off_team_from``).
+    Fails closed: a turn that can't be read is kept private."""
     try:
+        from openexecutive.orchestrator import outside_content
         from openexecutive.orchestrator.schedule_tools import current_session
 
-        private = getattr(current_session.get(), "private_to_principal", False) is True
+        session = current_session.get()
+        kept: dict[str, Any] = {}
+        if getattr(session, "private_to_principal", False) is True:
+            kept["private_turn"] = True
+        if outside_content.answers_off_team_mail():
+            kept["private_turn"] = True
+            kept["off_team_from"] = str(getattr(session, "email_from", "") or "")[:320]
+        return kept
     except Exception:
-        return {}
-    return {"private_turn": True} if private else {}
+        logger.warning("take_the_lead: couldn't read the turn a step was held on", exc_info=True)
+        return {"private_turn": True}
 
 
 async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bool = False) -> str:
@@ -3910,7 +3934,10 @@ async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bo
         unattended=True, documents_viewer=viewer_for_person(whose if isinstance(whose, int) else None),
         private_to=kept if isinstance(kept := payload.get("private_to"), int) and not isinstance(kept, bool) else None,
     ))
-    carried = _CARRIED.set((asker, payload.get("private_turn") is True))
+    off_team = payload.get("off_team_from")
+    carried = _CARRIED.set((
+        asker, payload.get("private_turn") is True, off_team if isinstance(off_team, str) else None,
+    ))
     try:
         with (
             grant_contact_egress() if by_principal else nullcontext(),

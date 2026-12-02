@@ -941,3 +941,35 @@ def test_a_note_raised_from_its_card_is_never_asked_which_card_it_joins(
     assert instance is not None
     event = _raise_from_card(json.loads(instance.proposed_payload_json), by_principal=True)
     assert event.joins_alert_id is None
+
+
+def test_a_note_held_on_mail_from_someone_not_in_people_is_raised_as_on_that_turn(team: dict[str, Person]) -> None:
+    from openexecutive.orchestrator import outside_content as oc
+
+    session = Session(
+        session_id="s-mail", origin_channel="email", email_from="casey@else.example", sender_off_team=True,
+    )
+    token = current_session.set(session)
+    state = oc.begin_turn(session)
+    try:
+        assert oc.answers_off_team_mail()
+        held = json.loads(levels.hold(
+            "create_alert",
+            {**_NOTE, "department": "finance", "assigned_to_person_id": team["sam"].id,
+             "source": "slack", "from_address": "ceo@co.example"},
+            mcp=False, reason=levels.STRANGER, session=session,
+        ))
+    finally:
+        oc.end_turn(state)
+        current_session.reset(token)
+    instance = ledger.get_decision_instance(held["decision_instance_id"])
+    assert instance is not None and instance.approver_person_id == team["owner"].id
+    payload = json.loads(instance.proposed_payload_json)
+    assert payload["private_turn"] is True and payload["off_team_from"] == "casey@else.example"
+    # Approved with no turn: still the principal's alone, routed to no one,
+    # and from the mail's real sender, whatever the mail asked it to say.
+    event = _raise_from_card(payload, by_principal=True)
+    assert event.private is True
+    assert not (event.channel or "").startswith("department:") and event.routed_to_person_id is None
+    assert event.source == "email" and event.from_ == "casey@else.example"
+    assert ttl.carried_off_team_from() is None

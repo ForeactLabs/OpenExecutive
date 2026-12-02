@@ -398,9 +398,14 @@ async def handle_create_alert(tool_input: dict[str, Any], *, as_written: bool = 
     # (orchestrator.outside_content.SENDER).
     from openexecutive.orchestrator.outside_content import answers_off_team_mail
 
+    # A note held on such a turn and raised from its card is raised the same
+    # way (``take_the_lead.carried_off_team_from``).
+    off_team_from = take_the_lead.carried_off_team_from()
     if answers_off_team_mail():
+        off_team_from = getattr(current_session.get(), "email_from", "") or ""
+    if off_team_from is not None:
         private = True
-        sender = getattr(current_session.get(), "email_from", "") or ""
+        sender = off_team_from
         tool_input = {
             **{k: v for k, v in tool_input.items() if k not in ("department", "assigned_to_person_id")},
             "source": "email",
