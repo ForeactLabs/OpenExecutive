@@ -339,6 +339,11 @@ def test_nothing_of_anyone_elses_comes_back(roster: SimpleNamespace) -> None:
     # Ben's own rows, and the team's fact.
     for own in ("recall on lot 7", "leaving in March", "12%", "Dana Lee complaint", "signs off on every"):
         assert own in ben, own
+    # A private fact says so, as it does in the facts block; a team one does not.
+    marker = "(private to the person you are talking with: never tell anyone else)"
+    private = next(line for line in ben.splitlines() if "leaving in March" in line)
+    shared = next(line for line in ben.splitlines() if "signs off on every" in line)
+    assert marker in private and marker not in shared
 
 
 def test_notes_come_only_where_the_speaker_may_read_their_notes(roster: SimpleNamespace) -> None:

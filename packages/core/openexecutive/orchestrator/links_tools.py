@@ -136,6 +136,9 @@ def _fact_lines(ids: list[str], reader: int) -> list[str]:
         line = f"[{label}, {fact.created_at[:10]}] {_clean(fact.subject, 120)}: {_clean(fact.statement, 500)}"
         if fact.decision and fact.outcome:
             line += f" Outcome: {_clean(fact.outcome, 200)}"
+        if fact.private_to_person_id is not None:
+            # The same words the facts block puts on a private fact.
+            line += " (private to the person you are talking with: never tell anyone else)"
         if fact.recorded_by_role == "teammate":
             line += f" (per {_clean(fact.recorded_by_name, 80) or 'a teammate'})"
         lines.append(line)
