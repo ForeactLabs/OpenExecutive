@@ -549,6 +549,8 @@ async def delete_earlier_document(
     entry, _path = await asyncio.to_thread(_earlier_or_404, entry_id)
     filename = str(entry["filename"])
     async with doc_record.lock_for(filename):
+        # Read again under the lock: a put-back may have used it up.
+        await asyncio.to_thread(_earlier_or_404, entry_id)
         await asyncio.to_thread(doc_record.forget_earlier, _docs_dir(), entry_id)
     _log_change("discarded", filename, await _who(request), earlier_id=entry_id)
     return {"deleted": entry_id}

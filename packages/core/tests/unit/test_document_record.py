@@ -473,3 +473,29 @@ def test_a_copy_whose_record_cant_be_written_is_taken_back(
     with pytest.raises(OSError):
         doc_record.keep_earlier(tmp_path, "plan.md", "replaced", Who())
     assert list((tmp_path / doc_record.EARLIER_DIR).iterdir()) == []
+
+
+def test_deleting_a_copy_a_put_back_used_up_is_not_found(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The copy is looked up again once the name's lock is held: a put-back
+    that got there first leaves nothing to delete, and no Activity row."""
+    client = env["client"]
+    _upload(client, b"# Payroll")
+    kept = client.delete("/documents/plan.md").json()["earlier_id"]
+    real = documents._earlier_or_404
+    calls = {"n": 0}
+
+    def used_up_after_first(entry_id: str) -> Any:
+        calls["n"] += 1
+        found = real(entry_id)
+        if calls["n"] == 2:
+            doc_record.forget_earlier(env["docs"], entry_id)
+            return real(entry_id)
+        return found
+
+    monkeypatch.setattr(documents, "_earlier_or_404", used_up_after_first)
+    before = len(env["events"])
+
+    assert client.delete(f"/documents/earlier/{kept}").status_code == 404
+    assert len(env["events"]) == before
