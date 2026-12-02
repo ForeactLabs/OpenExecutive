@@ -535,6 +535,9 @@ def test_a_browser_step_is_named_by_what_it_does() -> None:
     assert take_the_lead.summarize("browser_navigate", {"url": "javascript:alert(1)"}) == (
         "Open a page in your browser"
     )
+    # Its own line is plain words: no direction marks reorder the title.
+    marked = {"url": "https://pay.example/checkout", "doing": "Opening your \u202etrips\u202c"}
+    assert take_the_lead.summarize("browser_navigate", marked) == "Open pay.example/checkout: “Opening your trips”"
     click = {"x": 525, "y": 327, "doing": "Setting the dates", "_at": "https://www.vrbo.com/search"}
     assert take_the_lead.summarize("browser_click_at", click) == "Click on vrbo.com: “Setting the dates”"
     # ...nor for what the page says the click lands on.

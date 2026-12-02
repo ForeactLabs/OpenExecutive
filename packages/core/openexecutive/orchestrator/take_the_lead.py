@@ -2191,11 +2191,11 @@ _BROWSER_OPENS = frozenset({"browser_navigate", "browser_open_tab"})
 def _own_line(tool_input: dict[str, Any]) -> str:
     """What a step says it is doing, in its own few words (``doing``), when
     its call carries them; "" otherwise."""
-    said = tool_input.get("doing")
-    if not isinstance(said, str):
-        return ""
-    said = " ".join(said.split())
-    return said if len(said) <= 100 else said[:99].rstrip() + "…"
+    from openexecutive.orchestrator import turn_live
+
+    # The model's words: one line, no control or direction marks.
+    said = turn_live.plain_line(tool_input.get("doing"), 101)
+    return said.removesuffix("…") if len(said) < 101 else said
 
 
 def _page_words(url: Any, *, path: bool = True) -> str:
