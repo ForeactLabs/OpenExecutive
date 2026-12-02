@@ -56,3 +56,4 @@ def test_brackets_that_are_not_a_phone_number_stay() -> None:
     assert done_words.did("Write 6 rows to Budget (2025-2026)") == "Wrote 6 rows to Budget (2025-2026)"
     assert done_words.did("Update the plan (2026-12-02)") == "Updated the plan (2026-12-02)"
     assert done_words.did("Text JR (4075550100)") == "Texted JR"
+    assert done_words.did("Follow up with Pat") == "Follow up with Pat"

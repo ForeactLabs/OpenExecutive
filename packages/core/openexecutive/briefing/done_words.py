@@ -77,6 +77,8 @@ def did(line: str) -> str:
     for order, done in _DONE:
         if text == order or text.startswith(order + " ") or text.startswith(order + ":"):
             rest = text[len(order):]
+            if order == "Follow up" and ":" not in rest:
+                break  # "Follow up with Pat" is not a follow-up it set.
             if order == "Follow up" and rest.startswith(":"):
                 # No time on it: "Set a follow-up: the visit".
                 text = "Set a follow-up" + rest

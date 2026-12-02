@@ -3131,12 +3131,19 @@ def test_done_for_you_leaves_out_what_is_not_done_for_them(
                                  actor="executive", target="jordan ", department=None, at=now),
         today_route.ActivityItem(kind="dm_sent", summary="Reminded Sam about the invoice",
                                  actor="executive", target="Sam", department=None, at=now),
+        # A reminder's own words are what it told someone, not what it did:
+        # only a step's line is said as done.
+        today_route.ActivityItem(kind="scheduled_action_done", summary="Call the bank",
+                                 actor="executive", target="Sam", department=None, at=now),
+        today_route.ActivityItem(kind="took_the_lead", summary="Text JR (4075550100) (after a yes)",
+                                 actor="executive", target=None, department=None, at=now),
     ]))
     people_store.upsert_person(full_name="Jordan", is_principal=True, email="jordan@example.com", db_path=db)
     people_store.upsert_person(full_name="Sam", email="sam@example.com", db_path=db)
     client = _make_client()
     rows = client.get("/today", headers={"x-caller-email": "jordan@example.com"}).json()["done_for_you"]
-    assert [r["title"] for r in rows] == ["Reminded Sam about the invoice"]
+    assert sorted(r["title"] for r in rows) == ["Call the bank", "Reminded Sam about the invoice", "Texted JR"]
+    assert [r["approved"] for r in rows if r["title"] == "Texted JR"] == [True]
     # Memory's What it does reads the same rows on their own.
     assert client.get("/today/done", headers={"x-caller-email": "jordan@example.com"}).json() == rows
     # A teammate gets what it did for the team too, less what it sent them
