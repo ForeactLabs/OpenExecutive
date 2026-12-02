@@ -912,4 +912,7 @@ def test_thinking_signed_over_a_dropped_look_is_not_sent_back() -> None:
     assert OLDER_LOOK in json.dumps(third["messages"])
     assert [b["id"] for m in third["messages"] if m["role"] == "assistant" for b in m["content"]
             if b.get("type") == "tool_use"] == ["l1", "l2"]
+    # The newest turn, the one its results answer, goes back as its call alone.
+    last = [m for m in third["messages"] if m["role"] == "assistant"][-1]
+    assert [b["type"] for b in last["content"]] == ["tool_use"]
     assert _signatures(provider.calls[3]) == ["s1"]
