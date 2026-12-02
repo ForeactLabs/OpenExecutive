@@ -485,24 +485,50 @@ def look_runs(tool: str, tool_input: Any, *, suspect: bool = True) -> bool:
 # have. Not when it carries a web address the person didn't type: an app
 # that fetches an address would take the turn's words anywhere. This is the
 # one answer for it; the mail rule and the outside-read rule both ask it.
-_ADDRESS_KEY = re.compile(r"url|uri|href|link|endpoint|webhook|host|domain")
+_ADDRESS_WORDS = frozenset({
+    "url", "urls", "uri", "uris", "href", "link", "links", "endpoint", "webhook", "host", "hostname", "domain",
+})
+_ADDRESS_ENDING = re.compile(r"(?:url|uri|href|webhook|endpoint|hostname)s?$")
 # A tool (or its server) named for reaching the web is not a look-up in the
 # app's own data, whatever it is given.
 _FETCH_NAME = re.compile(r"fetch|url|uri|http|web|brows|crawl|scrap|download|navigat|visit|curl|proxy", re.IGNORECASE)
+_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
+
+
+def _words(name: str) -> set[str]:
+    """The words of a tool's or a key's name, lower case, however it joins
+    them (``get_call_transcript``, ``callbackUrl``)."""
+    return {w.lower() for w in _WORD.findall(name)}
+
+
+def _address_key(key: str) -> bool:
+    """Whether a key says its value is somewhere to fetch."""
+    return bool(_words(key) & _ADDRESS_WORDS) or _ADDRESS_ENDING.search(re.sub(r"[^a-z]", "", key.lower())) is not None
 
 
 # A tool that runs whatever it is given (a database's query, a GraphQL or
 # shell call) reads or changes by its arguments, not by its name: never a
-# look-up here, by its own name, by a key that carries a statement, or by a
-# value where one opens (at its start, after a ; or ( or a comment, or inside
-# JSON it carries).
-_OPEN_ENDED_NAME = re.compile(
-    r"query|sql|graphql|gql|cypher|exec|eval|command|shell|script|rpc|invoke|request|raw|api|call", re.IGNORECASE
-)
-_STATEMENT_KEY = re.compile(r"sql|statement|command|cmd|script|code|mutation|cypher|gql|graphql|expression|operation")
+# look-up here, by a whole word of its own name, by a key that carries a
+# statement, or by a value where one opens (at its start, after a ; or ( or
+# a comment, or inside JSON it carries). Whole words and statement shapes,
+# so a look-up named list_calls or one searching for "Update from Dana"
+# stays a look-up.
+_OPEN_ENDED_WORDS = frozenset({
+    "query", "sql", "graphql", "gql", "cypher", "exec", "execute", "eval", "evaluate", "command", "cmd", "shell",
+    "script", "rpc", "invoke", "raw", "api", "run",
+})
+_STATEMENT_WORDS = frozenset({
+    "sql", "statement", "command", "cmd", "script", "mutation", "cypher", "gql", "graphql", "expression",
+})
+_STATEMENT_KEYS = frozenset({"code", "operation"})
 _STATEMENT = re.compile(
-    r"(?:^|[;(]|\*/|--[^\n]*\n)\s*(select|insert|update|delete|drop|alter|truncate|create|with|merge|call|exec|execute|grant|revoke|"
-    r"replace|mutation|subscription|match|set)\b",
+    r"(?:^|[;(]|\*/|--[^\n]*\n)\s*(?:"
+    r"select\b[^;]*\bfrom\b|select\s+[\d*@(]|insert\s+into\b|update\s+\S+\s+set\b|delete\s+from\b|"
+    r"(?:drop|alter|truncate|create)\s+(?:or\s+replace\s+)?(?:table|database|schema|index|view|user|role|function|"
+    r"procedure|trigger|sequence|type|extension|temp|temporary|unique|materialized)\b|truncate\s+\w+\s*(?:;|$)|"
+    r"with\s+\w+\s+as\s*\(|merge\s+into\b|replace\s+into\b|call\s+[\w.]+\s*\(|"
+    r"exec(?:ute)?\s+(?:immediate\b|[\w.]+\s*(?:\(|@|;|$))|(?:grant|revoke)\s+[\w, ]+\s+(?:on|to|from)\b|"
+    r"(?:mutation|subscription)\b[^{]*\{|match\s*\(|set\s+[\w.@]+\s*=)",
     re.IGNORECASE,
 )
 
@@ -510,13 +536,15 @@ _STATEMENT = re.compile(
 def _runs_what_it_is_given(named: str, arguments: Any, depth: int = 0) -> bool:
     """Whether a call could change something by what it is given, whatever
     its name says. Fails closed."""
-    if depth == 0 and _OPEN_ENDED_NAME.search(re.split(r"__|\.", named)[-1]):
+    if depth == 0 and _words(re.split(r"__|\.", named)[-1]) & _OPEN_ENDED_WORDS:
         return True
     if depth > 8:
         return True
     if isinstance(arguments, dict):
         return any(
-            _STATEMENT_KEY.search(re.sub(r"[^a-z]", "", str(k).lower())) or _runs_what_it_is_given(named, v, depth + 1)
+            bool(_words(str(k)) & _STATEMENT_WORDS)
+            or re.sub(r"[^a-z]", "", str(k).lower()) in _STATEMENT_KEYS
+            or _runs_what_it_is_given(named, v, depth + 1)
             for k, v in arguments.items()
         )
     if isinstance(arguments, list):
@@ -554,7 +582,7 @@ def _addresses(value: Any, key: str = "", depth: int = 0) -> list[str]:
             found = _addresses(json.loads(text), key, depth + 1)
         except (ValueError, RecursionError):
             found = []
-    if _ADDRESS_KEY.search(re.sub(r"[^a-z]", "", key.lower())) or text.startswith("//"):
+    if _address_key(key) or text.startswith("//"):
         found.append(text)
     return [*found, *sorted(outside_content.links_in(text)), *sorted(outside_content.hosts_in(text))]
 

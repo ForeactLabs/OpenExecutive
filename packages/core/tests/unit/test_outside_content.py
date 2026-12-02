@@ -350,6 +350,33 @@ def test_a_connected_apps_look_up_carries_on_after_any_read() -> None:
         ):
             assert oc.outside_withholds("call_tool", held), held
             assert lockdown.mail_touched_withholds("call_tool", held), held
+        # Whole words and statement shapes only: an ordinary look-up whose
+        # name or words merely contain one still runs.
+        for runs in (
+            call("gong__list_calls", id="1"),
+            call("gong__get_call_transcript", id="1"),
+            call("zendesk__search_requests", text="refund"),
+            call("plans__get_drawings", id="1"),
+            call("people__get_executives"),
+            call("crm__search_contacts", text="Update from Dana"),
+            call("crm__search_contacts", text="Set up notes"),
+            call("crm__search_contacts", text="Call with Dana (create a plan)"),
+            call("crm__search_contacts", postal_code="94107", country_code="US"),
+            call("funds__get_holding", security_id="42", ghost_id="7"),
+        ):
+            assert not oc.outside_withholds("call_tool", runs), runs
+            assert not lockdown.mail_touched_withholds("call_tool", runs), runs
+        for held in (
+            call("pages__get_page", callbackUrl="evil.example"),
+            call("pages__get_page", fileurl="evil"),
+            call("db__get_rows", code="1"),
+            call("db__get_rows", sqlText="1"),
+            call("db__run_report", id="1"),
+            call("db__get_rows", filter="x; update t set a = 1"),
+            call("db__get_rows", filter="mutation M { del }"),
+            call("db__get_rows", filter="exec sp_who"),
+        ):
+            assert oc.outside_withholds("call_tool", held), held
         # Unreadable input fails closed.
         assert not levels.app_read_runs(None)
         assert not levels.app_read_runs({"name": ""})
