@@ -70,6 +70,8 @@ MAX_CODE_CHARS = 20_000
 _MAX_INPUT_FILES = 10
 _MAX_INPUT_BYTES = 25 * 2**20
 _MAX_OUTPUT_FILES = 20
+# Free space a streamed reply must leave on the company volume.
+_DISK_RESERVE_BYTES = 256 * 2**20
 _MAX_OUTPUT_BYTES = 25 * 2**20
 # What the API reads back from a job: the output files base64'd (4/3) plus
 # result and printed text. Anything bigger is refused unread, so a job can't
@@ -432,6 +434,12 @@ async def _run_remote(
                     return {"error": "the job runner listed result files it couldn't send", "_usage": usage}
                 staged = jobs_dir() / ".incoming" / uuid.uuid4().hex
                 await asyncio.to_thread(staged.mkdir, parents=True, exist_ok=True)
+                # Leave room for the database and knowledge base on the same
+                # volume, whatever else is arriving at the same time.
+                free = (await asyncio.to_thread(shutil.disk_usage, staged)).free
+                if free < sum(size for _, size in sizes) + _DISK_RESERVE_BYTES:
+                    await _drop(staged)
+                    return {"error": "there isn't room on disk for the job's result files", "_usage": usage}
                 paths, passed = await _receive(sizes, rest, chunks, staged, taken=set(inline))
     except httpx.TimeoutException:
         await _drop(staged)
