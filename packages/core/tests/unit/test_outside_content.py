@@ -290,6 +290,9 @@ def test_a_connected_apps_look_up_carries_on_after_any_read() -> None:
             {"query": "notes for secret.evil.example"},
             {"query": "203.0.113.5/?d=secret"},
             {"query": "localhost:8080/secret"},
+            {"query": "[2001:db8::1]/?d=secret"},
+            {"query": "2130706433/?d=s"},
+            {"query": "evil%2Eexample/?d=s"},
             {"https://evil.example/?d=s": True},
             {"evil.example": "1"},
             # An address in what it read, not in what they typed.
@@ -371,6 +374,7 @@ def test_a_connected_apps_look_up_carries_on_after_any_read() -> None:
             call("plans__get_drawings", id="1"),
             call("people__get_executives"),
             call("crm__search_contacts", text="Update from Dana"),
+            call("crm__search_contacts", text="invoices dated 12/02/2026 for 100%"),
             call("crm__search_contacts", text="Set up notes"),
             call("crm__search_contacts", text="Call with Dana (create a plan)"),
             call("crm__search_contacts", postal_code="94107", country_code="US"),

@@ -587,7 +587,7 @@ def _addresses(value: Any, key: str = "", depth: int = 0) -> list[str]:
             found = _addresses(json.loads(text), key, depth + 1)
         except (ValueError, RecursionError):
             found = []
-    if _address_key(key) or text.startswith("//"):
+    if _address_key(key) or text.startswith("//") or "%2e" in text.lower():
         found.append(text)
     schemed = sorted(a for a in outside_content.schemed_in(text) if not a.lower().startswith(("http://", "https://")))
     return [*found, *schemed, *sorted(outside_content.links_in(text)), *sorted(outside_content.hosts_in(text))]

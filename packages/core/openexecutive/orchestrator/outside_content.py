@@ -1266,10 +1266,12 @@ def own_link(url: Any) -> bool:
 
 # Text that could name somewhere on the web without a scheme: a host with a
 # dot and a letters-only ending (with a mailbox before it or a path after),
-# a numeric address, or this machine. A file name or a dotted name reads the
+# a numeric address (dotted, bracketed, or one long number before a path), or
+# this machine. A file name or a dotted name reads the
 # same, and is treated the same: asked about, never guessed at.
 _HOST = re.compile(
-    r"(?:[\w.+%-]+@)?(?:(?:[a-z0-9-]+\.)+[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|localhost)(?:[/:?#][^\s\"'<>]*)?",
+    r"(?:[\w.+%-]+@)?(?:(?:[a-z0-9-]+\.)+[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|localhost|\[[0-9a-f:.]+\]|\d{8,10}(?=[/:?#]))"
+    r"(?:[/:?#][^\s\"'<>]*)?",
     re.IGNORECASE,
 )
 
