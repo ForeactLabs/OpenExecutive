@@ -48,6 +48,7 @@ import json
 import logging
 import re
 import sqlite3
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -248,7 +249,15 @@ class Names:
             if address and address.group(0).casefold() in self.by_address:
                 found.add(self.by_address[address.group(0).casefold()])
                 continue
-            who = self.person_called(_ADDRESS.sub(" ", part).replace("<", " ").replace(">", " "))
+            written = _ADDRESS.sub(" ", part).replace("<", " ").replace(">", " ")
+            if address:
+                # An address nobody on People has: only their full name, of
+                # two words or more, still says who ("Dana <dana.k@other>"
+                # is some other Dana).
+                key = name_key(written)
+                who = self._full.get(key) if " " in key else None
+            else:
+                who = self.person_called(written)
             if who is not None:
                 found.add(who)
         return found
@@ -379,9 +388,11 @@ def _signature(conn: sqlite3.Connection, tables: set[str]) -> str:
 def _sync_things(conn: sqlite3.Connection, companies: dict[int, tuple[str, str]], now: str) -> dict[str, tuple[int, str]]:
     """Keep one company row per name on People, and drop a code-made one
     nobody names any more. Returns name_key -> (id, name)."""
-    wanted: dict[str, str] = {}
+    # The spelling most people use, so one "acme" does not hide "Acme".
+    spellings: dict[str, Counter[str]] = {}
     for key, name in companies.values():
-        wanted.setdefault(key, name)
+        spellings.setdefault(key, Counter())[name] += 1
+    wanted = {key: count.most_common(1)[0][0] for key, count in spellings.items()}
     have = {
         str(r["name_key"]): (int(r["id"]), str(r["name"]), str(r["made_by"]))
         for r in conn.execute(
@@ -394,6 +405,8 @@ def _sync_things(conn: sqlite3.Connection, companies: dict[int, tuple[str, str]]
                 f"INSERT INTO {THINGS_TABLE} (kind, name, name_key, made_by, created_at) VALUES (?, ?, ?, ?, ?)",  # noqa: S608
                 (THING_COMPANY, name, key, MADE_BY_CODE, now),
             )
+        elif have[key][1] != name and have[key][2] == MADE_BY_CODE:
+            conn.execute(f"UPDATE {THINGS_TABLE} SET name = ? WHERE id = ?", (name, have[key][0]))  # noqa: S608
     for key, (thing_id, _name, made_by) in have.items():
         if key not in wanted and made_by == MADE_BY_CODE:
             conn.execute(f"DELETE FROM {THINGS_TABLE} WHERE id = ?", (thing_id,))  # noqa: S608

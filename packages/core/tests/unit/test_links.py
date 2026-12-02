@@ -156,6 +156,25 @@ def test_a_note_is_linked_to_who_it_was_with_by_address_then_by_name(roster: Sim
     assert (links.KIND_PERSON, str(roster.sam), links.REL_WITH) in _links(links.KIND_NOTE, by_short_name)
 
 
+def test_an_address_nobody_has_is_not_matched_on_a_first_name(roster: SimpleNamespace) -> None:
+    other = _note(roster.principal, "Dana from the agency called.", "called", "Dana <dana.k@othercorp.example>")
+    same = _note(roster.principal, "Dana wrote from home.", "from home", "Dana Lee <dana.home@else.example>", ref="t3")
+    links.rebuild()
+    assert _links(links.KIND_NOTE, other) == set()
+    assert (links.KIND_PERSON, str(roster.dana), links.REL_WITH) in _links(links.KIND_NOTE, same)
+
+
+def test_a_company_takes_the_spelling_most_people_use(roster: SimpleNamespace) -> None:
+    first = people_store.upsert_person(full_name="Al One", email="al@acme.example", kind="contact", company="acme")
+    links.rebuild()
+    assert links.names().thing_name(_company("Acme")) == "acme"
+    people_store.update_person(first, company="Acme")
+    fact, _ = facts.record_fact(subject="Renewal", statement="Acme renewed for two years.", source_quote="two years")
+    assert links.ensure_fresh()
+    assert links.names().thing_name(_company("Acme")) == "Acme"
+    assert ("thing", str(_company("Acme")), "names") in _links(links.KIND_FACT, fact.id)
+
+
 def test_a_name_two_people_share_links_nobody(roster: SimpleNamespace) -> None:
     park = people_store.upsert_person(full_name="Dana Park", email="dana.p@else.example", kind="contact")
     note = _note(roster.principal, "Dana said yes.", "yes", "Dana", kind="heard",
