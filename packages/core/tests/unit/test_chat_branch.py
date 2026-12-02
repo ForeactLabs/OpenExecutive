@@ -128,6 +128,16 @@ def test_a_chat_in_a_focus_area_moves_into_a_chat_in_the_same_area(people: dict[
     assert _filed(sid) == (area, "owner")
 
 
+def test_a_chat_the_model_filed_in_a_focus_area_moves_into_that_area(people: dict[str, int]) -> None:
+    from openexecutive.memory import chat_topics
+
+    area = chat_topics.make_focus_area(people["alex"], "Launch")
+    sid = _sentry_then_stripe(people["alex"])
+    assert chat_topics.set_auto_topic(sid, people["alex"], "Launch") == (area, False)
+    assert chat_branch.move_turns(sid, _reply_ids(sid)[1], "web-2", "Stripe", "", people["alex"]) is not None
+    assert _filed("web-2") == (area, "owner")
+
+
 def test_a_model_picked_topic_is_left_for_the_backfill_and_an_ungrouped_chat_stays_ungrouped(
     people: dict[str, int],
 ) -> None:

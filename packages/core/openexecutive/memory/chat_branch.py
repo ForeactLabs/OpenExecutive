@@ -80,14 +80,16 @@ def move_turns(
         )
         # Where the owner filed the old chat (one of their focus areas or
         # topics, or none) holds for the new one too, so a chat in a focus
-        # area stays in it. A topic the model picked is not carried: the talk
+        # area stays in it, however it got there. Any other topic the model
+        # picked is not carried: the talk
         # changed topic, so the new chat is left for the backfill to file by
         # its own title. Only on the owner's own move: a topic is one person's.
         conn.execute(
             "UPDATE sessions SET topic_id = (SELECT topic_id FROM sessions WHERE session_id = ?), "
             "topic_source = 'owner' WHERE session_id = ? AND EXISTS "
-            "(SELECT 1 FROM sessions WHERE session_id = ? AND caller_person_id = ? AND topic_source = 'owner')",
-            (session_id, new_session_id, session_id, owner_person_id),
+            "(SELECT 1 FROM sessions WHERE session_id = ? AND caller_person_id = ? AND (topic_source = 'owner' "
+            "OR topic_id IN (SELECT id FROM chat_topics WHERE focus = 1 AND owner_person_id = ?)))",
+            (session_id, new_session_id, session_id, owner_person_id, owner_person_id),
         )
         conn.execute(
             "UPDATE chat_messages SET session_id = ? WHERE session_id = ? AND id > ?",
