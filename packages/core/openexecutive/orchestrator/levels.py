@@ -48,6 +48,7 @@ import contextvars
 import json
 import logging
 import re
+import unicodedata
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
 from typing import Any, TypeVar
 
@@ -487,6 +488,7 @@ def look_runs(tool: str, tool_input: Any, *, suspect: bool = True) -> bool:
 # one answer for it; the mail rule and the outside-read rule both ask it.
 _ADDRESS_WORDS = frozenset({
     "url", "urls", "uri", "uris", "href", "link", "links", "endpoint", "webhook", "host", "hostname", "domain",
+    "ip", "ips", "ipv4", "ipv6",
 })
 _ADDRESS_ENDING = re.compile(r"(?:url|uri|href|webhook|endpoint|hostname)s?$")
 # A tool (or its server) named for reaching the web is not a look-up in the
@@ -582,7 +584,8 @@ def _addresses(value: Any, key: str = "", depth: int = 0) -> list[str]:
         return [str(value)]
     if not isinstance(value, str) or not value.strip():
         return []
-    text = value.strip()
+    # Look-alike letters and stops fold to the plain ones a resolver reads.
+    text = unicodedata.normalize("NFKC", value.strip()).replace("\u3002", ".")
     found = []
     if text[:1] in "{[":
         try:
