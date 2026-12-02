@@ -1155,3 +1155,7 @@ def test_a_cards_words_never_carry_a_person_id(db: Path) -> None:
     first = alert_store.get_alert(_card(db, f"Dana (person:{dana}) and Lee (person:9999) are waiting"), db)
     assert bare is not None and bare.headline == "Follow up with Dana Park on the deck"
     assert first is not None and first.headline == "Dana and Lee are waiting"
+    # Words rewritten later are read the same way.
+    alert_store.update_alert_content(aid, headline=f"person:{dana} is waiting", body=f"Ask person:{dana}.", db_path=db)
+    again = alert_store.get_alert(aid, db)
+    assert again is not None and (again.headline, again.body) == ("Dana Park is waiting", "Ask Dana Park.")

@@ -711,10 +711,10 @@ def update_alert_content(
     params: list[object] = []
     if headline is not None:
         sets.append("headline = ?")
-        params.append(headline[:200])
+        params.append(_names_not_ids(headline)[:200])
     if body is not None:
         sets.append("body = ?")
-        params.append(body)
+        params.append(_names_not_ids(body))
     if severity is not None:
         sets.append("severity = ?")
         params.append(severity)
