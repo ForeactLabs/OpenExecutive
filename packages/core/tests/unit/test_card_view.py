@@ -298,6 +298,9 @@ EXAMPLES: dict[str, dict[str, Any]] = {
     "stepless": {"suggested_action": ""},
     "routed": {"routed_to_person_id": 4, "assignee_name": "Sam Okafor"},
     "nudge": {"recommended_move": "nudge", "routed_to_person_id": 4, "assignee_name": "Sam Okafor"},
+    "to_know_nudge": {
+        "needs": "fyi", "recommended_move": "nudge", "routed_to_person_id": 4, "assignee_name": "Sam Okafor",
+    },
     "stale": {"review_verdict": "likely_stale"},
     "fyi": {"needs": "fyi"},
     "answer": {"needs": "answer", "question": "Which vendor?"},
@@ -312,6 +315,10 @@ EXAMPLES: dict[str, dict[str, Any]] = {
     "held": {"decision_instance_id": 3, "topic_tags": ["decision_class:department_action"]},
     "waiting_on": {"waiting_on": "Sam Lee", "body": "Renew the vendor contract. Matches the October order."},
     "due": {"due_at": (NOW + timedelta(days=3, hours=1)).isoformat()},
+    "asked": {
+        "topic_tags": ["artifact"], "suggested_action": "A 60-second script.",
+        "origin_person_id": 1, "origin_ask": "Make a demo video", "origin_session_id": "chat-1",
+    },
 }
 
 
@@ -321,7 +328,7 @@ def _examples() -> dict[str, Any]:
         kw = dict(kw)
         assignee = kw.pop("assignee_name", "")
         it = item(**kw)
-        it.view = card_view(it, assignee_name=assignee, now=NOW)
+        it.view = card_view(it, assignee_name=assignee, now=NOW, viewer_id=1)
         out[name] = it.model_dump(mode="json")
     return out
 
@@ -404,3 +411,13 @@ def test_a_one_line_signal_keeps_its_title_as_its_body() -> None:
     card = item(headline="Dana Lee pushed to main", body="Dana Lee pushed to main")
     for_reader([card], ("Dana Lee", "Dana"))
     assert card.headline == card.body == "Dana Lee pushed to main"
+
+
+def test_only_a_card_with_nothing_to_do_clears_when_opened() -> None:
+    assert view(needs="fyi").clears_on_open
+    # One that still offers a step stays until that step or Got it.
+    nudge = view(needs="fyi", recommended_move="nudge", routed_to_person_id=4, assignee_name="Sam Okafor")
+    run = view(needs="fyi", recommended_move="suggest_workflow", suggested_workflow="vendor_review")
+    failed = view(needs="fyi", failed_run_id="run-1")
+    assert not (nudge.clears_on_open or run.clears_on_open or failed.clears_on_open)
+    assert not view().clears_on_open

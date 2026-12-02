@@ -185,6 +185,17 @@ class Session:
     # and a fork may give it no more than that teammate's own turns get.
     # None for the principal's rows and the system's.
     run_for_person_id: int | None = None
+    # What the person typed this turn, in their own words, set per turn by
+    # the web chat and the chat channels. A card the turn makes keeps it, so
+    # the card can say why it's there (``alerts.origin``). Empty on a run
+    # nobody is in.
+    turn_ask: str = ""
+    # On an unattended run, the team person who set it up themselves (a
+    # follow-up they scheduled): the extension tools registered
+    # ``unattended_read`` (they only read) are offered on it, under their
+    # name (``extensions.offered_unattended_tools``). None for runs nobody
+    # set up, and for runs started by outside mail or texts.
+    set_by_person_id: int | None = None
     # True for a turn about something private to the principal (mail from one
     # of their contacts, mail they forwarded): an alert raised on it is
     # private to the principal (``alerts.models.PRIVATE_ALERT_TAG``) and it

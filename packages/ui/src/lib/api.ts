@@ -4070,6 +4070,27 @@ export async function getArtifact(id: string): Promise<ArtifactDetail> {
   return res.json();
 }
 
+/** The reader opened a card that is only to know (`view.clears_on_open`):
+ *  it is read, and the next load has it in Tidied up with Undo
+ *  (POST /alerts/{id}/seen). Best effort: the card still has Got it. */
+export async function markCardSeen(alertId: number): Promise<void> {
+  try {
+    await fetch(`${API_BASE}/alerts/${alertId}/seen`, { method: "POST" });
+  } catch {
+    // It stays until Got it; nothing for the reader to do.
+  }
+}
+
+/** The document's page was opened: its Needs you card leaves the board
+ *  (POST /artifacts/{id}/opened). Best effort: the page shows either way. */
+export async function markArtifactOpened(id: string): Promise<void> {
+  try {
+    await fetch(`${API_BASE}/artifacts/${encodeURIComponent(id)}/opened`, { method: "POST" });
+  } catch {
+    // The card stays until Skip; nothing for the reader to do.
+  }
+}
+
 export async function archiveArtifact(id: string): Promise<void> {
   const res = await fetch(
     `${API_BASE}/artifacts/${encodeURIComponent(id)}/archive`,
@@ -6235,7 +6256,16 @@ export interface CardFind {
   url: string;
 }
 
+// Why the reader is getting a card, from the ask that made it
+// (briefing.card_view.CardWhy): "You asked for it in chat: “…”".
+// `session_id` is the reader's own chat it came from ("" when none to open).
+export interface CardWhy {
+  text: string;
+  session_id: string;
+}
+
 export interface CardView {
+  why?: CardWhy | null;
   kind: "new_sender" | "lead" | "held" | "ask" | "rerun" | "document" | "signal" | "decision" | "proposal";
   panel: "" | "new_sender" | "lead" | "held";
   routed_to: string;
@@ -6267,6 +6297,8 @@ export interface CardView {
   tags: CardChip[];
   document: boolean;
   reviewed: string;
+  /** Only to know: opening it reads it (`markCardSeen`). */
+  clears_on_open?: boolean;
   buttons: CardButton[];
   // A held step's card opens with these (orchestrator.card_details.top):
   // empty on every other card. Read with heldCardTop.
@@ -8274,27 +8306,6 @@ export interface MovedOut {
   after_message_id: number;
   message_count: number;
   moved_at: string;
-}
-
-/** Start a new chat for this? Shown under reply `reply_id`. */
-export interface BranchOffer {
-  reply_id: number;
-  topic: string;
-  from_topic: string;
-}
-
-/** Whether the chat's latest turn changed topic enough to offer a new chat
- *  for it (the owner's own chats only). Null when not, or on a failure. */
-export async function getBranchOffer(sessionId: string, signal?: AbortSignal): Promise<BranchOffer | null> {
-  const res = await fetch(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/branch-offer`, { signal });
-  if (!res.ok) return null;
-  const data = (await res.json()) as { offer?: BranchOffer | null };
-  return data.offer ?? null;
-}
-
-/** Keep here: the offer goes away and isn't made again for its topic. */
-export async function keepBranchOffer(sessionId: string): Promise<void> {
-  await fetch(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/branch-offer/keep`, { method: "POST" });
 }
 
 export interface MovedChat {

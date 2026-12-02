@@ -7,7 +7,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from types import SimpleNamespace
 from typing import Any, Literal, NamedTuple
 
@@ -28,6 +28,7 @@ from openexecutive.api.models import (
 from openexecutive.audit import log_event as audit_log
 from openexecutive.audit import principal_turn_rows, rows_for_person
 from openexecutive.integrations.attachments import build_attachment_output
+from openexecutive.memory import turns_in_flight
 from openexecutive.orchestrator import outside_content
 from openexecutive.orchestrator.action_chips import drop_replaced
 from openexecutive.orchestrator.answer_sources import TurnSources
@@ -47,6 +48,15 @@ _MAX_FILES_PER_TURN = 5
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+# Saved as the reply when a chat turn fails partway: the person's message
+# stays in the chat, and the next turn knows this one failed.
+FAILED_TURN_NOTE = (
+    "Something went wrong on my side and this answer stopped before I finished. "
+    "Ask again and I'll pick it up from here."
+)
+# Shown when even that couldn't be saved: nothing of the turn is kept.
+FAILED_TURN_UNSAVED = "Something went wrong and your message wasn't saved. Please send it again."
 
 _sessions: dict[str, Any] = {}
 
@@ -1786,8 +1796,35 @@ async def _run_chat_turn(
         # and the owner watching a turn run on the server with no page of its
         # own (``start_background_turn``: an approved card's Watch).
         live_turn = session.shared_chat or background
+        # Noted while it runs, so a restart mid-answer leaves the person's
+        # message and a "restarted" reply in the chat (``turns_in_flight``).
+        # Off once the turn is over, however it ended (saved, failed, or the
+        # page went away); still there only when the process went away first,
+        # or stopped before the turn was saved or told it failed.
+        settled = False
+        # ``_persist_turn`` once the turn has got far enough to define it, so
+        # a turn that fails still keeps the person's message (below).
+        persist_turn: Callable[[], Awaitable[None]] | None = None
+        # Set when the turn raised: its saved reply is the failure note, so
+        # the first-turn title is named off the request path.
+        turn_failed = False
 
         try:
+            # Not on a thread: a cancel there would leave the thread to note
+            # the turn after the finally below had cleared it.
+            turns_in_flight.started(
+                turn_id, session.session_id, message,
+                person_id=caller_person_id, sender_surface=line_surface,
+            )
+            # A card this turn makes says it came from these words
+            # (``alerts.origin``): the person's own, never what a button or
+            # a card wrote for them ("" leaves the card no ask), nor a file's
+            # text an upload put in front of the model (``memory_text``).
+            session.turn_ask = (
+                session.notes_text if session.notes_text is not None
+                else memory_text if memory_text is not None
+                else message
+            )
             if live_turn:
                 chat_live.turn_started(
                     session.session_id,
@@ -1933,18 +1970,17 @@ async def _run_chat_turn(
                     return
                 if not is_first_turn:
                     update_session_timestamp(session.session_id)
-                save_message(
-                    session.session_id, "user", message, sender_person_id=caller_person_id,
-                    sender_surface=line_surface,
-                )
-                # Messages sent while it worked and folded into this reply,
-                # in the order they arrived, before the reply that answers
-                # them.
-                for added_text in added_texts:
+                # The person's message, then the ones sent while it worked
+                # and folded into this reply, in the order they arrived.
+                # Each once: a failed turn calls this again, and a retry
+                # carries on after the last row that went in.
+                person_rows = [message, *added_texts]
+                for row in person_rows[persisted.get("user_saved", 0):]:
                     save_message(
-                        session.session_id, "user", added_text, sender_person_id=caller_person_id,
+                        session.session_id, "user", row, sender_person_id=caller_person_id,
                         sender_surface=line_surface,
                     )
+                    persisted["user_saved"] = persisted.get("user_saved", 0) + 1
                 persisted["assistant_message_id"] = save_message(
                     session.session_id,
                     "assistant",
@@ -1954,6 +1990,9 @@ async def _run_chat_turn(
                     sources=json.dumps(answer_sources) if answer_sources else None,
                     steps=json.dumps(saved_steps) if saved_steps else None,
                 )
+                # Saved: from here a stop (say, during the title below) has
+                # nothing left to cut off (``turns_in_flight``).
+                persisted["settled"] = 1
                 # The asker watched this reply arrive, so it isn't new to
                 # them. One a turn wrote on the server (``background``: a
                 # card's go, a report back), or one they left before it
@@ -1993,7 +2032,7 @@ async def _run_chat_turn(
                 # Hard timeout on the title call so a slow/hung Haiku can't
                 # stall the SSE `done` event indefinitely. On timeout we
                 # leave the placeholder title in place.
-                if is_first_turn and stopped:
+                if is_first_turn and (stopped or turn_failed):
                     # The rename is a Haiku round-trip with a
                     # `utility_fast_timeout_s` budget (10s by default), and on
                     # the stop path the user is waiting on the stream to close
@@ -2024,6 +2063,8 @@ async def _run_chat_turn(
                         logger.exception(
                             "chat.title_update_failed turn_id=%s", turn_id
                         )
+
+            persist_turn = _persist_turn
 
             # One long-lived waiter, created once. Re-creating it per iteration
             # would race `Event.set()` and could miss a stop that landed
@@ -2226,6 +2267,7 @@ async def _run_chat_turn(
                 # disconnect, so navigating away mid-response doesn't lose the
                 # turn (it shows up in the sidebar when the user returns).
                 await _persist_turn()
+                settled = True
                 return
 
             # Persist BEFORE the terminal frames on every path, including the
@@ -2236,6 +2278,7 @@ async def _run_chat_turn(
             # skipped on the stop path above, so persisting first no longer
             # makes the button feel dead.
             await _persist_turn()
+            settled = True
 
             # Before the terminal frames, which is when the UI finishes the
             # reply. Shown under it: what it looked at, and any area missing.
@@ -2315,15 +2358,72 @@ async def _run_chat_turn(
         except Exception:
             # Don't leak exception text (may contain API keys, paths, etc.) to clients.
             logger.exception("chat.turn_failed turn_id=%s", turn_id)
-            error = json.dumps({
-                "type": "error",
-                "message": "An internal error occurred. Please try again.",
-                "session_id": session.session_id,
-            })
-            yield f"data: {error}\n\n"
-            done = json.dumps({"type": "done", "session_id": session.session_id})
-            yield f"data: {done}\n\n"
+            settled = True  # told it failed: not one a restart cut off
+            # Keep the person's message and say the answer failed, in the
+            # chat itself: a failed turn used to save nothing, so the message
+            # was gone on reload and the next turn, asked "what was the
+            # error?", saw no failure at all.
+            kept_note = ""
+            restored = False
+            turn_failed = True
+            if persist_turn is not None and not persisted.get("settled") and not client_disconnected:
+                # As the other ways out keep them: messages it took while it
+                # worked, and the first reply when a rewrite had no word yet.
+                if inbox is not None and not added_texts:
+                    inbox.close()
+                    added_texts.extend(inbox.taken_texts())
+                # The page dropped the first reply on the rewrite: send it back too.
+                restored = bool(first_reply and not full_response.strip())
+                if restored:
+                    full_response = first_reply
+                kept_note = f"\n\n{FAILED_TURN_NOTE}" if full_response.strip() else FAILED_TURN_NOTE
+                full_response = f"{full_response.rstrip()}{kept_note}"
+                try:
+                    await persist_turn()
+                except Exception:
+                    logger.exception("chat: couldn't keep failed turn %s", turn_id)
+            if kept_note and persisted.get("assistant_message_id"):
+                # Shown as the reply (what reload shows too), not an error.
+                kept = {
+                    "type": "chunk",
+                    "content": full_response if restored else kept_note,
+                    "session_id": session.session_id,
+                }
+                if live_turn:
+                    chat_live.turn_event(session.session_id, live_key, kept)
+                yield f"data: {json.dumps(kept)}\n\n"
+                ended = {
+                    "type": "done",
+                    "session_id": session.session_id,
+                    "message_id": persisted["assistant_message_id"],
+                    # Still a failure to whoever waits on the turn
+                    # (``_drain_background_turn``: an approved card's run).
+                    "failed": True,
+                }
+                yield f"data: {json.dumps(ended)}\n\n"
+            elif persisted.get("assistant_message_id"):
+                # Saved already (something after the save broke): the reply
+                # stands, so the client ends on it.
+                yield f"data: {json.dumps({'type': 'done', 'session_id': session.session_id, 'message_id': persisted['assistant_message_id']})}\n\n"
+            else:
+                error = json.dumps({
+                    "type": "error",
+                    # Their message may be in already (only the reply's save
+                    # broke): never tell them to send it again then.
+                    "message": FAILED_TURN_NOTE if persisted.get("user_saved") else FAILED_TURN_UNSAVED,
+                    "session_id": session.session_id,
+                })
+                yield f"data: {error}\n\n"
+                done = json.dumps({"type": "done", "session_id": session.session_id})
+                yield f"data: {done}\n\n"
         finally:
+            # Not awaited: a cancelled turn would cancel the await too. While
+            # this process runs, a turn that ended any way (the page closed
+            # included) is not one a restart cut off; once it is stopping,
+            # ``ended`` keeps the record of one that wasn't settled.
+            turns_in_flight.ended(turn_id, settled=settled or bool(persisted.get("settled")))
+            # Kept for this turn only: a card made later is no ask of theirs.
+            session.turn_ask = ""
             if inbox is not None:
                 inbox.close()
             _release_stop(client_turn_id, turn_id)
@@ -2399,7 +2499,8 @@ class _StaysConnected(Request):
 
 
 def _is_error_event(event: Any) -> bool:
-    """Whether one SSE frame of a turn is its ``error`` event."""
+    """Whether one SSE frame of a turn says it failed: its ``error`` event,
+    or the ``done`` of a turn that failed after saving its note."""
     if isinstance(event, bytes):
         event = event.decode("utf-8", "replace")
     if not isinstance(event, str) or not event.startswith("data: "):
@@ -2408,7 +2509,7 @@ def _is_error_event(event: Any) -> bool:
         payload = json.loads(event[len("data: "):])
     except ValueError:
         return False
-    return isinstance(payload, dict) and payload.get("type") == "error"
+    return isinstance(payload, dict) and (payload.get("type") == "error" or payload.get("failed") is True)
 
 
 async def _drain_background_turn(

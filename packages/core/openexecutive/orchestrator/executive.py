@@ -49,6 +49,7 @@ from openexecutive.orchestrator import (
     claim_check,
     content_scan,
     extensions,
+    known_words,
     levels,
     outside_content,
     reply_card_tools,
@@ -240,6 +241,7 @@ from openexecutive.providers.registry import (
     cut_thought,
     reading_limits_for,
     sees_images,
+    thinking_dropped_from,
     thinking_for_unattended,
     without_thinking,
 )
@@ -2640,10 +2642,16 @@ class Executive:
             delegation_tools = [*delegation_tools, *reply_card_tools.REPLY_CARD_TOOLS]
             turn_handlers = {**turn_handlers, **reply_card_tools.REPLY_CARD_TOOL_HANDLERS}
         # Tools an installed extension adds (orchestrator/extensions.py): only
-        # on a turn someone is in, never an unattended run or a turn private
-        # to the principal, and only where each tool says it is offered.
-        if not unattended_withheld and not private_turn and not mcp_client and not replaying:
-            extra_tools = extensions.offered_tools(current_session.get())
+        # on a turn someone is in, never a turn private to the principal, and
+        # only where each tool says it is offered. An unattended run a team
+        # person set up themselves (a follow-up they scheduled) gets the ones
+        # that only read and say so (``unattended_read``).
+        if not private_turn and not mcp_client and not replaying:
+            extra_tools = (
+                extensions.offered_unattended_tools(current_session.get())
+                if unattended_withheld
+                else extensions.offered_tools(current_session.get())
+            )
             if extra_tools:
                 delegation_tools = [*delegation_tools, *(t.definition for t in extra_tools)]
                 turn_handlers = {**turn_handlers, **{t.name: t.handler for t in extra_tools}}
@@ -2882,6 +2890,12 @@ class Executive:
                     response_content.append(replay)
             if turn_sources is not None:
                 record_web_sources(turn_sources, final_msg.content)
+            # What it wrote this round is its own: read again later (a notice
+            # it mailed, its reply quoted back), the content check leaves it
+            # out (orchestrator.known_words).
+            await asyncio.to_thread(
+                known_words.note_said, response_content, current_messages, current_session.get(),
+            )
             rounds.extend(_round_parts(
                 round_sep_text,
                 full_text,
@@ -4266,7 +4280,9 @@ class Executive:
             # Only the newest look at a page stays: an older one shows the
             # page before the clicks since, and kept, four looks filled what
             # the turn may read and it stopped to ask to carry on.
-            reading_budget.drop_older_looks(current_messages, caller_message_count, [tu["id"] for tu in tool_uses])
+            changed_at = reading_budget.drop_older_looks(
+                current_messages, caller_message_count, [tu["id"] for tu in tool_uses]
+            )
             tool_results.extend(cut_results)
             # Cut in text written after a call that closed: the call ran, and the
             # next round carries the text on where it stopped.
@@ -4337,7 +4353,13 @@ class Executive:
             if sees:
                 # Only the newest screenshots ride along: older ones would be
                 # sent again every round.
-                tool_images.drop_older(current_messages)
+                dropped_at = tool_images.drop_older(current_messages)
+                if dropped_at is not None:
+                    changed_at = dropped_at if changed_at is None else min(changed_at, dropped_at)
+            if changed_at is not None:
+                # Thinking written after what changed was signed over the old
+                # content: sent back, the API refuses the whole request.
+                thinking_dropped_from(current_messages, changed_at)
             if not tool_results:
                 logger.warning(
                     "round %d ended on %s with no tool call to answer; blocks=%s",
