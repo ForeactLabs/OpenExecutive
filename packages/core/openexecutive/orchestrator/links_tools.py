@@ -196,50 +196,38 @@ def _notes(ids: list[str], session: Any, reader: int) -> list[Any]:
 
 def _resolve(name: str, names: Any) -> tuple[list[int], list[int]]:
     """(people, companies) ``name`` can mean. A person's name wins over a
-    company that merely starts the same way."""
+    company that merely starts the same way, and a company's whole name
+    over a person whose name merely starts with it."""
     people = names.people_called(name, loose=True)
     things = names.things_called(name)
-    if len(people) == 1 and len(things) != 1:
+    is_person, is_company = names.is_person(name), names.is_company(name)
+    if len(people) == 1 and not is_company:
         return people, []
-    if len(things) == 1 and not people:
+    if len(things) == 1 and (not people or (is_company and not is_person)):
         return [], things
     return people, things
 
 
-async def handle_look_up(tool_input: dict[str, Any]) -> str:
+def _gather(session: Any, reader: int, name: str) -> dict[str, Any] | None:
+    """Everything one lookup reads, before the turn is kept the speaker's:
+    who the name is and the rows linked to them, each through its own
+    store. None when the name fits nobody; ``options`` when it fits several.
+    All of it is blocking reads, so the handler runs it off the event loop."""
     from openexecutive.memory import links
-    from openexecutive.orchestrator.chat_search_tools import search_person
-    from openexecutive.orchestrator.history_tools import _keep_private, _result
-    from openexecutive.orchestrator.schedule_tools import current_session
 
-    session = current_session.get()
-    speaker = search_person(session)
-    raw = tool_input.get("name") if isinstance(tool_input, dict) else None
-    name = " ".join(str(raw).split())[:120] if isinstance(raw, str) else ""
-    if speaker is None or not name:
-        return json.dumps({"hits": 0, "result": _NOTHING})
-    reader = int(speaker.id)
-    try:
-        # Off the event loop: a change since the last lookup makes the links again.
-        await asyncio.to_thread(links.ensure_fresh)
-        visible = _visible_people()
-        every = links.names()
-        works_at = {pid: thing for pid, thing in links.companies_of().items() if pid in visible}
-        names = every.only(set(visible), set(works_at.values()))
-        people, things = _resolve(name, names)
-    except Exception:
-        logger.warning("look_up: couldn't resolve the name", exc_info=True)
-        return json.dumps({"hits": 0, "result": _NOTHING})
+    # A change since the last lookup makes the links again.
+    links.ensure_fresh()
+    visible = _visible_people()
+    every = links.names()
+    works_at = {pid: thing for pid, thing in links.companies_of().items() if pid in visible}
+    names = every.only(set(visible), set(works_at.values()))
+    people, things = _resolve(name, names)
     if not people and not things:
-        return json.dumps({"hits": 0, "result": _NOTHING})
+        return None
     if len(people) + len(things) > 1:
         options = [_clean(visible[p].full_name, 80) for p in people[:8]]
         options += [_clean(names.thing_name(t), 80) for t in things[:8]]
-        return json.dumps({
-            "hits": len(options),
-            "result": "<linked_memory>\nMore than one fits that name: " + "; ".join(options) + "\n</linked_memory>",
-            "guidance": "Ask which one they mean, or pass the full name.",
-        }, ensure_ascii=False)
+        return {"options": options}
 
     who: list[str] = []
     targets: list[tuple[str, int]] = []
@@ -257,18 +245,55 @@ async def handle_look_up(tool_input: dict[str, Any]) -> str:
         targets.extend((links.KIND_PERSON, int(p.id)) for p in staff)
 
     rows = links.linked_rows(targets)
-    fact_lines = _fact_lines(rows.get(links.KIND_FACT, []), reader)
-    figure_lines = _figure_lines(rows.get(links.KIND_FIGURE, []), session, reader)
-    chats = links.own_chats(
-        reader, rows.get(links.KIND_CHAT, []), exclude=getattr(session, "session_id", None),
-    )[:MAX_CHATS]
-    notes = _notes(rows.get(links.KIND_NOTE, []), session, reader)
+    return {
+        "who": who,
+        "fact_lines": _fact_lines(rows.get(links.KIND_FACT, []), reader),
+        "figure_lines": _figure_lines(rows.get(links.KIND_FIGURE, []), session, reader),
+        "chats": links.own_chats(
+            reader, rows.get(links.KIND_CHAT, []), exclude=getattr(session, "session_id", None),
+        )[:MAX_CHATS],
+        "notes": _notes(rows.get(links.KIND_NOTE, []), session, reader),
+    }
+
+
+async def handle_look_up(tool_input: dict[str, Any]) -> str:
+    from openexecutive.memory import links
+    from openexecutive.orchestrator.chat_search_tools import search_person
+    from openexecutive.orchestrator.history_tools import _keep_private, _result
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    session = current_session.get()
+    speaker = search_person(session)
+    raw = tool_input.get("name") if isinstance(tool_input, dict) else None
+    name = " ".join(str(raw).split())[:120] if isinstance(raw, str) else ""
+    if speaker is None or not name:
+        return json.dumps({"hits": 0, "result": _NOTHING})
+    reader = int(speaker.id)
+    try:
+        # Off the event loop (the thread sees this turn's session): other
+        # turns keep streaming while this one reads.
+        found = await asyncio.to_thread(_gather, session, reader, name)
+    except Exception:
+        logger.warning("look_up: couldn't read what is linked", exc_info=True)
+        return json.dumps({"hits": 0, "result": _NOTHING})
+    if found is None:
+        return json.dumps({"hits": 0, "result": _NOTHING})
+    if "options" in found:
+        options = found["options"]
+        return json.dumps({
+            "hits": len(options),
+            "result": "<linked_memory>\nMore than one fits that name: " + "; ".join(options) + "\n</linked_memory>",
+            "guidance": "Ask which one they mean, or pass the full name.",
+        }, ensure_ascii=False)
+    who, fact_lines, figure_lines = found["who"], found["fact_lines"], found["figure_lines"]
+    chats, notes = found["chats"], found["notes"]
     # A note, or a chat that read the speaker's mailbox, enters the turn only
     # once the turn is kept theirs. Where it can't be, those rows stay out.
     if (notes or any(c["mail_private"] for c in chats)) and not _keep_private(session, speaker):
         notes = []
         chats = [c for c in chats if not c["mail_private"]]
-    documents = links.documents_cited([c["session_id"] for c in chats])[:MAX_DOCUMENTS]
+    cited = await asyncio.to_thread(links.documents_cited, [c["session_id"] for c in chats])
+    documents = cited[:MAX_DOCUMENTS]
 
     lines = [*who]
     if fact_lines:

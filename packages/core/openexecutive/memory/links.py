@@ -224,6 +224,14 @@ class Names:
             return found
         return sorted({pid for full, pid in self._keys if full.startswith(key)})
 
+    def is_person(self, name: str) -> bool:
+        """``name`` is one person's whole name."""
+        return name_key(name) in self._full
+
+    def is_company(self, name: str) -> bool:
+        """``name`` is a company's whole name."""
+        return name_key(name) in self.things
+
     def things_called(self, name: str) -> list[int]:
         """Every company ``name`` can mean: the one whose name it is, else
         every one whose name starts with it."""

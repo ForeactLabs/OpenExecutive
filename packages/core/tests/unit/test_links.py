@@ -476,6 +476,16 @@ def test_a_name_that_fits_several_asks_which(roster: SimpleNamespace) -> None:
     assert "Dana Lee; Dana Park" in out["result"] and "which one" in out["guidance"]
 
 
+def test_a_whole_name_wins_over_one_that_merely_starts_the_same(roster: SimpleNamespace) -> None:
+    people_store.upsert_person(full_name="Jordan Park", email="jordan@northwind.example", kind="contact")
+    people_store.upsert_person(full_name="Kim Vale", email="kim@jpc.example", kind="contact", company="Jordan Park Capital")
+    people_registry.invalidate()
+    person = _look_up(_web(roster.principal), "Jordan Park")["result"]
+    assert "More than one" not in person and "Jordan Park (a contact)" in person
+    company = _look_up(_web(roster.principal), "Jordan Park Capital")["result"]
+    assert "Jordan Park Capital (a company)" in company and "Kim Vale" in company
+
+
 def test_an_unknown_name_finds_nothing(roster: SimpleNamespace) -> None:
     out = _look_up(_web(roster.principal), "Zed Nobody")
     assert out["hits"] == 0
