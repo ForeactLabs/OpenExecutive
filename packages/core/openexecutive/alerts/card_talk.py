@@ -96,8 +96,9 @@ SYSTEM = (
     "with who and says what they want or what happened, the way you would "
     "tell it out loud (\"Kyle Reed wants to know if Thursday at 2 works\", "
     "\"Twilio sent a verification code that expires in 15 minutes\"). Who "
-    "is their name as the card gives it, or their number or address when it "
-    "gives no name. No links, no ids or reference numbers, not when it "
+    "is their name as the card gives it; when it gives no name, their "
+    "number, or the part of their address before the @. No links or site "
+    "names, no ids or reference numbers, not when it "
     "arrived, at most 90 characters. Empty for every other card.\n"
     "- label: a few words for the button that carries out the current plan, "
     "as a command from the person (\"Ask Alex\", \"Send the reply\"). At "
@@ -585,11 +586,14 @@ def title_of(data: dict[str, Any]) -> str:
     from openexecutive.orchestrator.turn_live import plain_line
 
     raw = data.get("title")
-    if not isinstance(raw, str) or "://" in raw or "www." in raw or _SITE.search(raw):
+    if not isinstance(raw, str):
         return ""
-    if len(" ".join(raw.split())) > TITLE_MAX_CHARS:
+    # Checked as it will be shown: with what can't be seen taken out, so a
+    # link split by a character nobody sees isn't put back together.
+    line = plain_line(raw, len(raw) + 2).removesuffix("…")
+    if "://" in line or "www." in line.lower() or _SITE.search(line) or len(line) > TITLE_MAX_CHARS:
         return ""
-    return plain_line(raw, TITLE_MAX_CHARS + 2).removesuffix("…")
+    return line
 
 
 def _retitle(card: Alert, title: str, db_path: Path | None = None) -> None:

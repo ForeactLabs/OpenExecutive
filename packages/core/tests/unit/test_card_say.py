@@ -1221,6 +1221,9 @@ async def test_a_source_added_to_what_came_in_is_titled(
     "",
     "See https://evil.example/pay to answer Kyle Reed",
     "Kyle Reed asks you to pay the invoice at kyle-billing.com/pay",
+    "Kyle Reed asks you to pay at kyle-billing\u200b.com/pay",
+    "Kyle Reed asks you to pay at https:\u200b//kyle-billing/pay",
+    "kyle@acme.com wants to know if Thursday works",
     "Kyle Reed " + "really " * 20 + "wants an answer",
 ])
 async def test_a_card_keeps_its_title_without_a_good_line(db: Path, options_model: dict[str, Any], title: str) -> None:
