@@ -90,7 +90,8 @@ TEXT_TOOLS: list[dict[str, Any]] = [READ_TEXTS_TOOL, SEND_TEXT_TOOL]
 # phone they have, and the steps differ by phone.
 _OFF_NOTE = (
     "Texts are off for them. The Texts page walks them through turning them on, step by step for their phone "
-    "(the same steps are under Handled > Your texts). Read the user guide before describing the steps."
+    "(the same steps are under Handled > Your texts). Read the user guide's delegate section before describing "
+    "the steps."
 )
 
 
