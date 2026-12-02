@@ -558,6 +558,20 @@ def parse(data: dict[str, Any], card: Alert) -> tuple[str, list[CardOption]]:
     return happened, options[:OPTIONS_MAX]
 
 
+# Where a card about something that came in from someone is made: mail, a
+# chat app, a text, a watch on a mailbox. Only these are titled with the
+# line, whatever the model wrote for another card. An extension that makes
+# such cards under its own source adds it here.
+CAME_IN_SOURCES: set[str] = {
+    "email", "mailbox", "unanswered_email", "slack", "telegram", "discord", "google_chat", "text_message",
+}
+
+
+def came_in(card: Alert) -> bool:
+    """Whether the card is about something that came in from someone."""
+    return card.source in CAME_IN_SOURCES or "external:mailbox" in (card.topic_tags or [])
+
+
 def title_of(data: dict[str, Any]) -> str:
     """The line to title the card with, from the model's call: one plain
     line with no link in it, else "" (the card keeps its title)."""
@@ -578,7 +592,7 @@ def _retitle(card: Alert, title: str, db_path: Path | None = None) -> None:
     card said first is kept beside its options."""
     from openexecutive.alerts import store
 
-    if card.id is None or not title or title == (card.headline or "").strip():
+    if card.id is None or not title or title == (card.headline or "").strip() or not came_in(card):
         return
     with _get_conn(db_path) as conn:
         ensure_schema(conn)
@@ -759,11 +773,11 @@ def writing(alert_id: int) -> bool:
 
 async def titled(card: Alert, *, db_path: Path | None = None, timeout_s: float | None = None) -> Alert:
     """``card`` once its title line is written, for what tells people about
-    a new card: waits (at most ``timeout_s``) for the call ``fill_new``
+    a new card about something that came in: waits (at most ``timeout_s``) for the call ``fill_new``
     started (``TITLE_WAIT_S`` by default), then reads the card again. The card as given when no call is
     running or it takes too long. Never raises."""
     task = _NEW.get(card.id) if card.id is not None else None
-    if task is None or not writing(card.id or -1):
+    if task is None or not writing(card.id or -1) or not came_in(card):
         return card
     try:
         from openexecutive.alerts import store

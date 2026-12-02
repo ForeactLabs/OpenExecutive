@@ -1137,7 +1137,7 @@ async def test_a_card_about_what_came_in_is_titled_with_its_line(db: Path, optio
         "happened": "Kyle Reed emailed about Thursday.",
         "title": "Kyle Reed wants to know if Thursday at 2 works.",
     }
-    aid = _card(db, "Re: Thursday?", body="Kyle Reed wrote: does Thursday at 2 work for you?")
+    aid = _card(db, "Re: Thursday? [REF-4471]", body="Kyle Reed wrote: does Thursday at 2 work for you?", source="email")
     assert card_talk.writing(aid)
     await asyncio.gather(*card_talk._TASKS)
     assert not card_talk.writing(aid)
@@ -1146,6 +1146,8 @@ async def test_a_card_about_what_came_in_is_titled_with_its_line(db: Path, optio
     assert card.headline == "Kyle Reed wants to know if Thursday at 2 works"
     # What it said stays under the title.
     assert card.body == "Kyle Reed wrote: does Thursday at 2 work for you?"
+    # ...and the card is still found by what it was first titled.
+    assert [c.id for c in alert_store.search_alerts("ref-4471", db_path=db)] == [aid]
     # Once: a later fill (a changed plan) leaves the title be.
     options_model["data"] = {"happened": "Kyle Reed emailed.", "title": "Kyle Reed asks about Friday"}
     await card_talk.fill(card, db_path=db)
@@ -1160,6 +1162,18 @@ async def test_a_card_about_what_came_in_is_titled_with_its_line(db: Path, optio
     assert last is not None and last.headline == "Kyle Reed asks about Friday"
 
 
+async def test_only_a_card_about_what_came_in_is_retitled(db: Path, options_model: dict[str, Any]) -> None:
+    import asyncio
+
+    options_model["data"] = {"happened": "The domain is due.", "title": "Your domain renews Friday"}
+    aid = _card(db, "Renew the domain")
+    await asyncio.gather(*card_talk._TASKS)
+    card = alert_store.get_alert(aid, db)
+    assert card is not None and card.headline == "Renew the domain"
+    # ...and what tells people about it doesn't wait for a line.
+    assert not card_talk.came_in(card)
+
+
 @pytest.mark.parametrize("title", [
     "",
     "See https://evil.example/pay to answer Kyle Reed",
@@ -1169,7 +1183,7 @@ async def test_a_card_keeps_its_title_without_a_good_line(db: Path, options_mode
     import asyncio
 
     options_model["data"] = {"happened": "Something is due.", "title": title}
-    aid = _card(db, "Renew the domain")
+    aid = _card(db, "Renew the domain", source="email")
     await asyncio.gather(*card_talk._TASKS)
     card = alert_store.get_alert(aid, db)
     assert card is not None and card.headline == "Renew the domain"
