@@ -105,6 +105,7 @@ import asyncio
 import contextlib
 import contextvars
 import hashlib
+import html
 import json
 import re
 import time
@@ -292,6 +293,10 @@ class TurnOutside:
     # What the check flagged: source, categories and which item it was, in
     # words ("", or a mail's subject and sender) (``content_scan``, ``_flag``).
     flags: list[tuple[str, tuple[str, ...], str]] = field(default_factory=list)
+    # Web addresses that appear in the owner's mail this turn read
+    # (``check_mail_read``), as ``link_key`` keeps them: opening one of these
+    # carries only what the mail itself already held (``mail_or_own_link``).
+    mail_links: set[str] = field(default_factory=set)
 
     @property
     def read(self) -> bool:
@@ -1139,6 +1144,59 @@ def _sender_address(value: Any) -> str:
     return match.group(0) if match else _LEFT_OUT
 
 
+_LINK = re.compile(r"https?://[^\s<>\"'`{}|\\^\[\]]+", re.IGNORECASE)
+
+
+def link_key(url: str) -> str:
+    """A web address as ``mail_links`` keeps it: trimmed of the punctuation
+    a sentence puts after it and of a trailing slash."""
+    return str(url).strip().rstrip(".,;:!?)'\"").rstrip("/")
+
+
+def _strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            return [value]
+        return [value, *_strings(parsed)] if not isinstance(parsed, str) else [value, parsed]
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _strings(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in _strings(v)]
+    return []
+
+
+def links_in(value: Any) -> set[str]:
+    """Every web address in ``value`` (text, or a tool's JSON result), as
+    ``link_key`` keeps them. Never raises."""
+    try:
+        found: set[str] = set()
+        for text in _strings(value):
+            for form in (text, html.unescape(text)):
+                found.update(link_key(m.group(0)) for m in _LINK.finditer(form))
+        return found
+    except Exception:
+        return set()
+
+
+def mail_or_own_link(url: Any) -> bool:
+    """Whether ``url`` is an address the owner's mail this turn held, or one
+    the person wrote in their own message: opening it sends out nothing the
+    Executive put together itself. Never raises; False when unsure."""
+    try:
+        state = current()
+        if state is None or not isinstance(url, str) or not url.strip():
+            return False
+        key = link_key(url)
+        if key in state.mail_links:
+            return True
+        words = state.own_words if state.own_words is not None else state.user_message
+        return key in links_in(words or "")
+    except Exception:
+        return False
+
+
 async def check_mail_read(pinned: Any, result: Any) -> tuple[Any, str]:
     """Check what a read of the owner's own mail returned and record it on
     ``pinned`` (the turn's ``TurnDelegation``): ``mail_held`` under Careful,
@@ -1157,6 +1215,7 @@ async def check_mail_read(pinned: Any, result: Any) -> tuple[Any, str]:
     state = current()
     if state is None or pinned is None:
         return result, ""
+    state.mail_links |= links_in(result)
     listed = _mail_list(result)
     # The Executive's own mail in a search's list isn't checked: what it
     # wrote can't be instructions to it (``_executive_sent``).

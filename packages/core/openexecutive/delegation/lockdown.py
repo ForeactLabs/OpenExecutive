@@ -37,9 +37,9 @@ read is checked for attempts to steer the Executive
 Careful holds all of it after any mail read; Balanced holds all of it only
 once a mail read was flagged or too big to check, or while a read waits for
 its check (``mail_lock_holds``), and even then not what only looks
-(``only_looks``: opening a page, web research, a connected app's read),
-which carries on below Careful: only what sends, shares or changes
-something waits; Hands-off holds none of it on the principal's own turn. Below Hands-off, a mail read keeps the posts to
+(``only_looks``: web research, a connected app's read, and opening a
+page whose address the mail held or the person wrote), which carries on
+below Careful: only what sends, shares or changes something waits; Hands-off holds none of it on the principal's own turn. Below Hands-off, a mail read keeps the posts to
 everyone and the roster and authority changes (``MAIL_PRIVATE_WITHHELD_TOOLS``)
 waiting even once the check cleared it: they would spread the owner's private
 mail. On Hands-off they run like anything else.
@@ -449,7 +449,11 @@ def mail_lock_holds(pinned: Any, *, reading_now: bool = False) -> bool:
 # carry on after a mail read, even one the check flagged or couldn't check:
 # what waits is what sends, shares or changes something, so a flag in an
 # ordinary email never stops the Executive looking something up
-# (``_looks_wait``).
+# (``_looks_wait``). A page is the one look that can carry words out in its
+# address, so after a flagged, unchecked or unvetted read it opens only when
+# the address is one the mail held or the person wrote
+# (``outside_content.mail_or_own_link``); one the Executive put together
+# itself waits (``_page_open_waits``).
 PAGE_OPENS: frozenset[str] = frozenset({"browser_navigate", "browser_open_tab"})
 LOOKS: frozenset[str] = PAGE_OPENS | {"run_executive_research"}
 
@@ -498,6 +502,29 @@ def spreads_mail(tool_name: str, tool_input: Any) -> bool:
         return True
 
 
+def _page_open_waits(pinned: Any, tool_input: Any) -> bool:
+    """Whether opening a page waits for the mail this turn read, below
+    Careful: once a read was flagged or too big to check, or while a read
+    from an earlier round is still unvetted (a script ran beside it), unless
+    the address is a link the mail held or the person wrote. This round's own
+    read, not yet seen by the model, lets it go. Never raises; fails closed."""
+    from openexecutive.orchestrator import outside_content
+
+    try:
+        suspect = (
+            getattr(pinned, "mail_held", False) is True
+            or getattr(pinned, "unchecked_mail", False) is True
+            # A read from an earlier round the model has seen but no check cleared.
+            or (getattr(pinned, "read_mail", False) is True and getattr(pinned, "mail_vetted", False) is not True)
+        )
+        if not suspect:
+            return False
+        url = tool_input.get("url") if isinstance(tool_input, dict) else None
+        return not outside_content.mail_or_own_link(url)
+    except Exception:
+        return True
+
+
 def mail_turn_withholds(
     tool_name: str, tool_input: Any, *, reading_now: bool = False, pinned: Any = None,
 ) -> bool:
@@ -517,7 +544,11 @@ def mail_turn_withholds(
         if pinned is None or not (getattr(pinned, "read_mail", False) is True or reading_now):
             return False
         if mail_lock_holds(pinned, reading_now=reading_now):
-            if only_looks(tool_name, tool_input) and not _looks_wait(pinned):
+            if (
+                only_looks(tool_name, tool_input)
+                and not _looks_wait(pinned)
+                and (tool_name not in PAGE_OPENS or not _page_open_waits(pinned, tool_input))
+            ):
                 return False
             return mail_touched_withholds(tool_name, tool_input) or tool_name in MAIL_PRIVATE_WITHHELD_TOOLS
         # By the owner's level: Hands-off holds nothing. Below it, a read the
