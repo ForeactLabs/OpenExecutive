@@ -511,7 +511,7 @@ def _address_key(key: str) -> bool:
 # A tool that runs whatever it is given (a database's query, a GraphQL or
 # shell call) reads or changes by its arguments, not by its name: never a
 # look-up here, by a whole word of its own name, by a key that carries a
-# statement, or by a value where one opens (at its start, after a ; or ( or
+# statement, or by a value where one opens (at a line's start, after a ; or ( or
 # a comment, or inside JSON it carries). Whole words and statement shapes,
 # so a look-up named list_calls or one searching for "Update from Dana"
 # stays a look-up.
@@ -526,6 +526,7 @@ _STATEMENT_KEYS = frozenset({"code", "operation"})
 _STATEMENT = re.compile(
     r"(?:^|[;(]|\*/|--[^\n]*\n)\s*(?:"
     r"select\b[^;]*\bfrom\b|select\s+[\d*@(]|insert\s+into\b|update\s+\S+\s+set\b|delete\s+from\b|"
+    r"delete\s+[\w.\[\]`]+\s*(?:where\b|;|$)|insert\s+[\w.\[\]`]+\s*(?:values\b|select\b|\()|"
     r"(?:drop|alter|truncate|create)\s+(?:or\s+replace\s+)?(?:table|database|schema|index|view|user|role|function|"
     r"procedure|trigger|sequence|type|extension|temp|temporary|unique|materialized)\b|truncate\s+\w+\s*(?:;|$)|"
     r"with\s+\w+\s+as\s*\(|merge\s+into\b|replace\s+into\b|call\s+[\w.]+\s*\(|"
@@ -533,7 +534,7 @@ _STATEMENT = re.compile(
     r"(?:mutation|subscription)\b[^{]*\{|match\s*\(|set\s+[\w.@]+\s*=|copy\s+\S+\s+(?:to|from)\b)"
     # After a ; any statement word counts, whatever its dialect's shape.
     r"|;\s*(?:select|insert|update|delete|drop|alter|truncate|create|merge|copy|exec|execute|grant|revoke|replace|call)\b",
-    re.IGNORECASE,
+    re.IGNORECASE | re.MULTILINE,
 )
 
 
