@@ -109,6 +109,38 @@ def test_a_move_takes_the_turn_and_everything_after_and_leaves_a_note(people: di
     assert came == {"move_id": moved["move_id"], "session_id": sid, "title": "Recent Sentry issues review", "summary": "- bg"}
 
 
+def _filed(sid: str) -> tuple[Any, Any]:
+    with episodic._get_conn(episodic.DB_PATH) as conn:
+        row = conn.execute("SELECT topic_id, topic_source FROM sessions WHERE session_id = ?", (sid,)).fetchone()
+    return row["topic_id"], row["topic_source"]
+
+
+def test_a_chat_in_a_focus_area_moves_into_a_chat_in_the_same_area(people: dict[str, int]) -> None:
+    from openexecutive.memory import chat_topics
+
+    sid = _sentry_then_stripe(people["alex"])
+    area = chat_topics.make_focus_area(people["alex"], "Launch")
+    assert chat_topics.file_session(sid, people["alex"], topic_id=area)
+    moved = chat_branch.move_turns(sid, _reply_ids(sid)[1], "web-2", "Stripe", "", people["alex"])
+    assert moved is not None
+    # Filed as the owner filed the old one, so naming never refiles it.
+    assert _filed("web-2") == (area, "owner")
+    assert _filed(sid) == (area, "owner")
+
+
+def test_a_moved_chat_keeps_an_automatic_topic_and_an_unfiled_one_stays_unfiled(people: dict[str, int]) -> None:
+    from openexecutive.memory import chat_topics
+
+    sid = _sentry_then_stripe(people["alex"])
+    topic, _ = chat_topics.set_auto_topic(sid, people["alex"], "Sentry")
+    assert chat_branch.move_turns(sid, _reply_ids(sid)[1], "web-2", "Stripe", "", people["alex"]) is not None
+    assert _filed("web-2") == (topic, "auto")
+
+    other = _sentry_then_stripe(people["alex"], "web-9")
+    assert chat_branch.move_turns(other, _reply_ids(other)[1], "web-10", "Stripe", "", people["alex"]) is not None
+    assert _filed("web-10") == (None, None)
+
+
 def test_the_whole_chat_or_a_foreign_reply_moves_nothing(people: dict[str, int]) -> None:
     sid = _sentry_then_stripe(people["alex"])
     first = _reply_ids(sid)[0]
