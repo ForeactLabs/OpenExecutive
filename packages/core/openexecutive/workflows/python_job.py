@@ -170,6 +170,10 @@ TOOL_DEFINITION: dict[str, Any] = {
                 "type": "string",
                 "description": "Optional, with code: keep the job as a Custom tool under this snake_case name if it works.",
             },
+            "label": {
+                "type": "string",
+                "description": "A few words naming what the job makes (\"promo video\"), shown while it runs.",
+            },
             "description": {
                 "type": "string",
                 "description": "With save_as: one sentence on what it does and which files and inputs it takes.",
@@ -836,9 +840,34 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
         return gathered
     files, attached = gathered
 
+    from openexecutive.workflows import python_job_later
+
+    if not python_job_later.can_carry_on():
+        return await _run_and_reply(
+            code, files, attached, inputs, saved, save_as, tool_input, timeout_s=settings.python_job_timeout_s,
+        )
+    # A web chat with a job runner: a long job keeps going on its own after
+    # a minute, and its result is posted in the chat when it ends.
+    timeout_s = max(settings.python_job_timeout_s, settings.python_job_background_timeout_s)
+    return await python_job_later.wait_or_carry_on(
+        _run_and_reply(code, files, attached, inputs, saved, save_as, tool_input, timeout_s=timeout_s),
+        label=python_job_later.label_of(tool_input.get("label")),
+    )
+
+
+async def _run_and_reply(
+    code: str, files: dict[str, bytes], attached: list[str], inputs: dict[str, Any], saved: Any,
+    save_as: Any, tool_input: dict[str, Any], *, timeout_s: float,
+) -> str:
+    """Run the job and write the tool's reply: its result, kept files and
+    links, and the saved tool. Never raises (cancellation aside)."""
+    from openexecutive.config import get_settings
+    from openexecutive.workflows import saved_tools
+
+    settings = get_settings()
     started = time.monotonic()
     body = await run_job(
-        code, files, timeout_s=settings.python_job_timeout_s,
+        code, files, timeout_s=timeout_s,
         memory_mb=settings.python_job_memory_mb, inputs=inputs,
     )
     usage = body.pop("_usage", None) or {}

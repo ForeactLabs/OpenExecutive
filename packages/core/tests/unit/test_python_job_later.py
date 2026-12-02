@@ -1,0 +1,197 @@
+"""Long Python jobs keep running while the chat goes on
+(workflows/python_job_later.py): the turn waits a minute, then the result is
+posted in the chat when the job ends, and a restart's cut-off jobs are said."""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+os.environ.setdefault("ANTHROPIC_API_KEY", "sk-test-not-used")
+
+from openexecutive.orchestrator.schedule_tools import current_session  # noqa: E402
+from openexecutive.orchestrator.session import Session  # noqa: E402
+from openexecutive.workflows import python_job, python_job_later  # noqa: E402
+
+
+@pytest.fixture()
+def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    from openexecutive.memory import episodic
+
+    path = tmp_path / "episodic.db"
+    monkeypatch.setattr(episodic, "DB_PATH", path)
+    episodic.initialize_db(path)
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **k: None)
+    return path
+
+
+@pytest.fixture()
+def runner(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PYTHON_JOB_RUNNER_URL", "https://runner.example.com/run")
+    monkeypatch.setenv("PYTHON_JOB_RUNNER_KEY", "k-123")
+
+
+def _web(session_id: str = "chat-1", **kw: Any) -> Session:
+    return Session(session_id=session_id, from_web_chat=True, caller_person_id=7, **kw)
+
+
+def test_only_a_web_chat_with_a_runner_carries_on(runner: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    token = current_session.set(_web())
+    try:
+        assert python_job_later.can_carry_on()
+        current_session.set(_web(unattended=True))
+        assert not python_job_later.can_carry_on()
+        current_session.set(Session(session_id="x"))
+        assert not python_job_later.can_carry_on()
+        current_session.set(_web())
+        monkeypatch.delenv("PYTHON_JOB_RUNNER_URL")
+        monkeypatch.delenv("PYTHON_JOB_RUNNER_KEY")
+        assert not python_job_later.can_carry_on()
+    finally:
+        current_session.reset(token)
+
+
+def test_a_quick_job_answers_in_the_turn(db: Path) -> None:
+    async def work() -> str:
+        return json.dumps({"result": "3"})
+
+    async def go() -> str:
+        token = current_session.set(_web())
+        try:
+            return await python_job_later.wait_or_carry_on(work(), label="sum")
+        finally:
+            current_session.reset(token)
+
+    assert json.loads(asyncio.run(go())) == {"result": "3"}
+    assert python_job_later.running("chat-1") == []
+
+
+def test_a_long_job_keeps_going_and_its_result_is_posted(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(python_job_later, "WAIT_IN_TURN_S", 0.05)
+    release = asyncio.Event
+    posted: list[tuple[str, str]] = []
+    heard: list[python_job_later.Posted] = []
+
+    async def fake_post(job: Any, session: Any, reply: str) -> str:
+        posted.append((job.session_id, reply))
+        return "Your promo video is ready."
+
+    async def listener(p: python_job_later.Posted) -> None:
+        heard.append(p)
+
+    monkeypatch.setattr(python_job_later, "_post", fake_post)
+    monkeypatch.setattr(python_job_later, "_listeners", [listener])
+
+    async def go() -> tuple[dict[str, Any], list[dict[str, str]]]:
+        done = release()
+
+        async def work() -> str:
+            await done.wait()
+            return json.dumps({"result": "ok", "files": [{"name": "v.mp4", "show": "[v.mp4](/x)"}]})
+
+        token = current_session.set(_web())
+        try:
+            reply = json.loads(await python_job_later.wait_or_carry_on(work(), label="promo video"))
+        finally:
+            current_session.reset(token)
+        listed = python_job_later.running("chat-1")
+        done.set()
+        for _ in range(100):
+            if heard:
+                break
+            await asyncio.sleep(0.01)
+        return reply, listed
+
+    reply, listed = asyncio.run(go())
+    assert reply["running"] is True and reply["label"] == "promo video" and "post the result" in reply["note"]
+    assert [j["label"] for j in listed] == ["promo video"]
+    assert posted and posted[0][0] == "chat-1" and "v.mp4" in posted[0][1]
+    assert heard[0].person_id == 7 and heard[0].ok and heard[0].text == "Your promo video is ready."
+    assert python_job_later.running("chat-1") == []
+
+
+def test_stopping_the_turn_stops_the_job(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    stopped: list[bool] = []
+
+    async def go() -> None:
+        async def work() -> str:
+            try:
+                await asyncio.sleep(10)
+            except asyncio.CancelledError:
+                stopped.append(True)
+                raise
+            return "{}"
+
+        token = current_session.set(_web())
+        try:
+            turn = asyncio.create_task(python_job_later.wait_or_carry_on(work(), label="x"))
+            await asyncio.sleep(0.05)
+            turn.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await turn
+            await asyncio.sleep(0.01)
+        finally:
+            current_session.reset(token)
+
+    asyncio.run(go())
+    assert stopped == [True]
+
+
+def test_the_handler_leaves_a_long_job_running_on_a_web_chat(
+    db: Path, runner: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(python_job, "available", lambda: True)
+    monkeypatch.setattr(python_job_later, "WAIT_IN_TURN_S", 0.05)
+    seen: dict[str, Any] = {}
+
+    async def slow(code: str, files: dict[str, bytes], *, timeout_s: float, **_: Any) -> dict[str, Any]:
+        seen["timeout_s"] = timeout_s
+        await asyncio.sleep(0.3)
+        return {"result": "ok"}
+
+    async def fake_post(job: Any, session: Any, reply: str) -> str:
+        seen["reply"] = json.loads(reply)
+        return "done"
+
+    monkeypatch.setattr(python_job, "run_job", slow)
+    monkeypatch.setattr(python_job_later, "_post", fake_post)
+
+    async def go() -> dict[str, Any]:
+        token = current_session.set(_web())
+        try:
+            out = json.loads(await python_job.handle_run_python_job({"code": "make()", "label": "promo video"}))
+        finally:
+            current_session.reset(token)
+        for _ in range(100):
+            if "reply" in seen:
+                break
+            await asyncio.sleep(0.01)
+        return out
+
+    out = asyncio.run(go())
+    assert out["running"] is True and out["label"] == "promo video"
+    assert seen["timeout_s"] == 900.0 and seen["reply"]["result"] == "ok"
+
+
+def test_the_plain_words_when_the_turn_couldnt_write_them() -> None:
+    job = python_job_later._Job("j", "c", 1, "promo video", 0.0)
+    ok = json.dumps({"files": [{"show": "[v.mp4](/x)"}]})
+    assert python_job_later._plain(job, ok) == "Your promo video is ready.\n\n[v.mp4](/x)"
+    assert python_job_later._plain(job, json.dumps({"error": "boom"})).startswith("Making promo video didn't work: boom")
+    assert python_job_later.label_of("  a   b ") == "a b" and python_job_later.label_of(None) == "your file"
+
+
+def test_jobs_a_restart_cut_off_are_said_in_their_chats(db: Path) -> None:
+    from openexecutive.memory.session_store import create_session, load_messages
+
+    create_session("chat-1", "Chat", "2026-12-02T00:00:00+00:00", db_path=db)
+    python_job_later._record(python_job_later._Job("a", "chat-1", 7, "promo video", 0.0))
+    python_job_later._record(python_job_later._Job("b", "gone", 7, "chart", 0.0))
+    assert python_job_later.recover(db) == 1
+    [message] = load_messages("chat-1", db)
+    assert "promo video" in message["content"] and "cut off" in message["content"]
+    assert python_job_later.running("chat-1") == [] and python_job_later.running("gone") == []
