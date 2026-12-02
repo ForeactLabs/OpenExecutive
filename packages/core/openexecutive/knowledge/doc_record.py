@@ -184,22 +184,29 @@ def keep_earlier(
     entry_id = f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}-{secrets.token_hex(3)}"
     earlier_dir = docs_dir / EARLIER_DIR
     earlier_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(current, earlier_dir / _copy_name(entry_id, filename))
-    with _LOCK:
-        data = _read(docs_dir)
-        added = data["added"].pop(filename, None) or {}
-        entry = {
-            "id": entry_id,
-            "filename": filename,
-            "how": how,
-            "by": who.as_dict(),
-            "at": _now(),
-            "added_by": {"person_id": added.get("person_id"), "name": added.get("name")},
-            "added_at": added.get("at"),
-            "domain": added.get("domain") or domain,
-        }
-        data["earlier"].append(entry)
-        _write(docs_dir, data)
+    copy = earlier_dir / _copy_name(entry_id, filename)
+    try:
+        shutil.copyfile(current, copy)
+        with _LOCK:
+            data = _read(docs_dir)
+            added = data["added"].pop(filename, None) or {}
+            entry = {
+                "id": entry_id,
+                "filename": filename,
+                "how": how,
+                "by": who.as_dict(),
+                "at": _now(),
+                "added_by": {"person_id": added.get("person_id"), "name": added.get("name")},
+                "added_at": added.get("at"),
+                "domain": added.get("domain") or domain,
+            }
+            data["earlier"].append(entry)
+            _write(docs_dir, data)
+    except BaseException:
+        # No record entry points at it, so nothing would ever list or
+        # remove it: take the copy back too.
+        copy.unlink(missing_ok=True)
+        raise
     return entry
 
 

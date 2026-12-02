@@ -459,3 +459,17 @@ def test_a_parked_company_counts_only_its_documents(tmp_path: Path) -> None:
 
     assert _replace_dir_copy(src, tmp_path / "slot" / "docs") == 2
     assert (tmp_path / "slot" / "docs" / ".earlier" / "abc.md").exists()
+
+
+def test_a_copy_whose_record_cant_be_written_is_taken_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "plan.md").write_text("plan")
+
+    def full(*_a: Any, **_kw: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(doc_record, "_write", full)
+    with pytest.raises(OSError):
+        doc_record.keep_earlier(tmp_path, "plan.md", "replaced", Who())
+    assert list((tmp_path / doc_record.EARLIER_DIR).iterdir()) == []
