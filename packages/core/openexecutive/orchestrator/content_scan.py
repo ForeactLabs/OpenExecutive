@@ -346,7 +346,7 @@ async def scan_list(entries: list[Any], *, model: str | None = None) -> Verdict:
     return await _scan(text, model=model, entries=len(entries))
 
 
-def checked_content(content: Any) -> Any:
+def checked_content(content: Any, *, known: bool = True) -> Any:
     """What the check reads of ``content``: without our own words
     (``own_words``: the labels, hints and footers the code adds around a
     read), a connected app's own next-step notes (``without_server_notes``),
@@ -354,15 +354,22 @@ def checked_content(content: Any) -> Any:
     (``known_words``: a notice it mailed, its reply quoted back).
     Every path to the check goes through ``_scan``, which calls this, so no
     caller can forget it. An attachment's text blocks are cleaned the same
-    way; its image and document blocks go as they are."""
+    way; its image and document blocks go as they are. ``known=False``
+    skips the known-words pass, which looks sentences up on disk: the count
+    of a read's checks (``checks_for``) runs on the event loop and needs
+    only an upper bound."""
     from openexecutive.orchestrator.known_words import without_known_words
     from openexecutive.orchestrator.own_words import without_own_words
 
+    def clean(text: str) -> str:
+        text = without_server_notes(without_own_words(text))
+        return without_known_words(text) if known else text
+
     if isinstance(content, str):
-        return without_known_words(without_server_notes(without_own_words(content)))
+        return clean(content)
     if isinstance(content, list):
         return [
-            {**b, "text": without_known_words(without_server_notes(without_own_words(b["text"])))}
+            {**b, "text": clean(b["text"])}
             if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
             else b
             for b in content
@@ -518,7 +525,7 @@ def _pieces(text: str) -> list[str]:
 def checks_for(content: Any) -> int:
     """How many checks reading ``content`` makes: one, or a long text's
     pieces. Counted against ``checks_a_turn`` by the caller."""
-    content = checked_content(content)
+    content = checked_content(content, known=False)
     if isinstance(content, str) and len(content) > MAX_CHARS:
         return len(_pieces(content))
     return 1
