@@ -130,9 +130,16 @@ def _materialize_layer(layer: DependencyLayer, directory: Path) -> None:
         shutil.copy(REPO_ROOT / source, directory / Path(source).name)
 
 
-def _dry_run(layer: DependencyLayer, cwd: Path) -> subprocess.CompletedProcess[str]:
+def _dry_run(
+    layer: DependencyLayer, cwd: Path, extra_env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     """Run the Dockerfile's sync as a dry run, with its environment redirected away from /usr/local."""
-    env = {**os.environ, **layer.env, "UV_PROJECT_ENVIRONMENT": str(cwd / "planned-env")}
+    env = {
+        **os.environ,
+        **layer.env,
+        "UV_PROJECT_ENVIRONMENT": str(cwd / "planned-env"),
+        **(extra_env or {}),
+    }
     # The dry run still downloads package metadata; on a slower connection
     # with a cold cache it took over two minutes.
     return subprocess.run(
@@ -163,6 +170,18 @@ def planned(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
 
 def _lock() -> dict:
     return tomllib.loads(_read(CORE_DIR / "uv.lock"))
+
+
+def _newest_locked_upload() -> str:
+    """When the newest file in uv.lock was published, as uv's ``exclude-newer`` reads it."""
+    uploads = [
+        artifact["upload-time"]
+        for package in _lock()["package"]
+        for artifact in [*package.get("wheels", []), package.get("sdist", {})]
+        if "upload-time" in artifact
+    ]
+    assert uploads, "uv.lock records no upload times"
+    return max(uploads)
 
 
 def _runtime_closure() -> set[str]:
@@ -227,7 +246,10 @@ def test_stale_lock_fails_the_sync(tmp_path: Path) -> None:
         "dependencies = [", 'dependencies = [\n    "stripe>=10.0.0",', 1
     )
     pyproject.write_text(stale, encoding="utf-8")
-    result = _dry_run(layer, tmp_path)
+    # uv re-resolves before it reports the stale lock, and a release published
+    # since the lock was written can fail to build there and hide the message.
+    # Resolving as of the lock's newest file keeps the answer the same each run.
+    result = _dry_run(layer, tmp_path, {"UV_EXCLUDE_NEWER": _newest_locked_upload()})
     assert result.returncode != 0, "sync accepted a lockfile that no longer matches pyproject.toml"
     assert "needs to be updated" in result.stderr, result.stderr
 
