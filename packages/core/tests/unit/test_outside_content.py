@@ -327,9 +327,10 @@ def test_a_connected_apps_look_up_carries_on_after_any_read() -> None:
             held = {"name": "store__get_object", "arguments": arguments}
             assert oc.outside_withholds("call_tool", held), arguments
             assert lockdown.mail_touched_withholds("call_tool", held), arguments
-        state.user_message = "get the March report from the Acme-Reports bucket"
+        state.user_message = "get the March report from the acme-reports bucket"
         assert not oc.outside_withholds("call_tool", call("store__get_object", bucket="acme-reports", key="march"))
         assert oc.outside_withholds("call_tool", call("store__get_object", bucket="acme", key="march"))
+        assert oc.outside_withholds("call_tool", call("store__get_object", bucket="Acme-Reports", key="march"))
         state.user_message = "get s3://acme-reports/march from storage"
         assert not oc.outside_withholds("call_tool", call("store__get_object", path="s3://acme-reports/march"))
         assert oc.outside_withholds("call_tool", call("store__get_object", path="s3://acme-reports/march2"))
