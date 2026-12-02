@@ -379,7 +379,29 @@ def test_a_failed_index_after_setting_aside_takes_it_back(
     assert client.get("/documents/earlier").json()["earlier"] == []
 
 
-def test_a_failed_delete_takes_the_set_aside_back(env: dict[str, Any]) -> None:
+def test_a_failed_delete_takes_the_set_aside_back(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = TestClient(env["client"].app, raise_server_exceptions=False)
+    _upload(client, b"v1")
+    real_unlink = Path.unlink
+
+    def locked(self: Path, *a: Any, **k: Any) -> None:
+        if self.name == "plan.md":
+            raise PermissionError("read-only")
+        real_unlink(self, *a, **k)
+
+    monkeypatch.setattr(Path, "unlink", locked)
+    env["caller"]["id"] = 2
+    assert client.delete("/documents/plan.md").status_code == 500
+
+    assert (env["docs"] / "plan.md").read_bytes() == b"v1"
+    assert _listed(client)["plan.md"]["added_by"] == "Dana Reyes"
+    assert client.get("/documents/earlier").json()["earlier"] == []
+    assert "plan.md" in env["store"].filenames()
+
+
+def test_a_delete_whose_chunks_cant_be_dropped_still_removes_it(env: dict[str, Any]) -> None:
     client = TestClient(env["client"].app, raise_server_exceptions=False)
     _upload(client, b"v1")
 
@@ -387,12 +409,10 @@ def test_a_failed_delete_takes_the_set_aside_back(env: dict[str, Any]) -> None:
         raise RuntimeError("store down")
 
     env["store"].delete_documents = broken
-    env["caller"]["id"] = 2
-    assert client.delete("/documents/plan.md").status_code == 500
+    assert client.delete("/documents/plan.md").status_code == 200
 
-    assert (env["docs"] / "plan.md").read_bytes() == b"v1"
-    assert _listed(client)["plan.md"]["added_by"] == "Dana Reyes"
-    assert client.get("/documents/earlier").json()["earlier"] == []
+    assert not (env["docs"] / "plan.md").exists()
+    assert len(client.get("/documents/earlier").json()["earlier"]) == 1
 
 
 def test_a_document_with_a_long_name_can_still_be_replaced_and_deleted(env: dict[str, Any]) -> None:
@@ -499,3 +519,41 @@ def test_deleting_a_copy_a_put_back_used_up_is_not_found(
 
     assert client.delete(f"/documents/earlier/{kept}").status_code == 404
     assert len(env["events"]) == before
+
+
+def test_a_replace_that_cant_be_placed_puts_the_index_back(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = TestClient(env["client"].app, raise_server_exceptions=False)
+    _upload(client, b"# Payroll v1", domain="finance")
+
+    def full(*_a: Any, **_kw: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(documents, "_place", full)
+    assert _upload(client, b"# Payroll v2", domain="marketing").status_code == 500
+
+    assert (env["docs"] / "plan.md").read_bytes() == b"# Payroll v1"
+    assert {m["domain"] for m in env["store"].added if m["filename"] == "plan.md"} == {"finance"}
+
+
+def test_a_new_document_that_cant_be_placed_leaves_no_chunks(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = TestClient(env["client"].app, raise_server_exceptions=False)
+
+    def full(*_a: Any, **_kw: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(documents, "_place", full)
+    assert _upload(client, b"# Payroll").status_code == 500
+    assert "plan.md" not in env["store"].filenames()
+
+
+async def test_a_name_lock_goes_once_no_change_holds_it() -> None:
+    import gc
+
+    async with doc_record.lock_for("gone.md"):
+        assert doc_record._changing("gone.md")
+    gc.collect()
+    assert not any(name == "gone.md" for (_, name) in list(doc_record._NAME_LOCKS))

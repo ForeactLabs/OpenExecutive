@@ -31,6 +31,7 @@ import logging
 import secrets
 import shutil
 import threading
+import weakref
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -49,8 +50,10 @@ _LOCK = threading.Lock()
 # One per document name, for the whole of a change to it (the API is one
 # process, one event loop).
 # Keyed by loop as well, as ``mail_file_save._lock`` is: an asyncio lock
-# belongs to one event loop.
-_NAME_LOCKS: dict[tuple[int, str], asyncio.Lock] = {}
+# belongs to one event loop. Held weakly: a lock goes once no change holds or
+# waits on it, so the map doesn't grow with every name ever changed, and a
+# later loop that reuses a dead loop's id never inherits its lock.
+_NAME_LOCKS: weakref.WeakValueDictionary[tuple[int, str], asyncio.Lock] = weakref.WeakValueDictionary()
 
 
 def lock_for(filename: str) -> asyncio.Lock:
@@ -59,7 +62,8 @@ def lock_for(filename: str) -> asyncio.Lock:
     key = (id(asyncio.get_running_loop()), filename)
     lock = _NAME_LOCKS.get(key)
     if lock is None:
-        lock = _NAME_LOCKS[key] = asyncio.Lock()
+        lock = asyncio.Lock()
+        _NAME_LOCKS[key] = lock
     return lock
 
 

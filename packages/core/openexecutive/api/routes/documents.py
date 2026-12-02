@@ -74,6 +74,34 @@ def unreadable_document_error(name: str, exc: Exception) -> HTTPException:
     return HTTPException(status_code=422, detail=f"Could not read {name}: {reason}.")
 
 
+async def _index_as_was(
+    store: Any, docs_dir: Path, filename: str, replaced: dict[str, Any] | None
+) -> None:
+    """The new version's chunks went in but its file couldn't be placed: put
+    the index back to the document still there (or to none). Best effort."""
+    from openexecutive.knowledge.loader import UPLOAD_DOMAINS, ingest_file
+    from openexecutive.knowledge.store import ChromaDBStore
+
+    try:
+        if replaced and (docs_dir / filename).is_file():
+            domain = replaced.get("domain")
+            await ingest_file(
+                path=docs_dir / filename,
+                store=store,
+                domain=str(domain) if domain in UPLOAD_DOMAINS else "general",
+                collection=ChromaDBStore.COMPANY_COLLECTION,
+                source_name=filename,
+            )
+        else:
+            await asyncio.to_thread(
+                store.delete_documents,
+                collection=ChromaDBStore.COMPANY_COLLECTION,
+                where={"filename": filename},
+            )
+    except Exception:
+        logger.exception("documents: couldn't put the index of %r back", filename)
+
+
 def _place(src: Path, dest: Path) -> None:
     """Put ``src`` at ``dest`` in one step: copied beside it under a dotfile
     name (which the listing skips), then renamed over it. A copy that fails
@@ -204,6 +232,7 @@ async def upload_document(
         try:
             await asyncio.to_thread(_place, tmp_path, dest)
         except BaseException:  # cancelled too: the change never happened
+            await _index_as_was(store, company_docs_dir, safe_filename, replaced)
             if replaced:
                 await asyncio.to_thread(doc_record.undo_keep, company_docs_dir, replaced)
             raise
@@ -515,6 +544,7 @@ async def put_back_earlier_document(
                 docs_dir.mkdir(parents=True, exist_ok=True)
                 await asyncio.to_thread(_place, staged, docs_dir / filename)
             except BaseException:  # cancelled too: the change never happened
+                await _index_as_was(_store(request), docs_dir, filename, replaced)
                 if replaced:
                     await asyncio.to_thread(doc_record.undo_keep, docs_dir, replaced)
                 raise
@@ -820,16 +850,22 @@ async def delete_document(
             ) from exc
 
         try:
-            store.delete_documents(
-                collection=ChromaDBStore.COMPANY_COLLECTION,
-                where={"filename": safe},
-            )
+            # The file first: if it can't go, its chunks are still there too.
             path.unlink()
         except BaseException:  # cancelled too: the change never happened
             # Still there: take the set-aside back.
             if kept:
                 await asyncio.to_thread(doc_record.undo_keep, docs_dir, kept)
             raise
+        # The document is gone and its copy kept: dropping its chunks can
+        # only be logged now, never undo the removal.
+        try:
+            store.delete_documents(
+                collection=ChromaDBStore.COMPANY_COLLECTION,
+                where={"filename": safe},
+            )
+        except Exception:
+            logger.exception("documents: couldn't drop the chunks of %r", safe)
     await asyncio.to_thread(doc_record.prune_quietly, docs_dir)
     _log_change("removed", safe, who, set_aside_id=kept["id"] if kept else None)
     return {"deleted": safe, "earlier_id": kept["id"] if kept else None}
