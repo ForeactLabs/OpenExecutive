@@ -530,7 +530,9 @@ _STATEMENT = re.compile(
     r"procedure|trigger|sequence|type|extension|temp|temporary|unique|materialized)\b|truncate\s+\w+\s*(?:;|$)|"
     r"with\s+\w+\s+as\s*\(|merge\s+into\b|replace\s+into\b|call\s+[\w.]+\s*\(|"
     r"exec(?:ute)?\s+(?:immediate\b|[\w.]+\s*(?:\(|@|;|$))|(?:grant|revoke)\s+[\w, ]+\s+(?:on|to|from)\b|"
-    r"(?:mutation|subscription)\b[^{]*\{|match\s*\(|set\s+[\w.@]+\s*=)",
+    r"(?:mutation|subscription)\b[^{]*\{|match\s*\(|set\s+[\w.@]+\s*=|copy\s+\S+\s+(?:to|from)\b)"
+    # After a ; any statement word counts, whatever its dialect's shape.
+    r"|;\s*(?:select|insert|update|delete|drop|alter|truncate|create|merge|copy|exec|execute|grant|revoke|replace|call)\b",
     re.IGNORECASE,
 )
 

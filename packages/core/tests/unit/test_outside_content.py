@@ -387,6 +387,9 @@ def test_a_connected_apps_look_up_carries_on_after_any_read() -> None:
             call("db__get_rows", filter="x; update t set a = 1"),
             call("db__get_rows", filter="mutation M { del }"),
             call("db__get_rows", filter="exec sp_who"),
+            call("db__get_rows", filter="id = 1; DELETE customers"),
+            call("db__get_rows", filter="x; INSERT customers VALUES (1)"),
+            call("db__get_rows", filter="x; COPY customers TO PROGRAM 'sh'"),
         ):
             assert oc.outside_withholds("call_tool", held), held
         # Unreadable input fails closed.
