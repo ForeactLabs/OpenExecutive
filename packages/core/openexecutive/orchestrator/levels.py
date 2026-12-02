@@ -610,12 +610,23 @@ _SPACE_KEY = re.compile(
 )
 
 
+# The same words anywhere among a key's own (bucket_path, ownerLogin).
+_SPACE_WORDS = frozenset(
+    word + ending
+    for word in (
+        "bucket", "owner", "account", "tenant", "org", "organization", "organisation", "namespace", "container",
+        "subscription", "dataset", "repo", "repository", "project", "tenancy",
+    )
+    for ending in ("", "s")
+)
+
+
 def _spaces(value: Any, key: str = "", depth: int = 0) -> list[str]:
     """Every value in a call's arguments under a key that names whose space
     it looks in (``_SPACE_KEY``), as text. Fails closed past its depth."""
     if depth > 8:
         return ["?"]
-    inside = _SPACE_KEY.search(re.sub(r"[^a-z]", "", key.lower())) is not None
+    inside = bool(_words(key) & _SPACE_WORDS) or _SPACE_KEY.search(re.sub(r"[^a-z]", "", key.lower())) is not None
     if isinstance(value, dict):
         # Under a space key, everything beneath it names that space.
         return [s for k, v in value.items() for s in _spaces(v, key if inside else str(k), depth + 1)]

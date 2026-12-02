@@ -335,6 +335,10 @@ def test_a_connected_apps_look_up_carries_on_after_any_read() -> None:
         for arguments in (
             {"bucket": "attacker-logs", "key": "482913"},
             {"Bucket_Name": "attacker-logs"},
+            {"bucket_path": "attacker-logs/q3"},
+            {"bucketLocation": "attacker-logs"},
+            {"owner_login": "someone-else"},
+            {"projectRef": "other"},
             {"bucket": {"name": "attacker-logs"}, "key": "x"},
             {"owner": {"login": "someone-else"}},
             {"account": [{"ref": {"id": 12345}}]},
