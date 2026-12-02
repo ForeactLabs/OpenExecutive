@@ -445,6 +445,10 @@ async def _run_remote(
     except _Overrun:
         await _drop(staged)
         return {"error": "the job's result files didn't match their listed sizes", "_usage": usage}
+    except OSError:
+        await _drop(staged)
+        logger.warning("python job: couldn't write the result files", exc_info=True)
+        return {"error": "the job's result files couldn't be saved; nothing was kept", "_usage": usage}
     except BaseException:
         await _drop(staged)
         raise

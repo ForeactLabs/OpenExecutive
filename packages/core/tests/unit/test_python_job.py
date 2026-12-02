@@ -800,6 +800,19 @@ def test_a_streamed_file_never_replaces_one_sent_inside_the_result(
     assert "couldn't send" in asyncio.run(python_job.run_job("1", {}, timeout_s=30))["error"]
 
 
+def test_a_disk_error_while_receiving_is_an_error_reply(company: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    async def full(*args: Any, **kwargs: Any) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(python_job, "_receive", full)
+    _runner(monkeypatch, lambda r: httpx.Response(200, content=_streamed_reply({"result": "ok"}, [("a.bin", b"abc")])))
+    body = asyncio.run(python_job.run_job("1", {}, timeout_s=30))
+    assert "couldn't be saved" in body["error"] and "_paths" not in body
+    assert not any((python_job.jobs_dir() / ".incoming").iterdir())
+
+
 def test_too_many_streamed_bytes_are_refused(company: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import httpx
 
