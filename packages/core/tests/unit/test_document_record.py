@@ -445,3 +445,17 @@ def test_a_copy_that_fails_partway_leaves_the_old_version_whole(
 
     assert (env["docs"] / "plan.md").read_bytes() == b"the old version"
     assert not [p for p in env["docs"].iterdir() if p.name.startswith(".placing-")]
+
+
+def test_a_parked_company_counts_only_its_documents(tmp_path: Path) -> None:
+    from openexecutive.clients.slots import _replace_dir_copy
+
+    src = tmp_path / "docs"
+    (src / ".earlier").mkdir(parents=True)
+    (src / "plan.md").write_text("plan")
+    (src / "notes.md").write_text("notes")
+    (src / ".record.json").write_text("{}")
+    (src / ".earlier" / "abc.md").write_text("old plan")
+
+    assert _replace_dir_copy(src, tmp_path / "slot" / "docs") == 2
+    assert (tmp_path / "slot" / "docs" / ".earlier" / "abc.md").exists()

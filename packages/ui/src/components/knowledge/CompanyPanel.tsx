@@ -279,10 +279,18 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
     setViewLoading(`earlier:${e.id}`);
     try {
       await putBackEarlierDocument(e.id);
-      setUploads(await listDocuments());
-      await loadEarlier();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to put the earlier copy back");
+      setViewLoading(null);
+      return;
+    }
+    // Put back: the list now drops that copy whether or not the refresh works.
+    setEarlier((prev) => prev.filter((x) => x.id !== e.id));
+    try {
+      setUploads(await listDocuments());
+      await loadEarlier();
+    } catch {
+      setError(`Put back ${e.filename}, but couldn't refresh the list. Reload the page to see it.`);
     } finally {
       setViewLoading(null);
     }
