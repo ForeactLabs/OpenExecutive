@@ -446,6 +446,21 @@ def test_a_put_back_that_went_through_succeeds_even_if_its_record_fails(
     assert client.get("/documents/earlier").json()["earlier"] == []
 
 
+def test_a_put_back_still_records_who_when_dropping_the_copy_fails(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = env["client"]
+    _upload(client, b"v1")
+    kept = client.delete("/documents/plan.md").json()["earlier_id"]
+
+    def broken(*a: Any, **k: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(doc_record, "forget_earlier", broken)
+    assert client.post(f"/documents/earlier/{kept}/put-back").status_code == 200
+    assert doc_record.added_by(env["docs"]).get("plan.md") is not None
+
+
 def test_a_copy_that_fails_partway_leaves_the_old_version_whole(
     env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:

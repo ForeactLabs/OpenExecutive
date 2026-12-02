@@ -599,8 +599,12 @@ async def put_back_earlier_document(
             earlier_id=entry_id,
             set_aside_id=replaced["id"] if replaced else None,
         )
+        # Each step on its own: one failing doesn't skip the other.
         try:
             await _through(doc_record.forget_earlier, docs_dir, entry_id)
+        except Exception:
+            logger.exception("documents: couldn't drop the put-back copy of %r", filename)
+        try:
             await _through(doc_record.record_put_back, docs_dir, entry, who)
         except Exception:
             logger.exception("documents: couldn't record putting back %r", filename)
