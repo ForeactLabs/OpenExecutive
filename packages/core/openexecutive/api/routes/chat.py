@@ -7,7 +7,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from types import SimpleNamespace
 from typing import Any, Literal, NamedTuple
 
@@ -48,6 +48,13 @@ _MAX_FILES_PER_TURN = 5
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+# Saved as the reply when a chat turn fails partway: the person's message
+# stays in the chat, and the next turn knows this one failed.
+FAILED_TURN_NOTE = (
+    "Something went wrong on my side and this answer stopped before I finished. "
+    "Ask again and I'll pick it up from here."
+)
 
 _sessions: dict[str, Any] = {}
 
@@ -1793,6 +1800,9 @@ async def _run_chat_turn(
         # page went away); still there only when the process went away first,
         # or stopped before the turn was saved or told it failed.
         settled = False
+        # ``_persist_turn`` once the turn has got far enough to define it, so
+        # a turn that fails still keeps the person's message (below).
+        persist_turn: Callable[[], Awaitable[None]] | None = None
 
         try:
             # Not on a thread: a cancel there would leave the thread to note
@@ -2040,6 +2050,8 @@ async def _run_chat_turn(
                         logger.exception(
                             "chat.title_update_failed turn_id=%s", turn_id
                         )
+
+            persist_turn = _persist_turn
 
             # One long-lived waiter, created once. Re-creating it per iteration
             # would race `Event.set()` and could miss a stop that landed
@@ -2334,14 +2346,39 @@ async def _run_chat_turn(
             # Don't leak exception text (may contain API keys, paths, etc.) to clients.
             logger.exception("chat.turn_failed turn_id=%s", turn_id)
             settled = True  # told it failed: not one a restart cut off
-            error = json.dumps({
-                "type": "error",
-                "message": "An internal error occurred. Please try again.",
-                "session_id": session.session_id,
-            })
-            yield f"data: {error}\n\n"
-            done = json.dumps({"type": "done", "session_id": session.session_id})
-            yield f"data: {done}\n\n"
+            # Keep the person's message and say the answer failed, in the
+            # chat itself: a failed turn used to save nothing, so the message
+            # was gone on reload and the next turn, asked "what was the
+            # error?", saw no failure at all.
+            kept_note = ""
+            if persist_turn is not None and not persisted.get("settled") and not client_disconnected:
+                kept_note = f"\n\n{FAILED_TURN_NOTE}" if full_response.strip() else FAILED_TURN_NOTE
+                full_response = f"{full_response.rstrip()}{kept_note}"
+                try:
+                    await persist_turn()
+                except Exception:
+                    logger.exception("chat: couldn't keep failed turn %s", turn_id)
+            if kept_note and persisted.get("assistant_message_id"):
+                # Shown as the reply (what reload shows too), not an error.
+                kept = {"type": "chunk", "content": kept_note, "session_id": session.session_id}
+                if live_turn:
+                    chat_live.turn_event(session.session_id, live_key, kept)
+                yield f"data: {json.dumps(kept)}\n\n"
+                ended = {
+                    "type": "done",
+                    "session_id": session.session_id,
+                    "message_id": persisted["assistant_message_id"],
+                }
+                yield f"data: {json.dumps(ended)}\n\n"
+            else:
+                error = json.dumps({
+                    "type": "error",
+                    "message": FAILED_TURN_NOTE,
+                    "session_id": session.session_id,
+                })
+                yield f"data: {error}\n\n"
+                done = json.dumps({"type": "done", "session_id": session.session_id})
+                yield f"data: {done}\n\n"
         finally:
             # Not awaited: a cancelled turn would cancel the await too. While
             # this process runs, a turn that ended any way (the page closed
