@@ -2938,18 +2938,21 @@ def _google_chat_space_named(tool: str, tool_input: dict[str, Any]) -> str:
         return ""
 
 
-def own_device_for(tool: str, tool_input: dict[str, Any]) -> dict[str, Any]:
+def own_device_for(tool: str, tool_input: dict[str, Any], *, card_of: int | None = None) -> dict[str, Any]:
     """For a step that only runs on the person's own device (``_OWN_DEVICE_TOOLS``):
     whose device it is (``acting_for``, read on the turn that holds it, when
-    that is known), who it reaches in words (``to_words``) and, for a reply,
-    what they last wrote (``they_wrote``). Empty for any other step. Never
-    raises."""
+    that is known) and who it reaches in words (``to_words``). On the card
+    of the person whose device it is (``card_of``), a reply also keeps what
+    they last wrote (``they_wrote``): their private messages never go on
+    anyone else's card. Empty for any other step. Never raises."""
     if tool not in _OWN_DEVICE_TOOLS:
         return {}
     try:
         from openexecutive.orchestrator.text_tools import _actor, recipient_words, replying_to
 
-        actor, words, they_wrote = _actor(), recipient_words(tool_input), replying_to(tool_input)
+        actor, words = _actor(), recipient_words(tool_input)
+        own = isinstance(actor, int) and card_of == actor
+        they_wrote = replying_to(tool_input) if own else ""
     except Exception:
         return {}
     return {
@@ -3103,7 +3106,7 @@ def hold(
         # A step that runs on the person's own device (a text from their
         # phone): whose it is, and who it reaches in words, since its input
         # names them by an id only the system reads (``card_details.served``).
-        **device,
+        **own_device_for(tool, tool_input, card_of=approver),
         "details": card_details(tool, tool_input, mcp=mcp),
         "fields": editable_fields(tool, tool_input, mcp=mcp),
         **({"allow": {"key": grant[0], "label": grant[1]}} if grant is not None else {}),

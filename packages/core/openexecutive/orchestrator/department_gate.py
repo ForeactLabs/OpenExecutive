@@ -171,7 +171,7 @@ def hold(
         "requested_by_person_id": person.id, "requested_by": who,
         **take_the_lead.documents_for(verdict.approver_person_id),
         # A text from someone's own phone: whose phone, and who it reaches.
-        **take_the_lead.own_device_for(tool, tool_input),
+        **take_the_lead.own_device_for(tool, tool_input, card_of=verdict.approver_person_id),
         "department": verdict.department, "level": verdict.level, "reason": verdict.reason,
         # A card for several calls can't be edited field by field.
         "fields": [] if more else take_the_lead.editable_fields(tool, tool_input, mcp=mcp),

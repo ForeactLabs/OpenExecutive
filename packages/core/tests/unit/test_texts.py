@@ -614,8 +614,12 @@ def test_a_card_from_the_turn_on_new_texts_sends_when_its_person_taps_it(
     tool_input = {"conversation_id": conv.id, "text": "Hey, what's up?"}
     # As the turn on their new texts holds it: no one asked in chat.
     as_turn_for(owner)
-    kept = ttl.own_device_for("send_text", tool_input)
+    kept = ttl.own_device_for("send_text", tool_input, card_of=owner)
     assert kept == {"acting_for": owner, "to_words": "Dana Ruiz", "they_wrote": "Friday works?"}
+    # On anyone else's card (a hold for their role goes to the owner), and
+    # where the card's person isn't known, their texts are never kept.
+    assert ttl.own_device_for("send_text", tool_input) == {"acting_for": owner, "to_words": "Dana Ruiz"}
+    assert "they_wrote" not in ttl.own_device_for("send_text", tool_input, card_of=ids["teammate"])
     assert ttl.own_device_for("message_person", {"person_id": 1}) == {}
     payload = {"held": True, "tool": "send_text", "input": tool_input, "mcp": False, **kept}
     shown = card_details.served(payload)
@@ -646,7 +650,7 @@ def test_a_reply_card_shows_only_what_they_wrote_since_the_persons_last_text(
     # The person's own text closes what came before it.
     tx.record(owner, [_item("b", text="You: answered already", outgoing=True, at=NOW + timedelta(minutes=1))])
     assert text_tools.replying_to(said) == ""
-    assert "they_wrote" not in ttl.own_device_for("send_text", said)
+    assert "they_wrote" not in ttl.own_device_for("send_text", said, card_of=owner)
     tx.record(owner, [
         _item("c", text="Can you do 3pm?", at=NOW + timedelta(minutes=2)),
         _item("d", text="Or 4?", at=NOW + timedelta(minutes=3)),
@@ -922,7 +926,9 @@ def test_a_teammates_text_held_by_levels_is_on_their_card(ids: dict[str, int], a
     out = json.loads(levels.hold("send_text", {"conversation_id": conv.id, "text": "hi"}, mcp=False, reason=levels.STRANGER))
     decision = get_decision_instance(int(out["decision_instance_id"]))
     assert decision is not None and decision.approver_person_id == mate
-    assert json.loads(decision.proposed_payload_json)["acting_for"] == mate
+    kept = json.loads(decision.proposed_payload_json)
+    # Their own card shows what is being answered.
+    assert kept["acting_for"] == mate and kept["they_wrote"] == "Friday works?"
 
 
 def test_a_teammates_text_held_for_their_role_stays_with_the_owner(ids: dict[str, int], as_turn_for: Any) -> None:
@@ -937,6 +943,8 @@ def test_a_teammates_text_held_for_their_role_stays_with_the_owner(ids: dict[str
     out = json.loads(levels.hold("send_text", {"conversation_id": conv.id, "text": "hi"}, mcp=False, reason=levels.READ_ONLY))
     decision = get_decision_instance(int(out["decision_instance_id"]))
     assert decision is not None and decision.approver_person_id == ids["principal"]
+    # The owner's card never carries the teammate's private texts.
+    assert "they_wrote" not in json.loads(decision.proposed_payload_json)
 
 
 def test_only_the_phones_owner_tap_sends_their_text(
