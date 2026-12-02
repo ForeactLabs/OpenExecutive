@@ -602,3 +602,24 @@ def test_viewing_a_copy_pruned_since_it_was_looked_up_is_not_found(
 
     monkeypatch.setattr(documents, "_earlier_or_404", then_pruned)
     assert client.get(f"/documents/earlier/{kept}").status_code == 404
+
+
+def test_a_record_that_cant_be_read_for_now_is_left_where_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    doc_record.record_added(tmp_path, "plan.md", Who(1, "Dana Reyes"), domain="finance")
+    record = tmp_path / doc_record.RECORD_NAME
+    real = Path.read_text
+
+    def busy(self: Path, *a: Any, **k: Any) -> str:
+        if self == record:
+            raise PermissionError("busy")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", busy)
+    with pytest.raises(OSError):
+        doc_record.added_by(tmp_path)
+    monkeypatch.setattr(Path, "read_text", real)
+
+    assert doc_record.added_by(tmp_path)["plan.md"]["name"] == "Dana Reyes"
+    assert [p.name for p in tmp_path.iterdir()] == [doc_record.RECORD_NAME]

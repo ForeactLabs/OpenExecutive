@@ -114,9 +114,12 @@ def _read(docs_dir: Path) -> dict[str, Any]:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         data = {}
-    except (OSError, ValueError):
-        # Moved aside, not written over: the next write would otherwise drop
-        # every earlier copy's entry for good.
+    # Any other OSError (permissions, too many open files, a network volume)
+    # may pass: it is raised and the file left where it is, never taken for
+    # a damaged record.
+    except ValueError:
+        # Really damaged. Moved aside, not written over: the next write would
+        # otherwise drop every earlier copy's entry for good.
         aside = path.with_name(f"{RECORD_NAME}.unreadable-{datetime.now(UTC):%Y%m%dT%H%M%S%f}")
         logger.warning("doc_record: %s is unreadable; moved it to %s", path, aside.name, exc_info=True)
         try:

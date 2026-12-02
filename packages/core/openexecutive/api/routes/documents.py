@@ -340,7 +340,13 @@ async def list_documents(request: Request = None) -> dict:  # type: ignore[assig
     domains = await asyncio.to_thread(_upload_domains, _store(request)) if docs else {}
     from openexecutive.knowledge.doc_record import added_by
 
-    added = await asyncio.to_thread(added_by, docs_dir) if docs else {}
+    try:
+        added = await asyncio.to_thread(added_by, docs_dir) if docs else {}
+    except OSError:
+        # Who added what is a label on the list: a passing read error leaves
+        # it off rather than failing the list.
+        logger.warning("documents: couldn't read who added each document", exc_info=True)
+        added = {}
     return {
         "documents": [
             {
