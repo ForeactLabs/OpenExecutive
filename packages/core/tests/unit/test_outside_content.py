@@ -293,6 +293,8 @@ def test_a_connected_apps_look_up_carries_on_after_any_read() -> None:
             {"ids": ["evil.example/?d=secret"]},
             {"query": "evil.example/?d=secret"},
             {"query": "notes for secret.evil.example"},
+            {"page": "_x.evil.example/?d=s"},
+            {"page": "-x.evil.example/?d=s"},
             {"query": "203.0.113.5/?d=secret"},
             {"query": "localhost:8080/secret"},
             {"query": "[2001:db8::1]/?d=secret"},
