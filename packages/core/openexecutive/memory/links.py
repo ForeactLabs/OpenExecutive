@@ -158,12 +158,6 @@ def _words(text: str) -> list[str]:
     return _WORD.findall(text or "")
 
 
-def _folded(words: list[str]) -> str:
-    """``words`` as one padded string, so a name is found whole
-    (" dana lee " in " told dana lee the price ")."""
-    return " " + " ".join(w.casefold().strip(".") for w in words) + " "
-
-
 @dataclass(frozen=True)
 class _Person:
     id: int
@@ -191,6 +185,15 @@ class Names:
                 self.by_address.setdefault(address, p.id)
         self._full = {k: ids[0] for k, ids in by_key.items() if len(ids) == 1}
         self._keys = [(p.key, p.id) for p in people if p.key]
+        # For ``named_in``: names of two words or more by their key, with the
+        # word counts in use, and one-word companies as written. One pass
+        # over a text's words then finds them, however many people there are.
+        self._person_phrases = {k: pid for k, pid in self._full.items() if " " in k}
+        self._thing_phrases = {k: tid for k, (tid, _n) in things.items() if " " in k}
+        self._phrase_sizes = sorted({k.count(" ") + 1 for k in (*self._person_phrases, *self._thing_phrases)})
+        self._thing_words = {
+            name.strip("."): tid for k, (tid, name) in things.items() if " " not in k and len(k) >= _MIN_ONE_WORD
+        }
 
     def person_called(self, name: str) -> int | None:
         """The one person ``name`` can mean, or None: their full name, or
@@ -257,16 +260,16 @@ class Names:
         words = _words(text)
         if not words:
             return set(), set()
-        folded = _folded(words)
-        people = {pid for key, pid in self._full.items() if " " in key and f" {key} " in folded}
-        as_written = {w.strip(".") for w in words}
-        things: set[int] = set()
-        for key, (thing_id, name) in self.things.items():
-            if " " in key:
-                if f" {key} " in folded:
-                    things.add(thing_id)
-            elif len(key) >= _MIN_ONE_WORD and name.strip(".") in as_written:
-                things.add(thing_id)
+        people: set[int] = set()
+        things = {self._thing_words[w.strip(".")] for w in words if w.strip(".") in self._thing_words}
+        folded = [w.casefold().strip(".") for w in words]
+        for size in self._phrase_sizes:
+            for start in range(len(folded) - size + 1):
+                phrase = " ".join(folded[start:start + size])
+                if phrase in self._person_phrases:
+                    people.add(self._person_phrases[phrase])
+                if phrase in self._thing_phrases:
+                    things.add(self._thing_phrases[phrase])
         return people, things
 
 
