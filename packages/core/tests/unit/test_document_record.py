@@ -676,3 +676,9 @@ def test_a_replace_whose_indexing_fails_part_way_puts_the_index_back(
 
     assert (env["docs"] / "plan.md").read_bytes() == b"# Payroll v1"
     assert {m["domain"] for m in env["store"].added if m["filename"] == "plan.md"} == {"finance"}
+
+
+async def test_names_that_differ_only_by_case_share_a_lock() -> None:
+    assert doc_record.lock_for("Plan.pdf") is doc_record.lock_for("plan.pdf")
+    async with doc_record.lock_for("Plan.pdf"):
+        assert doc_record._changing("plan.pdf")

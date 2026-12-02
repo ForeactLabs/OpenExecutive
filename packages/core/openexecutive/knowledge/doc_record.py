@@ -62,7 +62,9 @@ _NAME_LOCKS_GUARD = threading.Lock()
 def lock_for(filename: str) -> asyncio.Lock:
     """The lock a change to ``filename`` holds from setting the current
     version aside to writing the record."""
-    key = (id(asyncio.get_running_loop()), filename)
+    # Ignoring case, as names are picked: on a case-insensitive volume
+    # "Plan.pdf" and "plan.pdf" are one file.
+    key = (id(asyncio.get_running_loop()), filename.lower())
     with _NAME_LOCKS_GUARD:
         lock = _NAME_LOCKS.get(key)
         if lock is None:
@@ -75,7 +77,7 @@ def _changing(filename: str) -> bool:
     """Whether a change to ``filename`` is under way on any loop."""
     with _NAME_LOCKS_GUARD:
         held = list(_NAME_LOCKS.items())
-    return any(name == filename and lock.locked() for (_, name), lock in held)
+    return any(name == filename.lower() and lock.locked() for (_, name), lock in held)
 
 
 @dataclass(frozen=True, slots=True)
