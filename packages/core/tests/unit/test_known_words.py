@@ -207,3 +207,15 @@ def test_what_it_wrote_for_one_person_is_still_checked_in_anothers_reads() -> No
         assert content_scan.checked_content(line) == line  # nobody's turn
     finally:
         current_session.reset(token)
+
+
+def test_words_copied_from_a_read_that_came_as_json_stay_checked() -> None:
+    import json
+
+    body = "Thanks. Let’s move the review to Thursday afternoon\nso the whole “team” can attend."
+    read = [{"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t1", "content": json.dumps({"body": body})},
+    ]}]
+    copied = "Let’s move the review to Thursday afternoon so the whole “team” can attend."
+    assert _said(copied, read) == 0
+    assert content_scan.checked_content(copied) == copied

@@ -212,7 +212,20 @@ def _read_text(messages: Any, answer: Any = None) -> str:
         if isinstance(message, dict):
             parts.extend(_strings(message.get("content")))
     parts.extend(_results(answer))
+    # A result that is JSON holds its text escaped ("\\n", "\\u2019"): the
+    # model copies it unescaped, so both forms count as read.
+    parts.extend([_ESCAPED.sub(_unescape, part) for part in parts if "\\" in part])
     return "\n".join(parts)
+
+
+_ESCAPED = re.compile(r'''\\(?:u([0-9a-fA-F]{4})|(["\\/bfnrt]))''')
+_ESCAPES = {"b": " ", "f": " ", "n": "\n", "r": "\n", "t": " "}
+
+
+def _unescape(match: re.Match[str]) -> str:
+    if match.group(1):
+        return chr(int(match.group(1), 16))
+    return _ESCAPES.get(match.group(2), match.group(2))
 
 
 def _results(blocks: Any) -> Iterable[str]:
