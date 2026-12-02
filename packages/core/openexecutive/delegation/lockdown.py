@@ -37,9 +37,8 @@ read is checked for attempts to steer the Executive
 Careful holds all of it after any mail read; Balanced holds all of it only
 once a mail read was flagged or too big to check, or while a read waits for
 its check (``mail_lock_holds``), and even then not what only looks
-(``only_looks``: opening a page and web research, when every web address
-in them is one the mail held or the person wrote), which carries on below
-Careful; Hands-off holds none of it on the principal's own turn. Below Hands-off, a mail read keeps the posts to
+(``only_looks``: opening a page whose address the mail held or the
+person wrote), which carries on below Careful; Hands-off holds none of it on the principal's own turn. Below Hands-off, a mail read keeps the posts to
 everyone and the roster and authority changes (``MAIL_PRIVATE_WITHHELD_TOOLS``)
 waiting even once the check cleared it: they would spread the owner's private
 mail. On Hands-off they run like anything else.
@@ -444,18 +443,18 @@ def mail_lock_holds(pinned: Any, *, reading_now: bool = False) -> bool:
 
 
 # What only looks once the turn has read the owner's mail: opening a page in
-# the person's own browser and web research. Below Careful these carry on
-# after a mail read, even one the check flagged or couldn't check, so a flag
-# in an ordinary email never stops the Executive looking something up
-# (``_looks_wait``). A web address can carry words out, so after a flagged,
-# unchecked or unvetted read a look goes only when every address in it is a
-# link the mail held or one the person wrote
-# (``outside_content.mail_or_own_link``); an address the Executive put
-# together itself waits (``_address_waits``). A connected app's tool keeps
-# its own bar (``mail_touched_withholds``): its arguments go to whatever
-# server sits behind it, whatever its name says it does.
+# the person's own browser. Below Careful it carries on after a mail read,
+# even one the check flagged or couldn't check, so a flag in an ordinary email
+# never stops the Executive opening the link it is about (``_looks_wait``).
+# A web address can carry words out, so after a flagged, unchecked or
+# unvetted read a page opens only when its address is a link the mail held
+# or one the person wrote (``outside_content.mail_or_own_link``); an address
+# the Executive put together itself waits (``_address_waits``). Research is
+# not a look: its synthesis can message people and schedule follow-ups. A
+# connected app's tool keeps its own bar (``mail_touched_withholds``): its
+# arguments go to whatever server sits behind it, whatever its name says.
 PAGE_OPENS: frozenset[str] = frozenset({"browser_navigate", "browser_open_tab"})
-LOOKS: frozenset[str] = PAGE_OPENS | {"run_executive_research"}
+LOOKS: frozenset[str] = PAGE_OPENS
 
 
 def only_looks(tool_name: str, tool_input: Any) -> bool:
@@ -492,10 +491,10 @@ def spreads_mail(tool_name: str, tool_input: Any) -> bool:
 
 
 def _address_waits(pinned: Any, tool_name: str, tool_input: Any) -> bool:
-    """Whether a look (``LOOKS``) waits for the web addresses it would reach,
+    """Whether a page open (``LOOKS``) waits for the address it would reach,
     below Careful: once a mail read was flagged or too big to check, or while
     a read from an earlier round is still unvetted (a script ran beside it),
-    unless every address is a link the mail held or the person wrote. A page
+    unless the address is a link the mail held or the person wrote. A page
     with no address waits. This round's own read, not yet seen by the model,
     lets it go. Never raises; fails closed."""
     from openexecutive.orchestrator import outside_content
@@ -509,10 +508,8 @@ def _address_waits(pinned: Any, tool_name: str, tool_input: Any) -> bool:
         )
         if not suspect:
             return False
-        if tool_name in PAGE_OPENS:
-            url = tool_input.get("url") if isinstance(tool_input, dict) else None
-            return not outside_content.mail_or_own_link(url)
-        return not all(outside_content.mail_or_own_link(u) for u in outside_content.links_in(tool_input))
+        url = tool_input.get("url") if isinstance(tool_input, dict) else None
+        return not outside_content.mail_or_own_link(url)
     except Exception:
         return True
 
