@@ -114,20 +114,22 @@ def _person_line(person: Any, company: str) -> str:
     return f"{_clean(person.full_name, 80)}{kind}" + (f": {what}" if what else "")
 
 
-def _newest(ids: list[str], keep: int) -> list[str]:
-    """The newest of ``ids`` (row ids rise with time), four for each one a
-    lookup keeps: room for rows the reader may not read or that are retired,
-    and a bound on how many rows one lookup loads."""
-    return [str(n) for n in sorted({int(raw) for raw in ids if raw.isdigit()}, reverse=True)[: keep * 4]]
+def _newest(ids: list[str]) -> list[int]:
+    """``ids`` newest first (row ids rise with time). The caller walks them
+    and stops once it has read enough rows that are the reader's to read,
+    so rows that are someone else's never crowd the reader's own out."""
+    return sorted({int(raw) for raw in ids if raw.isdigit()}, reverse=True)
 
 
 def _fact_lines(ids: list[str], reader: int) -> list[str]:
     from openexecutive.memory import facts
 
     found: list[Any] = []
-    for raw in _newest(ids, MAX_FACTS):
+    for fact_id in _newest(ids):
+        if len(found) >= MAX_FACTS * 2:
+            break
         try:
-            fact = facts.get_fact(int(raw))
+            fact = facts.get_fact(fact_id)
         except Exception:  # noqa: BLE001 - a row that can't be read is left out
             continue
         if fact is None or fact.status != "active" or not facts.readable(fact, reader):
@@ -181,7 +183,13 @@ def _notes(ids: list[str], session: Any, reader: int) -> list[Any]:
     person = recall_person(session)
     if person is None or person.id != reader:
         return []
-    notes = [n for n in (history.get_note(reader, int(raw)) for raw in _newest(ids, MAX_NOTES)) if n is not None]
+    notes: list[Any] = []
+    for note_id in _newest(ids):
+        if len(notes) >= MAX_NOTES * 2:
+            break
+        note = history.get_note(reader, note_id)
+        if note is not None:
+            notes.append(note)
     notes.sort(key=lambda n: (n.occurred_at, n.id), reverse=True)
     return notes[:MAX_NOTES]
 

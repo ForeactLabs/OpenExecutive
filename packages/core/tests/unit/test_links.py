@@ -433,6 +433,20 @@ def test_a_lookup_with_no_note_leaves_the_conversation_as_it_was(roster: SimpleN
     assert session_store.session_mail_private("live") is False
 
 
+def test_other_peoples_newer_rows_do_not_crowd_out_the_speakers(roster: SimpleNamespace) -> None:
+    with_dana = "Dana Lee <dana@northwind.example>"
+    _note(roster.principal, "Promised Dana the price list on Friday.", "price list on Friday", with_dana)
+    facts.record_fact(subject="Dana Lee", statement="Dana Lee signs off on every order.", source_quote="signs off")
+    for n in range(lt.MAX_NOTES * 4 + 5):
+        _note(roster.teammate, f"Ben spoke to Dana, call {n}.", f"call {n}", with_dana, ref=f"ben-{n}")
+        facts.record_fact(subject=f"Dana Lee private b{n:03d}", statement=f"Dana Lee told Ben item b{n:03d}.",
+                          source_quote=f"item b{n:03d}", private_to_person_id=roster.teammate)
+    out = _look_up(_web(roster.principal), "Dana Lee")
+    assert "price list on Friday" in out["result"] and out["notes"] == 1
+    assert "signs off on every order" in out["result"]
+    assert "told Ben" not in out["result"] and "Ben spoke" not in out["result"]
+
+
 def test_the_newest_facts_are_the_ones_kept(roster: SimpleNamespace) -> None:
     total = lt.MAX_FACTS + 10
     for n in range(1, total + 1):
