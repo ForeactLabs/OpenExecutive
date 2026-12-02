@@ -491,6 +491,38 @@ _ADDRESS_KEY = re.compile(r"url|uri|href|link|endpoint|webhook|host|domain")
 _FETCH_NAME = re.compile(r"fetch|url|uri|http|web|brows|crawl|scrap|download|navigat|visit|curl|proxy", re.IGNORECASE)
 
 
+# A tool that runs whatever it is given (a database's query, a GraphQL or
+# shell call) reads or changes by its arguments, not by its name: never a
+# look-up here, by its own name, by a key that carries a statement, or by a
+# value that opens like one.
+_OPEN_ENDED_NAME = re.compile(
+    r"query|sql|graphql|gql|cypher|exec|eval|command|shell|script|rpc|invoke|request|raw|api|call", re.IGNORECASE
+)
+_STATEMENT_KEY = re.compile(r"sql|statement|command|cmd|script|code|mutation|cypher|gql|graphql|expression|operation")
+_STATEMENT = re.compile(
+    r"\s*(select|insert|update|delete|drop|alter|truncate|create|with|merge|call|exec|execute|grant|revoke|"
+    r"replace|mutation|subscription|match|set)\b",
+    re.IGNORECASE,
+)
+
+
+def _runs_what_it_is_given(named: str, arguments: Any, depth: int = 0) -> bool:
+    """Whether a call could change something by what it is given, whatever
+    its name says. Fails closed."""
+    if depth == 0 and _OPEN_ENDED_NAME.search(re.split(r"__|\.", named)[-1]):
+        return True
+    if depth > 8:
+        return True
+    if isinstance(arguments, dict):
+        return any(
+            _STATEMENT_KEY.search(re.sub(r"[^a-z]", "", str(k).lower())) or _runs_what_it_is_given(named, v, depth + 1)
+            for k, v in arguments.items()
+        )
+    if isinstance(arguments, list):
+        return any(_runs_what_it_is_given(named, v, depth + 1) for v in arguments)
+    return isinstance(arguments, str) and _STATEMENT.match(arguments) is not None
+
+
 def _addresses(value: Any, key: str = "", depth: int = 0) -> list[str]:
     """Everything in a call's arguments that could name somewhere to fetch:
     a whole value under a key that says so, and any web address or
@@ -521,7 +553,8 @@ def _addresses(value: Any, key: str = "", depth: int = 0) -> list[str]:
 def app_read_runs(call_input: Any) -> bool:
     """Whether a ``call_tool`` input is a connected app's look-up that
     carries on after the turn read someone's mail or text from outside: a
-    tool that only reads, with no web address in its arguments but one the
+    tool that only reads (and not one that runs whatever it is given, a
+    query or a statement), with no web address in its arguments but one the
     person wrote in their own message (``outside_content.own_address``), with
     or without a scheme. Never raises; fails closed (False: the feature's own rule goes on as before)."""
     try:
@@ -536,8 +569,8 @@ def app_read_runs(call_input: Any) -> bool:
         if isinstance(arguments, str):
             arguments = json.loads(arguments) if arguments.strip() else {}
         if arguments is None:
-            return True
-        if not isinstance(arguments, dict):
+            arguments = {}
+        if not isinstance(arguments, dict) or _runs_what_it_is_given(named, arguments):
             return False
         from openexecutive.orchestrator import outside_content
 

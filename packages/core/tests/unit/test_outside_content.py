@@ -311,6 +311,21 @@ def test_a_connected_apps_look_up_carries_on_after_any_read() -> None:
         for name in ("fetch__fetch_url", "fetch__get", "site__get_webpage", "tools__download_file", "crawler__list"):
             assert oc.outside_withholds("call_tool", {"name": name}), name
             assert oc.outside_withholds("call_tool", call(name, id="42")), name
+        # A tool that runs whatever it is given is no look-up: it reads or
+        # changes by its arguments, not by its name.
+        for held in (
+            call("mysql__query", sql="DELETE FROM customers"),
+            call("db__query", sql="SELECT 1"),
+            call("linear__query", query='mutation { issueDelete(id: "1") { success } }'),
+            call("db__get_rows", statement="select * from customers"),
+            call("db__get_rows", filter="DROP TABLE customers"),
+            call("db__get_rows", filter=["  delete from customers"]),
+            call("graph__read_graphql", q="{ viewer { id } }"),
+            call("host__get_command_output", id="1"),
+            call("crm__search_contacts", query="update contacts set owner = 1"),
+        ):
+            assert oc.outside_withholds("call_tool", held), held
+            assert lockdown.mail_touched_withholds("call_tool", held), held
         # Unreadable input fails closed.
         assert not levels.app_read_runs(None)
         assert not levels.app_read_runs({"name": ""})
