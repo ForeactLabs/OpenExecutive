@@ -74,6 +74,22 @@ def unreadable_document_error(name: str, exc: Exception) -> HTTPException:
     return HTTPException(status_code=422, detail=f"Could not read {name}: {reason}.")
 
 
+async def _through(fn: Any, /, *args: Any, **kwargs: Any) -> Any:
+    """``asyncio.to_thread``, run to its end even when the request is
+    cancelled. A worker thread can't be stopped, so a step of a change must
+    not be taken as never having happened while its thread still runs: this
+    waits for it, and raises only what the step itself raised. A step that
+    finished is kept, and the rest of the change goes on."""
+    task = asyncio.ensure_future(asyncio.to_thread(fn, *args, **kwargs))
+    while True:
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if task.done():
+                return task.result()  # the step's own result or exception
+            # Cancelled while the thread still runs: wait for it.
+
+
 async def _index_as_was(
     store: Any, docs_dir: Path, filename: str, replaced: dict[str, Any] | None
 ) -> None:
@@ -189,7 +205,7 @@ async def upload_document(
         # A document of this name is about to be replaced: keep the one
         # there now as an earlier copy first, so it can be put back.
         try:
-            replaced = await asyncio.to_thread(
+            replaced = await _through(
                 _keep_earlier, store, company_docs_dir, safe_filename, "replaced", who
             )
         except OSError as exc:
@@ -231,7 +247,7 @@ async def upload_document(
         company_docs_dir.mkdir(parents=True, exist_ok=True)
         dest = company_docs_dir / safe_filename
         try:
-            await asyncio.to_thread(_place, tmp_path, dest)
+            await _through(_place, tmp_path, dest)
         except BaseException:  # cancelled too: the change never happened
             await _index_as_was(store, company_docs_dir, safe_filename, replaced)
             if replaced:
@@ -530,7 +546,7 @@ async def put_back_earlier_document(
             except FileNotFoundError as exc:
                 raise HTTPException(status_code=404, detail="Earlier copy not found") from exc
             try:
-                replaced = await asyncio.to_thread(
+                replaced = await _through(
                     _keep_earlier, _store(request), docs_dir, filename, "replaced", who
                 )
             except OSError as exc:
@@ -558,7 +574,7 @@ async def put_back_earlier_document(
                 raise
             try:
                 docs_dir.mkdir(parents=True, exist_ok=True)
-                await asyncio.to_thread(_place, staged, docs_dir / filename)
+                await _through(_place, staged, docs_dir / filename)
             except BaseException:  # cancelled too: the change never happened
                 await _index_as_was(_store(request), docs_dir, filename, replaced)
                 if replaced:
@@ -857,7 +873,7 @@ async def delete_document(
             else ChromaDBStore(persist_directory=settings.vector_store_path)
         )
         try:
-            kept = await asyncio.to_thread(_keep_earlier, store, docs_dir, safe, "removed", who)
+            kept = await _through(_keep_earlier, store, docs_dir, safe, "removed", who)
         except OSError as exc:
             logger.exception("documents: couldn't keep the earlier copy of %r", safe)
             raise HTTPException(
@@ -867,7 +883,7 @@ async def delete_document(
 
         # The chunks first, so a removed document never stays in retrieval.
         try:
-            await asyncio.to_thread(
+            await _through(
                 store.delete_documents,
                 collection=ChromaDBStore.COMPANY_COLLECTION,
                 where={"filename": safe},

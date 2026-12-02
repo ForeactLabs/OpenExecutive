@@ -623,3 +623,35 @@ def test_a_record_that_cant_be_read_for_now_is_left_where_it_is(
 
     assert doc_record.added_by(tmp_path)["plan.md"]["name"] == "Dana Reyes"
     assert [p.name for p in tmp_path.iterdir()] == [doc_record.RECORD_NAME]
+
+
+async def test_a_step_cancelled_mid_thread_runs_to_its_end() -> None:
+    """A cancelled request must not roll back a step whose thread still runs
+    (and may yet finish): the step is waited for, and only its own error
+    raises."""
+    import asyncio
+    import threading
+
+    started, go = threading.Event(), threading.Event()
+    done: list[str] = []
+
+    def slow_place() -> str:
+        started.set()
+        go.wait(5)
+        done.append("placed")
+        return "placed"
+
+    task = asyncio.create_task(documents._through(slow_place))
+    await asyncio.to_thread(started.wait, 5)
+    task.cancel()
+    await asyncio.sleep(0.05)
+    assert not task.done()
+    go.set()
+    assert await task == "placed"
+    assert done == ["placed"]
+
+    def broken() -> None:
+        raise OSError("disk full")
+
+    with pytest.raises(OSError):
+        await documents._through(broken)
