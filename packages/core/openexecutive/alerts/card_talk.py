@@ -38,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import sqlite3
 import time
 from datetime import UTC, datetime
@@ -573,13 +574,18 @@ def came_in(card: Alert) -> bool:
     return card.source in CAME_IN_SOURCES or "external:mailbox" in (card.topic_tags or [])
 
 
+# A site's name with no scheme ("kyle-billing.com/pay"): chat apps make it a
+# link, so a line with one is no title.
+_SITE = re.compile(r"\b[\w-]+\.[a-z]{2,}(?:/|\b)", re.IGNORECASE)
+
+
 def title_of(data: dict[str, Any]) -> str:
     """The line to title the card with, from the model's call: one plain
     line with no link in it, else "" (the card keeps its title)."""
     from openexecutive.orchestrator.turn_live import plain_line
 
     raw = data.get("title")
-    if not isinstance(raw, str) or "://" in raw or "www." in raw:
+    if not isinstance(raw, str) or "://" in raw or "www." in raw or _SITE.search(raw):
         return ""
     if len(" ".join(raw.split())) > TITLE_MAX_CHARS:
         return ""

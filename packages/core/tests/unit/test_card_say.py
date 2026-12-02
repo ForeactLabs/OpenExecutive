@@ -1220,6 +1220,7 @@ async def test_a_source_added_to_what_came_in_is_titled(
 @pytest.mark.parametrize("title", [
     "",
     "See https://evil.example/pay to answer Kyle Reed",
+    "Kyle Reed asks you to pay the invoice at kyle-billing.com/pay",
     "Kyle Reed " + "really " * 20 + "wants an answer",
 ])
 async def test_a_card_keeps_its_title_without_a_good_line(db: Path, options_model: dict[str, Any], title: str) -> None:
