@@ -466,15 +466,16 @@ def replying_to(tool_input: dict[str, Any]) -> str:
         for text in reversed(texts.texts(conv.id)):
             # The person's own text closes what came before it: one the
             # Executive sent, or the list's "You: …" (shown, never trusted).
-            if text.outgoing or text.text.lstrip().lower().startswith("you:"):
+            if text.outgoing or texts.reads_as_own(text.text):
                 break
             theirs.append(text)
         lines = [
             f"{t.sender}: {t.text.strip()}" if conv.is_group and t.sender else t.text.strip()
             for t in reversed(theirs[:REPLYING_TO_TEXTS]) if t.text.strip()
         ]
+        # The newest is what the reply answers: a long run loses its start.
         said = "\n".join(lines)
-        return said if len(said) <= REPLYING_TO_CHARS else said[: REPLYING_TO_CHARS - 1].rstrip() + "…"
+        return said if len(said) <= REPLYING_TO_CHARS else "…" + said[-(REPLYING_TO_CHARS - 1):].lstrip()
     except Exception:
         logger.debug("text_tools: couldn't read what they wrote", exc_info=True)
         return ""

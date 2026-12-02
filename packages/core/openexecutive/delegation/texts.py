@@ -392,6 +392,22 @@ def record(person_id: int, items: list[Incoming], *, db_path: Path | None = None
 
 # A list preview's "You: " in a language the browser didn't know.
 _LEADING_WHO = re.compile(r"^\s*[^\s:：]{1,12}\s*[:：]\s*")
+# The list's own-message prefix ("You: …") in the languages the browser
+# knows (the extension's ``YOU`` in ``texts.js``; keep the two in step).
+_YOU = re.compile(
+    r"^\s*(You|Vous|Tú|Tu|Du|Jij|Je|U|Você|Ty|Ви|Вы|Ти|Sen|Siz|Anda|Kamu|Bạn|Eu|Io|Jeg|Jag|Minä|Sinä"
+    r"|자신|나|あなた|自分|我|你)\s*[:：]\s*",
+    re.IGNORECASE,
+)
+
+
+def reads_as_own(text: str) -> bool:
+    """Whether a kept text reads as the person's own from their phone (the
+    list's "You: …"). Only for what a page shows: anyone can type those
+    words, so it is never who said it (``record``)."""
+    return _YOU.match(text or "") is not None
+
+
 # How long after a send its own words can come back as the list's preview.
 _ECHO_WITHIN = timedelta(minutes=10)
 

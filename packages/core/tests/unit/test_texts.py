@@ -652,6 +652,20 @@ def test_a_reply_card_shows_only_what_they_wrote_since_the_persons_last_text(
         _item("d", text="Or 4?", at=NOW + timedelta(minutes=3)),
     ])
     assert text_tools.replying_to(said) == "Can you do 3pm?\nOr 4?"
+    # Their phone's own-message prefix in another language closes it too.
+    tx.record(owner, [
+        _item("e", text="Vous : Oui, 15h", outgoing=True, at=NOW + timedelta(minutes=4)),
+        _item("f", text="Parfait", at=NOW + timedelta(minutes=5)),
+    ])
+    assert text_tools.replying_to(said) == "Parfait"
+    # A long run keeps its end, which is what the reply answers.
+    tx.record(owner, [
+        _item("g", text="a" * 350, at=NOW + timedelta(minutes=6)),
+        _item("h", text="b" * 350, at=NOW + timedelta(minutes=7)),
+        _item("i", text="So, yes or no?", at=NOW + timedelta(minutes=8)),
+    ])
+    long = text_tools.replying_to(said)
+    assert long.startswith("…") and long.endswith("So, yes or no?") and len(long) <= text_tools.REPLYING_TO_CHARS
     # A text to a number starts a conversation: nothing to show.
     assert text_tools.replying_to({"to": "+15550100", "text": "Hi"}) == ""
     # Another person's conversation is never read.
