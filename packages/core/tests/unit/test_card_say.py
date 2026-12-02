@@ -1174,6 +1174,31 @@ async def test_only_a_card_about_what_came_in_is_retitled(db: Path, options_mode
     assert not card_talk.came_in(card)
 
 
+@pytest.mark.parametrize("source", sorted(card_talk.CAME_IN_SOURCES))
+async def test_every_source_that_came_in_is_titled(db: Path, options_model: dict[str, Any], source: str) -> None:
+    import asyncio
+
+    options_model["data"] = {"happened": "Kyle wrote.", "title": "Kyle Reed wants to know if Thursday works"}
+    aid = _card(db, "Re: Thursday", source=source)
+    await asyncio.gather(*card_talk._TASKS)
+    card = alert_store.get_alert(aid, db)
+    assert card is not None and card.headline == "Kyle Reed wants to know if Thursday works"
+
+
+async def test_a_source_added_to_what_came_in_is_titled(
+    db: Path, options_model: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    # A card for a text, made under its own source by code that adds it.
+    monkeypatch.setattr(card_talk, "CAME_IN_SOURCES", card_talk.CAME_IN_SOURCES | {"a_text"})
+    options_model["data"] = {"happened": "Curt texted.", "title": "Curt Floener asks if you are free at 4"}
+    aid = _card(db, "Text from +14075550100", source="a_text")
+    await asyncio.gather(*card_talk._TASKS)
+    card = alert_store.get_alert(aid, db)
+    assert card is not None and card.headline == "Curt Floener asks if you are free at 4"
+
+
 @pytest.mark.parametrize("title", [
     "",
     "See https://evil.example/pay to answer Kyle Reed",

@@ -7,7 +7,7 @@ card's own fields:
 
 - ``happened``: one line on why the card exists;
 - a title for a card about something that came in from someone (an email,
-  a text, a call, a message): one line that starts with who and says what
+  a message): one line that starts with who and says what
   they want or what happened ("Kyle Reed wants to know if Thursday at 2
   works"). It becomes the card's headline, once (:func:`_retitle`), so the
   card, its notification and every list read the same; what the card said
@@ -559,11 +559,12 @@ def parse(data: dict[str, Any], card: Alert) -> tuple[str, list[CardOption]]:
 
 
 # Where a card about something that came in from someone is made: mail, a
-# chat app, a text, a watch on a mailbox. Only these are titled with the
-# line, whatever the model wrote for another card. An extension that makes
-# such cards under its own source adds it here.
+# chat app, a watch on a mailbox. Only these are titled with the line,
+# whatever the model wrote for another card. Texts here make no card of
+# their own (the turn on them does, ``delegation.texts_watch``); code that
+# makes a card for a text or a call under its own source adds it here.
 CAME_IN_SOURCES: set[str] = {
-    "email", "mailbox", "unanswered_email", "slack", "telegram", "discord", "google_chat", "text_message",
+    "email", "mailbox", "unanswered_email", "slack", "telegram", "discord", "google_chat",
 }
 
 
