@@ -855,23 +855,25 @@ async def delete_document(
                 detail=f"Couldn't keep a copy of {safe}, so it wasn't removed.",
             ) from exc
 
+        # The chunks first, so a removed document never stays in retrieval.
         try:
-            # The file first: if it can't go, its chunks are still there too.
-            path.unlink()
-        except BaseException:  # cancelled too: the change never happened
-            # Still there: take the set-aside back.
-            if kept:
-                await asyncio.to_thread(doc_record.undo_keep, docs_dir, kept)
-            raise
-        # The document is gone and its copy kept: dropping its chunks can
-        # only be logged now, never undo the removal.
-        try:
-            store.delete_documents(
+            await asyncio.to_thread(
+                store.delete_documents,
                 collection=ChromaDBStore.COMPANY_COLLECTION,
                 where={"filename": safe},
             )
-        except Exception:
-            logger.exception("documents: couldn't drop the chunks of %r", safe)
+        except BaseException:  # cancelled too: the change never happened
+            if kept:
+                await asyncio.to_thread(doc_record.undo_keep, docs_dir, kept)
+            raise
+        try:
+            path.unlink()
+        except BaseException:  # cancelled too: the change never happened
+            # Still there: index it again and take the set-aside back.
+            await _index_as_was(store, docs_dir, safe, kept)
+            if kept:
+                await asyncio.to_thread(doc_record.undo_keep, docs_dir, kept)
+            raise
     await asyncio.to_thread(doc_record.prune_quietly, docs_dir)
     _log_change("removed", safe, who, set_aside_id=kept["id"] if kept else None)
     return {"deleted": safe, "earlier_id": kept["id"] if kept else None}

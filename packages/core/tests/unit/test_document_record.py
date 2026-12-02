@@ -399,9 +399,12 @@ def test_a_failed_delete_takes_the_set_aside_back(
     assert _listed(client)["plan.md"]["added_by"] == "Dana Reyes"
     assert client.get("/documents/earlier").json()["earlier"] == []
     assert "plan.md" in env["store"].filenames()
+    assert {m["domain"] for m in env["store"].added if m["filename"] == "plan.md"} == {"finance"}
 
 
-def test_a_delete_whose_chunks_cant_be_dropped_still_removes_it(env: dict[str, Any]) -> None:
+def test_a_delete_whose_chunks_cant_be_dropped_changes_nothing(env: dict[str, Any]) -> None:
+    """A removed document must never stay in retrieval: if its chunks can't
+    be dropped, the delete fails and the document stays."""
     client = TestClient(env["client"].app, raise_server_exceptions=False)
     _upload(client, b"v1")
 
@@ -409,10 +412,10 @@ def test_a_delete_whose_chunks_cant_be_dropped_still_removes_it(env: dict[str, A
         raise RuntimeError("store down")
 
     env["store"].delete_documents = broken
-    assert client.delete("/documents/plan.md").status_code == 200
+    assert client.delete("/documents/plan.md").status_code == 500
 
-    assert not (env["docs"] / "plan.md").exists()
-    assert len(client.get("/documents/earlier").json()["earlier"]) == 1
+    assert (env["docs"] / "plan.md").read_bytes() == b"v1"
+    assert client.get("/documents/earlier").json()["earlier"] == []
 
 
 def test_a_document_with_a_long_name_can_still_be_replaced_and_deleted(env: dict[str, Any]) -> None:
