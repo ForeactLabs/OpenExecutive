@@ -409,6 +409,7 @@ async def _run_remote(
             if not isinstance(body, dict):
                 return {"error": "the job runner sent back something unreadable", "_usage": usage}
             paths: dict[str, Path] = {}
+            passed: list[str] = []
             if rest is not None and "file_sizes" not in body:
                 # The old format: the result alone, maybe with a trailing
                 # newline; anything after it is not ours to read.
@@ -431,7 +432,7 @@ async def _run_remote(
                     return {"error": "the job runner listed result files it couldn't send", "_usage": usage}
                 staged = jobs_dir() / ".incoming" / uuid.uuid4().hex
                 await asyncio.to_thread(staged.mkdir, parents=True, exist_ok=True)
-                paths = await _receive(sizes, rest, chunks, staged, taken=set(inline))
+                paths, passed = await _receive(sizes, rest, chunks, staged, taken=set(inline))
     except httpx.TimeoutException:
         await _drop(staged)
         return {"error": f"the job ran past its {int(timeout_s)} s limit", "_usage": usage}
@@ -475,8 +476,11 @@ async def _run_remote(
         out["files"] = sent
     if staged is not None:
         out["_paths"], out["_staged"] = paths, staged
-    if isinstance(body.get("skipped"), list):
-        out["skipped"] = [n for n in body["skipped"] if isinstance(n, str)][:_MAX_OUTPUT_FILES]
+    skipped = [n for n in body["skipped"] if isinstance(n, str)] if isinstance(body.get("skipped"), list) else []
+    # Streamed files read past (an unsafe or repeated name) are reported the
+    # same way as the ones the runner left out.
+    if skipped or passed:
+        out["skipped"] = (skipped + passed)[:2 * _MAX_OUTPUT_FILES]
     return out
 
 
@@ -510,14 +514,16 @@ def _listed_sizes(listed: Any) -> list[tuple[str, int]] | None:
 async def _receive(
     sizes: list[tuple[str, int]], first: bytes, chunks: Any, folder: Path,
     *, taken: frozenset[str] | set[str] = frozenset(),
-) -> dict[str, Path]:
+) -> tuple[dict[str, Path], list[str]]:
     """Write each listed file to ``folder`` from the reply's bytes, exactly
     its size; a file not safely named, or named like one already sent inside
-    the result (``taken``), is read past and not kept. Raises ``_CutOff``
+    the result (``taken``), is read past and not kept, and its name is
+    returned with the kept paths. Raises ``_CutOff``
     when the reply ends early and ``_Overrun`` when bytes follow the last
     file."""
     buffer = bytearray(first)
     paths: dict[str, Path] = {}
+    passed: list[str] = []
     for name, size in sizes:
         keep = bool(_SAFE_NAME.match(name)) and name not in paths and name not in taken
         path = folder / name
@@ -541,12 +547,14 @@ async def _receive(
                 await asyncio.to_thread(handle.close)
         if keep:
             paths[name] = path
+        else:
+            passed.append(name[:200])
     if buffer:
         raise _Overrun()
     async for chunk in chunks:
         if chunk:
             raise _Overrun()
-    return paths
+    return paths, passed
 
 
 async def _drop(folder: Path | None) -> None:

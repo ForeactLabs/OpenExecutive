@@ -718,6 +718,7 @@ def test_streamed_result_files_are_written_to_disk_and_linked(company: Path, mon
     assert sent["max_total_bytes"] == python_job._MAX_OUTPUT_BYTES
     by_name = {f["name"]: f for f in reply["files"]}
     assert set(by_name) == {"promo.mp4", "notes.txt"}  # an unsafe name is read past, not kept
+    assert reply["skipped"] == ["../evil"]  # and said so
     assert by_name["promo.mp4"]["bytes"] == len(video)
     job_id = by_name["promo.mp4"]["link"].split("/")[-2]
     assert (python_job.jobs_dir() / job_id / "promo.mp4").read_bytes() == video
@@ -789,8 +790,10 @@ def test_a_streamed_file_never_replaces_one_sent_inside_the_result(
 
     head = json.dumps({"result": "ok", "files": {"chart.png": "ZG9uZQ=="}, "file_sizes": [["chart.png", 3]]}).encode()
     _runner(monkeypatch, lambda r: httpx.Response(200, content=head + b"\nabc"))
-    [entry] = _run({"code": "make()"})["files"]
+    reply = _run({"code": "make()"})
+    [entry] = reply["files"]
     assert (python_job.jobs_dir() / entry["link"].split("/")[-2] / "chart.png").read_bytes() == b"done"
+    assert reply["skipped"] == ["chart.png"]
     # Inside and after together may not pass the file count.
     many = json.dumps({
         "result": "ok", "files": {"a.txt": "ZG9uZQ=="},
