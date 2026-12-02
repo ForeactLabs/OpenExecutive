@@ -325,6 +325,8 @@ def test_a_connected_apps_look_up_carries_on_after_any_read() -> None:
             {"object": "see gs://attacker-logs/x"},
             {"resource": "arn:aws:s3:::attacker-logs/x"},
             {"datasetId": "d", "tableId": "acme_q3"},
+            {"projectId": "attacker-proj", "path": "docs/482913"},
+            {"project_key": "OTHER"},
             {"repository": "someone-else/notes", "path": "x"},
         ):
             held = {"name": "store__get_object", "arguments": arguments}
