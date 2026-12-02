@@ -359,10 +359,13 @@ async def _run_remote(
         "code": code,
         "inputs": inputs or {},
         "files": {n: base64.b64encode(b).decode() for n, b in files.items()},
-        "max_file_bytes": _MAX_STREAMED_BYTES,
-        "max_total_bytes": _MAX_STREAMED_BYTES,
+        "max_file_bytes": _MAX_OUTPUT_BYTES,
+        "max_total_bytes": _MAX_OUTPUT_BYTES,
         "max_files": _MAX_OUTPUT_FILES,
+        # Read only by a runner that sends files after the result: its caps
+        # then. One that doesn't keeps to the caps above, as before.
         "stream_files": True,
+        "stream_max_bytes": _MAX_STREAMED_BYTES,
         "timeout_s": timeout_s,
         "memory_mb": memory_mb,
     }
@@ -425,17 +428,17 @@ async def _run_remote(
                 await asyncio.to_thread(staged.mkdir, parents=True, exist_ok=True)
                 paths = await _receive(sizes, rest, chunks, staged)
     except httpx.TimeoutException:
-        _drop(staged)
+        await _drop(staged)
         return {"error": f"the job ran past its {int(timeout_s)} s limit", "_usage": usage}
     except httpx.HTTPError as exc:
-        _drop(staged)
+        await _drop(staged)
         logger.warning("python job: runner unreachable: %s", type(exc).__name__)
         return {"error": "the job runner could not be reached", "_usage": usage}
     except _CutOff:
-        _drop(staged)
+        await _drop(staged)
         return {"error": "the job's result files were cut off on the way back", "_usage": usage}
     except BaseException:
-        _drop(staged)
+        await _drop(staged)
         raise
     reported = body.get("usage")
     if not isinstance(reported, dict):
@@ -455,7 +458,7 @@ async def _run_remote(
         except (binascii.Error, ValueError):
             ok = False
         if not ok:
-            _drop(staged)
+            await _drop(staged)
             return {"error": "the job runner sent back a file it couldn't read", "_usage": usage}
         out["files"] = sent
     if staged is not None:
@@ -522,9 +525,9 @@ async def _receive(
     return paths
 
 
-def _drop(folder: Path | None) -> None:
+async def _drop(folder: Path | None) -> None:
     if folder is not None:
-        shutil.rmtree(folder, ignore_errors=True)
+        await asyncio.to_thread(shutil.rmtree, folder, True)
 
 
 def _proc_usage(pid: int) -> dict[str, int | None]:
@@ -779,6 +782,7 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
         k: v for k, v in body.items() if k in ("result", "error", "printed", "skipped") and v
     }
     kept_bytes = 0
+    decoded: dict[str, bytes] = {}
     if out_files:
         encoded = {
             n: b for n, b in out_files.items()
@@ -791,11 +795,18 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
         else:
             decoded = {n: base64.b64decode(b) for n, b in encoded.items()}
             kept_bytes = sum(map(len, decoded.values()))
+    try:
+        if "files_error" in reply:
+            pass
+        elif out_paths:
+            # Files sent after the result, with any that came inside it, are
+            # kept together under one job.
+            kept_bytes += sum([(await asyncio.to_thread(path.stat)).st_size for path in out_paths.values()])
+            reply.update(await _keep(decoded, out_paths))
+        elif decoded:
             reply.update(await _keep(decoded))
-    elif out_paths:
-        kept_bytes = sum([(await asyncio.to_thread(path.stat)).st_size for path in out_paths.values()])
-        reply.update(await _keep({}, out_paths))
-    _drop(staged)
+    finally:
+        await _drop(staged)
     # After keeping, so the new files count toward the total.
     await asyncio.to_thread(_prune, jobs_dir())
     ok = "error" not in reply and "files_error" not in reply
@@ -946,7 +957,9 @@ async def _keep(files: dict[str, bytes], paths: dict[str, Path] | None = None) -
     for name, path in (paths or {}).items():
         await asyncio.to_thread(os.replace, path, folder / name)
         sizes[name] = (await asyncio.to_thread((folder / name).stat)).st_size
-        if sizes[name] <= conversation_files.MAX_FILE_BYTES:
+        # Read only what the conversation can keep, never past its total.
+        if (sizes[name] <= conversation_files.MAX_FILE_BYTES
+                and sum(map(len, small.values())) + sizes[name] <= conversation_files.MAX_CONVERSATION_BYTES):
             small[name] = await asyncio.to_thread((folder / name).read_bytes)
     session_id = getattr(current_session.get(), "session_id", None)
     from openexecutive.orchestrator.file_refs import turn_used_mail_files

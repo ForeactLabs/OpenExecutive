@@ -713,7 +713,9 @@ def test_streamed_result_files_are_written_to_disk_and_linked(company: Path, mon
     )))
     reply = _run({"code": "make()"})
     sent = json.loads(seen[0].content)
-    assert sent["stream_files"] is True and sent["max_total_bytes"] == python_job._MAX_STREAMED_BYTES
+    assert sent["stream_files"] is True and sent["stream_max_bytes"] == python_job._MAX_STREAMED_BYTES
+    # A runner that doesn't stream keeps to the old caps.
+    assert sent["max_total_bytes"] == python_job._MAX_OUTPUT_BYTES
     by_name = {f["name"]: f for f in reply["files"]}
     assert set(by_name) == {"promo.mp4", "notes.txt"}  # an unsafe name is read past, not kept
     assert by_name["promo.mp4"]["bytes"] == len(video)
@@ -780,3 +782,24 @@ def test_an_old_format_reply_ending_in_a_newline_still_works(company: Path, monk
     assert body["result"] == "3" and body["files"] == {"out.txt": "ZG9uZQ=="} and "_paths" not in body
     _runner(monkeypatch, lambda r: httpx.Response(200, content=old + b"junk"))
     assert "unreadable" in asyncio.run(python_job.run_job("1", {}, timeout_s=30))["error"]
+
+
+def test_files_inside_and_after_the_result_are_kept_together(company: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    head = json.dumps({"result": "ok", "files": {"chart.png": "ZG9uZQ=="}, "file_sizes": [["v.mp4", 3]]}).encode()
+    _runner(monkeypatch, lambda r: httpx.Response(200, content=head + b"\nabc"))
+    files = _run({"code": "make()"})["files"]
+    assert sorted(f["name"] for f in files) == ["chart.png", "v.mp4"]
+    assert len({f["link"].split("/")[-2] for f in files}) == 1
+
+
+def test_prune_drops_only_old_half_arrived_folders(company: Path) -> None:
+    root = python_job.jobs_dir()
+    old, fresh = root / ".incoming" / "old", root / ".incoming" / "fresh"
+    old.mkdir(parents=True)
+    fresh.mkdir()
+    stale = time.time() - 2 * 86400
+    os.utime(old, (stale, stale))
+    python_job._prune(root)
+    assert not old.exists() and fresh.exists()
