@@ -99,14 +99,10 @@ async def _index_as_was(
     from openexecutive.knowledge.store import ChromaDBStore
 
     try:
-        # Cleared first: a document still there with no text adds nothing
-        # back, and must not keep the new version's chunks.
-        await asyncio.to_thread(
-            store.delete_documents,
-            collection=ChromaDBStore.COMPANY_COLLECTION,
-            where={"filename": filename},
-        )
         if replaced and (docs_dir / filename).is_file():
+            # Replaces this name's chunks whole; with busy_raises, a document
+            # with no text is left with none, and busy parsers raise (logged)
+            # rather than leave it unindexed.
             domain = replaced.get("domain")
             await ingest_file(
                 path=docs_dir / filename,
@@ -114,6 +110,13 @@ async def _index_as_was(
                 domain=str(domain) if domain in UPLOAD_DOMAINS else "general",
                 collection=ChromaDBStore.COMPANY_COLLECTION,
                 source_name=filename,
+                busy_raises=True,
+            )
+        else:
+            await asyncio.to_thread(
+                store.delete_documents,
+                collection=ChromaDBStore.COMPANY_COLLECTION,
+                where={"filename": filename},
             )
     except Exception:
         logger.exception("documents: couldn't put the index of %r back", filename)
