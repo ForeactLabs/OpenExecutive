@@ -372,6 +372,7 @@ async def handle_create_alert(tool_input: dict[str, Any], *, as_written: bool = 
     from openexecutive.alerts.models import AlertEvent
     from openexecutive.alerts.pipeline import schedule_evaluation
     from openexecutive.audit import log_event as audit_log
+    from openexecutive.orchestrator import take_the_lead
     from openexecutive.orchestrator.schedule_tools import current_session
 
     # A turn about the principal's private mail raises a private alert (the
@@ -380,8 +381,6 @@ async def handle_create_alert(tool_input: dict[str, Any], *, as_written: bool = 
     # principal's alone to read.
     # A note held on such a turn and raised from its card keeps that
     # (``take_the_lead.carried_private``).
-    from openexecutive.orchestrator import take_the_lead
-
     private = (
         getattr(current_session.get(), "private_to_principal", False) is True
         or take_the_lead.carried_private()
