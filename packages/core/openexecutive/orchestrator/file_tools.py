@@ -369,18 +369,25 @@ async def _documents_locked(item: Any, docs: Any, name: str, suffix: str) -> dic
     except IsolatedError as exc:
         (docs / name).unlink(missing_ok=True)
         raise SaveFailed("The file couldn't be read.") from exc
-    _record_added(docs, name)
+    # Read on the loop (the worker thread doesn't see the turn's session),
+    # written off it.
+    person_id = getattr(_current_session(), "caller_person_id", None)
+    await asyncio.to_thread(_record_added, docs, name, person_id)
     return {"name": name, "link": "", "where": "Documents on the Knowledge page"}
 
 
-def _record_added(docs: Any, name: str) -> None:
+def _current_session() -> Any:
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    return current_session.get()
+
+
+def _record_added(docs: Any, name: str, person_id: Any) -> None:
     """Note on the documents list who asked for the file to be saved
     (``knowledge.doc_record``). Never raises: the file is already saved."""
     try:
         from openexecutive.knowledge.doc_record import record_added, who_for_person
-        from openexecutive.orchestrator.schedule_tools import current_session
 
-        person_id = getattr(current_session.get(), "caller_person_id", None)
         who = who_for_person(int(person_id) if person_id is not None else None)
         record_added(docs, name, who, domain="general")
     except Exception:
