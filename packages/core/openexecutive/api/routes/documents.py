@@ -194,7 +194,7 @@ async def upload_document(
             if replaced:
                 await asyncio.to_thread(doc_record.undo_keep, company_docs_dir, replaced)
             raise unreadable_document_error(safe_filename, exc) from exc
-        except Exception:
+        except BaseException:  # cancelled too: the change never happened
             if replaced:
                 await asyncio.to_thread(doc_record.undo_keep, company_docs_dir, replaced)
             raise
@@ -203,7 +203,7 @@ async def upload_document(
         dest = company_docs_dir / safe_filename
         try:
             await asyncio.to_thread(_place, tmp_path, dest)
-        except Exception:
+        except BaseException:  # cancelled too: the change never happened
             if replaced:
                 await asyncio.to_thread(doc_record.undo_keep, company_docs_dir, replaced)
             raise
@@ -503,14 +503,14 @@ async def put_back_earlier_document(
                 if replaced:
                     await asyncio.to_thread(doc_record.undo_keep, docs_dir, replaced)
                 raise unreadable_document_error(filename, exc) from exc
-            except Exception:
+            except BaseException:  # cancelled too: the change never happened
                 if replaced:
                     await asyncio.to_thread(doc_record.undo_keep, docs_dir, replaced)
                 raise
             try:
                 docs_dir.mkdir(parents=True, exist_ok=True)
                 await asyncio.to_thread(_place, staged, docs_dir / filename)
-            except Exception:
+            except BaseException:  # cancelled too: the change never happened
                 if replaced:
                     await asyncio.to_thread(doc_record.undo_keep, docs_dir, replaced)
                 raise
@@ -819,7 +819,7 @@ async def delete_document(
                 where={"filename": safe},
             )
             path.unlink()
-        except Exception:
+        except BaseException:  # cancelled too: the change never happened
             # Still there: take the set-aside back.
             if kept:
                 await asyncio.to_thread(doc_record.undo_keep, docs_dir, kept)
