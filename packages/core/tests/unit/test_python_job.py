@@ -769,3 +769,14 @@ def test_too_many_streamed_bytes_are_refused(company: Path, monkeypatch: pytest.
     _runner(monkeypatch, lambda r: httpx.Response(200, content=_streamed_reply({"result": "ok"}, [("a.bin", b"abcdef")])))
     body = asyncio.run(python_job.run_job("1", {}, timeout_s=30))
     assert "couldn't send" in body["error"]
+
+
+def test_an_old_format_reply_ending_in_a_newline_still_works(company: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    old = json.dumps({"result": "3", "files": {"out.txt": "ZG9uZQ=="}}).encode() + b"\n"
+    _runner(monkeypatch, lambda r: httpx.Response(200, content=b"  " + old))
+    body = asyncio.run(python_job.run_job("1+2", {}, timeout_s=30))
+    assert body["result"] == "3" and body["files"] == {"out.txt": "ZG9uZQ=="} and "_paths" not in body
+    _runner(monkeypatch, lambda r: httpx.Response(200, content=old + b"junk"))
+    assert "unreadable" in asyncio.run(python_job.run_job("1", {}, timeout_s=30))["error"]

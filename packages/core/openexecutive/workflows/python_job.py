@@ -406,6 +406,17 @@ async def _run_remote(
             if not isinstance(body, dict):
                 return {"error": "the job runner sent back something unreadable", "_usage": usage}
             paths: dict[str, Path] = {}
+            if rest is not None and "file_sizes" not in body:
+                # The old format: the result alone, maybe with a trailing
+                # newline; anything after it is not ours to read.
+                trailing = bytearray(rest)
+                async for chunk in chunks:
+                    trailing += chunk
+                    if len(trailing) > 4096:
+                        break
+                if trailing.strip():
+                    return {"error": "the job runner sent back something unreadable", "_usage": usage}
+                rest = None
             if rest is not None:
                 sizes = _listed_sizes(body.get("file_sizes"))
                 if sizes is None:
