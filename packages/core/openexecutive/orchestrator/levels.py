@@ -609,8 +609,10 @@ def _spaces(value: Any, key: str = "", depth: int = 0) -> list[str]:
     it looks in (``_SPACE_KEY``), as text. Fails closed past its depth."""
     if depth > 8:
         return ["?"]
+    inside = _SPACE_KEY.search(re.sub(r"[^a-z]", "", key.lower())) is not None
     if isinstance(value, dict):
-        return [s for k, v in value.items() for s in _spaces(v, str(k), depth + 1)]
+        # Under a space key, everything beneath it names that space.
+        return [s for k, v in value.items() for s in _spaces(v, key if inside else str(k), depth + 1)]
     if isinstance(value, list):
         return [s for v in value for s in _spaces(v, key, depth + 1)]
     if isinstance(value, str) and value.strip()[:1] in ("{", "["):
@@ -618,7 +620,7 @@ def _spaces(value: Any, key: str = "", depth: int = 0) -> list[str]:
             return _spaces(json.loads(value), key, depth + 1)
         except (ValueError, RecursionError):
             pass
-    if value is None or isinstance(value, bool) or not _SPACE_KEY.search(re.sub(r"[^a-z]", "", key.lower())):
+    if value is None or isinstance(value, bool) or not inside:
         return []
     return [str(value).strip()] if str(value).strip() else []
 
