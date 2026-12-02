@@ -2942,9 +2942,10 @@ def own_device_for(tool: str, tool_input: dict[str, Any], *, card_of: int | None
     """For a step that only runs on the person's own device (``_OWN_DEVICE_TOOLS``):
     whose device it is (``acting_for``, read on the turn that holds it, when
     that is known) and who it reaches in words (``to_words``). On the card
-    of the person whose device it is (``card_of``), a reply also keeps what
-    they last wrote (``they_wrote``): their private messages never go on
-    anyone else's card. Empty for any other step. Never raises."""
+    of the person whose device it is (``card_of``), a reply also keeps
+    which of their kept texts it answers (``replying_to``, ids only: the
+    words are read when the card is shown, and never for anyone else).
+    Empty for any other step. Never raises."""
     if tool not in _OWN_DEVICE_TOOLS:
         return {}
     try:
@@ -2952,13 +2953,13 @@ def own_device_for(tool: str, tool_input: dict[str, Any], *, card_of: int | None
 
         actor, words = _actor(), recipient_words(tool_input)
         own = isinstance(actor, int) and card_of == actor
-        they_wrote = replying_to(tool_input) if own else ""
+        answers = replying_to(tool_input) if own else []
     except Exception:
         return {}
     return {
         **({"acting_for": actor} if isinstance(actor, int) else {}),
         **({"to_words": words} if words else {}),
-        **({"they_wrote": they_wrote} if they_wrote else {}),
+        **({"replying_to": answers} if answers else {}),
     }
 
 

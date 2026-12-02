@@ -117,7 +117,7 @@ _HELD_CLASSES = frozenset({"department_action", "take_the_lead_action"})
 
 def _reader(request: Request) -> int | None:
     """Who is reading, for what only one person is served (a text reply's
-    ``they_wrote``); None when they aren't known. Never raises."""
+    what they wrote); None when they aren't known. Never raises."""
     try:
         from openexecutive.api.routes.chat import _resolve_caller_person_id
 
@@ -136,8 +136,6 @@ def _served_json(raw: str | None, reader: int | None = None) -> str | None:
     except (json.JSONDecodeError, TypeError):
         return None
     if not isinstance(payload, dict) or not isinstance(payload.get("input"), dict):
-        if isinstance(payload, dict) and "they_wrote" in payload:
-            return json.dumps(card_details.served(payload), ensure_ascii=False)
         return None
     shown = card_details.served(payload, reader_id=reader)
     said = payload.get(SAID_INPUT)

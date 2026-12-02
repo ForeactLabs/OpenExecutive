@@ -615,11 +615,14 @@ def test_a_card_from_the_turn_on_new_texts_sends_when_its_person_taps_it(
     # As the turn on their new texts holds it: no one asked in chat.
     as_turn_for(owner)
     kept = ttl.own_device_for("send_text", tool_input, card_of=owner)
-    assert kept == {"acting_for": owner, "to_words": "Dana Ruiz", "they_wrote": "Friday works?"}
+    (dana_text,) = tx.texts(conv.id)
+    # Only which texts it answers is kept on the card, never their words.
+    assert kept == {"acting_for": owner, "to_words": "Dana Ruiz", "replying_to": [dana_text.id]}
+    assert "Friday works?" not in json.dumps(kept)
     # On anyone else's card (a hold for their role goes to the owner), and
     # where the card's person isn't known, their texts are never kept.
     assert ttl.own_device_for("send_text", tool_input) == {"acting_for": owner, "to_words": "Dana Ruiz"}
-    assert "they_wrote" not in ttl.own_device_for("send_text", tool_input, card_of=ids["teammate"])
+    assert "replying_to" not in ttl.own_device_for("send_text", tool_input, card_of=ids["teammate"])
     assert ttl.own_device_for("message_person", {"person_id": 1}) == {}
     payload = {"held": True, "tool": "send_text", "input": tool_input, "mcp": False, **kept}
     shown = card_details.served(payload, reader_id=owner)
@@ -652,34 +655,41 @@ def test_a_reply_card_shows_only_what_they_wrote_since_the_persons_last_text(
     (conv,) = tx.conversations(owner)
     as_turn_for(owner)
     said = {"conversation_id": conv.id, "text": "Yes"}
+
+    def shown() -> str:
+        return text_tools.they_wrote(owner, text_tools.replying_to(said))
+
     # The person's own text closes what came before it.
     tx.record(owner, [_item("b", text="You: answered already", outgoing=True, at=NOW + timedelta(minutes=1))])
-    assert text_tools.replying_to(said) == ""
-    assert "they_wrote" not in ttl.own_device_for("send_text", said, card_of=owner)
+    assert text_tools.replying_to(said) == []
+    assert "replying_to" not in ttl.own_device_for("send_text", said, card_of=owner)
     tx.record(owner, [
         _item("c", text="Can you do 3pm?", at=NOW + timedelta(minutes=2)),
         _item("d", text="Or 4?", at=NOW + timedelta(minutes=3)),
     ])
-    assert text_tools.replying_to(said) == "Can you do 3pm?\nOr 4?"
+    assert shown() == "Can you do 3pm?\nOr 4?"
     # Their phone's own-message prefix in another language closes it too.
     tx.record(owner, [
         _item("e", text="Vous : Oui, 15h", outgoing=True, at=NOW + timedelta(minutes=4)),
         _item("f", text="Parfait", at=NOW + timedelta(minutes=5)),
     ])
-    assert text_tools.replying_to(said) == "Parfait"
+    assert shown() == "Parfait"
     # A long run keeps its end, which is what the reply answers.
     tx.record(owner, [
         _item("g", text="a" * 350, at=NOW + timedelta(minutes=6)),
         _item("h", text="b" * 350, at=NOW + timedelta(minutes=7)),
         _item("i", text="So, yes or no?", at=NOW + timedelta(minutes=8)),
     ])
-    long = text_tools.replying_to(said)
+    long = shown()
     assert long.startswith("…") and long.endswith("So, yes or no?") and len(long) <= text_tools.REPLYING_TO_CHARS
     # A text to a number starts a conversation: nothing to show.
-    assert text_tools.replying_to({"to": "+15550100", "text": "Hi"}) == ""
+    assert text_tools.replying_to({"to": "+15550100", "text": "Hi"}) == []
     # Another person's conversation is never read.
+    kept_ids = text_tools.replying_to(said)
     as_turn_for(ids["teammate"])
-    assert text_tools.replying_to(said) == ""
+    assert text_tools.replying_to(said) == []
+    # Nor are the owner's texts read for anyone else by their ids.
+    assert text_tools.they_wrote(ids["teammate"], kept_ids) == ""
 
 
 def test_a_group_reply_card_says_who_wrote_each_text(ids: dict[str, int], as_turn_for: Any) -> None:
@@ -693,7 +703,7 @@ def test_a_group_reply_card_says_who_wrote_each_text(ids: dict[str, int], as_tur
     (conv,) = tx.conversations(owner)
     as_turn_for(owner)
     said = {"conversation_id": conv.id, "text": "Me too"}
-    assert text_tools.replying_to(said) == "Dana Ruiz: Lunch Friday?\nSam Lee: I'm in"
+    assert text_tools.they_wrote(owner, text_tools.replying_to(said)) == "Dana Ruiz: Lunch Friday?\nSam Lee: I'm in"
 
 
 def test_a_turn_that_read_mail_or_outside_words_weighs_a_text() -> None:
@@ -947,7 +957,7 @@ def test_a_teammates_text_held_by_levels_is_on_their_card(ids: dict[str, int], a
     assert decision is not None and decision.approver_person_id == mate
     kept = json.loads(decision.proposed_payload_json)
     # Their own card shows what is being answered.
-    assert kept["acting_for"] == mate and kept["they_wrote"] == "Friday works?"
+    assert kept["acting_for"] == mate and kept["replying_to"] and "Friday works?" not in json.dumps(kept)
     # The owner can open a teammate's card, but is never served the
     # teammate's private texts on it; the teammate is.
     from openexecutive.api.routes import decisions
@@ -964,6 +974,10 @@ def test_a_teammates_text_held_by_levels_is_on_their_card(ids: dict[str, int], a
     assert json.loads(as_mate.json()["proposed_payload_json"])["details"][0] == {
         "field": "They wrote", "value": "Friday works?",
     }
+    # Turning texts off drops what was kept: the card no longer shows it.
+    tx.save_settings(mate, enabled=False)
+    gone = web.get(f"/decisions/{decision.id}", headers=TEAMMATE)
+    assert gone.status_code == 200 and "Friday works?" not in gone.text
 
 
 def test_a_teammates_text_held_for_their_role_stays_with_the_owner(ids: dict[str, int], as_turn_for: Any) -> None:
@@ -979,7 +993,7 @@ def test_a_teammates_text_held_for_their_role_stays_with_the_owner(ids: dict[str
     decision = get_decision_instance(int(out["decision_instance_id"]))
     assert decision is not None and decision.approver_person_id == ids["principal"]
     # The owner's card never carries the teammate's private texts.
-    assert "they_wrote" not in json.loads(decision.proposed_payload_json)
+    assert "replying_to" not in json.loads(decision.proposed_payload_json)
 
 
 def test_only_the_phones_owner_tap_sends_their_text(

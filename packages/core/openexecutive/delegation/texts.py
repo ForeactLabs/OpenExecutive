@@ -514,6 +514,21 @@ def texts(conversation_id: str, *, limit: int = 20, db_path: Path | None = None)
     return [_text(r) for r in reversed(rows)]
 
 
+def by_ids(person_id: int, ids: list[int], *, db_path: Path | None = None) -> list[Text]:
+    """The person's own kept texts with these ids, oldest first: the ones
+    still kept (off, ``KEEP_DAYS`` and ``tidy`` drop them)."""
+    wanted = [int(i) for i in ids if isinstance(i, int) and not isinstance(i, bool)][:20]
+    if not wanted:
+        return []
+    marks = ",".join("?" * len(wanted))
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            f"SELECT * FROM {TEXTS_TABLE} WHERE person_id=? AND id IN ({marks}) ORDER BY at, id",
+            (person_id, *wanted),
+        ).fetchall()
+    return [_text(r) for r in rows]
+
+
 def unhandled(person_id: int, *, db_path: Path | None = None) -> list[Text]:
     """New incoming texts the Executive hasn't looked at yet, oldest first."""
     with _connect(db_path) as conn:

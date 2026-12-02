@@ -653,17 +653,21 @@ def served(payload: dict[str, Any], *, reader_id: int | None = None) -> dict[str
     """A held step's payload as a page reads it: its details in plain words
     (cards held before this read raw), its title naming the file it works
     on, and no field long enough to be a file's bytes. Approve never reads
-    this copy. What the other side wrote on a text reply (``they_wrote``)
-    is the phone owner's private messages: only that person (``reader_id``
-    equal to ``acting_for``) is served it, and no one when the reader isn't
-    known."""
+    this copy. What the other side wrote on a text reply is the phone
+    owner's private messages: the card keeps only which texts (``replying_to``),
+    and their words are read here, as kept now, only for that person
+    (``reader_id`` equal to ``acting_for``); no one when the reader isn't
+    known, and nothing once the texts are no longer kept."""
     tool_input = payload.get("input")
     if not isinstance(tool_input, dict):
-        return {k: v for k, v in payload.items() if k != "they_wrote"}
+        return payload
     out = dict(payload)
-    they_wrote = out.pop("they_wrote", None)
-    if reader_id is None or reader_id != payload.get("acting_for"):
-        they_wrote = None
+    they_wrote = ""
+    if reader_id is not None and reader_id == payload.get("acting_for") and payload.get("replying_to"):
+        with contextlib.suppress(Exception):
+            from openexecutive.orchestrator.text_tools import they_wrote as words_of
+
+            they_wrote = words_of(reader_id, payload.get("replying_to"))
     steps = held_steps(payload)
     out["details"] = plain_steps(str(payload.get("tool") or ""), steps) + _why(payload, steps)
     to_words = payload.get("to_words")
@@ -673,9 +677,8 @@ def served(payload: dict[str, Any], *, reader_id: int | None = None) -> dict[str
             {**d, "value": to_words.strip()} if isinstance(d, dict) and d.get("field") == "To" else d
             for d in out["details"]
         ]
-    if isinstance(they_wrote, str) and they_wrote.strip():
+    if they_wrote.strip():
         # A reply shows what it answers first, then the reply.
-        out["they_wrote"] = they_wrote.strip()
         out["details"] = [{"field": THEY_WROTE, "value": they_wrote.strip()}, *out["details"]]
     with contextlib.suppress(Exception):
         out.update(_named(payload, tool_input))
