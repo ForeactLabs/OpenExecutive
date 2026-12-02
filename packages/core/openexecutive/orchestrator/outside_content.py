@@ -105,6 +105,7 @@ import asyncio
 import contextlib
 import contextvars
 import hashlib
+import html
 import json
 import re
 import time
@@ -297,6 +298,11 @@ class TurnOutside:
     # budget, or a kind nothing can check): ``reads_came_back_clean``.
     outside_read: bool = False
     unvetted: bool = False
+    # Web addresses in what this turn read (the owner's mail,
+    # ``check_mail_read``; anything from outside, ``_check``), as ``link_key``
+    # keeps them: opening one carries only what the read itself already held
+    # (``read_or_own_link``).
+    read_links: set[str] = field(default_factory=set)
 
     @property
     def read(self) -> bool:
@@ -753,6 +759,7 @@ async def _check(state: TurnOutside, content: Any) -> Any:
     from openexecutive.orchestrator import content_scan
 
     state.outside_read = True
+    state.read_links |= links_in(content)
     cost = content_scan.checks_for(content)
     if state.scans + cost > content_scan.checks_a_turn():
         # Past the budget a read goes unchecked, and it holds like content
@@ -768,6 +775,7 @@ async def _check_list(state: TurnOutside, entries: list[Any]) -> Any:
     from openexecutive.orchestrator import content_scan
 
     state.outside_read = True
+    state.read_links |= links_in(entries)
     cost = content_scan.checks_for("\n".join(content_scan._as_text(e) for e in entries))
     if state.scans + cost > content_scan.checks_a_turn():
         state.unvetted = True
@@ -1177,6 +1185,60 @@ def _sender_address(value: Any) -> str:
     return match.group(0) if match else _LEFT_OUT
 
 
+_LINK = re.compile(r"https?://[^\s<>\"'`{}|\\^\[\]]+", re.IGNORECASE)
+
+
+def link_key(url: str) -> str:
+    """A web address as ``read_links`` keeps it: trimmed of the punctuation
+    a sentence puts after it and of a trailing slash."""
+    return str(url).strip().rstrip(".,;:!?)'\"").rstrip("/")
+
+
+def _strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            return [value]
+        return [value, *_strings(parsed)] if not isinstance(parsed, str) else [value, parsed]
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _strings(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in _strings(v)]
+    return []
+
+
+def links_in(value: Any) -> set[str]:
+    """Every web address in ``value`` (text, or a tool's JSON result), as
+    ``link_key`` keeps them. Never raises."""
+    try:
+        found: set[str] = set()
+        for text in _strings(value):
+            for form in (text, html.unescape(text)):
+                found.update(link_key(m.group(0)) for m in _LINK.finditer(form))
+        return found
+    except Exception:
+        return set()
+
+
+def read_or_own_link(url: Any) -> bool:
+    """Whether ``url`` is an address something this turn read held (the
+    owner's mail, or anything from outside), or one the person wrote in
+    their own message: opening it sends out nothing the
+    Executive put together itself. Never raises; False when unsure."""
+    try:
+        state = current()
+        if state is None or not isinstance(url, str) or not url.strip():
+            return False
+        key = link_key(url)
+        if key in state.read_links:
+            return True
+        words = state.own_words if state.own_words is not None else state.user_message
+        return key in links_in(words or "")
+    except Exception:
+        return False
+
+
 async def check_mail_read(pinned: Any, result: Any) -> tuple[Any, str]:
     """Check what a read of the owner's own mail returned and record it on
     ``pinned`` (the turn's ``TurnDelegation``): ``mail_held`` under Careful,
@@ -1195,6 +1257,7 @@ async def check_mail_read(pinned: Any, result: Any) -> tuple[Any, str]:
     state = current()
     if state is None or pinned is None:
         return result, ""
+    state.read_links |= links_in(result)
     listed = _mail_list(result)
     # The Executive's own mail in a search's list isn't checked: what it
     # wrote can't be instructions to it (``_executive_sent``).
@@ -1607,12 +1670,21 @@ def outside_withholds(tool_name: str, tool_input: Any, *, pending: Any = ()) -> 
     ``upsert_person`` but for a contact the speaker named, and every gateway
     call but a read. Fails closed. ``pending``: the sources this round reads,
     not yet marked.
+    A step that only looks carries on (``levels.look_runs``).
     A turn answering mail from someone not in People may still raise an
     alert, which is how that mail reaches the principal. A turn that read
     only the company's own Drive may still rename and move Drive items
     (``_company_rename``)."""
     if tool_name == "call_tool" and _company_only(pending) and _company_rename(tool_input):
         return False
+    if not answers_off_team_mail():
+        # A step that only looks carries on after any read, whatever the
+        # source (``levels.look_runs``). Never for mail from someone not in
+        # People: the one asking there is the sender.
+        from openexecutive.orchestrator import levels
+
+        if levels.look_runs(tool_name, tool_input):
+            return False
     if answers_off_team_mail():
         if tool_name == "create_alert":
             return False

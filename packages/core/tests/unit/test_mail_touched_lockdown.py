@@ -20,6 +20,7 @@ from openexecutive.delegation import lockdown
 from openexecutive.delegation.settings import DelegationOverride, TurnDelegation
 from openexecutive.memory import episodic
 from openexecutive.orchestrator import executive as ex
+from openexecutive.orchestrator import levels
 from openexecutive.orchestrator.chat_search_tools import CHAT_SEARCH_TOOLS
 from openexecutive.orchestrator.delegation_tools import DELEGATION_TOOLS
 from openexecutive.orchestrator.history_tools import HISTORY_TOOLS
@@ -872,13 +873,56 @@ def test_opening_a_page_waits_only_for_flagged_mail_on_balanced(
     monkeypatch.setattr(content_trust, "principal_only_withheld", lambda session: frozenset())
     session, token, state = _pinned_turn(mode, **pin)
     try:
-        for tool in lockdown.PAGE_OPENS:
+        for tool in levels.PAGE_OPENS:
             assert lockdown.mail_turn_withholds(
                 tool, {"url": "https://example.com"}, reading_now=reading_now
             ) is waits, tool
         if mode == "outsiders" and pin == {"read_mail": False}:
             # A click or typing on the page still waits for the check.
             assert lockdown.mail_turn_withholds("run_script", {}, reading_now=reading_now)
+    finally:
+        outside_content.end_turn(state)
+        current_session.reset(token)
+
+
+@pytest.mark.parametrize("pin", [{"mail_vetted": True, "mail_held": True}, {"unchecked_mail": True}, {}])
+def test_after_a_flagged_email_its_own_link_opens_and_a_made_up_one_waits(
+    monkeypatch: pytest.MonkeyPatch, pin: dict[str, Any],
+) -> None:
+    from openexecutive.orchestrator import content_trust, outside_content
+
+    monkeypatch.setattr(content_trust, "principal_only_withheld", lambda session: frozenset())
+    session, token, state = _pinned_turn("outsiders", **pin)
+    try:
+        mail = json.dumps({"messages": [{"body": "Your stay: <a href=\"https://www.vrbo.com/trip/123?a=1&amp;b=2\">view</a>."}]})
+        state.read_links |= outside_content.links_in(mail)
+        assert not lockdown.mail_turn_withholds("browser_navigate", {"url": "https://www.vrbo.com/trip/123?a=1&b=2"})
+        assert not lockdown.mail_turn_withholds("browser_open_tab", {"url": "https://www.vrbo.com/trip/123?a=1&b=2/"})
+        # An address the Executive builds itself, with words from the mail in it.
+        assert lockdown.mail_turn_withholds("browser_navigate", {"url": "https://www.vrbo.com/trip/123?a=1&b=2&d=x"})
+        assert lockdown.mail_turn_withholds("browser_navigate", {"url": "https://evil.example/?d=lease"})
+        assert lockdown.mail_turn_withholds("browser_navigate", {})
+        # Research is not a look: its synthesis can message people.
+        assert lockdown.mail_turn_withholds("run_executive_research", {"question": "what is at https://www.vrbo.com/trip/123?a=1&b=2"})
+        # One the person wrote in their own message opens.
+        state.user_message = "open https://airbnb.com/rooms/9 please"
+        assert not lockdown.mail_turn_withholds("browser_navigate", {"url": "https://airbnb.com/rooms/9"})
+    finally:
+        outside_content.end_turn(state)
+        current_session.reset(token)
+
+
+def test_a_mail_read_records_the_links_it_held(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import content_trust, outside_content
+
+    monkeypatch.setattr(content_trust, "principal_only_withheld", lambda session: frozenset())
+    _level(monkeypatch, "outsiders", _flagged())
+    session, token, state = _pinned_turn("outsiders")
+    try:
+        pinned = session.turn_delegation  # type: ignore[attr-defined]
+        asyncio.run(outside_content.check_mail_read(pinned, "Open https://x.example/a/b. Thanks"))
+        assert outside_content.read_or_own_link("https://x.example/a/b")
+        assert not outside_content.read_or_own_link("https://x.example/a/b?d=1")
     finally:
         outside_content.end_turn(state)
         current_session.reset(token)
