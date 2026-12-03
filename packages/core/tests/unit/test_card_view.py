@@ -57,6 +57,15 @@ def test_a_plain_proposal() -> None:
     assert shown(v) == [("menu", "snooze", "Snooze"), ("side", "dismiss", "Skip")]
 
 
+def test_a_plan_in_its_own_words_only_takes_a_verb_that_means_it() -> None:
+    """The plan is written freely, so "Open a ticket" opens nothing on the
+    screen and "Post the role" sends nobody anything: both say Do it."""
+    assert picks(view(suggested_action="Open a support ticket with IT"))[0][:2] == ("approve", "Do it")
+    assert picks(view(suggested_action="Post the role on LinkedIn"))[0][:2] == ("approve", "Do it")
+    assert picks(view(suggested_action="Call the vendor about the renewal"))[0][:2] == ("approve", "Call")
+    assert picks(view(suggested_action="Book a table for Friday"))[0][:2] == ("approve", "Book it")
+
+
 def test_a_card_whose_text_cant_change_keeps_edit() -> None:
     v = view(plan_editable=False)
     assert not v.tell_me

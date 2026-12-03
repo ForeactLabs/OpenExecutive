@@ -487,7 +487,7 @@ def card_view(
     # step to approve.
     label = (getattr(item, "action_label", "") or "").strip()
     approve = (
-        ("Done" if handed_over else label or yes_word(item.suggested_action or ""))
+        ("Done" if handed_over else label or yes_word(item.suggested_action or "", own_words=True))
         if not no_approve and not artifact and not failed_run
         else None
     )

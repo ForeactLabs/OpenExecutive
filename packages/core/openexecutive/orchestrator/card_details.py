@@ -34,6 +34,9 @@ _YES_BY_ORDER: tuple[tuple[str, str], ...] = (
     ("Send", "Send"), ("Email", "Send"), ("Text", "Send"), ("Message", "Send"), ("Reply", "Send"),
     ("Forward", "Send"), ("Post", "Send"), ("Call", "Call"), ("Open", "Open it"), ("Book", "Book it"),
 )
+# Openings that name the button only on a step's own line: in a plan written
+# freely they mean other things ("Open a ticket", "Post the role").
+_STEP_LINE_ONLY = frozenset({"Open", "Post"})
 
 # Who a Google Workspace call runs as: always the Executive's own account,
 # which the gateway checks (``_check_acting_account``). For any other app it
@@ -659,12 +662,19 @@ def _why(payload: dict[str, Any], steps: list[dict[str, Any]]) -> list[dict[str,
     return [{"field": "The amount it saw", "value": f"“{quote}”"}] if quote else []
 
 
-def yes_word(line: str, *, steps: int = 1) -> str:
+def yes_word(line: str, *, steps: int = 1, own_words: bool = False) -> str:
     """What the yes button says on the card of a step whose line is ``line``:
     the step's own verb ("Send" for "Email Leo Park", "Call", "Open it",
-    "Book it"), else "Do it". A card of several steps says how many ("Send all 3")."""
+    "Book it"), else "Do it". A card of several steps says how many ("Send all 3").
+
+    ``own_words`` is for a plan written freely rather than a step's own line
+    (a Home card's "What I'll do"): there "Open a ticket with IT" opens
+    nothing on the screen and "Post the role" sends nobody anything, so
+    those two openings say "Do it"."""
     first = (line or "").strip().split(None, 1)[0].rstrip(":") if (line or "").strip() else ""
     word = next((yes for order, yes in _YES_BY_ORDER if first == order), YES)
+    if own_words and first in _STEP_LINE_ONLY:
+        word = YES
     if steps > 1:
         return f"{'Do' if word == 'Open it' else word.removesuffix(' it')} all {steps}"
     return word
