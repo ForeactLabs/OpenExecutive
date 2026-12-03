@@ -41,6 +41,11 @@ def test_a_raised_line_a_brief_told_is_left_out_of_the_next(tmp_path: Path) -> N
     assert "booking details" in brief_requests.render_parts(1, db_path=db)[0]
 
 
+def test_a_brief_for_no_one_keeps_what_was_told(tmp_path: Path) -> None:
+    told = {"ask:12": "told", "card:5": "abc"}
+    assert brief_requests.told_states(None, told, "anything", db_path=tmp_path / "br.db") == {"ask:12": "told"}
+
+
 def test_a_line_the_brief_left_out_stays_untold(tmp_path: Path) -> None:
     db = tmp_path / "br.db"
     _raise(db, "Jamie's contact name may be misspelled. Want me to change it?")

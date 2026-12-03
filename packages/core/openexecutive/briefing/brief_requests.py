@@ -319,7 +319,9 @@ def told_states(
     mentions. A line the brief left out stays untold, so the next one says
     it. Never raises."""
     if person_id is None:
-        return {}
+        # A brief that rendered no one's lines (not their delivery alone)
+        # keeps what was told, or the next one would retell it.
+        return {k: v for k, v in (told or {}).items() if k.startswith("ask:")}
     out: dict[str, str] = {}
     for r in active(now=now, db_path=db_path):
         if r.person_id != person_id or r.kind == KIND_LEAVE_OUT:
