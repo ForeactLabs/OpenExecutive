@@ -115,6 +115,19 @@ def test_a_line_brought_up_again_in_new_words_is_raised_again(tmp_path: Path) ->
     assert [r.id for r in brief_requests.active(db_path=db)] == [new.id]
 
 
+def test_a_line_whose_words_are_all_on_a_card_is_told_when_asked(tmp_path: Path) -> None:
+    db = tmp_path / "br.db"
+    line = "You said the vendor invoice was paid. Want me to close it?"
+    rid = _raise(db, line)
+    rendered = f"NEEDS YOU:\n- Vendor invoice overdue (needs: close it once paid)\n\nRAISE:\n- {line}"
+    card_only = "1. Vendor invoice overdue: close it once paid."
+    assert brief_requests.told_states(1, {}, card_only, rendered=rendered, db_path=db) == {}
+    asked = card_only + "\nYou said the vendor invoice was paid, so should I close it?"
+    assert brief_requests.told_states(1, {}, asked, rendered=rendered, db_path=db) == {
+        brief_requests.ask_key(rid): "told"
+    }
+
+
 def test_a_leave_out_line_is_never_told_away(tmp_path: Path) -> None:
     db = tmp_path / "br.db"
     rid = _raise(db, "the Halcyon renewal", kind=brief_requests.KIND_LEAVE_OUT)

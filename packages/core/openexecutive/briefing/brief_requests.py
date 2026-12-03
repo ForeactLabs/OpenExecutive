@@ -314,10 +314,22 @@ def _told_in(text: str, said: str | None, context: str | None = None) -> bool:
     if not said:
         return False
     lowered = said.lower()
-    words = {w for w in _WORD.findall(text.lower()) if w not in _ASK_BOILERPLATE}
+    own = {w for w in _WORD.findall(text.lower()) if w not in _ASK_BOILERPLATE}
+    words = own
     if context:
         rest = context.replace(text, " ").lower()
-        words = {w for w in words if not re.search(rf"(?<![a-z]){re.escape(w)}", rest)}
+        words = {w for w in own if not re.search(rf"(?<![a-z]){re.escape(w)}", rest)}
+    if not words and own:
+        # Every word is also on a card the brief lists: told when one
+        # sentence has them all and, for a line that asks, asks too (the
+        # card's own line doesn't).
+        asks = "?" in text
+        for sentence in re.findall(r"[^.!?\n]+[.!?]?", lowered):
+            if (not asks or sentence.endswith("?")) and all(
+                re.search(rf"(?<![a-z]){re.escape(w)}", sentence) for w in own
+            ):
+                return True
+        return False
     if not words:
         # Nothing but the shared wording: told only when said as it is.
         return " ".join(text.lower().split()) in " ".join(lowered.split())
