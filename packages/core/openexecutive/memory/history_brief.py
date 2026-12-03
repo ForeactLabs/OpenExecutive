@@ -128,7 +128,7 @@ def due_soon_block(person_id: int, today: date) -> NotesBlock:
         if state == "overdue" and due < (today - timedelta(days=ASK_AFTER_DAYS)).isoformat():
             # Days past its date, it may well be done: asked once, not a
             # to-do tied to today ("walk through the costs on our daily
-            # tomorrow", five days on, became today's Daily).
+            # tomorrow", five days on, became today's meeting).
             lead = f"overdue since {due}, ask if it happened: "
         line = note_line(note, lead=lead)
         if not _clean(note.counterpart, 120):

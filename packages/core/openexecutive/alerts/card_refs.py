@@ -209,7 +209,7 @@ def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
 
     ``cards`` maps a card's id to its words (headline, what it needs). The
     model copies a card's link onto the line it writes, and once put the
-    release-notes card's link on a line about a VRBO sign-in. A line keeps a
+    release-notes card's link on a line about a site sign-in. A line keeps a
     card's link when it mentions the card (``brief_items.mentioned``); a
     card not in ``cards`` is left as it is. Text with nothing to drop comes
     back unchanged."""

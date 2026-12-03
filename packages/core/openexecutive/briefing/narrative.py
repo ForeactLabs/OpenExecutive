@@ -157,20 +157,20 @@ GETTING_STARTED_RULE = (
 
 
 # Shared by the standalone briefs and the end-of-day digest: a card on a
-# teammate's list is theirs. The owner's brief put a card routed to Alex
+# teammate's list is theirs. The owner's brief put a card routed to a teammate
 # first under Do today ("Route the third-party claim…").
 CARD_OWNER_RULE = (
     "A card marked [on <name>'s list, not the reader's] is that person's to "
     "do: never put it in **Do today** or **Needs you** and never tell the "
-    "reader to act on it; at most a few words that they have it (e.g. 'Alex "
-    "has the 2.0 post check'). '(my next step: …)' is what you plan to do "
+    "reader to act on it; at most a few words that they have it (e.g. 'Sam "
+    "has the vendor check'). '(my next step: …)' is what you plan to do "
     "about a card, never the reader's job."
 )
 
 # Shared by the standalone briefs and the end-of-day digest: notes are the
 # reader's own words, with the gaps they left. A note saying "with him"
-# came back as "with Quinton", and a five-day-old "on our daily tomorrow"
-# as today's Daily.
+# came back with a name guessed, and a five-day-old "on our daily tomorrow"
+# as today's meeting.
 NOTES_RULE = (
     "A line under FROM YOUR NOTES names someone only when it says 'with "
     "<name>'; when it names nobody, never say who 'him', 'her' or 'them' is: "
@@ -182,7 +182,7 @@ NOTES_RULE = (
 
 # Shared by the standalone briefs and the end-of-day digest: what you did
 # that is not news. The brief said "Emailed you yesterday" (two reminders
-# the reader had already read) and "finished adding Walmart dog food to
+# the reader had already read) and "finished adding groceries to
 # cart" (a job that runs every three days).
 DONE_NEWS_RULE = (
     "A reminder or message you sent the reader themselves is not news: they "

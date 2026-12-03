@@ -442,7 +442,7 @@ class CardOwners:
         return self._names[person_id]
 
     def note(self, p: dict[str, Any]) -> str:
-        """`` [on Alex Cohen's list, not the reader's]`` for a card routed
+        """`` [on Sam Rivera's list, not the reader's]`` for a card routed
         to someone else, else ""."""
         routed = p.get("routed_to_person_id")
         if self.reader_id is None or not isinstance(routed, int) or routed == self.reader_id:
