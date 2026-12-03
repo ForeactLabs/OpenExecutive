@@ -782,8 +782,12 @@ def _prune_unlocked(root: Path) -> None:
         total -= size
 
 
-async def _gather_files(tool_input: dict[str, Any]) -> tuple[dict[str, bytes], list[str]] | str:
-    """The job's input files and the attachments among them, or an error."""
+async def _gather_files(
+    tool_input: dict[str, Any], *, chat_gone: bool = False,
+) -> tuple[dict[str, bytes], list[str]] | str:
+    """The job's input files and the attachments among them, or an error.
+    ``chat_gone``: approved on a card that kept no chat, so the asking
+    message's files can't be found."""
     from openexecutive.orchestrator import file_refs, take_the_lead
     from openexecutive.workflows import turn_files
 
@@ -799,6 +803,12 @@ async def _gather_files(tool_input: dict[str, Any]) -> tuple[dict[str, bytes], l
         else:
             data = turn_files.get(str(name))
             found = None if data is None else (turn_files.safe_name(str(name)), data)
+        if found is None and chat_gone:
+            return _err(
+                f"{str(name)[:80]!r} came with the message that asked, and those files don't last until "
+                "the card is approved here; nothing ran. Ask for the job again from the web chat, or with "
+                "the file in Knowledge"
+            )
         if found is None:
             names = file_refs.available_names() if tapped else turn_files.names()
             return _err(
@@ -868,16 +878,14 @@ def sites_offered() -> bool:
 
 def names_sites(tool_input: Any) -> bool:
     """Whether a run_python_job call names sites to reach: what the dispatch
-    guard notices (``levels.JOB_SITES``). Any non-empty list counts, its
-    names checked or not; where jobs can't reach sites, or ``sites`` isn't a
-    list, the handler turns the call away in its own turn, where the model
-    can fix it, rather than on a card that could never run."""
-    return (
-        isinstance(tool_input, dict)
-        and isinstance(tool_input.get("sites"), list)
-        and bool(tool_input["sites"])
-        and sites_offered()
-    )
+    guard notices (``levels.JOB_SITES``). Only a list the handler would
+    take counts; anything else (sites not offered here, not a list, a name
+    that isn't a host) the handler turns away in its own turn, where the
+    model can fix it, rather than on a card that could never run."""
+    if not isinstance(tool_input, dict) or not tool_input.get("sites"):
+        return False
+    sites = _sites(tool_input)
+    return isinstance(sites, list) and bool(sites)
 
 
 def _sites(tool_input: dict[str, Any]) -> list[str] | str:
@@ -962,7 +970,7 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
     if not isinstance(code, str) or not code.strip() or len(code) > MAX_CODE_CHARS:
         return _err(f"code must be Python source of at most {MAX_CODE_CHARS} characters")
 
-    gathered = await _gather_files(tool_input)
+    gathered = await _gather_files(tool_input, chat_gone=carried)
     if isinstance(gathered, str):
         return gathered
     files, attached = gathered

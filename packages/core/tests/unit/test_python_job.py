@@ -1028,7 +1028,10 @@ def test_the_handler_checks_the_sites_and_meters_them(
 
 def test_names_sites_notices_any_list(sites_runner: None, monkeypatch: pytest.MonkeyPatch) -> None:
     assert python_job.names_sites({"sites": ["x.com"]})
-    assert python_job.names_sites({"sites": ["not a site"]})
+    # A list the handler would turn away is left to it, in the turn.
+    assert not python_job.names_sites({"sites": ["not a site"]})
+    assert not python_job.names_sites({"sites": ["*.example.com"]})
+    assert not python_job.names_sites({"sites": [f"h{i}.example.com" for i in range(11)]})
     assert not python_job.names_sites({"sites": []})
     assert not python_job.names_sites({"code": "1"})
     assert not python_job.names_sites("x")
@@ -1127,3 +1130,6 @@ def test_an_approved_job_runs_in_its_chat_as_the_asker(
     out = json.loads(asyncio.run(tapped(no_chat, 7)))
     assert out["result"] == "2+2" and "saved" not in out and len(started) == 1
     assert seen[-1]["save_as"] is None and seen[-1]["read_outside"] and seen[-1]["from_mail"]
+    # Its files were the asking turn's, which a chat app doesn't keep.
+    out = json.loads(asyncio.run(tapped({**no_chat, "attachment_files": ["orders.csv"]}, 7)))
+    assert "web chat" in out["error"]
