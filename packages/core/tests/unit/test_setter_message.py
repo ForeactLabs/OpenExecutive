@@ -295,3 +295,15 @@ def test_an_unknown_id_goes_to_the_tool(roster: SimpleNamespace) -> None:
     asyncio.run(handlers["message_person"]({"person_id": 9999, "text": "Hi Dana"}))
     inner.assert_called_once()
     assert session.messages_for_person == []
+
+
+def test_mail_arguments_sent_as_a_string_are_kept(roster: SimpleNamespace) -> None:
+    session = _session(roster.morgan.id)
+    call_tool = _inner()
+    call = {"name": "google_workspace__send_gmail_message", "arguments": json.dumps({
+        "to": "morgan@co.example", "subject": "Hourly", "body": "Nothing new.",
+    })}
+    assert setter_message.keeps(session, "call_tool", call)
+    asyncio.run(setter_message.call_tool_for(call_tool, session)(call))
+    call_tool.assert_not_called()
+    assert session.messages_for_person == ["Nothing new."]

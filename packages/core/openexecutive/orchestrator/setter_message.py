@@ -94,6 +94,18 @@ def _with_artifact(text: str, tool_input: dict[str, Any], person: Any) -> str:
     return f"{text.rstrip()}\n\n{link}"
 
 
+def _arguments(tool_input: dict[str, Any]) -> Any:
+    """A ``call_tool``'s arguments, decoded when the model sent them as a JSON
+    string (the gateway decodes those too)."""
+    arguments = tool_input.get("arguments")
+    if isinstance(arguments, str):
+        try:
+            return json.loads(arguments)
+        except ValueError:
+            return None
+    return arguments
+
+
 def keeps(session: Any, tool_name: str, tool_input: Any) -> bool:
     """Whether this step is the run's message to its person, which the
     handlers here keep: it reaches only them, so like a message only to the
@@ -105,7 +117,7 @@ def keeps(session: Any, tool_name: str, tool_input: Any) -> bool:
         if person is None or not isinstance(tool_input, dict):
             return False
         if tool_name == "call_tool":
-            arguments = tool_input.get("arguments")
+            arguments = _arguments(tool_input)
             return (
                 isinstance(arguments, dict)
                 and _mail_only_to(str(tool_input.get("name") or ""), arguments, person)
@@ -215,7 +227,7 @@ def call_tool_for(call_tool: Handler, session: Any) -> Handler:
 
     async def handler(tool_input: dict[str, Any]) -> Any:
         if isinstance(tool_input, dict):
-            arguments = tool_input.get("arguments")
+            arguments = _arguments(tool_input)
             name = str(tool_input.get("name") or "")
             # A mail with a file goes on as it is: the runner sends text only.
             if isinstance(arguments, dict) and _mail_only_to(name, arguments, person) and not _has_attachment(arguments):
