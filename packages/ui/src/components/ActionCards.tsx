@@ -168,7 +168,7 @@ export function ActionCardItem({
                     className="mt-1 h-4 w-4 shrink-0 accent-[rgb(var(--accent-strong))]"
                     checked={ticked.has(action.index)}
                     onChange={() => toggle(action.index)}
-                    disabled={busy !== null}
+                    disabled={busy !== null || lockApprove}
                     aria-label={`Include: ${action.summary}`}
                   />
                 )}
@@ -213,7 +213,7 @@ export function ActionCardItem({
           <NextTimeTick
             className="mt-4"
             checked={nextTime}
-            disabled={busy !== null}
+            disabled={busy !== null || lockApprove}
             onChange={setNextTime}
             label="Send to these people on its own next time"
             help="Everything sent as you to them goes on its own from then on, where Approvals lets it. Undo it on Handled."

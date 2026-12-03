@@ -108,6 +108,10 @@ test("a card shown while the turn still runs can't be approved until it ends", a
   const cards = await src("ActionCards.tsx");
   assert.equal(cards.split("lockApprove={lockApprove}").length - 1, 4);
   assert.match(cards, /useActionCards\(ids\.join\(","\)\)/);
+  // What is ticked on an action card is lost when the card is put up again
+  // at the end of the turn (all ticked), so the ticks wait with Approve.
+  assert.match(cards, /onChange=\{\(\) => toggle\(action\.index\)\}\s+disabled=\{busy !== null \|\| lockApprove\}/);
+  assert.match(cards, /checked=\{nextTime\}\s+disabled=\{busy !== null \|\| lockApprove\}/);
   assert.match(await src("ChatMeetingCard.tsx"), /busy !== null \|\| lockApprove/);
   assert.match(await src("ChatAppActionCard.tsx"), /busy !== null \|\| lockApprove/);
   // Edit waits too: the card is put up again when the turn ends, and
