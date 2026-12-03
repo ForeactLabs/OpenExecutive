@@ -173,9 +173,9 @@ def place(
     if rejected:
         return None, rejected
     if kind == KIND_FIXED and "?" in body:
-        # It asks the person something, so it is not already done: a line
-        # to raise ("Want me to search and check them?").
-        kind = KIND_RAISE
+        # It asks the person something, so it is not already done. The
+        # conversation review files such a line as a raise, checked as one.
+        return None, DENIED
     current = now or _now()
     days = {KIND_LEAVE_OUT: LEAVE_OUT_DAYS, KIND_FIXED: FIXED_DAYS}.get(kind, RAISE_DAYS)
     expires = current + timedelta(days=days)

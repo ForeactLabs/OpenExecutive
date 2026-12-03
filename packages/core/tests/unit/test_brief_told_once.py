@@ -71,14 +71,14 @@ def test_a_leave_out_line_is_never_told_away(tmp_path: Path) -> None:
     assert brief_requests.told_states(1, {}, "the Halcyon renewal", db_path=db) == {}
 
 
-def test_a_put_right_line_that_asks_is_a_line_to_raise(tmp_path: Path) -> None:
+def test_a_put_right_line_that_asks_is_not_stored_as_done(tmp_path: Path) -> None:
     db = tmp_path / "br.db"
     row, _ = brief_requests.place(
         brief_requests.KIND_FIXED,
         "I can't confirm a web search ran for the hiring tips. Want me to search and check them?",
         source_quote="q", person_id=1, db_path=db,
     )
-    assert row is not None and row.kind == brief_requests.KIND_RAISE
+    assert row is None
 
 
 # --------------------------------------------------------------------------- #
