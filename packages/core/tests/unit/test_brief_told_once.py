@@ -63,6 +63,13 @@ def test_an_unrelated_brief_with_the_same_boilerplate_tells_nothing(tmp_path: Pa
     assert brief_requests.told_states(1, {}, said, db_path=db) == {}
 
 
+def test_a_short_line_can_be_told(tmp_path: Path) -> None:
+    db = tmp_path / "br.db"
+    rid = _raise(db, "You said Priya had it. Want me to check?")
+    told = brief_requests.told_states(1, {}, "- You said Priya had it. Want me to check?", db_path=db)
+    assert told == {brief_requests.ask_key(rid): "told"}
+
+
 def test_a_leave_out_line_is_never_told_away(tmp_path: Path) -> None:
     db = tmp_path / "br.db"
     rid = _raise(db, "the Halcyon renewal", kind=brief_requests.KIND_LEAVE_OUT)

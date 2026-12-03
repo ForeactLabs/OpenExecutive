@@ -297,12 +297,14 @@ def _told_in(text: str, said: str | None) -> bool:
     then never raised."""
     if not said:
         return False
+    lowered = said.lower()
     words = {w for w in _WORD.findall(text.lower()) if w not in _ASK_BOILERPLATE}
     if not words:
-        return False
-    lowered = said.lower()
+        # Nothing but the shared wording: told only when said as it is.
+        return " ".join(text.lower().split()) in " ".join(lowered.split())
     hits = sum(1 for w in words if re.search(rf"(?<![a-z]){re.escape(w)}", lowered))
-    return hits >= max(2, -(-len(words) * 3 // 5))
+    # A short line ("You said Priya had it") has one word of its own.
+    return hits >= min(len(words), max(2, -(-len(words) * 3 // 5)))
 
 
 def told_states(
