@@ -203,7 +203,7 @@ export default function ChatMeetingCard({ id, lockApprove = false }: { id: numbe
               Cancel edit
             </Button>
           ) : (
-            <Button variant="secondary" onClick={openEdit} disabled={busy !== null}>
+            <Button variant="secondary" onClick={openEdit} disabled={busy !== null || lockApprove}>
               Edit
             </Button>
           )}

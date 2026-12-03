@@ -192,7 +192,7 @@ export default function ChatHeldActionCard({
             {busy ?? "Approve"}
           </Button>
           {payload.fields.length > 0 && (
-            <Button variant="secondary" onClick={() => setEditing(true)} disabled={busy !== null}>
+            <Button variant="secondary" onClick={() => setEditing(true)} disabled={busy !== null || lockApprove}>
               Edit
             </Button>
           )}

@@ -110,6 +110,9 @@ test("a card shown while the turn still runs can't be approved until it ends", a
   assert.match(cards, /useActionCards\(ids\.join\(","\)\)/);
   assert.match(await src("ChatMeetingCard.tsx"), /busy !== null \|\| lockApprove/);
   assert.match(await src("ChatAppActionCard.tsx"), /busy !== null \|\| lockApprove/);
+  // Edit waits too: the card is put up again when the turn ends, and
+  // changes typed before that would be lost.
+  assert.match(card, /setEditing\(true\)\} disabled=\{busy !== null \|\| lockApprove\}/);
   const chat = await src("Chat.tsx");
   assert.match(chat, /<ChatActionCards ids=\{heldNow\} lockApprove \/>/);
   // One place for it before and after the reply's first words, so it
