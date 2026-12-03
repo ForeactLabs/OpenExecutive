@@ -575,7 +575,7 @@
       "options": [
         {
           "action": "approve",
-          "label": "Send",
+          "label": "Do it",
           "plan": "Email Dana to renew for a year."
         }
       ],
@@ -806,7 +806,7 @@
       "options": [
         {
           "action": "approve",
-          "label": "Send",
+          "label": "Do it",
           "plan": "Email Dana to renew for a year."
         }
       ],
@@ -1365,7 +1365,7 @@
       "options": [
         {
           "action": "approve",
-          "label": "Send",
+          "label": "Do it",
           "plan": "Email Dana to renew for a year."
         }
       ],
@@ -1465,7 +1465,7 @@
       "options": [
         {
           "action": "approve",
-          "label": "Send",
+          "label": "Do it",
           "plan": "Email Dana to renew for a year."
         }
       ],
@@ -1565,7 +1565,7 @@
       "options": [
         {
           "action": "approve",
-          "label": "Send",
+          "label": "Do it",
           "plan": "Email Dana to renew for a year."
         }
       ],
@@ -1765,7 +1765,7 @@
       "options": [
         {
           "action": "approve",
-          "label": "Send",
+          "label": "Do it",
           "plan": "Email Dana to renew for a year."
         }
       ],
@@ -2068,7 +2068,7 @@
       "options": [
         {
           "action": "approve",
-          "label": "Send",
+          "label": "Do it",
           "plan": "Email Dana to renew for a year."
         }
       ],

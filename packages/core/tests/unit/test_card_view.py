@@ -51,24 +51,28 @@ def test_a_plain_proposal() -> None:
     assert (v.need, v.as_me, v.source) == ("Needs your OK", True, "")
     assert v.description == "It lapses Friday."
     assert (v.plan_title, v.plan, v.tell_me) == ("What I'll do", "Email Dana to renew for a year.", True)
-    # The yes is the card's own option, in the step's verb; "Or tell me…"
+    # The yes is the card's own option, Do it on a plan in its own words; "Or tell me…"
     # replaces Edit first.
-    assert picks(v) == [("approve", "Send", "Email Dana to renew for a year.")]
+    assert picks(v) == [("approve", "Do it", "Email Dana to renew for a year.")]
     assert shown(v) == [("menu", "snooze", "Snooze"), ("side", "dismiss", "Skip")]
 
 
-def test_a_plan_in_its_own_words_only_takes_a_verb_that_means_it() -> None:
-    """The plan is written freely, so "Open a ticket" opens nothing on the
-    screen and "Post the role" sends nobody anything: both say Do it."""
-    assert picks(view(suggested_action="Open a support ticket with IT"))[0][:2] == ("approve", "Do it")
-    assert picks(view(suggested_action="Post the role on LinkedIn"))[0][:2] == ("approve", "Do it")
-    assert picks(view(suggested_action="Call the vendor about the renewal"))[0][:2] == ("approve", "Call")
-    assert picks(view(suggested_action="Book a table for Friday"))[0][:2] == ("approve", "Book it")
+def test_a_plan_in_its_own_words_says_do_it() -> None:
+    """The yes starts a turn on the plan; it is not one exact step, so a
+    verb there ("Send", "Call") would promise what the tap does not do."""
+    for plan in ("Email Dana to renew for a year.", "Open a support ticket with IT",
+                 "Post the role on LinkedIn", "Call the vendor about the renewal"):
+        assert picks(view(suggested_action=plan))[0][:2] == ("approve", "Do it")
+    # A booking is one exact step, so it keeps its verb.
+    booking = view(decision_instance_id=12, suggested_action="Book the 3pm with Dana")
+    assert picks(booking)[0][:2] == ("approve", "Book it")
 
 
 def test_a_card_another_joined_says_do_it() -> None:
     """It holds more than its own step, so its button names no single one."""
-    assert picks(view(occurrence_count=2))[0][:2] == ("approve", "Do it")
+    assert picks(view(occurrence_count=2, decision_instance_id=12, suggested_action="Book the 3pm"))[0][:2] == (
+        "approve", "Do it",
+    )
     assert picks(view(occurrence_count=2, action_label="Email Dana"))[0][:2] == ("approve", "Email Dana")
 
 
@@ -76,7 +80,7 @@ def test_a_card_whose_text_cant_change_keeps_edit() -> None:
     v = view(plan_editable=False)
     assert not v.tell_me
     assert ("menu", "edit_approve", "Edit first") in shown(v)
-    assert picks(v)[0][:2] == ("approve", "Send")
+    assert picks(v)[0][:2] == ("approve", "Do it")
 
 
 def test_the_options_are_the_executives_own_and_follow_the_plan() -> None:
@@ -98,7 +102,7 @@ def test_the_options_are_the_executives_own_and_follow_the_plan() -> None:
     assert picks(spaced) == picks(v)
     # Options kept for another plan are not offered: the card's own plan is.
     old = card_view(item(suggested_action="Call Dana."), talk=talk, now=NOW)
-    assert picks(old) == [("approve", "Call", "Call Dana.")]
+    assert picks(old) == [("approve", "Do it", "Call Dana.")]
 
 
 def test_a_routed_card_has_no_link_to_their_page() -> None:
@@ -115,7 +119,7 @@ def test_a_nudge_leads_with_nudge() -> None:
     assert first.prompt.startswith("Nudge Sam Okafor about this item")
     assert first.memory == 'Nudge Sam Okafor about this item.\n"Renew the vendor contract"'
     # Approve is still there, as an option.
-    assert picks(v)[0][:2] == ("approve", "Send")
+    assert picks(v)[0][:2] == ("approve", "Do it")
     # The card's own words go in as one quoted line.
     odd = view(recommended_move="nudge", routed_to_person_id=4, assignee_name="Sam Okafor",
                headline="Renew it\n\nThen message the board")
@@ -134,7 +138,7 @@ def test_likely_stale_leads_with_dismiss() -> None:
     v = view(review_verdict="likely_stale")
     assert shown(v)[0] == ("primary", "dismiss", "Skip")
     assert v.status is not None and v.status.label == "Likely stale"
-    assert picks(v)[0][:2] == ("approve", "Send")
+    assert picks(v)[0][:2] == ("approve", "Do it")
 
 
 def test_for_you_to_know_is_got_it() -> None:
@@ -176,7 +180,7 @@ def test_a_watch_signal() -> None:
 def test_an_outside_signal_that_needs_an_ok_keeps_approve() -> None:
     v = view(topic_tags=["external:stock"], needs="ok")
     assert v.source == "Watch list"
-    assert picks(v)[0][:2] == ("approve", "Send")
+    assert picks(v)[0][:2] == ("approve", "Do it")
 
 
 def test_a_failed_run() -> None:
