@@ -535,6 +535,77 @@ def test_topic_pin_merge_and_remove(roster: dict[str, Any]) -> None:
     assert _meta("s-a") is not None and _meta("s-b") is not None
 
 
+def test_make_a_focus_area_and_tidy_chats_into_it(roster: dict[str, Any]) -> None:
+    from openexecutive.memory import chat_topics
+
+    owner = roster["owner"]
+    for sid in ("s-v1", "s-v2"):
+        _chat(owner.id, sid, sid)
+    session = _web(owner, "s-v1")
+    out = _run(app_control.handle_do_in_app,
+               {"action": "make_focus_area", "id": "new", "value": "VRBO Christmas rental"}, session)
+    assert out == {"status": "done", "did": "Made the focus area “VRBO Christmas rental”"}, out
+    for sid in ("s-v1", "s-v2"):
+        out = _run(app_control.handle_do_in_app,
+                   {"action": "move_chat_to_topic", "id": sid, "value": "vrbo christmas rental"}, session)
+        assert out == {"status": "done", "did": f"Moved “{sid}” to the focus area “vrbo christmas rental”"}, out
+    found = _run(app_control.handle_find_in_app, {"kind": "topic"}, session)["items"]
+    assert [(t["title"], t["detail"]) for t in found] == [("VRBO Christmas rental", "focus area")]
+    tid = found[0]["id"]
+    assert _run(app_control.handle_do_in_app,
+                {"action": "add_focus_area_notes", "id": tid, "value": "Dec 23 to 26"}, session)["status"] == "done"
+    assert _run(app_control.handle_do_in_app,
+                {"action": "add_person_to_focus_area", "id": tid, "value": "Ben"}, session)["status"] == "done"
+    area = chat_topics.focus_area(owner.id, int(tid))
+    assert area is not None
+    assert area["notes"] == "Dec 23 to 26" and area["people"] == [roster["ben"].id] and area["chat_count"] == 2
+    out = _run(app_control.handle_do_in_app,
+               {"action": "remove_person_from_focus_area", "id": tid, "value": "ben teammate"}, session)
+    assert out == {"status": "done", "did": "Took Ben Teammate off “VRBO Christmas rental”"}, out
+    out = _run(app_control.handle_do_in_app, {"action": "remove_chat_from_topic", "id": "s-v2"}, session)
+    assert out == {"status": "done", "did": "Took “s-v2” out of its topic"}, out
+    assert (chat_topics.focus_area(owner.id, int(tid)) or {})["chat_count"] == 1
+    out = _run(app_control.handle_do_in_app, {"action": "make_focus_area_a_topic", "id": tid}, session)
+    assert out == {"status": "done", "did": "Made “VRBO Christmas rental” a plain topic again"}, out
+
+
+def test_a_topic_made_by_mistake_becomes_a_focus_area(roster: dict[str, Any]) -> None:
+    from openexecutive.memory import chat_topics
+
+    owner = roster["owner"]
+    session = _web(owner, _chat(owner.id, "s-m", "Rental"))
+    _run(app_control.handle_do_in_app, {"action": "move_chat_to_topic", "id": "this", "value": "Rental"}, session)
+    tid = _run(app_control.handle_find_in_app, {"kind": "topic"}, session)["items"][0]["id"]
+    out = _run(app_control.handle_do_in_app, {"action": "make_topic_a_focus_area", "id": tid}, session)
+    assert out == {"status": "done", "did": "Made “Rental” a focus area"}, out
+    # Notes on a plain topic make it a focus area, so its chats read them.
+    _run(app_control.handle_do_in_app, {"action": "make_focus_area_a_topic", "id": tid}, session)
+    out = _run(app_control.handle_do_in_app,
+               {"action": "add_focus_area_notes", "id": tid, "value": "Gate code is the phone's last four"}, session)
+    assert out["status"] == "done", out
+    area = chat_topics.focus_area(owner.id, int(tid))
+    assert area is not None and area["focus"] and area["chat_count"] == 1
+
+
+def test_a_teammate_cannot_name_a_contact_on_their_focus_area(roster: dict[str, Any]) -> None:
+    contact = people_store.upsert_person(full_name="Lechel Host", email="host@stay.example", kind="contact")
+    people_registry.invalidate()
+    ben = roster["ben"]
+    session = _web(ben, _chat(ben.id, "s-b1", "Trip"))
+    _run(app_control.handle_do_in_app, {"action": "make_focus_area", "id": "new", "value": "Trip"}, session)
+    tid = _run(app_control.handle_find_in_app, {"kind": "topic"}, session)["items"][0]["id"]
+    out = _run(app_control.handle_do_in_app,
+               {"action": "add_person_to_focus_area", "id": tid, "value": "Lechel"}, session)
+    assert out.get("status") != "done" and "Lechel Host" not in json.dumps(out), out
+    owner_session = _web(roster["owner"], _chat(roster["owner"].id, "s-o1", "Trip"))
+    _run(app_control.handle_do_in_app, {"action": "make_focus_area", "id": "new", "value": "Trip"}, owner_session)
+    otid = _run(app_control.handle_find_in_app, {"kind": "topic"}, owner_session)["items"][0]["id"]
+    out = _run(app_control.handle_do_in_app,
+               {"action": "add_person_to_focus_area", "id": otid, "value": "Lechel"}, owner_session)
+    assert out == {"status": "done", "did": "Added Lechel Host to “Trip”"}, out
+    assert contact
+
+
 def test_settings(roster: dict[str, Any], client: TestClient) -> None:
     session = _web(roster["owner"], "s-s")
     out = _run(app_control.handle_do_in_app, {"action": "change_setting", "id": "delivery", "value": "digest"}, session)
