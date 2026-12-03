@@ -47,6 +47,9 @@ logger = logging.getLogger(__name__)
 
 # How long a chat turn waits on a job before it carries on without it.
 WAIT_IN_TURN_S = 60.0
+# Past the job's own limit, how long the files may take there and back
+# before a job that never answered is given up on (``_bounded``).
+LIMIT_MARGIN_S = 180.0
 # What open pages hear when the result is posted: they read the chat again.
 POSTED_EVENT = {"type": "turn_ended", "turn_key": "python_job"}
 CUT_OFF_REPLY = (
@@ -154,7 +157,7 @@ async def wait_or_carry_on(work: Coroutine[Any, Any, str], *, label: str) -> str
     began, began_at = time.monotonic(), datetime.now(UTC).isoformat()
     session = current_session.get()
     chat = str(session.session_id)
-    task: asyncio.Task[str] = asyncio.create_task(work)
+    task: asyncio.Task[str] = asyncio.create_task(_bounded(work, label))
     try:
         done, _ = await asyncio.wait({task}, timeout=WAIT_IN_TURN_S)
     except asyncio.CancelledError:
@@ -195,6 +198,27 @@ async def wait_or_carry_on(work: Coroutine[Any, Any, str], *, label: str) -> str
     })
 
 
+def _limit_s() -> float:
+    """The longest a job may run once it carries on: the runner's own limit
+    and the margin for sending its files there and back."""
+    from openexecutive.config import get_settings
+
+    settings = get_settings()
+    return max(settings.python_job_timeout_s, settings.python_job_background_timeout_s) + LIMIT_MARGIN_S
+
+
+async def _bounded(work: Coroutine[Any, Any, str], label: str) -> str:
+    """``work``'s reply, or an error once it has run past ``_limit_s``: a
+    runner that never answers would otherwise keep the job, and the reply
+    the chat was promised, waiting for good (Test lab 12-03: "I'll post the
+    link when it's done", and nothing came)."""
+    try:
+        return await asyncio.wait_for(work, _limit_s())
+    except TimeoutError:
+        logger.warning("python job: %r ran past its limit; telling the chat", label)
+        return json.dumps({"error": "the job didn't finish in time, so nothing came back from it"})
+
+
 async def start_approved(
     work: Coroutine[Any, Any, str], *, session_id: str, person_id: int, label: str,
     private: dict[str, Any] | None = None,
@@ -219,7 +243,7 @@ async def start_approved(
     except BaseException:
         work.close()
         raise
-    task: asyncio.Task[str] = asyncio.get_running_loop().create_task(work)
+    task: asyncio.Task[str] = asyncio.get_running_loop().create_task(_bounded(work, label))
     _tasks.add(task)
     task.add_done_callback(lambda t: _start(_after(t, job, asker)))
     return json.dumps({
