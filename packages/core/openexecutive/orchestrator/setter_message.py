@@ -77,6 +77,23 @@ def _names_them(tool: str, tool_input: dict[str, Any], person: Any) -> bool:
     return bool(own) and str(tool_input.get(key) or "").strip() == own
 
 
+def _with_artifact(text: str, tool_input: dict[str, Any], person: Any) -> str:
+    """``text`` with the artifact it shares, as ``message_person`` adds it
+    (its title and link). "" when that artifact can't be read, so the call
+    goes on to the tool, which says why."""
+    artifact_id = str(tool_input.get("artifact_id") or "").strip()
+    if not text or not artifact_id:
+        return text
+    from openexecutive.config import get_settings
+    from openexecutive.orchestrator.schedule_tools import _artifact_link_line
+
+    try:
+        link = _artifact_link_line(artifact_id, get_settings().ui_base_url, int(person.id))
+    except LookupError:
+        return ""
+    return f"{text.rstrip()}\n\n{link}"
+
+
 def handlers_for(handlers: dict[str, Handler], session: Any) -> dict[str, Handler]:
     """``handlers`` with a send to the run's person kept as its message."""
     person = setter_of(session)
@@ -90,7 +107,7 @@ def handlers_for(handlers: dict[str, Handler], session: Any) -> dict[str, Handle
 
         async def wrapped(tool_input: dict[str, Any], _name: str = name, _inner: Handler = inner) -> Any:
             if isinstance(tool_input, dict) and _names_them(_name, tool_input, person):
-                text = str(tool_input.get("text") or "").strip()
+                text = _with_artifact(str(tool_input.get("text") or "").strip(), tool_input, person)
                 if text:
                     return _keep(session, person, text)
             return await _inner(tool_input)

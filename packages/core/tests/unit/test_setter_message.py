@@ -195,3 +195,33 @@ def test_a_note_to_someone_else_keeps_nothing(roster: SimpleNamespace) -> None:
     send = _fire(action_id, chat)
     assert seen[0].message_for_person_id is None
     send.assert_not_called()
+
+
+def test_a_shared_artifact_keeps_its_link(roster: SimpleNamespace) -> None:
+    session = _session(roster.morgan.id)
+    inner = _inner()
+    handlers = setter_message.handlers_for({"message_person": inner}, session)
+    with patch(
+        "openexecutive.orchestrator.schedule_tools._artifact_link_line",
+        return_value="📄 Pipeline summary — https://app.example/artifacts/run:a1",
+    ) as link:
+        asyncio.run(handlers["message_person"]({
+            "person_id": roster.morgan.id, "text": "Here's today's summary", "artifact_id": "run:a1",
+        }))
+    inner.assert_not_called()
+    assert link.call_args.args[0] == "run:a1" and link.call_args.args[2] == roster.morgan.id
+    assert session.messages_for_person == [
+        "Here's today's summary\n\n📄 Pipeline summary — https://app.example/artifacts/run:a1",
+    ]
+
+
+def test_an_artifact_that_cant_be_read_goes_to_the_tool(roster: SimpleNamespace) -> None:
+    session = _session(roster.morgan.id)
+    inner = _inner()
+    handlers = setter_message.handlers_for({"message_person": inner}, session)
+    with patch("openexecutive.orchestrator.schedule_tools._artifact_link_line", side_effect=LookupError("no such")):
+        asyncio.run(handlers["message_person"]({
+            "person_id": roster.morgan.id, "text": "Summary", "artifact_id": "run:nope",
+        }))
+    inner.assert_called_once()
+    assert session.messages_for_person == []
