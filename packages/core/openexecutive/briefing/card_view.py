@@ -42,7 +42,7 @@ from urllib.parse import quote, urlsplit
 
 from pydantic import BaseModel, Field
 
-from openexecutive.orchestrator.card_details import yes_word
+from openexecutive.orchestrator.card_details import YES, yes_word
 
 Action = Literal[
     "edit_approve", "dismiss", "snooze", "rerun", "open", "open_url", "chat", "call",
@@ -483,11 +483,14 @@ def card_view(
         button("open", "Open the run", href=f"/jobs/runs/{quote(failed_run, safe='')}") if failed_run else None
     )
     # The card's own option names the step ("Reply to Dana") when the card
-    # has its words (``action_label``), else Approve; None when it has no
-    # step to approve.
+    # has its words (``action_label``), else the plan's own verb or Do it;
+    # None when it has no step to approve. A card another has joined
+    # (``one_card._join``) holds more than its own step, so it says Do it.
     label = (getattr(item, "action_label", "") or "").strip()
+    joined = int(getattr(item, "occurrence_count", 1) or 1) > 1
+    plain = YES if joined else yes_word(item.suggested_action or "", own_words=True)
     approve = (
-        ("Done" if handed_over else label or yes_word(item.suggested_action or "", own_words=True))
+        ("Done" if handed_over else label or plain)
         if not no_approve and not artifact and not failed_run
         else None
     )

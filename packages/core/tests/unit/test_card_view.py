@@ -66,6 +66,12 @@ def test_a_plan_in_its_own_words_only_takes_a_verb_that_means_it() -> None:
     assert picks(view(suggested_action="Book a table for Friday"))[0][:2] == ("approve", "Book it")
 
 
+def test_a_card_another_joined_says_do_it() -> None:
+    """It holds more than its own step, so its button names no single one."""
+    assert picks(view(occurrence_count=2))[0][:2] == ("approve", "Do it")
+    assert picks(view(occurrence_count=2, action_label="Email Dana"))[0][:2] == ("approve", "Email Dana")
+
+
 def test_a_card_whose_text_cant_change_keeps_edit() -> None:
     v = view(plan_editable=False)
     assert not v.tell_me
