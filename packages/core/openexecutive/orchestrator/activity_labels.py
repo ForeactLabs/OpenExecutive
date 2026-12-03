@@ -339,28 +339,23 @@ def _own_site(name: str) -> str:
 
 
 def _speakers_mailbox() -> str:
-    """Which mailbox the speaker connected (``google`` or ``microsoft``):
-    the workflow creator's when a workflow reads as them, else the turn's
-    speaker's; ``""`` when they have connected none."""
+    """Which mailbox the turn's speaker connected (``google`` or
+    ``microsoft``), or ``""`` when they have connected none."""
     try:
         from openexecutive.delegation.gmail import credential_path, credential_provider
         from openexecutive.delegation.settings import DelegationOverride, turn_delegation
-        from openexecutive.orchestrator.mail_read_tools import AS_CREATOR
         from openexecutive.orchestrator.schedule_tools import current_session
         from openexecutive.people.store import get_person
 
-        creator = AS_CREATOR.get()
-        email = getattr(creator, "email", "") if creator is not None else ""
-        if not email:
-            session = current_session.get()
-            override = getattr(session, "delegation_override", None)
-            if isinstance(override, DelegationOverride):
-                email = getattr(override.person, "email", "") or ""
-            else:
-                pinned = turn_delegation(session)
-                person_id = getattr(pinned, "person_id", None)
-                person = get_person(person_id) if person_id is not None else None
-                email = getattr(person, "email", "") or ""
+        session = current_session.get()
+        override = getattr(session, "delegation_override", None)
+        if isinstance(override, DelegationOverride):
+            person = override.person
+        else:
+            pinned = turn_delegation(session)
+            person_id = getattr(pinned, "person_id", None)
+            person = get_person(person_id) if person_id is not None else None
+        email = getattr(person, "email", "") or ""
         if not email or not credential_path(email).exists():
             return ""
         return credential_provider(email)
