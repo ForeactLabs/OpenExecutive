@@ -28,6 +28,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 import sqlite3
 import time
 import uuid
@@ -48,6 +49,7 @@ CUT_OFF_REPLY = (
     "Ask me again and I'll run it again."
 )
 _LABEL_CHARS = 60
+_LABEL_OUT = re.compile(r"[^\w '&,.-]+")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS python_jobs_running (
@@ -98,8 +100,11 @@ def can_carry_on() -> bool:
 
 
 def label_of(value: Any) -> str:
-    """The few words naming what a job makes ("promo video")."""
-    text = " ".join(str(value or "").split())[:_LABEL_CHARS]
+    """The few words naming what a job makes ("promo video"): letters,
+    digits, spaces and a little punctuation, since the model wrote it on a
+    turn that may have read someone else's words."""
+    kept = _LABEL_OUT.sub(" ", str(value or ""))
+    text = " ".join(kept.split())[:_LABEL_CHARS].strip()
     return text or "your file"
 
 
@@ -254,9 +259,9 @@ def _prompt(job: _Job, reply: str, minutes: int) -> str:
     # level decides what follows from it.
     return (
         "[PYTHON JOB FINISHED]\n"
-        f"The Python job you started in this chat ({job.label}) has finished after about {minutes} "
-        "minute(s), while the person went on with other things. Its result, as run_python_job returns it:\n"
-        f"{wrap_untrusted(reply, source='python_job')}\n\n"
+        f"The Python job you started in this chat has finished after about {minutes} minute(s), while "
+        "the person went on with other things. Its label and its result, as run_python_job returns it:\n"
+        f"{wrap_untrusted(f'label: {job.label}{chr(10)}{reply}', source='python_job')}\n\n"
         "Write the reply that posts it in this chat now: what came out, in a sentence or two, with each "
         "file's `show` line exactly as it is. If it failed, say so plainly and what you'd try instead. "
         "Then, if this chat set out a next step that was waiting on this job, do it now as you would on "
