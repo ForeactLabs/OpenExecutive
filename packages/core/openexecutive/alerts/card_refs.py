@@ -285,7 +285,7 @@ def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
         prose = _CARD_MD_LINK.sub(_label_words, line)
         link_only = bool(line.strip()) and bool(re.fullmatch(r"[-*•\d.)\s]*", _CARD_MD_LINK.sub("", line)))
         if not line.strip():
-            item = ""
+            pass  # a loose list: the item goes on past a blank line
         elif link_only or (item and line[:1].isspace() and not _ITEM_START.match(line.lstrip())):
             # A line under an item ("  Pay it today.", "  [Review](…)")
             # belongs to it: judged with the item's lines so far.

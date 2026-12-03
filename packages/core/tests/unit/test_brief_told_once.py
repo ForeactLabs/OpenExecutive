@@ -417,6 +417,9 @@ def test_a_link_under_a_multi_line_item_goes_with_the_item() -> None:
     assert drop(item, cards) == item
     other = "- **Invoice 123 overdue**\n  Pay it today.\n  [Review](https://a.x/?card=9)"
     assert "card=9" not in drop(other, cards)
+    # A loose list: the item goes on past a blank line.
+    loose = "1. **Invoice 123 overdue**, pay it today\n\n   [Review](https://a.x/?card=7)"
+    assert drop(loose, cards) == loose
     # A new item starts fresh: the one above doesn't vouch for it.
     two = "- **Invoice 123 overdue**\n- The site sign-in works again. [Review](https://a.x/?card=7)"
     assert "card=7" not in drop(two, cards)
