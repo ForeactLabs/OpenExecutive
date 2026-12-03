@@ -369,7 +369,8 @@ def card_options(decision_id: int, shown: str) -> tuple[tuple[str, str], ...]:
     Skip last, as on the app's card: the step's own verb on a held step
     (``card_details.yes_word``: Send, Call, else Do it), Send from me or
     from the Executive (and the other sender, ``SWITCH``) on a reply,
-    Accept on an invite, Do it on the rest; and, on a card that can teach
+    Accept on an invite, Do all 3 on a card of several actions, Do it on
+    the rest; and, on a card that can teach
     (In training, ``allow_label``), the pick and on its own next time."""
     from openexecutive.delegation import send_from
     from openexecutive.memory.decision_ledger import get_decision_instance
@@ -387,6 +388,13 @@ def card_options(decision_id: int, shown: str) -> tuple[tuple[str, str], ...]:
                 steps=len(card_details.held_steps(payload)) or 1,
                 tool=str(payload.get("tool") or ""),
             )
+        except Exception:
+            label = card_details.YES
+    if instance is not None and kind == "delegation_actions":
+        # A card of several actions says how many, as on the app's card.
+        try:
+            listed = json.loads(instance.proposed_payload_json or "{}").get("actions")
+            label = card_details.yes_for(len([a for a in listed or [] if isinstance(a, dict)]))
         except Exception:
             label = card_details.YES
     other: tuple[str, str] | None = None

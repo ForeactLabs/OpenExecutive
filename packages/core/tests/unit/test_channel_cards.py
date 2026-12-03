@@ -381,6 +381,15 @@ def test_a_card_that_can_teach_offers_on_its_own_next_time(monkeypatch: pytest.M
     cards[10] = NS(id=10, decision_class="meeting_scheduling", approver_person_id=1,
                    proposed_payload_json=json.dumps({"title": "Pilot review"}))
     assert labelled(10) == (("Book it", "a"), ("Skip", "s"))
+    # A card of several actions says how many, as the web card does.
+    monkeypatch.setattr(channel_cards, "allow_label", lambda instance: None)
+    actions = [{"kind": "meeting"}, {"kind": "message"}, {"kind": "contact"}]
+    cards[11] = NS(id=11, decision_class="delegation_actions", approver_person_id=1,
+                   proposed_payload_json=json.dumps({"actions": actions}))
+    cards[12] = NS(id=12, decision_class="delegation_actions", approver_person_id=1,
+                   proposed_payload_json=json.dumps({"actions": actions[:1]}))
+    assert labelled(11) == (("Do all 3", "a"), ("Skip", "s"))
+    assert labelled(12) == (("Do it", "a"), ("Skip", "s"))
 
 
 def test_a_tap_on_on_its_own_approves_and_allows(monkeypatch: pytest.MonkeyPatch) -> None:

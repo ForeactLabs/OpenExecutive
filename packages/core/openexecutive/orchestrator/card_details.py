@@ -690,6 +690,12 @@ def yes_word(line: str, *, steps: int = 1, tool: str = "") -> str:
     return word
 
 
+def yes_for(count: int) -> str:
+    """The yes button of a card that does ``count`` things at once (a card of
+    actions): "Do it", "Do all 3"."""
+    return YES if count <= 1 else f"Do all {count}"
+
+
 def served(payload: dict[str, Any], *, reader_id: int | None = None) -> dict[str, Any]:
     """A held step's payload as a page reads it: its details in plain words
     (cards held before this read raw), its title naming the file it works
