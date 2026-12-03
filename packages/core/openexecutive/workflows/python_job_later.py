@@ -76,6 +76,10 @@ class Posted:
 _listeners: list[Callable[[Posted], Awaitable[None]]] = []
 # Jobs still running and their carry-on turns, kept so a task isn't dropped.
 _tasks: set[asyncio.Task[Any]] = set()
+# Chats with a job running on its own now. A chat carries on with one at a
+# time: another job there runs inside its turn, as every job did before, so
+# a chat never has more than one job running past its turn.
+_carrying: set[str] = set()
 
 
 def on_posted(listener: Callable[[Posted], Awaitable[None]]) -> None:
@@ -85,7 +89,8 @@ def on_posted(listener: Callable[[Posted], Awaitable[None]]) -> None:
 
 def can_carry_on() -> bool:
     """Whether this turn may leave a long job running and carry on: a web
-    chat turn someone is in, with a job runner to run it on."""
+    chat turn someone is in, with a job runner to run it on, in a chat with
+    no other job running on its own (that one runs in its turn instead)."""
     from openexecutive.config import get_settings
     from openexecutive.orchestrator.schedule_tools import current_session
 
@@ -96,6 +101,7 @@ def can_carry_on() -> bool:
         and getattr(session, "from_web_chat", False)
         and not getattr(session, "unattended", False)
         and getattr(session, "session_id", "")
+        and str(session.session_id) not in _carrying
     )
 
 
@@ -143,6 +149,7 @@ async def wait_or_carry_on(work: Coroutine[Any, Any, str], *, label: str) -> str
         recorded.add_done_callback(lambda _: _start(asyncio.to_thread(_forget, job.job_id)))
         raise
     _tasks.add(task)
+    _carrying.add(job.session_id)
     task.add_done_callback(lambda t: _start(_after(t, job, asker)))
     return json.dumps({
         "running": True,
@@ -185,6 +192,7 @@ def _start(coro: Coroutine[Any, Any, None]) -> None:
 async def _after(task: asyncio.Task[str], job: _Job, asker: dict[str, Any]) -> None:
     """Post the job's result in its chat and tell the listeners. Never raises."""
     _tasks.discard(task)
+    _carrying.discard(job.session_id)
     if task.cancelled():
         reply = json.dumps({"error": "the job was stopped before it finished"})
     elif task.exception() is not None:

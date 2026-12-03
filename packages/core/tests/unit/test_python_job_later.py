@@ -452,3 +452,16 @@ def test_the_turn_after_leaves_the_persons_held_steps_waiting(monkeypatch: pytes
     after.held.append("create_event")
     outside_content.end_turn(after)
     assert outside_content.pending_held_tools(asking) == ("send_email",)
+
+
+def test_a_chat_carries_on_with_one_job_at_a_time(runner: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """While a chat has a job running on its own, its next job runs in its
+    turn, as every job did before: never refused, never a pile of them."""
+    monkeypatch.setattr(python_job_later, "_carrying", {"chat-1"})
+    token = current_session.set(_web())
+    try:
+        assert not python_job_later.can_carry_on()
+        current_session.set(_web("chat-2"))
+        assert python_job_later.can_carry_on()
+    finally:
+        current_session.reset(token)
