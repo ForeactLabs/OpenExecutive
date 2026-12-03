@@ -377,6 +377,10 @@ def test_a_card_that_can_teach_offers_on_its_own_next_time(monkeypatch: pytest.M
                       "input": {"person_id": 1, "text": "hi"},
                   }))
     assert labelled(9) == (("Send", "a"), ("Skip", "s"))
+    # A meeting's card says Book it, as the web card does.
+    cards[10] = NS(id=10, decision_class="meeting_scheduling", approver_person_id=1,
+                   proposed_payload_json=json.dumps({"title": "Pilot review"}))
+    assert labelled(10) == (("Book it", "a"), ("Skip", "s"))
 
 
 def test_a_tap_on_on_its_own_approves_and_allows(monkeypatch: pytest.MonkeyPatch) -> None:
