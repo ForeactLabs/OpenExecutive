@@ -1022,9 +1022,15 @@ async def _run_approved(tool_input: dict[str, Any], sites: list[str], chat: str,
     settings = get_settings()
     asked = {k: v for k, v in tool_input.items() if k not in ("save_as", "description", HELD_CHAT_KEY)}
     code = asked.get("code")
+    if (code is None) == (asked.get("tool") is None):
+        return _err("pass either code or tool (a kept job's name), not both; nothing ran")
     saved: Any = None
     if asked.get("tool") is not None:
-        saved = saved_tools.get(str(asked["tool"])) if settings.saved_tools_enabled else None
+        try:
+            saved = saved_tools.get(str(asked["tool"])) if settings.saved_tools_enabled else None
+        except Exception:
+            logger.warning("python job: couldn't read saved tool %r", str(asked["tool"])[:60], exc_info=True)
+            return _err("the kept job couldn't be read just now; nothing ran")
         if saved is None or not saved.enabled or saved.kind != "python":
             return _err(f"no kept Python job named {str(asked['tool'])[:60]!r} is turned on; nothing ran")
         code = saved.script

@@ -1105,6 +1105,8 @@ def test_an_approved_job_runs_in_its_chat_as_the_asker(
     assert "attached to this message" in _run({"code": "1", "attachment_files": ["orders.csv"]})["error"]
     del started[1:]
     monkeypatch.setattr(python_job, "run_job", fake)
+    # Code and a kept job both: the card ran neither.
+    assert "not both" in json.loads(asyncio.run(tapped({**held, "tool": "kept"}, 7)))["error"]
     # A chat they may not write in: nothing runs.
     assert "nothing ran" in json.loads(asyncio.run(tapped({**held, "_chat": "chat-other"}, 7)))["error"]
     assert len(started) == 1
