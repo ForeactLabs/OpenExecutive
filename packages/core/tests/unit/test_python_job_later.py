@@ -595,3 +595,25 @@ def test_a_hiccup_after_the_reply_is_saved_doesnt_post_it_twice(
 
     asyncio.run(go())
     assert [m["content"] for m in load_messages("chat-1", db)] == ["Your promo video is ready."]
+
+
+def test_a_job_cut_off_by_shutdown_is_said_as_cut_off(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.memory.session_store import create_session, load_messages
+
+    create_session("chat-1", "Chat", "2026-12-02T00:00:00+00:00", db_path=db)
+    job = python_job_later._Job("j", "chat-1", 7, "promo video", 0.0)
+    python_job_later._record(job)
+
+    async def go() -> None:
+        task = asyncio.create_task(asyncio.sleep(60))
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await python_job_later._after(task, job, {})
+
+    asyncio.run(go())
+    assert load_messages("chat-1", db) == []
+    assert python_job_later.recover(db) == 1
+    [message] = load_messages("chat-1", db)
+    assert message["content"] == python_job_later.CUT_OFF_REPLY.format(label="promo video")

@@ -224,8 +224,10 @@ async def _after(task: asyncio.Task[str], job: _Job, asker: dict[str, Any]) -> N
     _tasks.discard(task)
     _carrying.discard(job.session_id)
     if task.cancelled():
-        reply = json.dumps({"error": "the job was stopped before it finished"})
-    elif task.exception() is not None:
+        # Only shutdown cancels a job that carried on: its row stays as it
+        # is, and the next start says the restart cut it off (``recover``).
+        return
+    if task.exception() is not None:
         logger.error("python job: a long job failed", exc_info=task.exception())
         reply = json.dumps({"error": "the job failed on the server before it could finish"})
     else:
