@@ -25,7 +25,9 @@ from tests.unit.test_unrostered_speaker import db  # noqa: F401  (the roster)
 pytestmark = pytest.mark.usefixtures("db")
 
 
-def _turn(monkeypatch: pytest.MonkeyPatch, mode: str, job: dict[str, Any]) -> tuple[list, list, dict[str, Any]]:
+def _turn(
+    monkeypatch: pytest.MonkeyPatch, mode: str, job: dict[str, Any], *, web: bool = True,
+) -> tuple[list, list, dict[str, Any]]:
     from openexecutive.orchestrator.executive import Executive
     from openexecutive.orchestrator.schedule_tools import current_session
 
@@ -54,7 +56,7 @@ def _turn(monkeypatch: pytest.MonkeyPatch, mode: str, job: dict[str, Any]) -> tu
 
     owner = find_principal_person()
     assert owner is not None
-    token = current_session.set(Session(session_id="chat-5", from_web_chat=True, caller_person_id=owner.id))
+    token = current_session.set(Session(session_id="chat-5", from_web_chat=web, caller_person_id=owner.id))
     try:
         with patch.dict(
             "openexecutive.orchestrator.executive._ALL_SKILL_HANDLERS", {python_job.TOOL_NAME: run_job},
@@ -73,6 +75,15 @@ def test_careful_puts_a_job_that_reaches_sites_on_a_card_for_its_chat(monkeypatc
     [(tool, kept, reason)] = held
     assert tool == python_job.TOOL_NAME and reason == levels.JOB_SITES
     assert kept["_chat"] == "chat-5" and kept["sites"] == ["api.example.com"]
+
+
+def test_a_job_held_outside_a_web_chat_keeps_no_chat(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A chat app shows no post made later: tapped, the job runs and
+    answers on the card instead."""
+    job = {"code": "1", "sites": ["api.example.com"], "_chat": "someone-elses"}
+    ran, held, result = _turn(monkeypatch, outside_mode.ASK, job, web=False)
+    [(tool, kept, _)] = held
+    assert tool == python_job.TOOL_NAME and "_chat" not in kept
 
 
 @pytest.mark.parametrize("mode", [outside_mode.OUTSIDERS, outside_mode.TRUST])

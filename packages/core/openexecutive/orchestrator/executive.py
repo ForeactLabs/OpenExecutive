@@ -3483,10 +3483,19 @@ class Executive:
                         held_tool, held_input, held_mcp = named, dict(arguments or {}), True
                 if held_tool == python_job.TOOL_NAME and isinstance(held_input, dict):
                     # The chat it was asked in, where its result is posted
-                    # once approved: this turn's, never the model's.
+                    # once approved: this turn's, never the model's. Only a
+                    # web chat someone on People is in shows a post made
+                    # later (``python_job_later.can_carry_on``); elsewhere
+                    # the job runs on the tap and answers there.
+                    asking = current_session.get(None)
+                    posts_later = (
+                        isinstance(session_id, str) and session_id
+                        and getattr(asking, "from_web_chat", False)
+                        and isinstance(getattr(asking, "caller_person_id", None), int)
+                    )
                     held_input = {
                         **{k: v for k, v in held_input.items() if k != python_job.HELD_CHAT_KEY},
-                        **({python_job.HELD_CHAT_KEY: session_id} if isinstance(session_id, str) and session_id else {}),
+                        **({python_job.HELD_CHAT_KEY: session_id} if posts_later else {}),
                     }
                 can_card = (
                     tu["id"] not in script_ids
