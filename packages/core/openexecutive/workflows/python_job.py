@@ -77,12 +77,20 @@ _WORKER = Path(__file__).with_name("python_job_worker.mjs")
 MAX_CODE_CHARS = 20_000
 _MAX_INPUT_FILES = 10
 _MAX_INPUT_BYTES = 25 * 2**20
-# What a job told too many or too big files says: the limits, and how to
-# put it to the person.
-_TOO_MUCH = (
-    f"too many or too large files for one job (at most {_MAX_INPUT_FILES} files and "
-    f"{_MAX_INPUT_BYTES // 2**20} MB in all). To the person: that file is too big to open here"
+# What a job given too many or too big files says: the limit it is over, and
+# how to put it to the person.
+_TOO_MANY = (
+    f"too many files for one job (at most {_MAX_INPUT_FILES}). To the person: that is more "
+    f"files than can be opened at once, at most {_MAX_INPUT_FILES}"
 )
+_TOO_BIG = (
+    f"the files are too large for one job (at most {_MAX_INPUT_BYTES // 2**20} MB in all). "
+    "To the person: that file is too big to open here"
+)
+
+
+def _too_much(count: int) -> str:
+    return _TOO_MANY if count > _MAX_INPUT_FILES else _TOO_BIG
 _MAX_OUTPUT_FILES = 20
 # Free space a streamed reply must leave on the company volume.
 _DISK_RESERVE_BYTES = 256 * 2**20
@@ -149,7 +157,8 @@ TOOL_DEFINITION: dict[str, Any] = {
         "as given; write result files to /out and the person gets a download link "
         "for each. The value of the last expression and anything printed come back "
         "to you. A job has no internet and no other files; only the libraries "
-        "listed are installed. It takes at most 10 files and 25 MB of them in all. "
+        "listed are installed. "
+        f"It takes at most {_MAX_INPUT_FILES} files and {_MAX_INPUT_BYTES // 2**20} MB of them in all. "
         "Pass any file by its handle in files (the file "
         "itself, never retype its text): mail:<message_id>#<n> for an attachment of "
         "an email in their mailbox, drive:<file_id> for a Google Drive file, "
@@ -851,7 +860,7 @@ async def _gather_files(
         except file_refs.RefError as exc:
             return _err(str(exc))
         if handled.skipped:
-            return _err(_TOO_MUCH)
+            return _err(_too_much(len(handled.items) + handled.skipped))
         from openexecutive.orchestrator.mail_file_save import _free_name
 
         for item in handled.items:
@@ -872,7 +881,7 @@ async def _gather_files(
             return _err(f"bad text file {str(name)[:80]!r}")
         files[str(name)] = text.encode()
     if len(files) > _MAX_INPUT_FILES or sum(map(len, files.values())) > _MAX_INPUT_BYTES:
-        return _err(_TOO_MUCH)
+        return _err(_too_much(len(files)))
     return files, attached
 
 
