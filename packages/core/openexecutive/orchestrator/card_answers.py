@@ -98,7 +98,8 @@ _KEEP = re.compile(r"\b(?:later|wait|hold|not now|for now|not yet|leave it|park 
 # stays, as any skip did before.
 _SKIP = re.compile(r"\bskip\b", re.IGNORECASE)
 _SKIP_PLAIN = re.compile(
-    r"(?:(?:no|nope|nah|just|please)[,.]? )?skip(?: (?:it|this|that|them|these|those|(?:this|that) one))?[.! ]*",
+    r"[\s,.\-–—]*(?:(?:no|nope|nah|just|please)[\s,.\-–—]+)?skip(?: (?:it|this|that|them|these|those|(?:this|that) one))?"
+    r"(?:[,.]? (?:thanks|thank you|please))?[.! ]*",
     re.IGNORECASE,
 )
 # Words too common to tie a yes to one card.
@@ -369,6 +370,11 @@ def refusal(session: Any, alert_id: int | None, reply: str, user_message: str | 
             "whether to go ahead."
         )
     if reply == DISMISS and not said_no(user_message or ""):
+        if _SKIP.search(user_message or "") and not _KEEP.search(user_message or ""):
+            return (
+                "Their message says skip with more words around it, which may be a new ask, so the card "
+                "was kept. Ask them whether to drop it."
+            )
         return (
             "Their message this turn doesn't say no, skip or drop it (later, not now or for now keep the card), "
             "so it wasn't dismissed. Ask them "

@@ -520,3 +520,16 @@ def test_every_next_time_ending_a_typed_button_yes_takes_is_a_next_time():
         message = "Send" + tail
         assert card_answers.said_yes(message, buttons=("Send",)), message
         assert card_answers.said_next_time(message, buttons=("Send",)), message
+
+
+def test_a_plain_skip_with_thanks_or_a_dash_is_a_no_and_a_longer_one_says_why_it_kept_the_card():
+    for message in ("Skip it, thanks", "No — skip it", "No worries, skip it", "skip please", "No - skip this one. Thanks!"):
+        assert card_answers.said_no(message), message
+    for message in ("Skip the Dana email", "Skip it and email Leo instead", "Skip it for now"):
+        assert not card_answers.said_no(message), message
+    session = SimpleNamespace(trusted_alert_ids={7})
+    said = card_answers.refusal(session, 7, card_answers.DISMISS, "Skip the Dana email")
+    assert said and "more words" in said and "doesn't say no" not in said
+    for message in ("What is this card?", "Skip it for now"):
+        said = card_answers.refusal(session, 7, card_answers.DISMISS, message)
+        assert said and "doesn't say no" in said, message
