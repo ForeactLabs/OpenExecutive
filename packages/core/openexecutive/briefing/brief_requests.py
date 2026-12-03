@@ -320,27 +320,34 @@ def render_parts(
     return raise_block, leave_block
 
 
-def in_force_key(person_id: int | None, *, db_path: Path | None = None) -> str:
+def in_force_key(
+    person_id: int | None, *, since: datetime | None = None, db_path: Path | None = None
+) -> str:
     """What a brief's fingerprint reads of ``person_id``'s lines: the newest
     one ever filed. A new line, or one filed again (a new id, the same
-    words), is news; one told, expiring or taken back is not. Never raises."""
+    words), is news; one told, expiring or taken back is not. ``since`` is
+    when the last brief was delivered. Never raises."""
     if person_id is None:
         return ""
     path = _db(db_path)
     if not path.exists():
         return ""
+    # No delivered brief yet: nothing taken back was in force for one.
+    cut = since.astimezone(UTC).isoformat() if since else ""
     try:
         conn = _connect(db_path)
         try:
             row = conn.execute(
                 # A leave-out line asks a brief to say less: never news.
-                # One taken back before any brief told it is not news
-                # either. One a brief told still counts when taken back, and
-                # one that expired was in force for a brief already: the key
-                # never goes back to an older line.
+                # One filed and taken back between two briefs is not news
+                # either. One taken back after a brief told it, or after the
+                # last brief was delivered while it was in force, still
+                # counts, as does one that expired: the key a delivered brief
+                # holds doesn't go back to an older line.
                 f"SELECT MAX(id) FROM {TABLE} WHERE person_id IS ? AND kind != ? "  # noqa: S608
-                "AND (removed_at IS NULL OR told_at IS NOT NULL)",
-                (person_id, KIND_LEAVE_OUT),
+                "AND (removed_at IS NULL OR told_at IS NOT NULL "
+                "OR (created_at <= ? AND removed_at > ?))",
+                (person_id, KIND_LEAVE_OUT, cut, cut),
             ).fetchone()
         finally:
             conn.close()

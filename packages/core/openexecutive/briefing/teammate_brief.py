@@ -128,7 +128,7 @@ async def write(person: Person, now: datetime | None = None) -> TeammateBrief | 
     handled = brief_state.handled_since(since, owned_by=pid)
     told = await asyncio.to_thread(brief_items.told, KIND, pid)
     raise_block, _ = await asyncio.to_thread(render_parts, pid, told=told)
-    in_force = await asyncio.to_thread(brief_requests.in_force_key, pid)
+    in_force = await asyncio.to_thread(lambda: brief_requests.in_force_key(pid, since=since))
     at_risk = [d for d in data["departments"] if d.get("at_risk_count") or d.get("off_track_count")]
     if not (data["proposals"] or at_risk or activity or handled or raise_block):
         return None  # nothing on their plate: no message

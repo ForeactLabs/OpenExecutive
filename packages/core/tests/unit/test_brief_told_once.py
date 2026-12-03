@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -153,6 +153,20 @@ def test_the_fingerprint_moves_only_for_a_line_to_tell(tmp_path: Path) -> None:
     brief_requests.mark_told({brief_requests.ask_key(again.id): "told", "card:9": "x"}, db_path=db)
     assert brief_requests.remove(again.id, db_path=db)
     assert brief_requests.in_force_key(1, db_path=db) == told_key
+    # In force when a brief was delivered, left out of it, then taken back:
+    # that brief's key holds it, so the key stays.
+    late = _raise(db, "You said the Lakeside deposit cleared. Want me to log it?")
+    delivered = datetime.now(UTC) + timedelta(seconds=1)
+    seen_key = brief_requests.in_force_key(1, since=delivered, db_path=db)
+    assert seen_key.endswith(str(late))
+    with patch.object(brief_requests, "_now", return_value=delivered + timedelta(hours=1)):
+        assert brief_requests.remove(late, db_path=db)
+    assert brief_requests.in_force_key(1, since=delivered, db_path=db) == seen_key
+    # Filed and taken back since that brief: still no news.
+    with patch.object(brief_requests, "_now", return_value=delivered + timedelta(hours=2)):
+        brief = _raise(db, "You said the Lakeside keys came back. Want me to note it?")
+        assert brief_requests.remove(brief, db_path=db)
+    assert brief_requests.in_force_key(1, since=delivered, db_path=db) == seen_key
 
 
 def test_a_leave_out_line_is_never_told_away(tmp_path: Path) -> None:
