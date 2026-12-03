@@ -220,8 +220,13 @@ _NOT_A_CARD_WORD = frozenset({
     "with", "from", "that", "this", "your", "their", "them", "they", "about", "into",
     "over", "have", "been", "will", "what", "when", "which", "there", "here", "just",
     "needs", "need", "today", "card", "item", "please", "check", "still", "waiting",
-    *(w for label in _BUTTON_LABELS for w in label.split()),
 })
+
+
+def _label_words(m: re.Match[str]) -> str:
+    """What a card link adds to its line's words: its label, unless it is a
+    button ("[Approve](…)" says nothing about which card it opens)."""
+    return " " if m.group(1).strip().casefold() in _BUTTON_LABELS else " " + m.group(1)
 
 
 def _about_card(words: str, prose: str) -> bool:
@@ -229,9 +234,11 @@ def _about_card(words: str, prose: str) -> bool:
     (headline or what it needs): a word of four letters or more ("Acme",
     "notes"), or a token with a digit ("v2.3", "123"). One is enough: the
     model writes a card in a few words of its own ("Pay Acme today"), and a
-    miss here drops the line's only way to the card."""
+    miss here drops the line's only way to the card. A long word counts by
+    its stem too ("approval" names "Approve")."""
     label = words.lower()
     tokens = {w for w in re.findall(r"[a-z][a-z'-]{3,}", label) if w not in _NOT_A_CARD_WORD}
+    tokens |= {w[:6] for w in tokens if len(w) >= 7}
     tokens |= {t.strip(".-") for t in re.findall(r"[a-z]*\d[a-z0-9.-]*", label) if len(t.strip(".-")) > 1}
     lowered = prose.lower()
     # A long word may take an ending ("invoice" in "invoices"); a digit
@@ -261,7 +268,7 @@ def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
     for line in text.split("\n"):
         # A link's own text counts: ``name_cards_for`` names a card by its
         # headline as the link ("[“Vendor invoice”](…)").
-        prose = _CARD_MD_LINK.sub(lambda m: " " + m.group(1), line)
+        prose = _CARD_MD_LINK.sub(_label_words, line)
         link_only = bool(line.strip()) and bool(re.fullmatch(r"[-*•\d.)\s]*", _CARD_MD_LINK.sub("", line)))
         if not line.strip():
             item = ""
@@ -285,7 +292,7 @@ def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
                 # sign-in [Open](…)"): each goes with the words since the one
                 # before it.
                 i = next(k for k, other in enumerate(links) if other.start() == m.start())
-                prose = line[links[i - 1].end() if i else 0: m.start()] + " " + m.group(1)
+                prose = line[links[i - 1].end() if i else 0: m.start()] + _label_words(m)
             if any(_about_card(w, prose) for w in words if w):
                 return m.group(0)
             # A button ("[Review](…)", "[Read it](…)"), or a link set apart

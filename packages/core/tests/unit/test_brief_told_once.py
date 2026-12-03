@@ -333,6 +333,16 @@ def test_a_short_line_about_its_own_card_keeps_the_link() -> None:
         "- The invoices are late [Review](https://a.x/?card=5)",
     ):
         assert drop(line, cards) == line
+    expense = {824: ["Expense approval: $450 team dinner", "Approve or reject the expense"]}
+    for line in (
+        "- Approve Sam's request. [Review](https://a.x/?card=824)",
+        "- Sam's approval is waiting [Approve](https://a.x/?card=824)",
+    ):
+        assert drop(line, expense) == line
+    # The button's own word is not the line naming the card.
+    assert drop("- Sign in to the rental site [Approve](https://a.x/?card=824)", expense) == (
+        "- Sign in to the rental site"
+    )
     # A line about something else still loses it: "v2.30" is not "v2.3".
     assert drop("- Ship v2.30 [Open](https://a.x/?card=7)", cards) == "- Ship v2.30"
 
