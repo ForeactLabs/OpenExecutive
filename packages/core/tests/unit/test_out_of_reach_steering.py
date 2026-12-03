@@ -128,26 +128,24 @@ def test_a_job_with_too_much_says_the_limits_in_words_for_the_person() -> None:
     from openexecutive.workflows import python_job
 
     assert "at most 10 files and 25 MB" in python_job.TOOL_DEFINITION["description"]
-    assert "too much to open here at once" in python_job._too_much(1)
-    assert "25 MB" in python_job._too_much(1)
-    too_many = python_job._too_much(12)
-    assert "at most 10" in too_many and "too big" not in too_many
+    assert "at most 10 files and 25 MB in all" in python_job._TOO_MUCH
+    assert "more than can be opened here at once" in python_job._TOO_MUCH
     assert "sandbox" not in python_job.TOOL_DEFINITION["description"].lower()
 
 
-async def test_a_job_given_too_much_says_which_limit_end_to_end() -> None:
+async def test_a_job_given_too_much_says_the_limits_end_to_end() -> None:
     from openexecutive.workflows import python_job
 
     too_many = await python_job._gather_files({"text_files": {f"f{i}.txt": "x" for i in range(11)}})
     assert isinstance(too_many, str)
-    assert "at most 10" in too_many and "too big" not in too_many
+    assert "at most 10 files and 25 MB in all" in too_many
 
     too_big = await python_job._gather_files({"text_files": {"big.txt": "x" * (25 * 2**20 + 1)}})
     assert isinstance(too_big, str)
-    assert "too much to open here at once" in too_big
+    assert "at most 10 files and 25 MB in all" in too_big
 
 
-async def test_a_drive_file_left_off_for_the_caps_says_which_limit(monkeypatch) -> None:
+async def test_a_drive_file_left_off_for_the_caps_says_the_limits(monkeypatch) -> None:
     from openexecutive.orchestrator import file_refs
     from openexecutive.workflows import python_job
 
@@ -156,7 +154,7 @@ async def test_a_drive_file_left_off_for_the_caps_says_which_limit(monkeypatch) 
 
     monkeypatch.setattr(file_refs, "resolve", one_too_big)
     too_big = await python_job._gather_files({"files": ["drive:x"]})
-    assert isinstance(too_big, str) and "too much to open here at once" in too_big
+    assert isinstance(too_big, str) and "at most 10 files and 25 MB in all" in too_big
 
     async def sixteen(raw, **_kw):
         items = [file_refs.FileItem(f"f{i}.txt", "text/plain", b"x", f"file:f{i}.txt") for i in range(10)]
@@ -164,4 +162,4 @@ async def test_a_drive_file_left_off_for_the_caps_says_which_limit(monkeypatch) 
 
     monkeypatch.setattr(file_refs, "resolve", sixteen)
     too_many = await python_job._gather_files({"files": [f"file:f{i}.txt" for i in range(16)]})
-    assert isinstance(too_many, str) and "at most 10" in too_many and "too much" not in too_many
+    assert isinstance(too_many, str) and "at most 10 files and 25 MB in all" in too_many

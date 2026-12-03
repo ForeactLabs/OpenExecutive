@@ -77,21 +77,14 @@ _WORKER = Path(__file__).with_name("python_job_worker.mjs")
 MAX_CODE_CHARS = 20_000
 _MAX_INPUT_FILES = 10
 _MAX_INPUT_BYTES = 25 * 2**20
-# What a job given too many or too big files says: the limit it is over, and
-# how to put it to the person.
-_TOO_MANY = (
-    f"too many files for one job (at most {_MAX_INPUT_FILES}). To the person: that is more "
-    f"files than can be opened at once, at most {_MAX_INPUT_FILES}"
+# What a job given too many or too big files says: both limits, worded for
+# either one, since a job can be over one or both.
+_LIMITS = f"at most {_MAX_INPUT_FILES} files and {_MAX_INPUT_BYTES // 2**20} MB in all"
+_TOO_MUCH = (
+    f"too many or too large files for one job ({_LIMITS}). To the person: that is more than "
+    f"can be opened here at once ({_LIMITS}); a file that big is too big on its own, and "
+    "several files can go a few at a time"
 )
-_TOO_BIG = (
-    f"the files are too large for one job (at most {_MAX_INPUT_BYTES // 2**20} MB in all). "
-    f"To the person: that is too much to open here at once (at most {_MAX_INPUT_BYTES // 2**20} MB "
-    "in all), so a big file is too big on its own and a few small ones can go in fewer at a time"
-)
-
-
-def _too_much(count: int) -> str:
-    return _TOO_MANY if count > _MAX_INPUT_FILES else _TOO_BIG
 _MAX_OUTPUT_FILES = 20
 # Free space a streamed reply must leave on the company volume.
 _DISK_RESERVE_BYTES = 256 * 2**20
@@ -861,7 +854,7 @@ async def _gather_files(
         except file_refs.RefError as exc:
             return _err(str(exc))
         if handled.skipped:
-            return _err(_too_much(len(handled.items) + handled.skipped))
+            return _err(_TOO_MUCH)
         from openexecutive.orchestrator.mail_file_save import _free_name
 
         for item in handled.items:
@@ -882,7 +875,7 @@ async def _gather_files(
             return _err(f"bad text file {str(name)[:80]!r}")
         files[str(name)] = text.encode()
     if len(files) > _MAX_INPUT_FILES or sum(map(len, files.values())) > _MAX_INPUT_BYTES:
-        return _err(_too_much(len(files)))
+        return _err(_TOO_MUCH)
     return files, attached
 
 
