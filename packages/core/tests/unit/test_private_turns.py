@@ -1902,3 +1902,55 @@ def test_sent_by_principal_on_an_adapter_verified_channel(roster: SimpleNamespac
     owner = people_store.get_person(roster.principal)
     assert sent_by_principal("otherchat", "x", owner) is False
     assert sent_by_principal("otherchat", "x", owner, speaker_verified=True) is True
+
+
+def test_steps_in_training_wait_on_one_card_shown_in_the_chat(roster: SimpleNamespace) -> None:
+    """Renames the owner asked for in their chat, In training, are decided
+    before the round runs: one card for all of them, made on the owner's own
+    turn so it shows under the reply (its chip carries the card), and
+    nothing is renamed until it is approved."""
+    from openexecutive.memory.decision_ledger import HELD_STEP_CLASSES, get_decision_instance
+    from openexecutive.orchestrator import take_the_lead
+    from openexecutive.orchestrator.executive import Executive
+    from openexecutive.orchestrator.schedule_tools import set_session
+
+    take_the_lead.set_(take_the_lead.SCOPE_EXECUTIVE, training=True, updated_by="t")
+    gateway = _gateway()
+    gateway.call_tool = AsyncMock(return_value=json.dumps({"ok": True}))
+    renames = [
+        SimpleNamespace(
+            type="tool_use", id=f"tu-{n}", name="call_tool",
+            input={"name": "google_workspace__update_drive_file", "arguments": {"file_id": f"f{n}", "name": f"Bill {n}.pdf"}},
+        )
+        for n in range(3)
+    ]
+    provider = _ScriptedStreams([
+        SimpleNamespace(content=renames, stop_reason="tool_use", usage=None),
+        SimpleNamespace(content=[SimpleNamespace(type="text", text="ok")], stop_reason="end_turn", usage=None),
+    ])
+    session = Session(session_id="web-1", from_web_chat=True, caller_person_id=roster.principal)
+    items: list[Any] = []
+
+    async def _go() -> None:
+        with (
+            patch("openexecutive.orchestrator.executive.get_provider", return_value=provider),
+            patch("openexecutive.orchestrator.executive.audit_log", log_event),
+            set_session(session),
+        ):
+            async for item in Executive(mcp_gateway=gateway)._stream_agent_loop(
+                system_blocks=[], messages=[{"role": "user", "content": "x"}], model="claude-test",
+                workspace_mode="team", principal_role_tag="", turn_id="t-loop",
+            ):
+                items.append(item)
+
+    asyncio.run(_go())
+    gateway.call_tool.assert_not_awaited()
+    results = [json.loads(block["content"]) for block in provider.calls[1]["messages"][-1]["content"]]
+    assert all(r["status"] == "waiting_for_approval" for r in results)
+    [decision_id] = {r["decision_instance_id"] for r in results}
+    chips = [i for i in items if isinstance(i, dict) and i.get("decision_id") is not None]
+    assert [c["decision_id"] for c in chips] == [decision_id]
+    card = get_decision_instance(decision_id)
+    assert card is not None and card.decision_class in HELD_STEP_CLASSES
+    assert card.originating_session_id == "web-1"
+    assert len(json.loads(card.proposed_payload_json)["steps"]) == 3
