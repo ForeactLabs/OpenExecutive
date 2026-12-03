@@ -847,12 +847,11 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
 
     from openexecutive.workflows import python_job_later
 
-    # Read now, while this turn is still the one asking: a long job's reply
-    # is written after the turn has ended.
+    # Read now, while this turn is still the one asking (a long job's reply
+    # is written after the turn has ended), and again when the job ends, for
+    # a read that ran beside it in the same round (``_run_and_reply``).
     read_outside = save_as is not None and _read_outside_this_turn()
-    from openexecutive.orchestrator.file_refs import turn_used_mail_files
-
-    from_mail = turn_used_mail_files()
+    from_mail = _used_mail()
     if not python_job_later.claim():
         return await _run_and_reply(
             code, files, attached, inputs, saved, save_as, tool_input,
@@ -888,6 +887,10 @@ async def _run_and_reply(
         # A long job's time is the runner's: here, the usual limit.
         local_timeout_s=settings.python_job_timeout_s,
     )
+    # The round's other tools ran beside the job: one may have read mail or
+    # outside text meanwhile. Whichever reading is stricter counts.
+    read_outside = read_outside or (save_as is not None and _read_outside_this_turn())
+    from_mail = from_mail or _used_mail()
     usage = body.pop("_usage", None) or {}
     reported_rss = body.pop("rss_mb", None)
     out_files = body.pop("files", None) or {}
@@ -969,6 +972,18 @@ async def _run_and_reply(
         "error": None if ok else _why(reply),
     })
     return json.dumps(reply, ensure_ascii=False)
+
+
+def _used_mail() -> bool:
+    """Whether this turn read mail or used a mail file, so what the job makes
+    counts as made from mail. Fails closed."""
+    from openexecutive.orchestrator.file_refs import turn_used_mail_files
+
+    try:
+        return turn_used_mail_files()
+    except Exception:
+        logger.warning("python job: couldn't tell whether the turn used mail", exc_info=True)
+        return True
 
 
 def _read_outside_this_turn() -> bool:

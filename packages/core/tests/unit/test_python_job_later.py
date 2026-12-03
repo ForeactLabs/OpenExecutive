@@ -684,3 +684,45 @@ def test_the_turn_after_reads_the_chat_as_it_is_when_the_job_ends(
     asyncio.run(python_job_later._post(job, {"caller_person_id": 7}, "{}"))
     [session] = seen
     assert session.from_host and session.shared_chat and session.others_spoke_last
+
+
+def test_a_mail_read_beside_the_job_counts_when_it_ends(
+    db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A mail read in the same round finishes while the job runs: the job's
+    files count as made from mail, and it isn't kept as a tool."""
+    import base64
+
+    from openexecutive.orchestrator import conversation_files, file_refs
+
+    monkeypatch.setenv("COMPANY_PROFILE_PATH", str(tmp_path / "profile.yaml"))
+    monkeypatch.setattr(python_job, "available", lambda: True)
+    mail = {"read": False}
+    monkeypatch.setattr(file_refs, "turn_used_mail_files", lambda: mail["read"])
+    monkeypatch.setattr(python_job, "_read_outside_this_turn", lambda: mail["read"])
+    marks: list[bool] = []
+
+    def _keep(session_id: Any, files: Any, *, from_mail: bool = False) -> list[str]:
+        marks.append(from_mail)
+        return list(files)
+
+    monkeypatch.setattr(conversation_files, "keep", _keep)
+
+    async def job(code: str, files: dict[str, bytes], **_: Any) -> dict[str, Any]:
+        mail["read"] = True  # the round's mail read lands while the job runs
+        return {"result": "ok", "files": {"v.txt": base64.b64encode(b"hi").decode()}}
+
+    monkeypatch.setattr(python_job, "run_job", job)
+
+    async def go() -> dict[str, Any]:
+        token = current_session.set(_web())
+        try:
+            return dict(json.loads(await python_job.handle_run_python_job(
+                {"code": "make()", "save_as": "make_v", "description": "makes v"}
+            )))
+        finally:
+            current_session.reset(token)
+
+    out = asyncio.run(go())
+    assert marks == [True]
+    assert "save_error" in out and "saved" not in out
