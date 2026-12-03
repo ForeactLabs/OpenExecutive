@@ -147,12 +147,17 @@ def test_the_fingerprint_moves_only_for_a_line_to_tell(tmp_path: Path) -> None:
     )
     assert again is not None and brief_requests.in_force_key(1, db_path=db) != key
     assert rid != again.id
-    # A delivered brief had it in force, told or not, then it is taken back:
-    # the key stays where it was, not back to an older line, across briefs.
-    seen_key = brief_requests.in_force_key(1, db_path=db)
+    # A delivered brief left it out: news once, so the next brief says it.
+    before = brief_requests.in_force_key(1, db_path=db)
     brief_requests.mark_seen(
         {brief_requests.ask_key(again.id): brief_requests.SEEN, "card:9": "x"}, db_path=db
     )
+    seen_key = brief_requests.in_force_key(1, db_path=db)
+    assert seen_key == f"{before}; left out: {again.id}"
+    # That brief tells it: no news again.
+    brief_requests.mark_seen({brief_requests.ask_key(again.id): brief_requests.TOLD}, db_path=db)
+    assert brief_requests.in_force_key(1, db_path=db) == seen_key
+    # Then it is taken back: the key stays, not back to an older line, across briefs.
     assert brief_requests.remove(again.id, db_path=db)
     assert brief_requests.in_force_key(1, db_path=db) == seen_key
     brief_requests.mark_seen({}, db_path=db)  # the next brief has nothing of it

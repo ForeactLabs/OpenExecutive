@@ -402,3 +402,23 @@ def test_a_raised_line_the_brief_told_is_not_raised_again(
     # The line it told is taken back and nothing else moves: no message.
     assert brief_requests.remove(again.id)
     assert asyncio.run(teammate_brief.write(_person(5), NOW + timedelta(days=5))) is None
+
+
+def test_a_raised_line_a_brief_left_out_gets_one_more_brief(
+    board: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "requests.db"
+    monkeypatch.setattr(brief_requests, "_db", lambda path=None: path or db)
+    monkeypatch.setattr(brief_requests, "render_parts", _REAL_RENDER_PARTS)
+    line = "You said Jamie's contact name may be misspelled. Want me to change it?"
+    row, _ = brief_requests.place(brief_requests.KIND_RAISE, line, source_quote="q", person_id=5)
+    assert row is not None
+    first = asyncio.run(teammate_brief.write(_person(5), NOW))
+    assert first is not None and first.items.get(brief_requests.ask_key(row.id)) == brief_requests.SEEN
+    teammate_brief.record_delivered(5, first)
+    # Nothing else changes, but the line was left out: one more brief says it.
+    second = asyncio.run(teammate_brief.write(_person(5), NOW + timedelta(days=1)))
+    assert second is not None and line in board["contexts"][-1]
+    teammate_brief.record_delivered(5, second)
+    # Left out again, and nothing else changes: no message every day.
+    assert asyncio.run(teammate_brief.write(_person(5), NOW + timedelta(days=2))) is None

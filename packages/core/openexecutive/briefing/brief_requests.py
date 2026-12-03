@@ -26,7 +26,7 @@ from __future__ import annotations
 import logging
 import re
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
@@ -104,15 +104,18 @@ def _connect(db_path: Path | None) -> sqlite3.Connection:
         "  created_at TEXT NOT NULL,"
         "  expires_at TEXT NOT NULL,"
         "  removed_at TEXT,"
-        "  seen_at TEXT"
+        "  seen_at TEXT,"
+        "  left_out_at TEXT"
         ")"
     )
     cols = {r[1] for r in conn.execute(f"PRAGMA table_info({TABLE})")}  # noqa: S608
-    if "seen_at" not in cols:
-        # A line in force for a delivered brief (mark_seen): taking it back
-        # later leaves it counted in in_force_key, so the key never goes back.
+    # When a delivered brief had a line in force, and when one left it out
+    # (mark_seen): both feed in_force_key.
+    for col in ("seen_at", "left_out_at"):
+        if col in cols:
+            continue
         try:
-            conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN seen_at TEXT")  # noqa: S608
+            conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN {col} TEXT")  # noqa: S608
         except sqlite3.OperationalError as exc:
             # Another connection added it first.
             if "duplicate column" not in str(exc).lower():
@@ -264,24 +267,39 @@ def remove(request_id: int, *, db_path: Path | None = None) -> bool:
         conn.close()
 
 
-def mark_seen(keys: Iterable[object] | None, *, db_path: Path | None = None) -> None:
-    """Note on each line whose :func:`ask_key` is in ``keys`` (a delivered
+def mark_seen(states: Mapping[str, str] | None, *, db_path: Path | None = None) -> None:
+    """Note on each line whose :func:`ask_key` is in ``states`` (a delivered
     brief's items: every line in force for it, told or not) that a
-    delivered brief had it. Never raises."""
-    ids = [int(k[4:]) for k in keys or () if isinstance(k, str) and k.startswith("ask:") and k[4:].isdigit()]
+    delivered brief had it, and on one it left out (``SEEN``) that a brief
+    did. Never raises."""
+    def _ids(only: str | None = None) -> list[int]:
+        return [
+            int(k[4:]) for k, v in (states or {}).items()
+            if k.startswith("ask:") and k[4:].isdigit() and (only is None or v == only)
+        ]
+
+    ids = _ids()
     if not ids:
         return
+    left_out = _ids(SEEN)
     path = _db(db_path)
     if not path.exists():
         return
     try:
         conn = _connect(db_path)
         try:
+            at = _now().isoformat()
             conn.execute(
                 f"UPDATE {TABLE} SET seen_at = ? WHERE seen_at IS NULL AND id IN "  # noqa: S608
                 f"({','.join('?' * len(ids))})",
-                (_now().isoformat(), *ids),
+                (at, *ids),
             )
+            if left_out:
+                conn.execute(
+                    f"UPDATE {TABLE} SET left_out_at = ? WHERE left_out_at IS NULL AND id IN "  # noqa: S608
+                    f"({','.join('?' * len(left_out))})",
+                    (at, *left_out),
+                )
             conn.commit()
         finally:
             conn.close()
@@ -345,8 +363,10 @@ def render_parts(
 
 def in_force_key(person_id: int | None, *, db_path: Path | None = None) -> str:
     """What a brief's fingerprint reads of ``person_id``'s lines: the newest
-    one ever filed. A new line, or one filed again (a new id, the same
-    words), is news; one told, expiring or taken back is not. Never raises."""
+    one ever filed, and the newest a delivered brief left out. A new line,
+    or one filed again (a new id, the same words), is news, and so is one a
+    brief left out, once, so the next brief says it; one told, expiring or
+    taken back is not. Never raises."""
     if person_id is None:
         return ""
     path = _db(db_path)
@@ -360,9 +380,12 @@ def in_force_key(person_id: int | None, *, db_path: Path | None = None) -> str:
                 # One filed and taken back between two briefs is not news
                 # either. One a delivered brief had in force (mark_seen)
                 # still counts when taken back, as does one that expired:
-                # the key a delivered brief holds never goes back.
-                f"SELECT MAX(id) FROM {TABLE} WHERE person_id IS ? AND kind != ? "  # noqa: S608
-                "AND (removed_at IS NULL OR seen_at IS NOT NULL)",
+                # the key a delivered brief holds never goes back. Nor does
+                # the newest left out: it moves once, when a brief leaves a
+                # line out, and stays when a later one tells it.
+                f"SELECT MAX(CASE WHEN removed_at IS NULL OR seen_at IS NOT NULL THEN id END), "  # noqa: S608
+                f"MAX(CASE WHEN left_out_at IS NOT NULL THEN id END) FROM {TABLE} "
+                "WHERE person_id IS ? AND kind != ?",
                 (person_id, KIND_LEAVE_OUT),
             ).fetchone()
         finally:
@@ -370,7 +393,9 @@ def in_force_key(person_id: int | None, *, db_path: Path | None = None) -> str:
     except sqlite3.Error:
         logger.warning("brief_requests: couldn't read", exc_info=True)
         return ""
-    return f"newest line: {row[0]}" if row and row[0] is not None else ""
+    if not row or row[0] is None:
+        return ""
+    return f"newest line: {row[0]}" + (f"; left out: {row[1]}" if row[1] is not None else "")
 
 
 # Words every raised line shares ("You said …", "Want me to …", "I can't
