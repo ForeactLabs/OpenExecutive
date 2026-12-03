@@ -381,6 +381,7 @@ def test_a_no_to_another_card_doesnt_dismiss_this_one(people: SimpleNamespace) -
 @pytest.mark.parametrize("text", [
     "No, don't book the Friday call", "cancel the Monday sync", "No, the meeting was Tuesday",
     "drop it, after the merger it is moot", "skip the Friday call", "skip the call tomorrow",
+    "Skip it, I'll handle it myself", "skip, I'll deal with Dana directly",
 ])
 def test_a_no_that_names_a_day_is_still_a_no(text: str) -> None:
     from openexecutive.orchestrator.card_answers import said_no

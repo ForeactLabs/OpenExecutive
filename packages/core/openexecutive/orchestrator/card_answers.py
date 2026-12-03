@@ -99,7 +99,7 @@ _KEEP = re.compile(r"\b(?:later|wait|hold|not now|for now|not yet|leave it|park 
 _SKIP_UNTIL = re.compile(
     r"\bskip\b.*\b(?:until|till|next (?:week|month)|in a (?:bit|while|minute|moment)|"
     r"(?:i'll|i will|we'll|we will|let me|i'm going to|i am going to) "
-    r"(?:look|check|get to|come back|deal with|handle|do|revisit|think|decide))\b",
+    r"(?:look|check|get to|come back|revisit|think|decide))\b",
     re.IGNORECASE | re.DOTALL,
 )
 # Words too common to tie a yes to one card.
