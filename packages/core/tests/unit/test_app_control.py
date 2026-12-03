@@ -639,6 +639,32 @@ def test_focus_area_documents_and_a_long_name(roster: dict[str, Any], monkeypatc
     assert area()["files"] == ["photos.pdf"] and area()["focus"]
 
 
+def test_adds_run_together_keep_both(roster: dict[str, Any]) -> None:
+    from openexecutive.memory import chat_topics
+
+    alice = people_store.upsert_person(full_name="Alice Teammate", email="alice@co.example")
+    people_registry.invalidate()
+    owner = roster["owner"]
+    session = _web(owner, _chat(owner.id, "s-g", "Rental"))
+    _run(app_control.handle_do_in_app, {"action": "make_focus_area", "id": "new", "value": "Rental"}, session)
+    tid = _run(app_control.handle_find_in_app, {"kind": "topic"}, session)["items"][0]["id"]
+
+    async def both() -> list[str]:
+        with set_session(session):
+            return list(await asyncio.gather(*(
+                app_control.handle_do_in_app({"action": action, "id": tid, "value": value})
+                for action, value in (
+                    ("add_person_to_focus_area", "Ben"), ("add_person_to_focus_area", "Alice"),
+                    ("add_focus_area_notes", "Dec 23 to 26"), ("add_focus_area_notes", "Gate code"),
+                )
+            )))
+
+    assert all(json.loads(r)["status"] == "done" for r in asyncio.run(both()))
+    area = chat_topics.focus_area(owner.id, int(tid)) or {}
+    assert sorted(area["people"]) == sorted([roster["ben"].id, alice])
+    assert "Dec 23 to 26" in area["notes"] and "Gate code" in area["notes"]
+
+
 def test_a_teammate_cannot_name_a_contact_on_their_focus_area(roster: dict[str, Any]) -> None:
     contact = people_store.upsert_person(full_name="Lechel Host", email="host@stay.example", kind="contact")
     people_registry.invalidate()

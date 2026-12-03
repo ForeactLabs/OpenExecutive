@@ -283,6 +283,16 @@ async def _set_focus(request: Any, topic_id: str, focus: bool) -> str:
     return f"Made {_q(area.name)} a plain topic again"
 
 
+# A turn runs its tool calls together, so "add Ben and Alice" is two calls at
+# once: each add or remove reads the list and writes it back under its topic's
+# lock, or one would overwrite the other.
+_FOCUS_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+def _focus_lock(topic_id: str) -> asyncio.Lock:
+    return _FOCUS_LOCKS.setdefault(topic_id, asyncio.Lock())
+
+
 async def _focus_area(request: Any, topic_id: str) -> Any:
     from openexecutive.api.routes import sessions
 
@@ -302,6 +312,11 @@ async def _update_focus_area(request: Any, area: Any, promote: bool = False, **c
 
 
 async def _add_focus_notes(request: Any, topic_id: str, value: str) -> str:
+    async with _focus_lock(topic_id):
+        return await _add_focus_notes_locked(request, topic_id, value)
+
+
+async def _add_focus_notes_locked(request: Any, topic_id: str, value: str) -> str:
     area = await _focus_area(request, topic_id)
     from openexecutive.memory import chat_topics
 
@@ -346,6 +361,11 @@ def _focus_person(request: Any, name: str) -> Any:
 
 
 async def _add_focus_person(request: Any, topic_id: str, value: str) -> str:
+    async with _focus_lock(topic_id):
+        return await _add_focus_person_locked(request, topic_id, value)
+
+
+async def _add_focus_person_locked(request: Any, topic_id: str, value: str) -> str:
 
     area = await _focus_area(request, topic_id)
     person = await asyncio.to_thread(_focus_person, request, value)
@@ -356,6 +376,11 @@ async def _add_focus_person(request: Any, topic_id: str, value: str) -> str:
 
 
 async def _remove_focus_person(request: Any, topic_id: str, value: str) -> str:
+    async with _focus_lock(topic_id):
+        return await _remove_focus_person_locked(request, topic_id, value)
+
+
+async def _remove_focus_person_locked(request: Any, topic_id: str, value: str) -> str:
 
     area = await _focus_area(request, topic_id)
     wanted = " ".join(value.lower().split())
@@ -369,6 +394,11 @@ async def _remove_focus_person(request: Any, topic_id: str, value: str) -> str:
 
 
 async def _add_focus_file(request: Any, topic_id: str, value: str) -> str:
+    async with _focus_lock(topic_id):
+        return await _add_focus_file_locked(request, topic_id, value)
+
+
+async def _add_focus_file_locked(request: Any, topic_id: str, value: str) -> str:
 
     area = await _focus_area(request, topic_id)
     files = [f.filename for f in area.files]
@@ -380,6 +410,11 @@ async def _add_focus_file(request: Any, topic_id: str, value: str) -> str:
 
 
 async def _remove_focus_file(request: Any, topic_id: str, value: str) -> str:
+    async with _focus_lock(topic_id):
+        return await _remove_focus_file_locked(request, topic_id, value)
+
+
+async def _remove_focus_file_locked(request: Any, topic_id: str, value: str) -> str:
 
     area = await _focus_area(request, topic_id)
     files = [f.filename for f in area.files]
