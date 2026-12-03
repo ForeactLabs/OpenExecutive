@@ -8127,6 +8127,8 @@ workflows:
     (GET /python-jobs/running, caller's own chat only, else []). When it
     ends, an unattended Executive turn under the chat's turn lock, in a
     fresh Session for the asker (_asker keeps only who asked and privacy;
+    a teammate gets run_for_person_id and set_by_person_id as in
+    scheduler.runner, so their rules and cards apply;
     the result is a python_job untrusted block that outside_content checks
     like quoted mail; save_as reads the outside state before the job) posts the
     reply (fallback _plain text), saves it and publishes turn_ended so open

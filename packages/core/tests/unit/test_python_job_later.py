@@ -284,3 +284,39 @@ def test_stopping_just_as_the_minute_runs_out_stops_the_job_and_clears_its_row(
     asyncio.run(go())
     assert stopped == [True]
     assert python_job_later.running("chat-1") == []
+
+
+def test_a_teammates_follow_up_runs_for_them(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A teammate's job's follow-up runs for them, as their queued follow-ups
+    do: read-only, with its cards on their list, not the owner's."""
+    from openexecutive.memory.session_store import create_session
+    from openexecutive.orchestrator import executive, mcp_gateway
+    from openexecutive.orchestrator.schedule_tools import read_only_turn
+    from openexecutive.people import store as people_store
+
+    monkeypatch.setattr(people_store, "DB_PATH", db)
+    people_store.initialize_db(db)
+    people_store.upsert_person(full_name="Pat Principal", is_principal=True, email="pat@northwind.test")
+    sara = people_store.upsert_person(full_name="Sara Kim", email="sara@northwind.test")
+    create_session("chat-1", "Chat", "2026-12-02T00:00:00+00:00", db_path=db)
+    seen: dict[str, Any] = {}
+
+    class FakeExecutive:
+        def __init__(self, **_: Any) -> None:
+            pass
+
+        async def chat(self, *, user_message: str, session: Any, person_id: Any, memory_text: str) -> str:
+            seen["session"] = session
+            return "done"
+
+    async def no_gateway() -> None:
+        return None
+
+    monkeypatch.setattr(executive, "Executive", FakeExecutive)
+    monkeypatch.setattr(mcp_gateway, "ensure_active_gateway", no_gateway)
+    asker = python_job_later._asker(Session(session_id="chat-1", from_web_chat=True, caller_person_id=sara))
+    job = python_job_later._Job("j", "chat-1", sara, "promo video", 0.0)
+    asyncio.run(python_job_later._post(job, asker, json.dumps({"result": "ok"})))
+    session = seen["session"]
+    assert session.run_for_person_id == sara and session.set_by_person_id == sara
+    assert read_only_turn(session)

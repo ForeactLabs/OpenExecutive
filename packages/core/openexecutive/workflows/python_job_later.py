@@ -272,13 +272,17 @@ async def _post(job: _Job, asker: dict[str, Any], reply: str) -> str:
     # for a follow-up they queued. Not the web chat's own: that turn proved
     # who was speaking, and this one has no speaker.
     who = asker.get("caller_person_id")
+    person = await asyncio.to_thread(_person, who)
     carried = Session(
         session_id=job.session_id,
         company_profile=asker.get("company_profile"),
         conversation_history=history,
         unattended=True,
         caller_person_id=who,
-        set_by_person_id=who,
+        # A teammate's turn runs for them, as their queued follow-ups do
+        # (``scheduler.runner``): their rules, their cards.
+        run_for_person_id=None if person is None or person.is_principal else person.id,
+        set_by_person_id=person.id if person is not None and getattr(person, "kind", "team") == "team" else None,
         shared_chat=asker.get("shared_chat") is True,
         private_to=asker.get("private_to"),
         private_to_principal=asker.get("private_to_principal") is True,
@@ -306,6 +310,19 @@ async def _post(job: _Job, asker: dict[str, Any], reply: str) -> str:
     with contextlib.suppress(Exception):
         chat_live.publish(job.session_id, POSTED_EVENT)
     return answer
+
+
+def _person(person_id: Any) -> Any:
+    """The asker on People, or None (nobody, or a lookup that failed)."""
+    if not isinstance(person_id, int) or isinstance(person_id, bool):
+        return None
+    from openexecutive.people.store import get_person
+
+    try:
+        return get_person(person_id)
+    except Exception:
+        logger.warning("python job: couldn't look up who asked", exc_info=True)
+        return None
 
 
 def _plain(job: _Job, reply: str) -> str:
