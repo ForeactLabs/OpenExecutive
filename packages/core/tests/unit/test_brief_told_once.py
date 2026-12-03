@@ -404,6 +404,11 @@ def test_each_link_on_a_line_goes_with_its_own_words() -> None:
     drop = card_refs.drop_misplaced_card_links
     line = "- Payroll: [Review](https://a.x/?card=7) and the Acme invoice [Review](https://a.x/?card=5)"
     assert drop(line, cards) == "- Payroll: and the Acme invoice [Review](https://a.x/?card=5)"
+    both = (
+        "- The Acme invoice and the site sign-in both need you: "
+        "[Review](https://a.x/?card=5) [Open](https://a.x/?card=7)"
+    )
+    assert drop(both, cards) == both
     swapped = "- The site sign-in [Review](https://a.x/?card=5), the Acme invoice [Open](https://a.x/?card=7)"
     assert drop(swapped, cards) == "- The site sign-in, the Acme invoice"
     right = "- The site sign-in is broken [Review](https://a.x/?card=7), pay the Acme invoice [Open](https://a.x/?card=5)"

@@ -306,7 +306,12 @@ def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
                 # sign-in [Open](…)"): each goes with the words since the one
                 # before it.
                 i = next(k for k, other in enumerate(links) if other.start() == m.start())
-                prose = line[links[i - 1].end() if i else 0: m.start()] + _label_words(m)
+                clause = line[links[i - 1].end() if i else 0: m.start()]
+                if not re.search(r"[^\W\d_]", clause):
+                    # Buttons side by side ("… need you: [Review](…)
+                    # [Open](…)"): each goes with the words before them all.
+                    clause = _CARD_MD_LINK.sub(_label_words, line[: m.start()])
+                prose = clause + _label_words(m)
             if _about_card(words, prose) is not False:
                 return m.group(0)
             # A button ("[Review](…)", "[Read it](…)"), or a link set apart
