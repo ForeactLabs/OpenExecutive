@@ -3332,6 +3332,12 @@ def test_undo_puts_a_cards_words_back(client: TestClient, owner: Any, monkeypatc
     # Only the card's own fields, as its Approve edits take them.
     assert client.put(f"/decisions/{decision_id}/said", json={"said": {"person_id": "9"}}).status_code == 422
     assert said() == {}
+    # A change made since the page loaded (in a chat app) is not put back over.
+    client.put(f"/decisions/{decision_id}/said", json={"said": {"text": "Pay it Monday"}})
+    stale = client.put(f"/decisions/{decision_id}/said", json={"said": {}, "seen": {"text": "Pay it Friday"}})
+    assert stale.status_code == 409 and said() == {"text": "Pay it Monday"}
+    fresh = client.put(f"/decisions/{decision_id}/said", json={"said": {}, "seen": {"text": "Pay it Monday"}})
+    assert fresh.status_code == 200 and said() == {}
 
 
 def test_only_who_may_change_a_card_undoes_on_it(

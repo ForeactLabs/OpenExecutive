@@ -8168,11 +8168,16 @@ export async function sayOnStep(id: number, text: string, seen: Record<string, s
 
 // Put a held step's fields back as they read before the last change said on
 // its card (Undo): ``said`` by field, a field left out as it was filed.
-export async function putStepSaid(id: number, said: Record<string, string>): Promise<StepSayResult> {
+export async function putStepSaid(
+  id: number,
+  said: Record<string, string>,
+  // The card's `said` as the page last loaded it.
+  seen?: Record<string, string>,
+): Promise<StepSayResult> {
   const res = await fetch(`${API_BASE}/decisions/${id}/said`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ said }),
+    body: JSON.stringify({ said, seen }),
   });
   if (!res.ok) throw await leadError(res, "Couldn't undo that. Try again.");
   return res.json();

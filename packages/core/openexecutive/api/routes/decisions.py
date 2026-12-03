@@ -1425,6 +1425,10 @@ class StepSaidBody(BaseModel):
     goes back to how the step was filed."""
 
     said: dict[str, str] = {}
+    # What was said on the card as the page last loaded it (its ``said``):
+    # a change made since, in a chat app or another tab, is not put back
+    # over (409). Left out, nothing is compared.
+    seen: dict[str, str] | None = None
 
 
 UNDONE_LINE = "Put it back the way it was."
@@ -1449,6 +1453,8 @@ async def put_said(instance_id: int, body: StepSaidBody, request: Request) -> St
     fields = said_fields(payload) if _may_change(instance, request, resolver) else []
     if not fields:
         raise HTTPException(status_code=409, detail="This one can't be changed from its card.")
+    if body.seen is not None and (payload.get(SAID_INPUT) or {}) != body.seen:
+        raise HTTPException(status_code=409, detail="This card changed meanwhile. Look again.")
     original = {f.field: f.value for f in said_fields({**payload, SAID_INPUT: {}})}
     said = {k: v for k, v in body.said.items() if v != original.get(k)}
     # The step's own rules for a change, as for one said or typed (422).

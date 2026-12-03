@@ -39,7 +39,9 @@ export function useTextChanges(
     undo:
       undoTo && decisionId != null
         ? async () => {
-            await putStepSaid(decisionId, undoTo);
+            // What the card has now, so a change made elsewhere since is
+            // not put back over.
+            await putStepSaid(decisionId, undoTo, said);
             setUndoTo(null);
             setChanged([]);
             await reload();
