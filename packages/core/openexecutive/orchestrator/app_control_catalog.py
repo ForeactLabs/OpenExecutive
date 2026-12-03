@@ -295,7 +295,9 @@ _FOCUS_LOCKS: dict[str, asyncio.Lock] = {}
 
 
 def _focus_lock(topic_id: str) -> asyncio.Lock:
-    return _FOCUS_LOCKS.setdefault(topic_id, asyncio.Lock())
+    key = topic_id.strip()
+    key = str(int(key)) if key.isdigit() else key
+    return _FOCUS_LOCKS.setdefault(key, asyncio.Lock())
 
 
 async def _focus_area(request: Any, topic_id: str) -> Any:
@@ -337,8 +339,9 @@ async def _add_focus_notes_locked(request: Any, topic_id: str, value: str) -> st
 
 
 async def _set_focus_notes(request: Any, topic_id: str, value: str) -> str:
-    area = await _focus_area(request, topic_id)
-    await _update_focus_area(request, area, promote=True, notes=value)
+    async with _focus_lock(topic_id):
+        area = await _focus_area(request, topic_id)
+        await _update_focus_area(request, area, promote=True, notes=value)
     return f"Changed the notes on {_q(area.name)}"
 
 
