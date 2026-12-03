@@ -182,18 +182,29 @@ def place(
     conn = _connect(db_path)
     try:
         live = conn.execute(
-            f"SELECT id, kind, text FROM {TABLE} "  # noqa: S608
+            f"SELECT id, kind, text, source_quote FROM {TABLE} "  # noqa: S608
             "WHERE removed_at IS NULL AND expires_at > ? AND person_id IS ?",
             (current.isoformat(), person_id),
         ).fetchall()
-        if any(r["kind"] == kind and r["text"].casefold() == body.casefold() for r in live):
+        quote = clean_text(source_quote)
+        same = [r for r in live if r["kind"] == kind and r["text"].casefold() == body.casefold()]
+        if same and (kind == KIND_LEAVE_OUT or any((r["source_quote"] or "") == quote for r in same)):
             return None, ALREADY
+        if same:
+            # The person brought it up again in new words: a brief may have
+            # told the old line already, so it goes in again as a new one
+            # (a new id is untold) in place of the old.
+            conn.executemany(
+                f"UPDATE {TABLE} SET removed_at = ? WHERE id = ?",  # noqa: S608
+                [(current.isoformat(), r["id"]) for r in same],
+            )
+            live = [r for r in live if r not in same]
         if len(live) >= MAX_ACTIVE:
             return None, FULL
         cur = conn.execute(
             f"INSERT INTO {TABLE} (kind, text, source_quote, person_id, session_id, created_at, expires_at) "  # noqa: S608
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (kind, body, clean_text(source_quote), person_id, session_id,
+            (kind, body, quote, person_id, session_id,
              current.isoformat(), expires.isoformat()),
         )
         conn.commit()
