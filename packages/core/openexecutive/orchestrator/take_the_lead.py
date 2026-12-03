@@ -51,6 +51,7 @@ activity on Today names what it did (``api.routes.today._build_activity``).
 from __future__ import annotations
 
 import contextlib
+import difflib
 import hashlib
 import json
 import logging
@@ -194,28 +195,58 @@ _OWN_DEVICE_TOOLS = frozenset({"send_text"})
 OWN_DEVICE_TOOLS = _OWN_DEVICE_TOOLS
 
 
-def own_device_slot(tool: str, tool_input: dict[str, Any], *, mcp: bool, step_id: str) -> str:
+# How alike two texts of one round to one conversation must read (by their
+# words) to be a draft and its rewrite rather than two texts.
+REWRITE_LIKENESS = 0.6
+
+
+def _rewrites(earlier: str, later: str) -> bool:
+    a, b = earlier.lower().split(), later.lower().split()
+    return bool(a and b) and difflib.SequenceMatcher(None, a, b).ratio() >= REWRITE_LIKENESS
+
+
+def own_device_slot(
+    tool: str, tool_input: dict[str, Any], *, mcp: bool, step_id: str,
+    seen: dict[str, list[tuple[str, str]]] | None = None,
+) -> str:
     """Which card a held step of one round goes on, beyond its tool and why
     it waits: for a step on the person's own device (a text from their
-    phone), the conversation it reaches, so a text is never joined with one
-    to someone else and its card names one person; ``step_id`` when it names
-    none. "" for any other step. Texts of one round to the same conversation
-    share a slot: the later one is a rewrite of the same text
-    (``latest_text_only``)."""
+    phone), the conversation it reaches and when it goes (``at``), so a text
+    is never joined with one to someone else and its card names one person;
+    ``step_id`` when it names no one. "" for any other step. A later text of
+    the round that reads like a rewrite of an earlier one to the same
+    conversation and time shares its slot (``latest_text_only`` keeps the
+    later); any other text gets a slot of its own. ``seen`` carries the
+    round's slots so far, by where they go."""
     if mcp or tool not in _OWN_DEVICE_TOOLS:
         return ""
     conversation_id = str(tool_input.get("conversation_id") or "").strip()
-    if conversation_id:
-        return f"conversation:{conversation_id}"
     to = re.sub(r"[^\d+]", "", str(tool_input.get("to") or ""))
-    return f"to:{to}" if to else f"step:{step_id}"
+    if conversation_id:
+        base = f"conversation:{conversation_id}"
+    elif to:
+        base = f"to:{to}"
+    else:
+        return f"step:{step_id}"
+    base = f"{base}|at:{str(tool_input.get('at') or '').strip()}"
+    if seen is None:
+        return base
+    text = str(tool_input.get("text") or "")
+    slots = seen.setdefault(base, [])
+    for i, (slot, last) in enumerate(slots):
+        if _rewrites(last, text):
+            slots[i] = (slot, text)
+            return slot
+    slot = base if not slots else f"{base}#{len(slots)}"
+    slots.append((slot, text))
+    return slot
 
 
 def latest_text_only(tool: str, steps: list[Any], *, mcp: bool) -> list[Any]:
     """The steps one card holds: for texts from the person's own phone, only
-    the last one asked (texts written twice in one round to one conversation
-    are a draft and its rewrite, and the card is for one text, which they
-    can edit and steer); every step for any other tool."""
+    the last one asked (texts that share a slot, ``own_device_slot``, are a
+    draft and its rewrite, and the card is for one text, which they can edit
+    and steer); every step for any other tool."""
     if mcp or tool not in _OWN_DEVICE_TOOLS or len(steps) < 2:
         return steps
     return steps[-1:]

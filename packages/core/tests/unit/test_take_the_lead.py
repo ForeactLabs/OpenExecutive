@@ -3336,10 +3336,16 @@ def test_only_who_may_change_a_card_undoes_on_it(
 
 
 def test_a_text_written_twice_to_one_person_is_one_card_of_its_last_version() -> None:
-    first = {"conversation_id": "c1", "text": "No fix until next summer."}
-    rewrite = {"conversation_id": "c1", "text": "Ford doesn't expect a fix until Aug 2027."}
-    slot = ttl.own_device_slot("send_text", first, mcp=False, step_id="a")
-    assert slot == ttl.own_device_slot("send_text", rewrite, mcp=False, step_id="b") == "conversation:c1"
+    first = {"conversation_id": "c1", "text": "Just saw it. No fix until next summer, letters go out Dec 11-15."}
+    rewrite = {"conversation_id": "c1", "text": "Just saw it. Ford doesn't expect a fix until Aug 2027, letters go out Dec 11-15."}
+    seen: dict[str, list[tuple[str, str]]] = {}
+    slot = ttl.own_device_slot("send_text", first, mcp=False, step_id="a", seen=seen)
+    assert ttl.own_device_slot("send_text", rewrite, mcp=False, step_id="b", seen=seen) == slot
+    # A different text to the same person, or one for later, is a card of its own.
+    other = {"conversation_id": "c1", "text": "Also, are we still on for lunch?"}
+    assert ttl.own_device_slot("send_text", other, mcp=False, step_id="c", seen=seen) != slot
+    later = {**rewrite, "at": "2026-12-04T09:00:00-05:00"}
+    assert ttl.own_device_slot("send_text", later, mcp=False, step_id="d", seen=seen) != slot
     # Someone else, or a number, is a card of its own.
     assert ttl.own_device_slot("send_text", {"conversation_id": "c2", "text": "x"}, mcp=False, step_id="c") != slot
     assert ttl.own_device_slot("send_text", {"to": "+1 (555) 010-0100"}, mcp=False, step_id="d") == (

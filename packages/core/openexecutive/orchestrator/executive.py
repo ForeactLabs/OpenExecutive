@@ -3540,6 +3540,8 @@ class Executive:
 
             event_cursor = len(debug_collector._events) if debug_collector else 0
             session_id = getattr(current_session.get(), "session_id", None)
+            # Texts of this round so far, by where they go (own_device_slot).
+            held_texts: dict[str, list[tuple[str, str]]] = {}
             to_card: dict[tuple[str, bool, str, str], list[tuple[dict[str, Any], str, dict[str, Any]]]] = {}
             for tu, reason in held_uses:
                 # Never dropped: the exact step goes on an Approve card for
@@ -3596,7 +3598,9 @@ class Executive:
                 if not can_card:
                     results_by_id[tu["id"]] = levels.not_carriable_error(label, reason)
                     continue
-                slot = take_the_lead.own_device_slot(held_tool, held_input, mcp=held_mcp, step_id=tu["id"])
+                slot = take_the_lead.own_device_slot(
+                    held_tool, held_input, mcp=held_mcp, step_id=tu["id"], seen=held_texts,
+                )
                 to_card.setdefault((held_tool, held_mcp, reason, slot), []).append((tu, label, held_input))
             # Steps of one kind held together (fourteen renames in a round)
             # go on one card, so one Approve does them all. A text never
@@ -3623,6 +3627,7 @@ class Executive:
                     yield held_chip
             # Steps Your rules, Careful or In training held: one card for each
             # tool and reason, its steps in the order asked.
+            lead_texts: dict[str, list[tuple[str, str]]] = {}
             lead_cards: dict[tuple[Any, ...], list[tuple[dict[str, Any], dict[str, Any]]]] = {}
             lead_hits: dict[tuple[Any, ...], take_the_lead.Hit] = {}
             for tu, hit, step_tool, step_input, step_mcp in lead_held:
@@ -3638,7 +3643,7 @@ class Executive:
                 key = (
                     step_tool, step_mcp, hit.kind, hit.rule_id, hit.reason,
                     take_the_lead.card_of(step_tool, step_input, hit, source="chat"),
-                    take_the_lead.own_device_slot(step_tool, step_input, mcp=step_mcp, step_id=tu["id"]),
+                    take_the_lead.own_device_slot(step_tool, step_input, mcp=step_mcp, step_id=tu["id"], seen=lead_texts),
                     grant[0] if grant else "",
                 )
                 lead_cards.setdefault(key, []).append((tu, step_input))

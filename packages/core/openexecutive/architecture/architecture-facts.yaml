@@ -4467,9 +4467,11 @@ departments:
     it goes to, the reply as a bubble with changed sentences marked, Edit
     the words myself, one-tap tones said as Or tell me, Undo. Texts held in
     one round are never joined with a text to someone else
-    (take_the_lead.own_device_slot), and a text written twice to one
-    conversation in one round is one card for its last version
-    (latest_text_only): every one of those calls gets that card's result.
+    (take_the_lead.own_device_slot), and a later text of the round that
+    reads like a rewrite of an earlier one (same conversation and at, words
+    alike by REWRITE_LIKENESS) is one card for its last version
+    (latest_text_only); the replaced call answers replaced_text_result.
+    Any other text to the same person gets its own card.
     Both what the person said and the reply are kept as the card's
     conversation (alert_card_turns), each line with the person it is
     between (person_id); /today and the say response show a reader only
