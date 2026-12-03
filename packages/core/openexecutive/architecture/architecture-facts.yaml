@@ -13204,12 +13204,18 @@ delegation:
     line (note/note_at on the conversation), how the latest send went and
     what was said; it and its menu entry under Conversations show only while texts are
     on for the install and that person. New incoming texts wake one unattended turn for that person
-    with the texts as untrusted_content source text_message (quoted outside
-    words, checked like any read). A conversation whose number is on People
-    (texts.known_person: a teammate's or a contact's, not archived) is
-    answered at the company's Approvals level, so Hands-off runs its reply;
-    one with a number on nobody's entry, or a group, is a sender off the team
-    (Session.sender_off_team), which Hands-off never covers. send_text is an
+    with the texts as untrusted_content source text_message, as a sender off
+    the team (Session.sender_off_team, every text: its number can be one the
+    sender picked, so a teammate's number earns nothing). One exception
+    (Rufus, 2026-12-03): when the conversation's number is on People
+    (texts.known_person, a teammate's or a contact's; never a group), the
+    reply back into that conversation (send_text with its conversation_id,
+    Session.texts_reply_to, levels.known_texter_reply) is decided at the
+    company's level with the turn's outside read as its reason
+    (levels.outside_step), so Hands-off sends it and Balanced and Careful
+    wait; everything else that turn asks for stays a stranger's step, on a
+    card on every level. A faked number gets nothing more than a reply to
+    that number's real owner. send_text is an
     acting tool: the one gate decides; its card records own_device_for
     (acting_for, to_words) so a tap carries it out as that person
     (take_the_lead._asker). A reply's card, only when it is its phone owner's own and holds
