@@ -121,7 +121,10 @@ def hold(
         json.dumps(
             [person.id if person.id is not None else f"session:{session_id}", tool, tool_input, mcp]
             + (["held"] if held else [])
-            + ([more] if more else []),
+            + ([more] if more else [])
+            # A card the asker's tap carries out approved is never merged
+            # with one held on a turn that wasn't sure they asked.
+            + (["own_ask"] if own_ask else []),
             sort_keys=True, default=str,
         ).encode()
     ).hexdigest()[:32]

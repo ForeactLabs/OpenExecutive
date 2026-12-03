@@ -1103,3 +1103,15 @@ def test_a_tap_on_a_card_from_an_unproven_turn_keeps_every_check(
     response = client.post(f"/decisions/{decision_id}/approve", json={}, headers={"x-caller-email": SAM})
     assert response.status_code == 200, response.text
     assert sent == [False]
+
+
+def test_a_proven_ask_is_not_merged_into_an_unproven_card(team: dict[str, Person]) -> None:
+    mail = {"to": "dana@else.example", "subject": "Hi", "body": "Hi"}
+    unproven = Session(session_id="e", origin_channel="email", caller_person_id=team["sam"].id)
+    first = json.loads(levels.hold("google_workspace__send_gmail_message", dict(mail), mcp=True,
+                                   reason=levels.OWN_MAIL, session=unproven))["decision_instance_id"]
+    second = json.loads(levels.hold("google_workspace__send_gmail_message", dict(mail), mcp=True,
+                                    reason=levels.OWN_MAIL, session=_ask_as(team["sam"])))["decision_instance_id"]
+    assert first != second
+    instance = ledger.get_decision_instance(second)
+    assert instance is not None and instance.approver_person_id == team["sam"].id
