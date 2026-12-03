@@ -287,6 +287,18 @@ def test_a_dropped_button_takes_what_wrapped_it() -> None:
     assert drop("- Pay the vendor: [Review](https://a.x/?card=9)", cards) == "- Pay the vendor"
 
 
+def test_each_link_on_a_line_goes_with_its_own_words() -> None:
+    cards = {5: ["Vendor invoice from Acme overdue", "Pay the Acme invoice"],
+             7: ["Site sign-in broken", "Reset the SSO config"]}
+    drop = card_refs.drop_misplaced_card_links
+    line = "- Sign-in: [Review](https://a.x/?card=7) and the Acme invoice [Review](https://a.x/?card=5)"
+    assert drop(line, cards) == "- Sign-in: and the Acme invoice [Review](https://a.x/?card=5)"
+    swapped = "- The site sign-in [Review](https://a.x/?card=5), the Acme invoice [Open](https://a.x/?card=7)"
+    assert drop(swapped, cards) == "- The site sign-in, the Acme invoice"
+    right = "- The site sign-in is broken [Review](https://a.x/?card=7), pay the Acme invoice [Open](https://a.x/?card=5)"
+    assert drop(right, cards) == right
+
+
 def test_text_without_card_links_comes_back_unchanged() -> None:
     assert card_refs.drop_misplaced_card_links("Quiet day.", {1: ["x"]}) == "Quiet day."
 

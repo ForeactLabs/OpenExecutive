@@ -204,6 +204,13 @@ _ANY_LINK = re.compile(
 _CARD_MD_LINK = re.compile(r"\s?\[([^\]\n]{1,40})\]\(([^)\s]*[?&]card=(\d+)[^)\s]*)\)")
 
 
+# The words a brief writes on a card's button (narrative.LINK_RULE and the
+# app's own buttons), told apart from a link on words of a sentence.
+_BUTTON_LABELS = frozenset({
+    "answer", "approve", "review", "read it", "open", "view", "skip", "do it", "send", "call",
+})
+
+
 def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
     """``text`` without any card link on a line that isn't about that card.
 
@@ -231,14 +238,28 @@ def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
         elif line.strip():
             above = prose
 
-        def keep(m: re.Match[str], prose: str = prose, line: str = line) -> str:
+        links = list(_CARD_MD_LINK.finditer(line))
+
+        def keep(m: re.Match[str], prose: str = prose, line: str = line,
+                 links: list[re.Match[str]] = links, link_only: bool = link_only) -> str:
             words = cards.get(int(m.group(3)))
-            if words is None or any(mentioned(w, prose) for w in words if w):
+            if words is None:
                 return m.group(0)
-            # A button at the end of the line ("[Review](…)", "[Read it](…)")
-            # goes with its link; inside a sentence ("Please [check the
-            # sign-in](…) first", "you can [approve](…) it") the words stay.
-            if not re.sub(r"[\W_]+", "", _CARD_MD_LINK.sub("", line[m.end():])):
+            if len(links) > 1 and not link_only:
+                # Several links on a line ("the invoice [Review](…), the
+                # sign-in [Open](…)"): each goes with the words since the one
+                # before it.
+                i = next(k for k, other in enumerate(links) if other.start() == m.start())
+                prose = line[links[i - 1].end() if i else 0: m.start()] + " " + m.group(1)
+            if any(mentioned(w, prose) for w in words if w):
+                return m.group(0)
+            # A button ("[Review](…)", "[Read it](…)"), or a link at the end
+            # of the line, goes with its link wherever it sits; inside a
+            # sentence ("Please [check the sign-in](…) first", "you can
+            # [approve](…) it") the words stay.
+            label = m.group(1).strip()
+            at_end = not re.sub(r"[\W_]+", "", _CARD_MD_LINK.sub("", line[m.end():]))
+            if at_end or (label[:1].isupper() and label.casefold() in _BUTTON_LABELS):
                 return ""
             return m.group(0)[: len(m.group(0)) - len(m.group(0).lstrip())] + m.group(1)
 
@@ -246,9 +267,10 @@ def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
         if link_only and not _CARD_MD_LINK.search(kept):
             continue  # a bullet that only held a dropped link goes with it
         if kept != line:
-            # What wrapped a dropped button goes too: "Pay the vendor ()."
-            # or "Pay the vendor —".
+            # What wrapped a dropped button goes too: "Pay the vendor ().",
+            # "Pay the vendor —", "the invoice , the sign-in".
             kept = re.sub(r"\s*\(\s*\)", "", kept)
+            kept = re.sub(r"\s+([,;])", r"\1", kept)
             kept = re.sub(r"(?:\s+[—–-]+|\s*:)(\s*[.!]?)\s*$", r"\1", kept)
         out.append(kept)
     return "\n".join(out)
