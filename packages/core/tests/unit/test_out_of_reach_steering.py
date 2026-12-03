@@ -145,3 +145,23 @@ async def test_a_job_given_too_much_says_which_limit_end_to_end() -> None:
     too_big = await python_job._gather_files({"text_files": {"big.txt": "x" * (25 * 2**20 + 1)}})
     assert isinstance(too_big, str)
     assert "too much to open here at once" in too_big
+
+
+async def test_a_drive_file_left_off_for_the_caps_says_which_limit(monkeypatch) -> None:
+    from openexecutive.orchestrator import file_refs
+    from openexecutive.workflows import python_job
+
+    async def one_too_big(raw, **_kw):
+        return file_refs.Files(items=[], skipped=1)
+
+    monkeypatch.setattr(file_refs, "resolve", one_too_big)
+    too_big = await python_job._gather_files({"files": ["drive:x"]})
+    assert isinstance(too_big, str) and "too much to open here at once" in too_big
+
+    async def sixteen(raw, **_kw):
+        items = [file_refs.FileItem(f"f{i}.txt", "text/plain", b"x", f"file:f{i}.txt") for i in range(10)]
+        return file_refs.Files(items=items, skipped=6)
+
+    monkeypatch.setattr(file_refs, "resolve", sixteen)
+    too_many = await python_job._gather_files({"files": [f"file:f{i}.txt" for i in range(16)]})
+    assert isinstance(too_many, str) and "at most 10" in too_many and "too much" not in too_many
