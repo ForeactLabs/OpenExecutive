@@ -314,7 +314,10 @@ def test_a_dismiss_needs_their_message_to_say_no(people: SimpleNamespace) -> Non
     assert alert_store.get_alert(alert_id).status == "unread"
 
 
-@pytest.mark.parametrize("text", ["skip it for now", "not now, what's the weather", "no, later", "hold it"])
+@pytest.mark.parametrize("text", [
+    "skip it for now", "not now, what's the weather", "no, later", "hold it",
+    "skip it until Monday", "skip this one, I will look tomorrow", "skip till next week",
+])
 def test_later_keeps_the_card(people: SimpleNamespace, text: str) -> None:
     alert_id = _alert()
     with _turn(people.principal, text):

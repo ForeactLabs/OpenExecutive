@@ -91,7 +91,13 @@ _DROP = re.compile(
 _NO_WORRIES = re.compile(r"\bno (?:problem|worries|prob)\b", re.IGNORECASE)
 # "Skip it for now", "later", "not now", "wait", "hold it": the card stays.
 # A plain "skip" is the card's own Skip button, so it drops it (``_DROP``).
-_KEEP = re.compile(r"\b(?:later|wait|hold|not now|for now|not yet|leave it|park it)\b", re.IGNORECASE)
+# So does a skip with a time on it ("skip it until Monday", "I'll look tomorrow").
+_KEEP = re.compile(
+    r"\b(?:later|wait|hold|not now|for now|not yet|leave it|park it|until|till|tomorrow|tonight|"
+    r"next (?:week|month)|this (?:afternoon|evening|week)|after (?:lunch|the)|in a (?:bit|while|minute|moment)|"
+    r"(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b",
+    re.IGNORECASE,
+)
 # Words too common to tie a yes to one card.
 _COMMON = frozenset(
     ["about", "after", "again", "also", "back", "been", "card", "from", "have", "into", "just", "like", "make", "more", "need", "needs", "over", "send", "sent", "some", "that", "their", "them", "then", "there", "they", "this", "today", "tomorrow", "want", "week", "what", "when", "will", "with", "your", "yours"]
