@@ -85,7 +85,8 @@ _TOO_MANY = (
 )
 _TOO_BIG = (
     f"the files are too large for one job (at most {_MAX_INPUT_BYTES // 2**20} MB in all). "
-    "To the person: that file is too big to open here"
+    f"To the person: that is too much to open here at once (at most {_MAX_INPUT_BYTES // 2**20} MB "
+    "in all), so a big file is too big on its own and a few small ones can go in fewer at a time"
 )
 
 
