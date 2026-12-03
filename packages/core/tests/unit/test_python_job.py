@@ -1122,3 +1122,8 @@ def test_an_approved_job_runs_in_its_chat_as_the_asker(
     out = json.loads(asyncio.run(tapped(held, None)))
     assert out["result"] == "2+2" and "saved" not in out and len(started) == 1
     assert seen[-1]["save_as"] is None and seen[-1]["read_outside"] and seen[-1]["from_mail"]
+    # Tapped with no chat kept (held outside a web chat): the same.
+    no_chat = {k: v for k, v in held.items() if k != "_chat"}
+    out = json.loads(asyncio.run(tapped(no_chat, 7)))
+    assert out["result"] == "2+2" and "saved" not in out and len(started) == 1
+    assert seen[-1]["save_as"] is None and seen[-1]["read_outside"] and seen[-1]["from_mail"]
