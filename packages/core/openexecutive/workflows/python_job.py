@@ -292,8 +292,15 @@ async def _read_head(stream: asyncio.StreamReader, limit: int) -> bytes:
 
 
 # Past the job's own limit, how long sending its files to the runner and
-# getting the results back may take before the job is given up on.
+# getting the results back may take before the job is given up on: a fixed
+# margin plus the most it may stream back (_MAX_STREAMED_BYTES) at a slow
+# but working rate, so only a runner that stops sending is cut off.
 RUNNER_MARGIN_S = 180.0
+SLOWEST_TRANSFER_BYTES_PER_S = 256 * 1024
+
+
+def _runner_deadline_s(timeout_s: float) -> float:
+    return timeout_s + RUNNER_MARGIN_S + _MAX_STREAMED_BYTES / SLOWEST_TRANSFER_BYTES_PER_S
 
 
 async def run_job(
@@ -326,9 +333,9 @@ async def run_job(
             result = await asyncio.wait_for(_run_remote(
                 settings.python_job_runner_url, settings.python_job_runner_key or "",
                 code, files, timeout_s=timeout_s, memory_mb=memory_mb, inputs=inputs, sites=sites,
-            ), timeout_s + RUNNER_MARGIN_S)
+            ), _runner_deadline_s(timeout_s))
         except TimeoutError:
-            logger.warning("python job: the runner didn't answer within %d s", int(timeout_s + RUNNER_MARGIN_S))
+            logger.warning("python job: the runner didn't answer within %d s", int(_runner_deadline_s(timeout_s)))
             return {"error": "the job didn't finish in time, so nothing came back from it",
                     "_usage": {"peak_mb": None, "cpu_ms": None}}
         if not result.pop("_run_locally", False):

@@ -537,7 +537,7 @@ def test_a_runner_that_never_finishes_is_given_up_on(monkeypatch: pytest.MonkeyP
     # httpx's limit is per read, so a reply that never ends needs a whole one.
     monkeypatch.setenv("PYTHON_JOB_RUNNER_URL", "https://runner.example.com/run")
     monkeypatch.setenv("PYTHON_JOB_RUNNER_KEY", "k-123")
-    monkeypatch.setattr(python_job, "RUNNER_MARGIN_S", 0.05)
+    monkeypatch.setattr(python_job, "_runner_deadline_s", lambda timeout_s: 0.1)
 
     async def never(*a: Any, **k: Any) -> dict[str, Any]:
         await asyncio.Event().wait()
@@ -546,6 +546,9 @@ def test_a_runner_that_never_finishes_is_given_up_on(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(python_job, "_run_remote", never)
     body = asyncio.run(python_job.run_job("1", {}, timeout_s=0.05))
     assert "didn't finish in time" in body["error"]
+    # The real deadline leaves room to stream the most a job may send back.
+    monkeypatch.undo()
+    assert python_job._runner_deadline_s(900) >= 900 + python_job._MAX_STREAMED_BYTES / (256 * 1024)
     assert body["_usage"] == {"peak_mb": None, "cpu_ms": None}
 
 
