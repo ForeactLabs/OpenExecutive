@@ -1757,7 +1757,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                   actions={streamingActions.length > 0 ? streamingActions : undefined}
                   status={liveSlot ?? undefined}
                   // A held step's card shows already; its Approve waits for the turn to end.
-                  approveDisabled
+                  lockApprove
                 />
               ) : (
                 liveSlot && (
@@ -1773,7 +1773,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                       {/* A step that waits shows its card at once, before the
                           reply has any words (the reply's own Message shows
                           it from then on). */}
-                      {heldNow.length > 0 && <ChatActionCards ids={heldNow} approveDisabled />}
+                      {heldNow.length > 0 && <ChatActionCards ids={heldNow} lockApprove />}
                     </div>
                   </div>
                 )

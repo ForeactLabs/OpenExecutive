@@ -228,11 +228,14 @@ export function ChatActionCards({
   ids,
   onApprove,
   approveDisabled,
+  lockApprove,
 }: {
   ids: number[];
   // A held step's Approve, sent through the chat so it carries on.
   onApprove?: (id: number, input?: Record<string, string>) => Promise<void> | void;
   approveDisabled?: boolean;
+  // The turn that held these is still running (ChatHeldActionCard).
+  lockApprove?: boolean;
 }) {
   const { cards, loaded, gone } = useActionCards();
   const shown = cards.filter((c) => ids.includes(c.decision_id));
@@ -253,7 +256,7 @@ export function ChatActionCards({
         <div key={id} data-decision-id={id}>
           <ChatMeetingCard id={id} />
           <ChatAppActionCard id={id} />
-          <ChatHeldActionCard id={id} onApprove={onApprove} approveDisabled={approveDisabled} />
+          <ChatHeldActionCard id={id} onApprove={onApprove} approveDisabled={approveDisabled} lockApprove={lockApprove} />
         </div>
       ))}
     </div>

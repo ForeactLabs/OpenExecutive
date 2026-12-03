@@ -95,11 +95,14 @@ test("a turn's held steps name their cards once each, in the order held", () => 
 test("a card shown while the turn still runs can't be approved until it ends", async () => {
   const { readFile } = await import("node:fs/promises");
   const src = (name) => readFile(new URL(`../src/components/${name}`, import.meta.url), "utf8");
-  // The held card is off whenever the chat says so, with or without a chat
-  // handler: the live slot and a streaming reply pass none.
+  // lockApprove turns Approve off with or without a chat handler (the live
+  // slot and a streaming reply pass none); approveDisabled alone still only
+  // stops an Approve that goes through the chat.
   const card = await src("ChatHeldActionCard.tsx");
-  assert.equal(card.match(/busy !== null \|\| approveDisabled\b/g)?.length, 2);
-  assert.ok(!card.includes("onApprove !== undefined && approveDisabled"));
+  assert.equal(
+    card.split("busy !== null || lockApprove || (onApprove !== undefined && approveDisabled)").length - 1,
+    2,
+  );
   const chat = await src("Chat.tsx");
-  assert.match(chat, /<ChatActionCards ids=\{heldNow\} approveDisabled \/>/);
+  assert.match(chat, /<ChatActionCards ids=\{heldNow\} lockApprove \/>/);
 });
