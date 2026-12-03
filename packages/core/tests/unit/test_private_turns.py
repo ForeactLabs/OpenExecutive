@@ -1954,3 +1954,29 @@ def test_steps_in_training_wait_on_one_card_shown_in_the_chat(roster: SimpleName
     assert card is not None and card.decision_class in HELD_STEP_CLASSES
     assert card.originating_session_id == "web-1"
     assert len(json.loads(card.proposed_payload_json)["steps"]) == 3
+
+
+def test_only_a_plain_app_call_waits_before_the_round(roster: SimpleNamespace) -> None:
+    """A call the gateway's own wrappers refuse or change (a raw booking with
+    people while the typed tool is on, a mailbox call) is never put on a card
+    before the round runs: Approve would carry it out past them. It is asked
+    at the call, as before."""
+    from openexecutive.orchestrator.executive import _plain_app_call, _step_of
+    from openexecutive.orchestrator.schedule_tools import set_session
+
+    booking = {"name": "google_workspace__manage_event",
+               "arguments": {"action": "create", "summary": "Sync", "attendees": ["dana@acme.example"]}}
+    mail = {"name": "google_workspace__send_gmail_message", "arguments": {"to": "x@acme.example", "body": "Hi"}}
+    rename = {"name": "google_workspace__update_drive_file", "arguments": {"file_id": "f1", "name": "Bill.pdf"}}
+
+    def plain(call: dict[str, Any], *, booking_offered: bool) -> bool:
+        tu = {"id": "tu-1", "name": "call_tool", "input": call}
+        tool, step, _ = _step_of(tu)
+        assert step is not None
+        return _plain_app_call(tu, tool, step, booking_offered=booking_offered)
+
+    with set_session(_principal_web(roster)):
+        assert plain(booking, booking_offered=True) is False
+        assert plain(booking, booking_offered=False) is True
+        assert plain(mail, booking_offered=False) is False
+        assert plain(rename, booking_offered=True) is True

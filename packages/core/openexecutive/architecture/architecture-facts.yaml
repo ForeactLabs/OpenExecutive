@@ -1057,7 +1057,9 @@ routing:
     Executive asks take_the_lead.asked_wait before a round runs, next to the levels check, and
     puts the round's calls of one tool held for one reason on one card (take_the_lead.hold with
     more; carry_out runs each in order); _asked still checks a call that reaches its tool another
-    way (a script's). The chat's approve carries In training's "and on its own next time"
+    way (a script's), and so does a connected app's call the gateway's own wrappers decide first
+    (a mailbox call, a raw booking with people, a follow-up's message to its setter:
+    executive._plain_app_call), since Approve carries out the call past them. The chat's approve carries In training's "and on its own next time"
     (POST /chat approve_allow -> approve_in_chat -> edits.allow). WHY: the chat drew only
     department_action, so six renames held In training made six Today cards and nothing under
     the reply, while the model was told the card was in the chat.

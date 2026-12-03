@@ -392,6 +392,23 @@ def _step_of(tu: dict[str, Any]) -> tuple[str, dict[str, Any] | None, bool]:
     return name, tool_input if isinstance(tool_input, dict) else None, False
 
 
+def _plain_app_call(tu: dict[str, Any], tool: str, tool_input: dict[str, Any], *, booking_offered: bool) -> bool:
+    """Whether a connected app's call reaches its tool as asked, with none of
+    the wrappers around the gateway's ``call_tool`` (``teammate_mail.
+    guard_call_tool``, ``calendar_tools.typed_booking_only``,
+    ``setter_message.call_tool_for``) refusing, changing or keeping it: only
+    such a call may wait on a card before the round runs, since Approve
+    carries out the call as the card holds it."""
+    from openexecutive.orchestrator.calendar_tools import raw_booking_refusal
+    from openexecutive.orchestrator.teammate_mail import is_mail_call
+
+    if is_mail_call(tool, tool_input):
+        return False
+    if booking_offered and raw_booking_refusal(tu["input"]) is not None:
+        return False
+    return setter_message.setter_of(current_session.get()) is None
+
+
 def _log_value(tool_name: str, value: Any) -> str:
     """A tool's input or result for the process log, which is not private to
     anyone: withheld for the tools that read the speaker's own mailbox or
@@ -3398,6 +3415,11 @@ class Executive:
                         continue
                     step_tool, step_input, step_mcp = _step_of(tu)
                     if step_input is None or (not step_mcp and step_tool in MCP_TOOL_NAMES):
+                        continue
+                    if step_mcp and not _plain_app_call(tu, step_tool, step_input, booking_offered=booking_offered):
+                        # The gateway's own wrappers decide these first (a
+                        # mailbox call, a raw booking, a follow-up's message
+                        # to its setter): asked at the call, as before.
                         continue
                     hit = take_the_lead.asked_wait(step_tool, step_input, mcp=step_mcp)
                     if hit is not None:
