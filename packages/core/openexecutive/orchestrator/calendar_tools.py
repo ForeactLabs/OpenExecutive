@@ -581,7 +581,7 @@ def _propose_via_decision_alert(
             source=DECISION_ALERT_SOURCE,
             external_id=external_id,
             severity=severity,
-            headline=f"Approve meeting: {title}"[:160],
+            headline=f"Meeting to book: {title}"[:160],
             body=body,
             suggested_action=f'Book "{title}" for {start}.',
             topic_tags=[
