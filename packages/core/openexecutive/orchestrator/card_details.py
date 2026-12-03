@@ -32,7 +32,7 @@ NO = "Skip"
 # "Call Dana Ruiz") and the word its button says.
 _YES_BY_ORDER: tuple[tuple[str, str], ...] = (
     ("Send", "Send"), ("Email", "Send"), ("Text", "Send"), ("Message", "Send"), ("Reply", "Send"),
-    ("Forward", "Send"), ("Post", "Send"), ("Call", "Call"), ("Open", "Open it"),
+    ("Forward", "Send"), ("Post", "Send"), ("Call", "Call"), ("Open", "Open it"), ("Book", "Book it"),
 )
 
 # Who a Google Workspace call runs as: always the Executive's own account,
@@ -661,12 +661,12 @@ def _why(payload: dict[str, Any], steps: list[dict[str, Any]]) -> list[dict[str,
 
 def yes_word(line: str, *, steps: int = 1) -> str:
     """What the yes button says on the card of a step whose line is ``line``:
-    the step's own verb ("Send" for "Email Leo Park", "Call", "Open it"),
-    else "Do it". A card of several steps says how many ("Send all 3")."""
+    the step's own verb ("Send" for "Email Leo Park", "Call", "Open it",
+    "Book it"), else "Do it". A card of several steps says how many ("Send all 3")."""
     first = (line or "").strip().split(None, 1)[0].rstrip(":") if (line or "").strip() else ""
     word = next((yes for order, yes in _YES_BY_ORDER if first == order), YES)
     if steps > 1:
-        return f"{'Do' if word in (YES, 'Open it') else word} all {steps}"
+        return f"{'Do' if word == 'Open it' else word.removesuffix(' it')} all {steps}"
     return word
 
 

@@ -638,6 +638,9 @@ def test_the_yes_button_says_the_steps_own_verb() -> None:
     assert card_details.yes_word("") == "Do it"
     assert card_details.yes_word("Email Leo Park", steps=3) == "Send all 3"
     assert card_details.yes_word("Rename a file", steps=2) == "Do all 2"
+    assert card_details.yes_word('Book "Q3 sync" for Dec 4, 2:00 PM.') == "Book it"
+    assert card_details.yes_word("Book the Leo call", steps=3) == "Book all 3"
+    assert card_details.yes_word("Open the pricing page", steps=2) == "Do all 2"
     assert (card_details.YES, card_details.NO) == ("Do it", "Skip")
     # The served step carries it, from its own title.
     shown = card_details.served({
