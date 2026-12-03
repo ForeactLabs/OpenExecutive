@@ -182,7 +182,7 @@ async def write(person: Person, now: datetime | None = None) -> TeammateBrief | 
         text=text, fingerprint=fingerprint,
         items={
             **brief_items.item_states(data, rendered, told, text),
-            **brief_requests.told_states(pid, told, text),
+            **brief_requests.told_states(pid, told, text, rendered=rendered),
         },
     )
 

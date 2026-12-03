@@ -312,6 +312,7 @@ def told_states(
     told: dict[str, str] | None,
     said: str | None,
     *,
+    rendered: str | None = None,
     now: datetime | None = None,
     db_path: Path | None = None,
 ) -> dict[str, str]:
@@ -319,7 +320,9 @@ def told_states(
     keyed by :func:`ask_key`, to keep with the brief's other items: one
     told before (while it is still in force), and one the brief as ``said``
     mentions. A line the brief left out stays untold, so the next one says
-    it. Never raises."""
+    it. With ``rendered`` (the context the brief was written from), only a
+    line that context showed: one filed while the brief was being written
+    was never in front of it. Never raises."""
     if person_id is None:
         # A brief that rendered no one's lines (not their delivery alone)
         # keeps what was told, or the next one would retell it.
@@ -329,7 +332,8 @@ def told_states(
         if r.person_id != person_id or r.kind == KIND_LEAVE_OUT:
             continue
         key = ask_key(r.id)
-        if key in (told or {}) or _told_in(r.text, said):
+        shown = rendered is None or r.text in rendered
+        if key in (told or {}) or (shown and _told_in(r.text, said)):
             out[key] = "told"
     return out
 

@@ -70,6 +70,13 @@ def test_a_short_line_can_be_told(tmp_path: Path) -> None:
     assert told == {brief_requests.ask_key(rid): "told"}
 
 
+def test_a_line_the_context_never_showed_stays_untold(tmp_path: Path) -> None:
+    db = tmp_path / "br.db"
+    _raise(db, "You said the Acme invoice was paid. Want me to close it?")
+    said = "- The Acme invoice card is still open."
+    assert brief_requests.told_states(1, {}, said, rendered="NEEDS YOU: Acme invoice", db_path=db) == {}
+
+
 def test_a_leave_out_line_is_never_told_away(tmp_path: Path) -> None:
     db = tmp_path / "br.db"
     rid = _raise(db, "the Halcyon renewal", kind=brief_requests.KIND_LEAVE_OUT)

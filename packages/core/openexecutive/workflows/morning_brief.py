@@ -516,6 +516,7 @@ class MorningBriefWorkflow(Workflow):
                     # The lines raised from their chats it told: said once.
                     **brief_requests.told_states(
                         today_route.principal_id() if private_ok else None, told, artifact_text,
+                        rendered=rendered,
                     ),
                 },
             },
