@@ -136,17 +136,26 @@ def _domain_entry(domain: Any) -> tuple[str, str]:
     return host, url.path.rstrip("/")
 
 
-def _in_domains(url: str, host: str, domains: list[str]) -> bool:
+def _in_domains(url: str, host: str, domains: list[str], *, any_case: bool = False) -> bool:
     """Whether ``url`` (its ``host`` and path) is under one of ``domains``,
-    an entry with a path only covering that path and what is below it."""
+    an entry with a path only covering that path and what is below it.
+    Repeated slashes in the path count as one; ``any_case`` also compares
+    the path without regard to case (for the blocked list, so ``/Private``
+    or ``//private`` is still under ``/private``)."""
     try:
         path = httpx.URL(url).path
     except (httpx.InvalidURL, ValueError):
         path = ""
+    path = re.sub(r"/{2,}", "/", path)
+    if any_case:
+        path = path.lower()
     for domain in domains:
         d, prefix = _domain_entry(domain)
         if not d or not (host == d or host.endswith("." + d)):
             continue
+        prefix = re.sub(r"/{2,}", "/", prefix)
+        if any_case:
+            prefix = prefix.lower()
         if not prefix or path == prefix or path.startswith(prefix + "/"):
             return True
     return False
@@ -165,7 +174,8 @@ def _domain_ok(url: str) -> bool:
     allowed = list(settings.web_search_allowed_domains or [])
     if allowed and not _in_domains(url, host, allowed):
         return False
-    return not _in_domains(url, host, list(settings.web_search_blocked_domains or []))
+    blocked = list(settings.web_search_blocked_domains or [])
+    return not _in_domains(url, host, blocked, any_case=True)
 
 
 def _address(raw: Any) -> str | None:

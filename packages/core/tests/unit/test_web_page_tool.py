@@ -300,6 +300,14 @@ def test_a_domain_list_entry_with_a_path_covers_only_that_path(monkeypatch: pyte
     assert web_page_tool._domain_ok("https://shop.example/desks") is True
 
 
+def test_a_blocked_path_entry_still_covers_doubled_slashes_and_other_case(monkeypatch: pytest.MonkeyPatch) -> None:
+    _settings(monkeypatch, blocked=["example.com/private"])
+    assert web_page_tool._domain_ok("https://example.com//private/x") is False
+    assert web_page_tool._domain_ok("https://example.com/Private/x") is False
+    assert web_page_tool._domain_ok("https://example.com/PRIVATE") is False
+    assert web_page_tool._domain_ok("https://example.com/public") is True
+
+
 @pytest.mark.parametrize("entry", ["https://competitor.example", "*.competitor.example", "HTTP://competitor.example/"])
 def test_a_domain_list_entry_written_as_an_address_or_wildcard_still_matches(
     monkeypatch: pytest.MonkeyPatch, entry: str
