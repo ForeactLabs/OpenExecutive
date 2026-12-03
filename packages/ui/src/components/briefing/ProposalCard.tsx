@@ -52,6 +52,7 @@ export default function ProposalCard({
   onApproveWithEdits,
   onAnswer,
   onClosed,
+  onRead,
   busy = false,
   defaultBodyExpanded = false,
   emphasized = false,
@@ -72,6 +73,9 @@ export default function ProposalCard({
   onAnswer?: (p: ProposalItem, answer: string) => Promise<void>;
   // Other cards something said on this one closed (a correction to a watch).
   onClosed?: (alertIds: number[]) => void;
+  // A card that opening reads (`view.clears_on_open`) was opened (true) or
+  // closed again (false), so Home keeps it in place while it is read.
+  onRead?: (p: ProposalItem, open: boolean) => void;
   busy?: boolean;
   // Show the whole body while closed (no clamp) — the first card in the
   // queue, so its full text reads without a click.
@@ -313,9 +317,13 @@ export default function ProposalCard({
         <button
           type="button"
           onClick={() => {
-            // Opening a card that is only to know reads it: it stays here
-            // for now and is in Tidied up, with Undo, on the next load.
-            if (!expanded && view?.clears_on_open) void markCardSeen(proposal.alert_id);
+            // Opening a card that is only to know reads it: it stays here,
+            // open, while it is read (a refresh doesn't take it away), and
+            // is in Tidied up, with Undo, once it is closed.
+            if (view?.clears_on_open) {
+              if (!expanded) void markCardSeen(proposal.alert_id);
+              onRead?.(proposal, !expanded);
+            }
             setExpanded((v) => !v);
           }}
           aria-expanded={expanded}
