@@ -587,8 +587,10 @@ def test_a_topic_made_by_mistake_becomes_a_focus_area(roster: dict[str, Any]) ->
     assert area is not None and area["focus"] and area["chat_count"] == 1
     # Notes with no room left say so rather than report what was cut.
     full = "Gate code\n" + "x" * (chat_topics.MAX_NOTES_CHARS - 10)
+    # Replacing notes throws the old ones away: a delete, so Balanced asks.
     out = _run(app_control.handle_do_in_app, {"action": "replace_focus_area_notes", "id": tid, "value": full}, session)
-    assert out["status"] == "done", out
+    assert out.get("card", "").startswith("Replace the notes on “Rental” with: "), out
+    chat_topics.set_notes(owner.id, int(tid), full)
     out = _run(app_control.handle_do_in_app, {"action": "add_focus_area_notes", "id": tid, "value": "more"}, session)
     assert out.get("status") != "done", out
     assert (chat_topics.focus_area(owner.id, int(tid)) or {})["notes"] == full
