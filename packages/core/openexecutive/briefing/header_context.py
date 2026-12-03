@@ -523,8 +523,11 @@ def _on_line(line: str, sender: tuple[str, ...]) -> bool:
     one of its words, capitalised ("Sync with Pat" has Pat Kim; "rates
     price in" has no Sarah Price)."""
     caps = _caps(line)
-    if _sender(line):
-        return _whole(caps, sender)
+    own = _sender(line)
+    if own:
+        # Read the way ``_sender`` reads a name: capitalised words only, so
+        # "Anna van Dijk" is ("anna", "dijk") on its own line too.
+        return own == sender or _whole([w for w in caps if w], sender)
     return any(w in caps for w in sender)
 
 

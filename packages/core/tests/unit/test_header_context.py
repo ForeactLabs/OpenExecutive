@@ -700,3 +700,13 @@ def test_a_shared_first_name_or_a_lowercase_word_is_not_the_person() -> None:
     assert drop_misnamed_points("- **Sarah Price's note** — rates rise. [M4]\n", context) == ""
     kept = "- **Pat Kim's order** — status asked. [M1]\n"
     assert drop_misnamed_points(kept, context) == kept.rstrip("\n")
+
+
+def test_a_name_with_a_lowercase_particle_is_on_its_own_line() -> None:
+    context = (
+        "MOVED TODAY (since 9):\n"
+        "[M1] Mail or chat in: [09:02] email from Anna van Dijk: Lease terms\n"
+    )
+    for draft in ("- **Anna's lease terms** — revised terms are in. [M1]\n",
+                  "- **Anna van Dijk's terms** — revised. [M1]\n"):
+        assert drop_misnamed_points(draft, context) == draft.rstrip("\n")
