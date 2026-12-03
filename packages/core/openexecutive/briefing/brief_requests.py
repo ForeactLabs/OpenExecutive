@@ -303,7 +303,10 @@ def in_force_key(person_id: int | None, *, db_path: Path | None = None) -> str:
         try:
             row = conn.execute(
                 # A leave-out line asks a brief to say less: never news.
-                f"SELECT MAX(id) FROM {TABLE} WHERE person_id IS ? AND kind != ?",  # noqa: S608
+                # One taken back is not news either; one that expired was
+                # in force for a brief already, so it still counts.
+                f"SELECT MAX(id) FROM {TABLE} WHERE person_id IS ? AND kind != ? "  # noqa: S608
+                "AND removed_at IS NULL",
                 (person_id, KIND_LEAVE_OUT),
             ).fetchone()
         finally:

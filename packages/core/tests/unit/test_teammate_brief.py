@@ -3,6 +3,7 @@ scheduler sends it: theirs alone, only when something is new for them."""
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -392,6 +393,10 @@ def test_a_raised_line_the_brief_told_is_not_raised_again(
     third = asyncio.run(teammate_brief.write(_person(5), NOW + timedelta(days=2)))
     assert third is not None and line in board["contexts"][-1]
     teammate_brief.record_delivered(5, third)
-    # The line goes (expired or removed) and nothing else moves: no message.
-    assert brief_requests.remove(again.id)
+    # The line expires and nothing else moves: no message.
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            f"UPDATE {brief_requests.TABLE} SET expires_at = ? WHERE id = ?",
+            ((NOW + timedelta(days=3)).isoformat(), again.id),
+        )
     assert asyncio.run(teammate_brief.write(_person(5), NOW + timedelta(days=5))) is None

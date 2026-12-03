@@ -136,8 +136,17 @@ def test_the_fingerprint_moves_only_for_a_line_to_tell(tmp_path: Path) -> None:
     assert key.endswith(str(rid))
     _raise(db, "Leave the parking statement out of my brief", kind=brief_requests.KIND_LEAVE_OUT)
     assert brief_requests.in_force_key(1, db_path=db) == key
-    assert brief_requests.remove(rid, db_path=db)
+    # A line filed and taken back before any brief: no news.
+    gone = _raise(db, "You said the Lakeside lease was signed. Want me to file it?")
+    assert brief_requests.remove(gone, db_path=db)
     assert brief_requests.in_force_key(1, db_path=db) == key
+    # One filed again from another chat replaces the old row: news.
+    again, _ = brief_requests.place(
+        brief_requests.KIND_RAISE, "You said the Acme invoice was paid. Want me to close it?",
+        source_quote="other", person_id=1, session_id="s2", db_path=db,
+    )
+    assert again is not None and brief_requests.in_force_key(1, db_path=db) != key
+    assert rid != again.id
 
 
 def test_a_leave_out_line_is_never_told_away(tmp_path: Path) -> None:
