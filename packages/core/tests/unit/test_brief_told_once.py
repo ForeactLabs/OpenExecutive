@@ -161,6 +161,12 @@ def test_a_card_named_by_its_headline_as_the_link_keeps_it(monkeypatch: pytest.M
     assert card_refs.drop_misplaced_card_links(text, cards) == text
 
 
+def test_a_dropped_link_inside_a_sentence_keeps_its_words() -> None:
+    cards = {824: ["Open Executive v0.8.1 release notes", "Review the notes"]}
+    text = "Please [check the site sign-in](https://a.x/?card=824) before 10am."
+    assert card_refs.drop_misplaced_card_links(text, cards) == "Please check the site sign-in before 10am."
+
+
 def test_text_without_card_links_comes_back_unchanged() -> None:
     assert card_refs.drop_misplaced_card_links("Quiet day.", {1: ["x"]}) == "Quiet day."
 
