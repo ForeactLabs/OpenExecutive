@@ -107,3 +107,8 @@ def test_the_reply_goes_through_the_unattended_gate_too(monkeypatch: pytest.Monk
     # take_the_lead's gate (Your rules, Careful, In training, the level).
     sent, _ = _run(monkeypatch, outside_mode.TRUST, "c1", gate=True)
     assert [s["conversation_id"] for s in sent] == ["c1"]
+
+
+def test_balanced_still_waits_with_the_unattended_gate_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent, result = _run(monkeypatch, outside_mode.OUTSIDERS, "c1", gate=True)
+    assert sent == [] and result["status"] == "waiting_for_approval"
