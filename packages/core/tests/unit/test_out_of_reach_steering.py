@@ -133,3 +133,15 @@ def test_a_job_with_too_much_says_the_limits_in_words_for_the_person() -> None:
     too_many = python_job._too_much(12)
     assert "at most 10" in too_many and "too big" not in too_many
     assert "sandbox" not in python_job.TOOL_DEFINITION["description"].lower()
+
+
+async def test_a_job_given_too_much_says_which_limit_end_to_end() -> None:
+    from openexecutive.workflows import python_job
+
+    too_many = await python_job._gather_files({"text_files": {f"f{i}.txt": "x" for i in range(11)}})
+    assert isinstance(too_many, str)
+    assert "at most 10" in too_many and "too big" not in too_many
+
+    too_big = await python_job._gather_files({"text_files": {"big.txt": "x" * (25 * 2**20 + 1)}})
+    assert isinstance(too_big, str)
+    assert "too much to open here at once" in too_big
