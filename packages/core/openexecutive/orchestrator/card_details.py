@@ -21,6 +21,9 @@ from openexecutive.memory import workspace_settings
 # A served payload keeps a field's value up to this long; longer (a file's
 # bytes) is left out of what the page downloads. Approve reads the stored row.
 SERVED_MAX = 20_000
+# The detail that quotes the other side on a reply's card: their words, so a
+# page that prints details as lines sets them apart (``channel_cards``).
+THEY_WROTE = "They wrote"
 
 # Who a Google Workspace call runs as: always the Executive's own account,
 # which the gateway checks (``_check_acting_account``). For any other app it
@@ -646,15 +649,25 @@ def _why(payload: dict[str, Any], steps: list[dict[str, Any]]) -> list[dict[str,
     return [{"field": "The amount it saw", "value": f"“{quote}”"}] if quote else []
 
 
-def served(payload: dict[str, Any]) -> dict[str, Any]:
+def served(payload: dict[str, Any], *, reader_id: int | None = None) -> dict[str, Any]:
     """A held step's payload as a page reads it: its details in plain words
     (cards held before this read raw), its title naming the file it works
     on, and no field long enough to be a file's bytes. Approve never reads
-    this copy."""
+    this copy. What the other side wrote on a text reply is the phone
+    owner's private messages: the card keeps only which texts (``replying_to``),
+    and their words are read here, as kept now, only for that person
+    (``reader_id`` equal to ``acting_for``); no one when the reader isn't
+    known, and nothing once the texts are no longer kept."""
     tool_input = payload.get("input")
     if not isinstance(tool_input, dict):
         return payload
     out = dict(payload)
+    they_wrote = ""
+    if reader_id is not None and reader_id == payload.get("acting_for") and payload.get("replying_to"):
+        with contextlib.suppress(Exception):
+            from openexecutive.orchestrator.text_tools import they_wrote as words_of
+
+            they_wrote = words_of(reader_id, payload.get("replying_to"))
     steps = held_steps(payload)
     out["details"] = plain_steps(str(payload.get("tool") or ""), steps) + _why(payload, steps)
     to_words = payload.get("to_words")
@@ -664,6 +677,9 @@ def served(payload: dict[str, Any]) -> dict[str, Any]:
             {**d, "value": to_words.strip()} if isinstance(d, dict) and d.get("field") == "To" else d
             for d in out["details"]
         ]
+    if they_wrote.strip():
+        # A reply shows what it answers first, then the reply.
+        out["details"] = [{"field": THEY_WROTE, "value": they_wrote.strip()}, *out["details"]]
     with contextlib.suppress(Exception):
         out.update(_named(payload, tool_input))
 
@@ -864,6 +880,60 @@ def stack_of(payload: dict[str, Any]) -> tuple[str, str]:
         return stack, line
     except Exception:
         return "", ""
+
+
+# A field ``step_words`` keeps: one short value.
+_STEP_VALUE_MAX = 90
+# The fields that say what a step is (by their plain label): who, where,
+# when, which thing. Anything else (a call's brief, a message, notes) is the
+# step's working, left out however short.
+_STEP_FIELDS = frozenset({
+    "Who", "To", "Cc", "Bcc", "Guests", "With", "Subject", "Title", "Name", "File name", "File",
+    "Doc", "Sheet", "Slides", "Folder", "When", "At", "Start", "End", "Where", "Owner",
+    "Assigned to", "For",
+})
+_STEP_WORDS_MAX = 240
+
+
+def step_words(payload: dict[str, Any], zone: tzinfo | None = None) -> str:
+    """What a held step does, in one line of its short fields
+    ("Who: Logan Brooks; To: (605) 555-0147; At: Thu Dec 3, 10:30 AM"), so
+    a summary of the card can say what the decision is. A date and time
+    reads in the company's time zone; only the fields that say what it is
+    (``_STEP_FIELDS``) are kept, and none long or many-line. "" when nothing short is there."""
+    tool, tool_input = payload.get("tool"), payload.get("input")
+    if not isinstance(tool, str) or not isinstance(tool_input, dict):
+        return ""
+    zone = zone or workspace_settings.get_user_timezone()
+    parts: list[str] = []
+    for row in plain(tool, tool_input):
+        value = row.get("value")
+        if not isinstance(value, str) or row.get("field") not in _STEP_FIELDS:
+            continue
+        shown = when(value, zone=zone) or " ".join(value.split())
+        if not shown or "\n" in value.strip() or len(shown) > _STEP_VALUE_MAX:
+            continue
+        parts.append(f"{row.get('field')}: {shown}")
+    line = "; ".join(parts)
+    return line if len(line) <= _STEP_WORDS_MAX else line[: _STEP_WORDS_MAX - 1].rstrip() + "…"
+
+
+def held_payload(decision_id: int, *, viewer_id: int | None, principal: bool) -> dict[str, Any] | None:
+    """A held step's stored payload by its decision, for a reader who may
+    open that decision as ``GET /decisions/{id}`` would let them
+    (``api.routes.decisions.shown_to``). None for anyone else, or when it
+    can't be read."""
+    from openexecutive.api.routes.decisions import shown_to
+    from openexecutive.memory.decision_ledger import get_decision_instance
+
+    try:
+        instance = get_decision_instance(decision_id)
+        if instance is None or not shown_to(instance, viewer_id, principal=principal):
+            return None
+        payload = json.loads(instance.proposed_payload_json or "")
+    except Exception:
+        return None
+    return payload if isinstance(payload, dict) else None
 
 
 def held_top(decision_id: int, viewer_id: int | None) -> dict[str, str] | None:
