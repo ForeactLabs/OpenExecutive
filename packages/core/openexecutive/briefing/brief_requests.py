@@ -275,6 +275,36 @@ def render_parts(
     return raise_block, leave_block
 
 
+# Words every raised line shares ("You said …", "Want me to …", "I can't
+# confirm …"): a brief about anything else has them too, so they never count
+# toward telling a line.
+_ASK_BOILERPLATE = frozenset({
+    "said", "says", "want", "wants", "would", "could", "should", "confirm",
+    "confirmed", "check", "checked", "can't", "cannot", "didn't", "hadn't",
+    "haven't", "wasn't", "isn't", "never", "still", "correction", "from",
+    "your", "chat", "that", "this", "them", "they", "their", "with", "about",
+    "have", "been", "were", "what", "when", "which", "into", "over", "there",
+    "just", "only", "also", "it's", "i've", "you'd", "you've", "will", "done",
+    "told", "tell", "like", "more", "some", "make", "made", "right", "know",
+})
+_WORD = re.compile(r"[a-z][a-z'-]{3,}")
+
+
+def _told_in(text: str, said: str | None) -> bool:
+    """Whether the brief as ``said`` told this line: most of its own words
+    (the ones its kind of line doesn't share), at least two. A loose match
+    let an unrelated "Sam said … Want me to …" mark a line told, and it was
+    then never raised."""
+    if not said:
+        return False
+    words = {w for w in _WORD.findall(text.lower()) if w not in _ASK_BOILERPLATE}
+    if not words:
+        return False
+    lowered = said.lower()
+    hits = sum(1 for w in words if re.search(rf"(?<![a-z]){re.escape(w)}", lowered))
+    return hits >= max(2, -(-len(words) * 3 // 5))
+
+
 def told_states(
     person_id: int | None,
     told: dict[str, str] | None,
@@ -290,14 +320,12 @@ def told_states(
     it. Never raises."""
     if person_id is None:
         return {}
-    from openexecutive.briefing.brief_items import mentioned
-
     out: dict[str, str] = {}
     for r in active(now=now, db_path=db_path):
         if r.person_id != person_id or r.kind == KIND_LEAVE_OUT:
             continue
         key = ask_key(r.id)
-        if key in (told or {}) or mentioned(r.text, said):
+        if key in (told or {}) or _told_in(r.text, said):
             out[key] = "told"
     return out
 

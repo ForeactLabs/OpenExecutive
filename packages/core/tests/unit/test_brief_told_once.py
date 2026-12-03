@@ -47,6 +47,17 @@ def test_a_line_the_brief_left_out_stays_untold(tmp_path: Path) -> None:
     assert brief_requests.told_states(1, {}, "**Do today**\n1. Sign the lease.", db_path=db) == {}
 
 
+def test_an_unrelated_brief_with_the_same_boilerplate_tells_nothing(tmp_path: Path) -> None:
+    db = tmp_path / "br.db"
+    _raise(db, "You said the vendor invoice was handled. Want me to close it?")
+    _raise(db, "I can't confirm a web search ran for the hiring tips. Want me to search and check them?")
+    said = (
+        "- Sam said the launch post is flat. Want me to nudge him?\n"
+        "- I can't confirm the search for venues ran. Want me to check?"
+    )
+    assert brief_requests.told_states(1, {}, said, db_path=db) == {}
+
+
 def test_a_leave_out_line_is_never_told_away(tmp_path: Path) -> None:
     db = tmp_path / "br.db"
     rid = _raise(db, "the Halcyon renewal", kind=brief_requests.KIND_LEAVE_OUT)
@@ -159,13 +170,19 @@ def test_a_note_days_past_its_date_is_asked_about_and_names_nobody(monkeypatch: 
     monkeypatch.setattr(history, "due_notes", lambda *_a, **_k: [note])
     block = history_brief.due_soon_block(1, date(2026, 12, 3))
     assert "overdue since 2026-11-29, ask if it happened:" in block.text
-    assert "(names nobody: never say who it is with)" in block.text
+    assert "(don't guess who 'him', 'her' or 'them' is)" in block.text
 
     yesterday = SimpleNamespace(**{**note.__dict__, "due_date": "2026-12-02", "counterpart": "Sam Rivera"})
     monkeypatch.setattr(history, "due_notes", lambda *_a, **_k: [yesterday])
     block = history_brief.due_soon_block(1, date(2026, 12, 3))
     assert "overdue since 2026-12-02: " in block.text
-    assert "ask if it happened" not in block.text and "names nobody" not in block.text
+    assert "ask if it happened" not in block.text and "don't guess who" not in block.text
+
+    # A note whose own words name the person isn't marked.
+    named = SimpleNamespace(**{**note.__dict__, "counterpart": "", "quote": "I'll send the price list to Dana on Friday",
+                               "summary": "Said they will send Dana the price list."})
+    monkeypatch.setattr(history, "due_notes", lambda *_a, **_k: [named])
+    assert "don't guess who" not in history_brief.due_soon_block(1, date(2026, 12, 3)).text
 
 
 # --------------------------------------------------------------------------- #

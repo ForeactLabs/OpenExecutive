@@ -16,6 +16,7 @@ rests on, quoted as data. Never raises; logs codes, never text.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -30,6 +31,8 @@ TODAY_KINDS: tuple[str, ...] = ("promised", "agreed", "asked", "declined")
 # How far back an overdue note still shows, and how far ahead "due soon" looks.
 OVERDUE_DAYS = 7
 AHEAD_DAYS = 7
+# "with him", "to her": a person the note leaves unnamed.
+_BARE_PRONOUN = re.compile(r"\b(?:him|her|them)\b", re.IGNORECASE)
 # A note this many days past its date is asked about ("did it happen?").
 ASK_AFTER_DAYS = 1
 MAX_LINES = 8
@@ -131,9 +134,9 @@ def due_soon_block(person_id: int, today: date) -> NotesBlock:
             # tomorrow", five days on, became today's meeting).
             lead = f"overdue since {due}, ask if it happened: "
         line = note_line(note, lead=lead)
-        if not _clean(note.counterpart, 120):
+        if not _clean(note.counterpart, 120) and _BARE_PRONOUN.search(f"{note.quote} {note.summary}"):
             # "with him": nobody is named, and the brief guessed who.
-            line += " (names nobody: never say who it is with)"
+            line += " (don't guess who 'him', 'her' or 'them' is)"
         lines.append(line)
         keys.append((note.id, state))
     return NotesBlock("\n".join(lines), sorted(keys))

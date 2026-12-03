@@ -213,7 +213,7 @@ def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
     card's link when it mentions the card (``brief_items.mentioned``); a
     card not in ``cards`` is left as it is. Text with nothing to drop comes
     back unchanged."""
-    from openexecutive.briefing.brief_items import mentioned
+    from openexecutive.briefing.brief_items import _mentioned as mentioned
 
     if not cards or "card=" not in (text or ""):
         return text
