@@ -543,8 +543,8 @@ def drop_misnamed_points(text: str, context: str) -> str:
                 # line may name "Pat" where the mail said "Pat Kim".
                 if names and not any(w in said for s in names for w in s):
                     logger.info(
-                        "header: dropped a point naming %s, who its lines don't name",
-                        ", ".join(" ".join(s) for s in names),
+                        "header: dropped a point citing %s under a name those lines don't have",
+                        " ".join(cited),
                     )
                     continue
         out.extend(block)

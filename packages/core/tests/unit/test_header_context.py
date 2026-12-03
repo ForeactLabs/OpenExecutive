@@ -650,3 +650,13 @@ def test_one_word_of_a_senders_name_is_not_a_name() -> None:
     # The whole name, or a first name as a possessive, still counts.
     assert drop_misnamed_points("- **Sarah Price's rates** — new rates. [M2]\n", context) == ""
     assert drop_misnamed_points("- **Sarah's rates** — new rates. [M2]\n", context) == ""
+
+
+def test_a_common_noun_sender_is_not_a_name() -> None:
+    context = (
+        "MOVED TODAY (what happened or came due today):\n"
+        "[M1] Mail or chat in: [04:57] email from Finance Team: invoice\n"
+        "[M2] Meeting: Quarterly Business Review at 2 PM.\n"
+    )
+    draft = "- **Finance review** — the QBR deck is due. [M2]\n- **Team offsite** — plan it. [M2]\n"
+    assert drop_misnamed_points(draft, context) == draft.rstrip("\n")
