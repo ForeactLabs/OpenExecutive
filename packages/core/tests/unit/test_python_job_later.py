@@ -373,3 +373,53 @@ def test_a_long_jobs_files_keep_the_asking_turns_mail_mark(
 
     asyncio.run(go())
     assert marks == [True]
+
+
+def test_when_the_turn_after_fails_the_plain_words_are_posted(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.memory.session_store import create_session, load_messages
+
+    create_session("chat-1", "Chat", "2026-12-02T00:00:00+00:00", db_path=db)
+
+    async def broken(job: Any, asker: Any, reply: str) -> str:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(python_job_later, "_carry_on", broken)
+    job = python_job_later._Job("j", "chat-1", 7, "promo video", 0.0)
+    python_job_later._record(job)
+
+    async def go() -> None:
+        async def work() -> str:
+            return json.dumps({"files": [{"show": "[v.mp4](/x)"}]})
+
+        task = asyncio.create_task(work())
+        await task
+        await python_job_later._after(task, job, {})
+
+    asyncio.run(go())
+    [message] = load_messages("chat-1", db)
+    assert message["content"] == "Your promo video is ready.\n\n[v.mp4](/x)"
+    assert python_job_later.running("chat-1") == []
+
+
+def test_when_nothing_can_be_posted_the_row_stays_for_the_restart(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def broken(job: Any, asker: Any, reply: str) -> str:
+        raise RuntimeError("down")
+
+    async def no_plain(job: Any, reply: str) -> None:
+        return None
+
+    monkeypatch.setattr(python_job_later, "_carry_on", broken)
+    monkeypatch.setattr(python_job_later, "_post_plain", no_plain)
+    job = python_job_later._Job("j", "chat-1", 7, "promo video", 0.0)
+    python_job_later._record(job)
+
+    async def go() -> None:
+        async def work() -> str:
+            return "{}"
+
+        task = asyncio.create_task(work())
+        await task
+        await python_job_later._after(task, job, {})
+
+    asyncio.run(go())
+    assert [j["label"] for j in python_job_later.running("chat-1")] == ["promo video"]

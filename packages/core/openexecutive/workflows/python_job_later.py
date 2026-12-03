@@ -180,20 +180,25 @@ def _start(coro: Coroutine[Any, Any, None]) -> None:
 async def _after(task: asyncio.Task[str], job: _Job, asker: dict[str, Any]) -> None:
     """Post the job's result in its chat and tell the listeners. Never raises."""
     _tasks.discard(task)
+    if task.cancelled():
+        reply = json.dumps({"error": "the job was stopped before it finished"})
+    elif task.exception() is not None:
+        logger.error("python job: a long job failed", exc_info=task.exception())
+        reply = json.dumps({"error": "the job failed on the server before it could finish"})
+    else:
+        reply = task.result()
+    text: str | None
     try:
-        if task.cancelled():
-            reply = json.dumps({"error": "the job was stopped before it finished"})
-        elif task.exception() is not None:
-            logger.error("python job: a long job failed", exc_info=task.exception())
-            reply = json.dumps({"error": "the job failed on the server before it could finish"})
-        else:
-            reply = task.result()
         text = await _carry_on(job, asker, reply)
     except Exception:
         logger.exception("python job: couldn't post a long job's result in %s", job.session_id)
-        text = ""
-    finally:
-        await asyncio.to_thread(_forget, job.job_id)
+        # The plain words at least: the files are kept, so their links work.
+        text = await _post_plain(job, reply)
+    if text is None:
+        # Nothing reached the chat: the row stays, so the chat hears at the
+        # next start that the job's result never came (``recover``).
+        return
+    await asyncio.to_thread(_forget, job.job_id)
     if not text:
         return
     posted = Posted(
@@ -205,6 +210,32 @@ async def _after(task: asyncio.Task[str], job: _Job, asker: dict[str, Any]) -> N
             await listener(posted)
         except Exception:
             logger.exception("python job: a listener failed on a posted result")
+
+
+async def _post_plain(job: _Job, reply: str) -> str | None:
+    """Post the result in plain words without a turn: what was posted, ""
+    when the chat is gone, None when it couldn't be posted."""
+    from openexecutive.api import chat_live
+    from openexecutive.memory import episodic
+    from openexecutive.memory.session_store import (
+        get_session_metadata,
+        save_message,
+        update_session_timestamp,
+    )
+
+    path = episodic.DB_PATH
+    try:
+        if await asyncio.to_thread(get_session_metadata, job.session_id, path) is None:
+            return ""
+        text = _plain(job, reply)
+        await asyncio.to_thread(save_message, job.session_id, "assistant", text, path)
+        await asyncio.to_thread(update_session_timestamp, job.session_id, path)
+    except Exception:
+        logger.exception("python job: couldn't post a long job's result in %s at all", job.session_id)
+        return None
+    with contextlib.suppress(Exception):
+        chat_live.publish(job.session_id, POSTED_EVENT)
+    return text
 
 
 def _ok(reply: str) -> bool:
