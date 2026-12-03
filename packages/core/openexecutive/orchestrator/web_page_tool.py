@@ -40,6 +40,7 @@ a turn has read the owner's mail unless that rule lets a page open
 from __future__ import annotations
 
 import asyncio
+import codecs
 import html
 import json
 import logging
@@ -67,6 +68,9 @@ MAX_URL_CHARS = 2000
 _TITLE_CHARS = 300
 
 _WS_RE = re.compile(r"\s+")
+# A page's own <meta charset="..."> or http-equiv content-type, near its top.
+_META_CHARSET_RE = re.compile(rb"<meta[^>]{0,200}?charset\s*=\s*[\"']?\s*([a-z0-9_.:-]{1,40})", re.IGNORECASE)
+_CHARSET_SCAN_BYTES = 4096
 
 DEFINITION: dict[str, Any] = {
     "name": TOOL_NAME,
@@ -109,9 +113,21 @@ def _host(url: str) -> str:
         return ""
 
 
+def _domain_name(domain: Any) -> str:
+    """A domain-list entry in the form ``_host`` gives (IDNA, so "bücher.de"
+    is "xn--bcher-kva.de"), or "" when it isn't a host name."""
+    d = str(domain or "").strip().lstrip(".").rstrip(".")
+    if not d:
+        return ""
+    try:
+        return httpx.URL(f"https://{d}/").raw_host.decode("ascii").lower().rstrip(".")
+    except (httpx.InvalidURL, UnicodeDecodeError, ValueError):
+        return ""
+
+
 def _in_domains(host: str, domains: list[str]) -> bool:
     for domain in domains:
-        d = str(domain or "").strip().lower().lstrip(".").rstrip(".")
+        d = _domain_name(domain)
         if d and (host == d or host.endswith("." + d)):
             return True
     return False
@@ -153,6 +169,28 @@ def _address(raw: Any) -> str | None:
     return value
 
 
+def as_utf8(body: bytes) -> bytes:
+    """``body`` re-encoded as UTF-8 from the charset the page names (a BOM,
+    or its own meta charset), so a windows-1252 "£49" or a Shift_JIS price
+    reads right; as it is when it names none or one Python doesn't know."""
+    if body.startswith(b"\xef\xbb\xbf"):
+        return body[3:]
+    for bom, codec in ((b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be")):
+        if body.startswith(bom):
+            return body[2:].decode(codec, errors="replace").encode("utf-8")
+    match = _META_CHARSET_RE.search(body[:_CHARSET_SCAN_BYTES])
+    if not match:
+        return body
+    try:
+        codec = codecs.lookup(match.group(1).decode("ascii")).name
+    except (LookupError, UnicodeDecodeError):
+        return body
+    # A page that claims UTF-16 in its markup is ASCII-compatible bytes by now.
+    if codec in ("utf-8", "utf-16", "utf-16-le", "utf-16-be"):
+        return body
+    return body.decode(codec, errors="replace").encode("utf-8")
+
+
 def _title(body: bytes) -> str:
     """The first <title>'s text, found in one linear pass (a regex here
     could be made to backtrack for seconds by a page of open title tags)."""
@@ -179,7 +217,7 @@ def _not_a_page(body: bytes) -> str | None:
         return "an image"
     if start.startswith((b"PK\x03\x04", b"\x1f\x8b")):
         return "a compressed file"
-    if b"\x00" in body[:4096]:
+    if b"\x00" in body[:4096] and not body.startswith((b"\xff\xfe", b"\xfe\xff")):
         return "a file, not a web page"
     return None
 
@@ -193,6 +231,7 @@ def page_result(body: bytes, url: str, *, cut: bool) -> dict[str, Any]:
     kind = _not_a_page(body)
     if kind is not None:
         return {"error": f"that address is {kind}, not a web page, so it couldn't be read here"}
+    body = as_utf8(body)
     text = html_to_text(body)
     if len(text) < MIN_TEXT_CHARS:
         return {

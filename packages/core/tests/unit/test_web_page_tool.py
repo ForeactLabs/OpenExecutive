@@ -198,3 +198,33 @@ async def test_a_look_alike_dot_cant_slip_past_the_blocked_list(monkeypatch: pyt
         out = await _call(url)
         assert "outside the sites" in out["error"]
     assert seen == []
+
+
+def test_a_unicode_domain_in_the_lists_matches_its_punycode_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    _settings(monkeypatch, blocked=["bücher.de"])
+    assert web_page_tool._domain_ok("https://bücher.de/x") is False
+    assert web_page_tool._domain_ok("https://www.xn--bcher-kva.de/x") is False
+    assert web_page_tool._domain_ok("https://example.de/x") is True
+    _settings(monkeypatch, allowed=["bücher.de"])
+    assert web_page_tool._domain_ok("https://shop.bücher.de/x") is True
+
+
+@pytest.mark.parametrize(
+    ("body", "price"),
+    [
+        ("<meta charset=windows-1252><p>Wool scarf £49</p>".encode("cp1252"), "£49"),
+        ('<meta http-equiv="Content-Type" content="text/html; charset=Shift_JIS"><p>手袋 4,980円</p>'.encode("shift_jis"), "手袋 4,980円"),
+        ("\ufeff<p>Tee €20</p>".encode("utf-16"), "€20"),
+        ("<meta charset=utf-8><p>Plain £5</p>".encode(), "£5"),
+        ("<meta charset=nonsense-codec><p>Plain £5</p>".encode(), "£5"),
+    ],
+)
+async def test_a_page_in_its_own_charset_reads_its_prices_right(
+    monkeypatch: pytest.MonkeyPatch, body: bytes, price: str
+) -> None:
+    _settings(monkeypatch)
+    filler = b"<p>" + b"Handmade and shipped from our studio. " * 10 + b"</p>"
+    page = body + (filler if not body.startswith((b"\xff\xfe", b"\xfe\xff")) else filler.decode().encode("utf-16-le"))
+    _fetch(monkeypatch, (page, "https://shop.example/x"))
+    out = await _call("https://shop.example/x")
+    assert price in out["page"], out
