@@ -86,6 +86,12 @@ def _written_chats(conn: Any, owner: int, topic_id: int) -> list[Any]:
     ).fetchall()
 
 
+def _qualifies(chats: list[Any], now: datetime) -> bool:
+    days = {str(c["created_at"])[:10] for c in chats}
+    active = any(str(c["updated_at"])[:19] >= _iso(now - timedelta(days=WINDOW_DAYS)) for c in chats)
+    return len(chats) >= MIN_CHATS and len(days) >= MIN_DAYS and active
+
+
 def _as_offer(topic: Any, chats: list[Any], reply_id: int) -> dict[str, Any]:
     first = min(str(c["created_at"])[:10] for c in chats)
     return {
@@ -158,7 +164,8 @@ def offer_for(
             elif recent is not None:
                 return None
             chats = _written_chats(conn, owner, int(topic["id"]))
-            if not chats:
+            # Shown: as it was. Not shown yet: only while the topic still qualifies.
+            if not chats or (made["offered_at"] is None and not _qualifies(chats, now)):
                 return None
             conn.execute(
                 "UPDATE focus_offers SET session_id = ?, reply_id = ? WHERE owner_person_id = ? AND topic_id = ?",
@@ -168,9 +175,7 @@ def offer_for(
         if recent is not None:
             return None
         chats = _written_chats(conn, owner, int(topic["id"]))
-        days = {str(c["created_at"])[:10] for c in chats}
-        active = any(str(c["updated_at"])[:19] >= _iso(now - timedelta(days=WINDOW_DAYS)) for c in chats)
-        if len(chats) < MIN_CHATS or len(days) < MIN_DAYS or not active:
+        if not _qualifies(chats, now):
             return None
         conn.execute(
             "INSERT OR IGNORE INTO focus_offers (owner_person_id, topic_id, session_id, reply_id) "

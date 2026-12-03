@@ -281,3 +281,11 @@ def test_a_chat_only_someone_else_wrote_in_does_not_count(db: Path, people: dict
     chat_topics.set_auto_topic("c2", alex, "Cruise booking", db_path=db)
     reply = _chat(db, "c3", alex, "Cruise booking", NOW - timedelta(days=2))
     assert focus_offer.offer_for("c3", alex, reply, now=NOW, db_path=db) is None
+
+
+def test_an_offer_never_shown_goes_once_the_topic_is_quiet(db: Path, people: dict[str, int]) -> None:
+    alex = people["alex"]
+    reply = _busy(db, alex)
+    assert focus_offer.offer_for("c3", alex, reply, now=NOW, db_path=db) is not None
+    later = NOW + timedelta(days=60)
+    assert focus_offer.offer_for("c3", alex, reply, now=later, db_path=db) is None
