@@ -1043,8 +1043,14 @@ def test_a_teammate_approves_their_own_email_to_a_contact(
     (lambda sam: Session(session_id="e", origin_channel="email", caller_person_id=sam), False),
     (lambda sam: Session(session_id="e", origin_channel="email", caller_person_id=sam,
                          email_sender_authenticated=True), True),
-    # A follow-up Sam set runs as theirs.
-    (lambda sam: Session(session_id="u", unattended=True, caller_person_id=sam, run_for_person_id=sam), True),
+    # A run Sam set up himself is his.
+    (lambda sam: Session(session_id="u", unattended=True, caller_person_id=sam, run_for_person_id=sam,
+                         set_by_person_id=sam), True),
+    # Runs for Sam that outside mail or a text started are not.
+    (lambda sam: Session(session_id="u", unattended=True, caller_person_id=sam, run_for_person_id=sam,
+                         sender_off_team=True), False),
+    (lambda sam: Session(session_id="u", unattended=True, caller_person_id=sam, run_for_person_id=sam,
+                         answers_a_text=True), False),
 ])
 def test_an_outside_step_is_their_card_only_when_sure_they_asked(
     team: dict[str, Person], make: Any, theirs: bool,
