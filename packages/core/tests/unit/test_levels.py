@@ -157,9 +157,12 @@ def test_a_step_that_cant_be_carried_out_is_told_not_dropped() -> None:
         assert tool in levels.TURN_OWN and not levels.carriable(tool, mcp=False)
 
 
-def test_a_job_that_reaches_sites_can_wait_on_a_card() -> None:
+def test_a_job_that_reaches_sites_can_wait_on_a_card(monkeypatch: pytest.MonkeyPatch) -> None:
     """Its result is posted in its chat once tapped, so the tap has a turn
     to answer: Careful waits on it, Balanced and Hands-off run it."""
+    monkeypatch.setenv("PYTHON_JOB_RUNNER_URL", "https://runner.example.com/run")
+    monkeypatch.setenv("PYTHON_JOB_RUNNER_KEY", "k-123")
+    monkeypatch.setenv("PYTHON_JOB_RUNNER_SITES", "true")
     job = {"code": "1", "sites": ["api.example.com"]}
     assert levels.carriable("run_python_job", mcp=False, tool_input=job)
     assert not levels.carriable("run_python_job", mcp=False, tool_input={"code": "1", "sites": []})

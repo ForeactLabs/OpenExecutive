@@ -1026,12 +1026,17 @@ def test_the_handler_checks_the_sites_and_meters_them(
     assert "without the internet" in _run({"code": "1", "sites": ["a.example.com"]})["error"]
 
 
-def test_names_sites_notices_any_list() -> None:
+def test_names_sites_notices_any_list(sites_runner: None, monkeypatch: pytest.MonkeyPatch) -> None:
     assert python_job.names_sites({"sites": ["x.com"]})
     assert python_job.names_sites({"sites": ["not a site"]})
     assert not python_job.names_sites({"sites": []})
     assert not python_job.names_sites({"code": "1"})
     assert not python_job.names_sites("x")
+    # Not a list, or no runner that opens sites: the handler turns it away
+    # in its own turn instead of a card that could never run.
+    assert not python_job.names_sites({"sites": "x.com"})
+    monkeypatch.delenv("PYTHON_JOB_RUNNER_SITES")
+    assert not python_job.names_sites({"sites": ["x.com"]})
 
 
 def test_an_approved_job_runs_in_its_chat_as_the_asker(
@@ -1047,8 +1052,11 @@ def test_an_approved_job_runs_in_its_chat_as_the_asker(
     started: list[dict[str, Any]] = []
     sessions: list[Any] = []
 
-    async def start(work: Any, *, session_id: str, person_id: int, label: str) -> str:
-        started.append({"session_id": session_id, "person_id": person_id, "label": label, "reply": await work})
+    async def start(work: Any, *, session_id: str, person_id: int, label: str, private: dict[str, Any]) -> str:
+        started.append({
+            "session_id": session_id, "person_id": person_id, "label": label, "private": private,
+            "reply": await work,
+        })
         return json.dumps({"running": True})
 
     async def fake(code: str, files: dict[str, bytes], *, sites: Any = None, **_: Any) -> dict[str, Any]:
@@ -1072,6 +1080,7 @@ def test_an_approved_job_runs_in_its_chat_as_the_asker(
     assert json.loads(asyncio.run(tapped(held, 7))) == {"running": True}
     [one] = started
     assert (one["session_id"], one["person_id"], one["label"]) == ("chat-9", 7, "pull")
+    assert one["private"] == {"documents_viewer": None, "private_to": None, "private_to_principal": False}
     reply = json.loads(one["reply"])
     assert reply["result"] == "2+2" and "saved" not in reply and "save_error" not in reply
     assert sessions[0].session_id == "chat-9" and sessions[0].caller_person_id == 7

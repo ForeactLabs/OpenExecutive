@@ -195,16 +195,23 @@ async def wait_or_carry_on(work: Coroutine[Any, Any, str], *, label: str) -> str
     })
 
 
-async def start_approved(work: Coroutine[Any, Any, str], *, session_id: str, person_id: int, label: str) -> str:
+async def start_approved(
+    work: Coroutine[Any, Any, str], *, session_id: str, person_id: int, label: str,
+    private: dict[str, Any] | None = None,
+) -> str:
     """Run ``work``, a job someone approved on a card, on its own, and post
     its result in ``session_id`` as ``person_id``, the person who asked
-    (``_after``), once it ends. What the tap is told."""
+    (``_after``), once it ends, with what privacy hid from the turn that
+    held it (``private``: ``private_to``, ``private_to_principal``,
+    ``documents_viewer``). It claims no chat (``_carrying``): a job the chat
+    runs on its own keeps its claim. What the tap is told."""
     began, began_at = time.monotonic(), datetime.now(UTC).isoformat()
     job = _Job(
         job_id=uuid.uuid4().hex, session_id=session_id, person_id=person_id, label=label,
-        started=began, started_at=began_at,
+        started=began, started_at=began_at, claimed=False,
     )
     asker: dict[str, Any] = {name: None for name in _KEPT}
+    asker.update({k: v for k, v in (private or {}).items() if k in _KEPT})
     asker["caller_person_id"] = person_id
     asker["company_profile"] = await asyncio.to_thread(_profile)
     try:
@@ -242,6 +249,8 @@ class _Job:
     label: str
     started: float
     started_at: str = ""
+    # Whether it holds its chat's claim (``claim``), let go when it ends.
+    claimed: bool = True
 
 
 # What the follow-up turn keeps of the asking turn, read while that turn is
@@ -270,7 +279,8 @@ def _start(coro: Coroutine[Any, Any, None]) -> None:
 async def _after(task: asyncio.Task[str], job: _Job, asker: dict[str, Any]) -> None:
     """Post the job's result in its chat and tell the listeners. Never raises."""
     _tasks.discard(task)
-    _carrying.discard(job.session_id)
+    if job.claimed:
+        _carrying.discard(job.session_id)
     if task.cancelled():
         # Only shutdown cancels a job that carried on: its row stays as it
         # is, and the next start says the restart cut it off (``recover``).

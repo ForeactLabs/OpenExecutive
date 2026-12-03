@@ -31,6 +31,9 @@ def _turn(monkeypatch: pytest.MonkeyPatch, mode: str, job: dict[str, Any]) -> tu
 
     monkeypatch.setattr(outside_mode, "get_mode", lambda **_: mode)
     monkeypatch.setattr(python_job, "available", lambda: True)
+    monkeypatch.setenv("PYTHON_JOB_RUNNER_URL", "https://runner.example.com/run")
+    monkeypatch.setenv("PYTHON_JOB_RUNNER_KEY", "k-123")
+    monkeypatch.setenv("PYTHON_JOB_RUNNER_SITES", "true")
     ran: list[dict[str, Any]] = []
     held: list[tuple[str, dict[str, Any], str]] = []
 

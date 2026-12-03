@@ -862,9 +862,16 @@ def sites_offered() -> bool:
 
 def names_sites(tool_input: Any) -> bool:
     """Whether a run_python_job call names sites to reach: what the dispatch
-    guard notices (``levels.JOB_SITES``). Any non-empty ``sites`` counts,
-    checked or not, so a malformed list is noticed too."""
-    return isinstance(tool_input, dict) and bool(tool_input.get("sites"))
+    guard notices (``levels.JOB_SITES``). Any non-empty list counts, its
+    names checked or not; where jobs can't reach sites, or ``sites`` isn't a
+    list, the handler turns the call away in its own turn, where the model
+    can fix it, rather than on a card that could never run."""
+    return (
+        isinstance(tool_input, dict)
+        and isinstance(tool_input.get("sites"), list)
+        and bool(tool_input["sites"])
+        and sites_offered()
+    )
 
 
 def _sites(tool_input: dict[str, Any]) -> list[str] | str:
@@ -991,6 +998,7 @@ async def _run_approved(tool_input: dict[str, Any], sites: list[str], chat: str,
     (``python_job_later.start_approved``). Never kept as a Custom tool: the
     turn that asked may have read someone else's words."""
     from openexecutive.config import get_settings
+    from openexecutive.orchestrator import take_the_lead
     from openexecutive.orchestrator.schedule_tools import current_session
     from openexecutive.orchestrator.session import Session
     from openexecutive.workflows import python_job_later, saved_tools
@@ -1012,12 +1020,19 @@ async def _run_approved(tool_input: dict[str, Any], sites: list[str], chat: str,
     if not isinstance(inputs, dict) or len(json.dumps(inputs, default=str)) > _MAX_INPUTS_CHARS:
         return _err("inputs must be an object of at most 20,000 characters as JSON")
     outer = current_session.get()
+    # What privacy hid from the turn that held it, kept by the job and by the
+    # turn that posts its result.
+    private: dict[str, Any] = {
+        "documents_viewer": getattr(outer, "documents_viewer", None),
+        "private_to": getattr(outer, "private_to", None),
+        "private_to_principal": take_the_lead.carried_private(),
+    }
     # The chat it was asked in, as the person who asked: its files are found
     # there, and what it makes is kept there.
     in_chat = Session(
         session_id=chat, caller_person_id=person_id, unattended=True,
-        documents_viewer=getattr(outer, "documents_viewer", None),
-        private_to=getattr(outer, "private_to", None),
+        documents_viewer=private["documents_viewer"], private_to=private["private_to"],
+        private_to_principal=private["private_to_principal"],
     )
     token = current_session.set(in_chat)
     try:
@@ -1043,6 +1058,7 @@ async def _run_approved(tool_input: dict[str, Any], sites: list[str], chat: str,
 
     return await python_job_later.start_approved(
         work(), session_id=chat, person_id=person_id, label=python_job_later.label_of(asked.get("label")),
+        private=private,
     )
 
 
