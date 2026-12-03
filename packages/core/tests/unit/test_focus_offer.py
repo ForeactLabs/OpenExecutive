@@ -163,6 +163,9 @@ def test_yes_context_reads_their_chats(db: Path, people: dict[str, int]) -> None
     assert f"topic id {offer['topic_id']}" in text
     assert "make_topic_a_focus_area" in text and "add_focus_area_notes" in text
     assert "About the cruise, c1" in text and "Answer in c3" in text
+    session_store.set_shares("c1", [people["sabin"]], alex, db_path=db)
+    text = focus_offer.yes_context(alex, offer["topic_id"], db_path=db)
+    assert "Answer in c1" not in text and "Answer in c3" in text
 
 
 def test_routes_show_and_decline_the_offer(

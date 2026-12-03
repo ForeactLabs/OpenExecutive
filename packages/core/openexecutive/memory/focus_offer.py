@@ -240,6 +240,12 @@ def yes_context(owner: int, topic_id: int, *, db_path: Path = DB_PATH) -> str:
         if made["answer"] is not None and (made["answer"] != "yes" or topic["focus"]):
             return ""
         chats = _written_chats(conn, owner, topic_id)
+        # Only chats nobody else is in: a shared chat's replies may answer a
+        # teammate, and the description is the owner's.
+        shared = {
+            str(r["session_id"]) for r in conn.execute("SELECT DISTINCT session_id FROM session_shares").fetchall()
+        }
+        chats = [c for c in chats if str(c["session_id"]) not in shared]
         lines = [
             f'The person said yes to making their topic "{topic["name"]}" (topic id {topic["id"]}) a focus area.',
             "Do it now with do_in_app, under their Approvals as usual:",
