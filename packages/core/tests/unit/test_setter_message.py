@@ -69,7 +69,7 @@ def test_a_send_to_them_is_kept_as_the_message(roster: SimpleNamespace) -> None:
     assert session.messages_for_person == ["Nothing from Sam."]
 
 
-def test_an_id_on_nobody_means_them(roster: SimpleNamespace) -> None:
+def test_id_zero_means_them(roster: SimpleNamespace) -> None:
     """The lab's card was message_person with person_id 0."""
     session = _session(roster.morgan.id)
     inner = _inner()
@@ -284,5 +284,14 @@ def test_a_name_in_place_of_an_id_goes_to_the_tool(roster: SimpleNamespace) -> N
     inner = _inner()
     handlers = setter_message.handlers_for({"message_person": inner}, session)
     asyncio.run(handlers["message_person"]({"person_id": "sam", "text": "Thanks Sam!"}))
+    inner.assert_called_once()
+    assert session.messages_for_person == []
+
+
+def test_an_unknown_id_goes_to_the_tool(roster: SimpleNamespace) -> None:
+    session = _session(roster.morgan.id)
+    inner = _inner()
+    handlers = setter_message.handlers_for({"message_person": inner}, session)
+    asyncio.run(handlers["message_person"]({"person_id": 9999, "text": "Hi Dana"}))
     inner.assert_called_once()
     assert session.messages_for_person == []

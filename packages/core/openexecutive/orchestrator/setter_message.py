@@ -9,8 +9,8 @@ second copy, or a "Message someone" card for every hour that stacks up while
 the runner's email already went.
 
 On such a run (``Session.message_for_person_id``), a send to that person —
-``message_person`` with their id (or with an id that names nobody, which on
-this run can only mean them), a chat DM to one of their own ids, or a mail
+``message_person`` with their id (or 0, which the model passes for "the person
+this is for"), a chat DM to one of their own ids, or a mail
 send only to their own addresses — is the message itself: its text is kept on
 the session (``Session.messages_for_person``) and the runner sends it, once.
 Every other step goes on to the turn's own handlers as before.
@@ -68,14 +68,10 @@ def _names_them(tool: str, tool_input: dict[str, Any], person: Any) -> bool:
             # Not an id at all ("sam"): the tool's own error lets it look
             # the person up.
             return False
-        if person_id == person.id:
-            return True
-        from openexecutive.people.store import get_person
-
-        # An id on nobody (the lab saw person_id 0): on this run the one person
-        # it can mean is them, and passed on it would only become a card. A
-        # real person, archived or not, is someone else: the tool answers.
-        return get_person(person_id) is None
+        # Their own id, or 0, which the model passes for "the person this is
+        # for" (the lab's case). Any other id is a guess at someone else:
+        # the tool answers it.
+        return person_id in (person.id, 0)
     key, attr = _DM_TOOLS[tool]
     own = str(getattr(person, attr, None) or "").strip()
     return bool(own) and str(tool_input.get(key) or "").strip() == own
