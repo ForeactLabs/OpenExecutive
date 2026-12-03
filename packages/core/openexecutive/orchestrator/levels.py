@@ -354,7 +354,7 @@ def stronger(current: str | None, new: str) -> str:
     reason that waits on Balanced never runs there for another reason it
     also has. On a tie the first stays, but never ``JOB_SITES``: what the
     turn read (the owner's mail, outside text) is the reason a job that
-    reaches sites waits for, and the card says so (``_carried_job``)."""
+    reaches sites waits for, and its card names that (``_JOB_CARDS``)."""
     def rank(reason: str) -> int:
         if reason in (STRANGER, NOT_OWNER, READ_ONLY):
             return 2
@@ -884,9 +884,9 @@ def carriable(tool: str, *, mcp: bool, tool_input: Any = None, reason: str | Non
     runs. A script, a new server, a connected app's look-up ("Search gmail
     messages": its answer is for the turn that asked, which has ended by the
     time anyone taps) or a step only the turn reads (``TURN_OWN``) is the
-    turn's own and can't wait on a card, except a Python job held because
-    it reaches sites (``_carried_job``), whose result the tap posts in its
-    chat. An extension's tool marked ``card``
+    turn's own and can't wait on a card, except a Python job that reaches
+    sites, held for them or for what the turn read (``_carried_job``),
+    whose result the tap posts in its chat. An extension's tool marked ``card``
     too (``extensions.card_handler``). A note for review (``create_alert``)
     waits on a card like any send: the person reads what it says before it
     reaches anyone, and their tap raises it as theirs
@@ -905,13 +905,22 @@ def carriable(tool: str, *, mcp: bool, tool_input: Any = None, reason: str | Non
     return tool in _ALL_SKILL_HANDLERS or extensions.card_handler(tool) is not None
 
 
+# Why a job that reaches sites may wait on a card: the sites themselves, or
+# what the turn read before it (the owner's mail, outside text), which the
+# card then names. The person who asked reads that and decides.
+_JOB_CARDS: frozenset[str] = frozenset({
+    JOB_SITES, OUTSIDE, OUTSIDE_READ, OWN_MAIL, MAIL_FLAGGED, MAIL_UNCHECKED,
+})
+
+
 def _carried_job(tool: str, tool_input: Any, reason: str | None) -> bool:
-    """A Python job held because it reaches sites (``JOB_SITES``): a tap
-    runs it later in the chat it was asked in and posts its result there
-    (``python_job._run_approved``), so it can wait on a card although other
-    jobs are the turn's own. Held for any other reason (an unattended run,
-    a stranger), it stays the turn's own, as before."""
-    if tool != "run_python_job" or reason != JOB_SITES:
+    """A Python job that reaches sites, held for them or for what the turn
+    read (``_JOB_CARDS``): a tap runs it later in the chat it was asked in
+    and posts its result there (``python_job._run_approved``), so it can
+    wait on a card although other jobs are the turn's own. Held for any
+    other reason (an unattended run, a stranger, a turn not the owner's),
+    it stays the turn's own, as before."""
+    if tool != "run_python_job" or reason not in _JOB_CARDS:
         return False
     from openexecutive.workflows import python_job
 

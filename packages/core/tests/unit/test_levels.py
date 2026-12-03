@@ -170,10 +170,12 @@ def test_a_job_that_reaches_sites_can_wait_on_a_card(monkeypatch: pytest.MonkeyP
     )
     assert not levels.carriable("read_document", mcp=False, tool_input=job, reason=levels.JOB_SITES)
     # What the turn read outranks the sites on a tie, so a job after a mail
-    # read waits for the mail, and stays the turn's own.
+    # or web read waits for that, and its card names it.
     assert levels.stronger(levels.JOB_SITES, levels.OWN_MAIL) == levels.OWN_MAIL
     assert levels.stronger(levels.OWN_MAIL, levels.JOB_SITES) == levels.OWN_MAIL
-    assert not levels.carriable("run_python_job", mcp=False, tool_input=job, reason=levels.OWN_MAIL)
+    for read in (levels.OWN_MAIL, levels.OUTSIDE_READ, levels.MAIL_FLAGGED, levels.OUTSIDE):
+        assert levels.carriable("run_python_job", mcp=False, tool_input=job, reason=read)
+    assert not levels.carriable("run_python_job", mcp=False, tool_input={"code": "1"}, reason=levels.OWN_MAIL)
     # Held for another reason (an unattended run, a stranger): still the turn's own.
     assert not levels.carriable("run_python_job", mcp=False, tool_input=job, reason=levels.UNATTENDED)
     assert not levels.carriable("run_python_job", mcp=False, tool_input=job)
