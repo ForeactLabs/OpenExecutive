@@ -504,3 +504,19 @@ def test_a_plain_yes_never_allows_for_next_time(people: SimpleNamespace, monkeyp
         out = _call(alert_id=alert_id, reply="approve", allow=True)
     assert "error" in out
     assert seen == []
+
+
+def test_every_next_time_ending_a_typed_button_yes_takes_is_a_next_time():
+    """A yes taken because of its "next time" words is a next time too."""
+    for tail in (
+        ", on its own next time",
+        ", and on its own next time too",
+        ", do it on your own next time",
+        " and next time too",
+        ", next time as well",
+        ", from now on",
+        " going forward.",
+    ):
+        message = "Send" + tail
+        assert card_answers.said_yes(message, buttons=("Send",)), message
+        assert card_answers.said_next_time(message, buttons=("Send",)), message

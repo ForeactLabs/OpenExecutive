@@ -181,7 +181,7 @@ def said_no(message: str) -> bool:
 # do this on its own next time (an In training card's tick).
 _NEXT_TIME = re.compile(
     r"\b(?:(?:and|also) next time|next time too|next time as well|from now on|going forward|"
-    r"(?:do|send|book) (?:it|this|these|them) on (?:its|your) own|without asking)\b",
+    r"(?:do|send|book) (?:it|this|these|them) on (?:its|your) own|on (?:its|your) own next time|without asking)\b",
     re.IGNORECASE,
 )
 # "...but ask me next time", "this once", "run these by me first": still asks.
