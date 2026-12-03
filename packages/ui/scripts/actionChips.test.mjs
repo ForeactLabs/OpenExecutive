@@ -103,6 +103,13 @@ test("a card shown while the turn still runs can't be approved until it ends", a
     card.split("busy !== null || lockApprove || (onApprove !== undefined && approveDisabled)").length - 1,
     2,
   );
+  // Every kind of card under a running turn is locked alike, and a card
+  // held after the first is loaded when its id arrives.
+  const cards = await src("ActionCards.tsx");
+  assert.equal(cards.split("lockApprove={lockApprove}").length - 1, 4);
+  assert.match(cards, /useActionCards\(ids\.join\(","\)\)/);
+  assert.match(await src("ChatMeetingCard.tsx"), /busy !== null \|\| lockApprove/);
+  assert.match(await src("ChatAppActionCard.tsx"), /busy !== null \|\| lockApprove/);
   const chat = await src("Chat.tsx");
   assert.match(chat, /<ChatActionCards ids=\{heldNow\} lockApprove \/>/);
   // One place for it before and after the reply's first words, so it

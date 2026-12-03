@@ -24,16 +24,18 @@ import { formatRelativeTime } from "@/lib/relativeTime";
 // /delegation/actions answers only the card's own person, so nothing shows
 // for anyone else, on a backend without it, and when nothing is waiting.
 
-export function useActionCards() {
+// ``watch``: the ids a chat shows cards for, as one string. A new id there
+// (a second card held while the turn still runs) loads the cards again.
+export function useActionCards(watch = "") {
   const [cards, setCards] = useState<ActionCard[] | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     getActionCards(controller.signal)
       .then(setCards)
-      .catch(() => setCards([])); // no card is better than a broken one
+      .catch(() => setCards((prev) => prev ?? [])); // no card is better than a broken one
     return () => controller.abort();
-  }, []);
+  }, [watch]);
 
   const gone = useCallback((decisionId: number) => {
     setCards((prev) => (prev ?? []).filter((c) => c.decision_id !== decisionId));
@@ -73,9 +75,12 @@ export function ActionCardItem({
   card,
   onGone,
   emphasized = false,
+  lockApprove = false,
 }: {
   card: ActionCard;
   emphasized?: boolean;
+  // The turn that left this card is still running: no Approve yet.
+  lockApprove?: boolean;
   onGone: (id: number) => void;
 }) {
   const [ticked, setTicked] = useState<Set<number>>(() => new Set(card.actions.map((a) => a.index)));
@@ -206,7 +211,7 @@ export function ActionCardItem({
           <Button
             variant="primary"
             onClick={() => void approve(Boolean(card.can_allow) && nextTime)}
-            disabled={busy !== null || ticked.size === 0}
+            disabled={busy !== null || lockApprove || ticked.size === 0}
           >
             {busy ?? (ticked.size === card.actions.length ? "Approve" : `Approve ${ticked.size}`)}
           </Button>
@@ -237,7 +242,7 @@ export function ChatActionCards({
   // The turn that held these is still running (ChatHeldActionCard).
   lockApprove?: boolean;
 }) {
-  const { cards, loaded, gone } = useActionCards();
+  const { cards, loaded, gone } = useActionCards(ids.join(","));
   const shown = cards.filter((c) => ids.includes(c.decision_id));
   // Any other id is an approval of another kind (a meeting, something asked
   // for in chat), shown by its own card once the action cards are known not to
@@ -249,13 +254,13 @@ export function ChatActionCards({
       {/* data-decision-id: the "What I did" timeline scrolls to a card. */}
       {shown.map((card) => (
         <div key={card.decision_id} data-decision-id={card.decision_id}>
-          <ActionCardItem card={card} onGone={gone} />
+          <ActionCardItem card={card} onGone={gone} lockApprove={lockApprove} />
         </div>
       ))}
       {others.map((id) => (
         <div key={id} data-decision-id={id}>
-          <ChatMeetingCard id={id} />
-          <ChatAppActionCard id={id} />
+          <ChatMeetingCard id={id} lockApprove={lockApprove} />
+          <ChatAppActionCard id={id} lockApprove={lockApprove} />
           <ChatHeldActionCard id={id} onApprove={onApprove} approveDisabled={approveDisabled} lockApprove={lockApprove} />
         </div>
       ))}
