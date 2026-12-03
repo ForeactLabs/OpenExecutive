@@ -541,3 +541,11 @@ def test_the_evening_notes_are_marked_too(monkeypatch: pytest.MonkeyPatch) -> No
 
     prompts = [v for k, v in vars(end_of_day_digest).items() if k.isupper() and isinstance(v, str) and "CARD" not in k]
     assert sum(NOTES_RULE in p for p in prompts) >= 2
+
+
+def test_the_home_header_knows_a_review_note_is_not_the_readers_job() -> None:
+    # A teammate's Right now renders "(my review: …)" and owner notes too.
+    from openexecutive.briefing import narrative
+
+    for system in (narrative.BRIEFING_NARRATIVE_SYSTEM, narrative.BRIEFING_NARRATIVE_SOLO_SYSTEM):
+        assert narrative.CARD_OWNER_RULE in system
