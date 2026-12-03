@@ -111,7 +111,13 @@ def _connect(db_path: Path | None) -> sqlite3.Connection:
     if "seen_at" not in cols:
         # A line in force for a delivered brief (mark_seen): taking it back
         # later leaves it counted in in_force_key, so the key never goes back.
-        conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN seen_at TEXT")  # noqa: S608
+        try:
+            conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN seen_at TEXT")  # noqa: S608
+        except sqlite3.OperationalError as exc:
+            # Another connection added it first.
+            if "duplicate column" not in str(exc).lower():
+                conn.close()
+                raise
     return conn
 
 

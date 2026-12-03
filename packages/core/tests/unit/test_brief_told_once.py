@@ -163,6 +163,40 @@ def test_the_fingerprint_moves_only_for_a_line_to_tell(tmp_path: Path) -> None:
     assert brief_requests.in_force_key(1, db_path=db) == seen_key
 
 
+def test_two_connections_adding_the_seen_column_at_once_both_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+
+    db = tmp_path / "br.db"
+    brief_requests._connect(db).close()  # the column is there already
+    real_connect = sqlite3.connect
+
+    class _Stale:
+        """A connection that read the columns before another added one."""
+
+        def __init__(self, conn: sqlite3.Connection) -> None:
+            self._conn = conn
+
+        def execute(self, sql: str, *args: Any) -> Any:
+            if sql.startswith("PRAGMA table_info"):
+                return [r for r in self._conn.execute(sql, *args) if r[1] != "seen_at"]
+            return self._conn.execute(sql, *args)
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._conn, name)
+
+        def __setattr__(self, name: str, value: Any) -> None:
+            if name == "_conn":
+                object.__setattr__(self, name, value)
+            else:
+                setattr(self._conn, name, value)
+
+    monkeypatch.setattr(brief_requests.sqlite3, "connect", lambda *a, **k: _Stale(real_connect(*a, **k)))
+    conn = brief_requests._connect(db)  # no "duplicate column" error
+    conn.close()
+
+
 def test_a_leave_out_line_is_never_told_away(tmp_path: Path) -> None:
     db = tmp_path / "br.db"
     rid = _raise(db, "the Halcyon renewal", kind=brief_requests.KIND_LEAVE_OUT)
