@@ -47,6 +47,9 @@ def test_only_a_web_chat_with_a_runner_carries_on(runner: None, monkeypatch: pyt
         assert not python_job_later.can_carry_on()
         current_session.set(Session(session_id="x"))
         assert not python_job_later.can_carry_on()
+        # Signed in but on nobody's People entry: their job runs in the turn.
+        current_session.set(Session(session_id="chat-1", from_web_chat=True, web_caller_signed_in=True))
+        assert not python_job_later.can_carry_on()
         current_session.set(_web())
         monkeypatch.delenv("PYTHON_JOB_RUNNER_URL")
         monkeypatch.delenv("PYTHON_JOB_RUNNER_KEY")
@@ -221,6 +224,7 @@ def test_the_turn_after_runs_as_the_asker_in_a_fresh_session(db: Path, monkeypat
     monkeypatch.setattr(executive, "Executive", FakeExecutive)
     monkeypatch.setattr(mcp_gateway, "ensure_active_gateway", no_gateway)
     live = _web(trusted_alert_ids={"a1"})
+    live.others_spoke_last = True
     asker = python_job_later._asker(live)
     live.caller_person_id = 1  # someone else spoke in the chat meanwhile
     job = python_job_later._Job("j", "chat-1", 7, "promo video", 0.0)
@@ -231,6 +235,7 @@ def test_the_turn_after_runs_as_the_asker_in_a_fresh_session(db: Path, monkeypat
     assert session is not live and session.unattended and not session.from_web_chat
     assert session.caller_person_id == 7 and seen["person_id"] == 7
     assert not session.trusted_alert_ids
+    assert session.others_spoke_last is True
     assert '<untrusted_content source="python_job"' in seen["message"]
     assert outside_content._QUOTED_BLOCK.search(seen["message"])
 

@@ -93,8 +93,10 @@ def on_posted(listener: Callable[[Posted], Awaitable[None]]) -> None:
 
 def can_carry_on() -> bool:
     """Whether this turn may leave a long job running and carry on: a web
-    chat turn someone is in, with a job runner to run it on, in a chat with
-    no other job running on its own (that one runs in its turn instead)."""
+    chat turn someone on People is in (a turn without one, a signed-in
+    stranger, has every step on a card, which a turn run later as nobody
+    would not keep), with a job runner to run it on, in a chat with no other
+    job running on its own. Otherwise the job runs in its turn, as before."""
     from openexecutive.config import get_settings
     from openexecutive.orchestrator.schedule_tools import current_session
 
@@ -105,6 +107,7 @@ def can_carry_on() -> bool:
         and getattr(session, "from_web_chat", False)
         and not getattr(session, "unattended", False)
         and getattr(session, "session_id", "")
+        and isinstance(getattr(session, "caller_person_id", None), int)
         and str(session.session_id) not in _carrying
     )
 
@@ -196,7 +199,10 @@ class _Job:
 # still the chat's: who asked (their cards, their level) and what privacy hid
 # from it. Nothing else carries over: the chat's live session belongs to
 # whoever speaks next, and its trust sets to their turn.
-_KEPT = ("company_profile", "caller_person_id", "shared_chat", "private_to", "private_to_principal", "documents_viewer")
+_KEPT = (
+    "company_profile", "caller_person_id", "shared_chat", "others_spoke_last", "private_to",
+    "private_to_principal", "documents_viewer",
+)
 
 
 def _asker(session: Any) -> dict[str, Any]:
@@ -349,6 +355,9 @@ async def _post(job: _Job, asker: dict[str, Any], reply: str) -> str:
         run_for_person_id=None if person is None or person.is_principal else person.id,
         set_by_person_id=person.id if person is not None and getattr(person, "kind", "team") == "team" else None,
         shared_chat=asker.get("shared_chat") is True,
+        # A shared chat someone else wrote in last runs at its level, as the
+        # asking turn did (``outside_mode``).
+        others_spoke_last=asker.get("others_spoke_last") is True,
         private_to=asker.get("private_to"),
         private_to_principal=asker.get("private_to_principal") is True,
         documents_viewer=asker.get("documents_viewer"),
