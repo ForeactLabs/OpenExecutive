@@ -226,7 +226,9 @@ def test_a_link_on_its_own_line_under_its_card_keeps_it() -> None:
     nested = "- **Vendor invoice from Acme** is overdue\n  - [Review](https://a.x/?card=5)"
     assert card_refs.drop_misplaced_card_links(nested, cards) == nested
     other = "- Site sign-in needs you\n  [Review](https://a.x/?card=5)\n"
-    assert "card=5" not in card_refs.drop_misplaced_card_links(other, cards)
+    assert card_refs.drop_misplaced_card_links(other, cards) == "- Site sign-in needs you\n"
+    nested_other = "- Site sign-in needs you\n  - [Review](https://a.x/?card=5)"
+    assert card_refs.drop_misplaced_card_links(nested_other, cards) == "- Site sign-in needs you"
 
 
 def test_a_button_at_the_end_goes_and_a_word_in_a_sentence_stays() -> None:

@@ -223,7 +223,8 @@ def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
         # A link's own text counts: ``name_cards_for`` names a card by its
         # headline as the link ("[“Vendor invoice”](…)").
         prose = _CARD_MD_LINK.sub(lambda m: " " + m.group(1), line)
-        if line.strip() and re.fullmatch(r"[-*•\d.)\s]*", _CARD_MD_LINK.sub("", line)):
+        link_only = bool(line.strip()) and bool(re.fullmatch(r"[-*•\d.)\s]*", _CARD_MD_LINK.sub("", line)))
+        if link_only:
             # A line that is only a link ("  [Review](…)", "  - [Review](…)")
             # belongs to the bullet above it.
             prose = f"{above} {prose}"
@@ -241,7 +242,10 @@ def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
                 return ""
             return m.group(0)[: len(m.group(0)) - len(m.group(0).lstrip())] + m.group(1)
 
-        out.append(_CARD_MD_LINK.sub(keep, line))
+        kept = _CARD_MD_LINK.sub(keep, line)
+        if link_only and not _CARD_MD_LINK.search(kept):
+            continue  # a bullet that only held a dropped link goes with it
+        out.append(kept)
     return "\n".join(out)
 
 
