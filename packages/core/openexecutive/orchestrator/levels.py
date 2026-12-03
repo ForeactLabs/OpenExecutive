@@ -1061,9 +1061,7 @@ def _approver(
 
 def _their_own_ask(session: Any, requester: Any) -> bool:
     """Whether the turn is sure the teammate asked: a surface that proved
-    them (``asking``), or a run they set up themselves
-    (``Session.set_by_person_id``: a follow-up or a long job they asked for;
-    never a run outside mail or a text started for them). A From header naming them proves nothing, so a
+    them (``asking``). A run nobody is watching never is. A From header naming them proves nothing, so a
     step from such a turn that reaches outside the team is the owner's
     card, as their tap would send it with the checks relaxed. Never
     raises."""
@@ -1072,9 +1070,9 @@ def _their_own_ask(session: Any, requester: Any) -> bool:
         if rid is None or session is None:
             return False
         if getattr(session, "unattended", False) is True:
-            # A run they set up themselves (``Session.set_by_person_id``),
-            # never one outside mail or a text started for them.
-            return getattr(session, "set_by_person_id", None) == rid
+            # Nobody is there to prove it on a run, and what queued it isn't
+            # recorded as proven: its outside steps stay the owner's, as before.
+            return False
         who = asking(session)
         return who.proven and who.person is not None and who.person.id == rid
     except Exception:

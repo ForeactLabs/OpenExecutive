@@ -1043,10 +1043,9 @@ def test_a_teammate_approves_their_own_email_to_a_contact(
     (lambda sam: Session(session_id="e", origin_channel="email", caller_person_id=sam), False),
     (lambda sam: Session(session_id="e", origin_channel="email", caller_person_id=sam,
                          email_sender_authenticated=True), True),
-    # A run Sam set up himself is his.
+    # No run is sure: what queued it isn't recorded as proven.
     (lambda sam: Session(session_id="u", unattended=True, caller_person_id=sam, run_for_person_id=sam,
-                         set_by_person_id=sam), True),
-    # Runs for Sam that outside mail or a text started are not.
+                         set_by_person_id=sam), False),
     (lambda sam: Session(session_id="u", unattended=True, caller_person_id=sam, run_for_person_id=sam,
                          sender_off_team=True), False),
     (lambda sam: Session(session_id="u", unattended=True, caller_person_id=sam, run_for_person_id=sam,

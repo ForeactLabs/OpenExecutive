@@ -4357,7 +4357,7 @@ departments:
     teammate's own Approve card (levels._approver), whoever it reaches
     (Rufus, 2026-12-03: never the owner's because a teammate asked; for a
     step reaching outside the team, when the turn is sure they asked:
-    a proven surface or a run they set up, levels._their_own_ask, since their
+    a surface that proved them, never a run, levels._their_own_ask, since their
     own-card tap runs it approved, take_the_lead.carry_out own_step), unless
     it changes how the Executive is set up (NOT_OWNER, READ_ONLY) or someone
     not in People asked (STRANGER), which go to the owner. orchestrator.department_gate keeps only DECISION_CLASS, Verdict,
