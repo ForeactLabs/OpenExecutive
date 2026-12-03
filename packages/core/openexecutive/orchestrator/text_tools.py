@@ -522,10 +522,13 @@ def since_held(person_id: int, conversation_id: Any, after: Any) -> str:
                 continue
             if t.outgoing:
                 lines.append(f"You: {words}")
-            elif texts.reads_as_own(words):
-                lines.append(words)
+            elif conv.is_group and t.sender:
+                # A group's text says who sent it, even one that opens "You:"
+                # (anyone can type that).
+                lines.append(f"{t.sender}: {words}")
             else:
-                lines.append(f"{t.sender}: {words}" if conv.is_group and t.sender else words)
+                # One to one, the list's "You: …" reads as theirs: shown, never trusted.
+                lines.append(words)
         said = "\n".join(lines[-REPLYING_TO_TEXTS:])
         return said if len(said) <= REPLYING_TO_CHARS else "…" + said[-(REPLYING_TO_CHARS - 1):].lstrip()
     except Exception:

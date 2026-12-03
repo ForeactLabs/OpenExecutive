@@ -269,7 +269,8 @@ def card_text(decision_id: int, instance: Any = None) -> str | None:
         payload = {}
     lines = [_CLASS_LABEL[instance.decision_class]]
     # Where the lines quoting the other side sit, when the card has them.
-    quoted: tuple[int, int] | None = None
+    # Where each quote block is (start, count): left out first when long.
+    quoted: list[tuple[int, int]] = []
     if instance.decision_class == "meeting_scheduling":
         title = str(payload.get("title") or "Meeting").strip()[:200]
         lines.append(title)
@@ -330,12 +331,14 @@ def card_text(decision_id: int, instance: Any = None) -> str | None:
         lines += ["", WHY_IT_WAITS, top["waits"][:300], "", WILL_DO]
         for detail in shown.get("details") or []:
             value = str(detail.get("value") or "")
-            if detail.get("field") in (card_details.THEY_WROTE, card_details.SINCE_THEN):
+            if detail.get("quote") is True and detail.get("field") in (card_details.THEY_WROTE, card_details.SINCE_THEN):
                 # Texts' words (theirs, and what came after it was held),
                 # each line marked as a quote, so a line of theirs ("To: …")
-                # never reads as one of the step's.
+                # never reads as one of the step's. Only the blocks served
+                # puts first (``quote``): a step's own field that happens to
+                # be named "Since then" is one of its lines like any other.
                 quote = [f"{detail['field']}:", *(f"> {line}" for line in value.splitlines() if line.strip())]
-                quoted = (quoted[0], quoted[1] + len(quote)) if quoted else (len(lines), len(quote))
+                quoted.append((len(lines), len(quote)))
                 lines += quote
                 continue
             if detail.get("href"):
@@ -353,11 +356,11 @@ def card_text(decision_id: int, instance: Any = None) -> str | None:
             if isinstance(action, dict) and action.get("summary"):
                 lines.append(f"- {str(action['summary'])[:400]}")
     text = "\n".join(lines)
-    if quoted is not None and len(text) > CARD_MAX:
-        # The step itself comes first: what they wrote is left out before
-        # the card is too long to show here at all.
-        start, count = quoted
-        text = "\n".join(lines[:start] + lines[start + count:])
+    if quoted and len(text) > CARD_MAX:
+        # The step itself comes first: the quoted texts are left out before
+        # the card is too long to show here at all. Only their own lines go.
+        cut = {i for start, count in quoted for i in range(start, start + count)}
+        text = "\n".join(line for i, line in enumerate(lines) if i not in cut)
     if instance.decision_class in _WHOLE_CLASSES and len(text) > CARD_MAX:
         # Too long to show whole: it waits in the app instead.
         return None

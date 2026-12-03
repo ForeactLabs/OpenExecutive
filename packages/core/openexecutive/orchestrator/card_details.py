@@ -735,10 +735,10 @@ def served(payload: dict[str, Any], *, reader_id: int | None = None) -> dict[str
         ]
     if since.strip():
         # What came after it was held, right above the reply.
-        out["details"] = [{"field": SINCE_THEN, "value": since.strip()}, *out["details"]]
+        out["details"] = [{"field": SINCE_THEN, "value": since.strip(), "quote": True}, *out["details"]]
     if they_wrote.strip():
         # A reply shows what it answers first, then the reply.
-        out["details"] = [{"field": THEY_WROTE, "value": they_wrote.strip()}, *out["details"]]
+        out["details"] = [{"field": THEY_WROTE, "value": they_wrote.strip(), "quote": True}, *out["details"]]
     with contextlib.suppress(Exception):
         out.update(_named(payload, tool_input))
     # What its yes button says, from the step's own line.
