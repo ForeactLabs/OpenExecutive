@@ -2080,6 +2080,10 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
               behind the scenes — you don&apos;t pick which one.
             </InfoTip>
           </p>
+          {/* Always under the box, so everyone who asks sees it. */}
+          <p className="text-center text-xs text-fg-muted mt-1">
+            Open Executive is an AI and can make mistakes.
+          </p>
         </div>
       </div>
       )}
