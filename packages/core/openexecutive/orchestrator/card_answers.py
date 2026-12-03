@@ -192,12 +192,22 @@ def said_next_time(message: str) -> bool:
     return said_yes(message) and bool(_NEXT_TIME.search(text)) and not _STILL_ASKS.search(text)
 
 
+# The words on a card's yes button, typed alone: "Send", "Call", "Open it",
+# "Send all 3" (``card_details.yes_word``). Only as the whole message, so
+# "send me the report" is an ask, not a yes.
+_BUTTON = re.compile(
+    r"(?:send|call|open|book|do)(?: (?:it|them|all(?: \d+)?|all (?:of )?(?:them|these)))?[.!]*", re.IGNORECASE,
+)
+
+
 def said_yes(message: str) -> bool:
-    """Whether ``message`` says yes to something, plainly: a yes word, no
-    no word, and not a question."""
+    """Whether ``message`` says yes to something, plainly: a yes word (or
+    the card's own button words, alone), no no word, and not a question."""
     text = _NO_WORRIES.sub(" ", unicodedata.normalize("NFKC", message or "").replace("’", "'")).strip()
     if not text or text.endswith("?"):
         return False
+    if _BUTTON.fullmatch(text):
+        return True
     return bool(_YES.search(text)) and not _NO.search(text)
 
 

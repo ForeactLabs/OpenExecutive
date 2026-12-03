@@ -79,8 +79,14 @@ def test_a_plain_yes_is_a_yes(text: str) -> None:
     assert said_yes(text)
 
 
+@pytest.mark.parametrize("text", ["Send", "call", "Open it", "Send all 3", "Do all 2.", "Book it"])
+def test_the_buttons_own_words_typed_alone_are_a_yes(text: str) -> None:
+    assert said_yes(text)
+
+
 @pytest.mark.parametrize("text", [
     "", "no", "not yet", "skip it for now", "yes but wait", "ok so what did they want?", "Tuesday",
+    "send me the report", "call Dana about the lease", "open the Dogwood file",
 ])
 def test_anything_else_is_not_a_yes(text: str) -> None:
     assert not said_yes(text)
