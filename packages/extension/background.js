@@ -6,19 +6,10 @@
 // of what is on screen, and a click can land on a point of it. On an Open Executive tab it only
 // looks, scrolls, points things out and opens its pages (the person presses
 // its buttons); never acts on the browser's own pages or the extension
-// stores, and holds every step for a while after the person presses Stop.
+// stores.
 
 importScripts("site-rules.js", "shared.js");
 const OE = globalThis.OE;
-
-let stoppedUntil = 0;
-// Stop survives the background going to sleep.
-const restored = chrome.storage.session
-  .get("stoppedUntil")
-  .then(({ stoppedUntil: saved }) => {
-    if (typeof saved === "number") stoppedUntil = Math.max(stoppedUntil, saved);
-  })
-  .catch(() => undefined);
 
 // The popup's sites and any set by the browser's administrator (``OE.connectedOrigins``).
 const connectedOrigins = () => OE.connectedOrigins();
@@ -861,7 +852,7 @@ function base64(buffer) {
 }
 
 // What is on screen in `tab` (the active tab of its window), shrunk to at
-// most SHOT_WIDTH CSS pixels wide, as JPEG. The Stop bar is hidden for it.
+// most SHOT_WIDTH CSS pixels wide, as JPEG.
 // Whether `tab` is still the one on screen in its window, at the same address.
 async function stillShown(tab) {
   const now = await chrome.tabs.get(tab.id).catch(() => null);
@@ -1118,10 +1109,6 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 async function run(step, relayTab, late = { on: false }) {
   const { action } = step;
   let args = step.args || {};
-  await restored;
-  if (Date.now() < stoppedUntil) {
-    return { ok: false, error: "They pressed Stop. Don't do more in their browser unless they ask again." };
-  }
   const origins = await connectedOrigins();
   const own = args.window === "own";
   const side = !own && args.window === "side";
@@ -1349,11 +1336,6 @@ function withinStepTime(start) {
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg || typeof msg !== "object") return false;
   if (sender.id !== chrome.runtime.id) return false;
-  if (msg.type === "stop") {
-    stoppedUntil = Date.now() + OE.STOP_MS;
-    void chrome.storage.session.set({ stoppedUntil });
-    return false;
-  }
   if (msg.type === "step") {
     // Only a connected Open Executive tab's relay hands out steps.
     (async () => {
@@ -1414,7 +1396,6 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (!sender.tab || !OE.onConnected(sender.url || sender.tab.url, origins)) {
         return { ok: false, error: "Not from a connected Open Executive site." };
       }
-      if (Date.now() < stoppedUntil) return { ok: false, error: "The person pressed Stop in their browser." };
       return await sendText(msg.send || {});
     })().then(reply, (e) => reply({ ok: false, error: String(e && e.message ? e.message : e).slice(0, 200) }));
     return true;
@@ -1428,12 +1409,6 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       return await finishHandover(sender.tab.id, msg.outcome === "stop" ? "stop" : "done");
     })().then(reply, () => reply({ ok: false }));
     return true;
-  }
-  // Resume comes only from the popup (no tab); Stop from any of its pages.
-  if (msg.type === "resume" && !sender.tab) {
-    stoppedUntil = 0;
-    void chrome.storage.session.set({ stoppedUntil: 0 });
-    return false;
   }
   return false;
 });
