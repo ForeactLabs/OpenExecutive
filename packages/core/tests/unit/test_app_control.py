@@ -667,6 +667,15 @@ def test_adds_run_together_keep_both(roster: dict[str, Any]) -> None:
     area = chat_topics.focus_area(owner.id, int(tid)) or {}
     assert sorted(area["people"]) == sorted([roster["ben"].id, alice])
     assert "Dec 23 to 26" in area["notes"] and "Gate code" in area["notes"]
+    # The locks go once nothing holds them, and a new loop gets its own.
+    assert len(app_control_catalog._FOCUS_LOCKS) == 0
+    assert json.loads(asyncio.run(_in(session, app_control.handle_do_in_app(
+        {"action": "add_focus_area_notes", "id": tid, "value": "Late check-in"}))))["status"] == "done"
+
+
+async def _in(session: Session, call: Any) -> Any:
+    with set_session(session):
+        return await call
 
 
 def test_a_teammate_cannot_name_a_contact_on_their_focus_area(roster: dict[str, Any]) -> None:

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import weakref
 from collections.abc import Callable
 from functools import partial
 from typing import Any
@@ -291,13 +292,20 @@ async def _set_focus(request: Any, topic_id: str, focus: bool) -> str:
 # A turn runs its tool calls together, so "add Ben and Alice" is two calls at
 # once: each add or remove reads the list and writes it back under its topic's
 # lock, or one would overwrite the other.
-_FOCUS_LOCKS: dict[str, asyncio.Lock] = {}
+# Weak: a lock lives only while a call holds or waits on it. Per event loop:
+# the chat apps' bots run their own, and a lock can only be awaited on one.
+_FOCUS_LOCKS: weakref.WeakValueDictionary[tuple[int, str], asyncio.Lock] = weakref.WeakValueDictionary()
 
 
 def _focus_lock(topic_id: str) -> asyncio.Lock:
-    key = topic_id.strip()
-    key = str(int(key)) if key.isdigit() else key
-    return _FOCUS_LOCKS.setdefault(key, asyncio.Lock())
+    topic = topic_id.strip()
+    topic = str(int(topic)) if topic.isdigit() else topic
+    key = (id(asyncio.get_running_loop()), topic)
+    lock = _FOCUS_LOCKS.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _FOCUS_LOCKS[key] = lock
+    return lock
 
 
 async def _focus_area(request: Any, topic_id: str) -> Any:
