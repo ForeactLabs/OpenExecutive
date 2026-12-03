@@ -35,6 +35,10 @@ _YES_BY_ORDER: tuple[tuple[str, str], ...] = (
     ("Forward", "Send"), ("Post", "Send"), ("Call", "Call"), ("Open", "Open it"), ("Book", "Book it"),
 )
 
+# A tool named for a send ("send_email") is one, whatever app it is in; one
+# named "post_journal_entry" or "open_position" may be anything.
+_PLAIN_SENDS = frozenset({"Send", "Email", "Reply"})
+
 # Who a Google Workspace call runs as: always the Executive's own account,
 # which the gateway checks (``_check_acting_account``). For any other app it
 # may pick the mailbox, so it is shown.
@@ -659,12 +663,28 @@ def _why(payload: dict[str, Any], steps: list[dict[str, Any]]) -> list[dict[str,
     return [{"field": "The amount it saw", "value": f"“{quote}”"}] if quote else []
 
 
-def yes_word(line: str, *, steps: int = 1) -> str:
+def _own_name(tool: str) -> tuple[str, ...]:
+    """A tool's own name as words ("post journal entry"): the line a step
+    gets when nothing names it plainly (``take_the_lead.summarize``)."""
+    names = (str(tool or ""), str(tool or "").split("__", 1)[-1])
+    return tuple(dict.fromkeys(" ".join(re.split(r"[_\-\s]+", n)).strip().lower() for n in names if n))
+
+
+def yes_word(line: str, *, steps: int = 1, tool: str = "") -> str:
     """What the yes button says on the card of a step whose line is ``line``:
     the step's own verb ("Send" for "Email Leo Park", "Call", "Open it",
-    "Book it"), else "Do it". A card of several steps says how many ("Send all 3")."""
-    first = (line or "").strip().split(None, 1)[0].rstrip(":") if (line or "").strip() else ""
+    "Book it"), else "Do it". A card of several steps says how many ("Send all 3").
+    A line that is only ``tool``'s own name (a connected app's
+    "Post journal entry", "Open position") says "Do it": its first word is
+    the app's, not a verb this knows, unless the name itself says send."""
+    text = " ".join((line or "").split())
+    first = text.split(None, 1)[0].rstrip(":") if text else ""
     word = next((yes for order, yes in _YES_BY_ORDER if first == order), YES)
+    low = text.lower()
+    if first not in _PLAIN_SENDS and any(
+        low == name or low.startswith((name + " ", name + ":")) for name in _own_name(tool)
+    ):
+        word = YES
     if steps > 1:
         return f"{'Do' if word == 'Open it' else word.removesuffix(' it')} all {steps}"
     return word
@@ -704,7 +724,9 @@ def served(payload: dict[str, Any], *, reader_id: int | None = None) -> dict[str
     with contextlib.suppress(Exception):
         out.update(_named(payload, tool_input))
     # What its yes button says, from the step's own line.
-    out["yes"] = yes_word(str(payload.get("headline") or payload.get("summary") or ""), steps=len(steps))
+    out["yes"] = yes_word(
+        str(payload.get("headline") or payload.get("summary") or ""), steps=len(steps), tool=str(payload.get("tool") or ""),
+    )
 
     def short(step: dict[str, Any]) -> dict[str, Any]:
         return {k: ("" if isinstance(v, str) and len(v) > SERVED_MAX else v) for k, v in step.items()}
@@ -819,6 +841,7 @@ def top(payload: dict[str, Any], *, approver_id: int | None, viewer_id: int | No
     # The yes button's words, the same on a row as on the open card.
     yes = yes_word(
         str(payload.get("headline") or payload.get("summary") or ""), steps=len(held_steps(payload)) or 1,
+        tool=str(payload.get("tool") or ""),
     )
     return {
         "waiting_on": waiting_on, "started": started, "waits": waits, "title": title, "because": because,

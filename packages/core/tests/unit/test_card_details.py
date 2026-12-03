@@ -650,3 +650,26 @@ def test_the_yes_button_says_the_steps_own_verb() -> None:
         "summary": "Message Sam Okafor: “Running late”", "input": {"person_id": 1, "text": "Running late"},
     })
     assert shown["yes"] == "Send"
+
+
+def test_a_line_that_is_only_a_connected_tools_name_says_do_it():
+    """A connected app's tool nothing names plainly gets its own name as its
+    line; "Post journal entry" is not a send, so its button says Do it."""
+    from openexecutive.orchestrator import take_the_lead
+
+    for tool, tool_input in (
+        ("ledger__post_journal_entry", {}),
+        ("ledger__post_journal_entry", {"body": "Q4 accrual"}),
+        ("broker__open_position", {}),
+        ("ops__forward_deploy", {"message": "go"}),
+    ):
+        line = take_the_lead.summarize(tool, tool_input, mcp=True)
+        assert card_details.yes_word(line, tool=tool) == "Do it", line
+        assert card_details.yes_word(line, steps=3, tool=tool) == "Do all 3", line
+        assert card_details.served({"tool": tool, "input": tool_input, "headline": line})["yes"] == "Do it"
+    # A tool named for a send is one.
+    line = take_the_lead.summarize("mail__send_email", {"to": "a@b.co", "body": "Hi"}, mcp=True)
+    assert card_details.yes_word(line, tool="mail__send_email") == "Send"
+    # A step with a plain line keeps its verb.
+    assert card_details.yes_word("Email Leo Park", tool="send_email") == "Send"
+    assert card_details.yes_word("Call Dana Ruiz", tool="call_person") == "Call"

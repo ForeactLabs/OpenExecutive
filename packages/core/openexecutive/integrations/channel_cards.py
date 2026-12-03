@@ -385,6 +385,7 @@ def card_options(decision_id: int, shown: str) -> tuple[tuple[str, str], ...]:
             label = card_details.yes_word(
                 str(payload.get("headline") or payload.get("summary") or ""),
                 steps=len(card_details.held_steps(payload)) or 1,
+                tool=str(payload.get("tool") or ""),
             )
         except Exception:
             label = card_details.YES
