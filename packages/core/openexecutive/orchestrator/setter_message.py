@@ -98,6 +98,33 @@ def _with_artifact(text: str, tool_input: dict[str, Any], person: Any) -> str:
     return f"{text.rstrip()}\n\n{link}"
 
 
+def keeps(session: Any, tool_name: str, tool_input: Any) -> bool:
+    """Whether this step is the run's message to its person, which the
+    handlers here keep: it reaches only them, so like a message only to the
+    owner (``levels.only_to_owner``) it never waits on a card. A direct
+    call's ``tool_name`` and input, or ``call_tool`` with the gateway's
+    ``{"name", "arguments"}``. Fails closed."""
+    try:
+        person = setter_of(session)
+        if person is None or not isinstance(tool_input, dict):
+            return False
+        if tool_name == "call_tool":
+            arguments = tool_input.get("arguments")
+            return (
+                isinstance(arguments, dict)
+                and _mail_only_to(str(tool_input.get("name") or ""), arguments, person)
+                and not _has_attachment(arguments)
+                and bool(_mail_text(arguments).strip())
+            )
+        if tool_name not in ("message_person", *_DM_TOOLS) or not str(tool_input.get("text") or "").strip():
+            return False
+        if tool_input.get("artifact_id") and not _with_artifact("x", tool_input, person):
+            return False
+        return _names_them(tool_name, tool_input, person)
+    except Exception:
+        return False
+
+
 def handlers_for(handlers: dict[str, Handler], session: Any) -> dict[str, Handler]:
     """``handlers`` with a send to the run's person kept as its message."""
     person = setter_of(session)
