@@ -42,6 +42,7 @@ def test_only_the_reply_into_that_conversation_is_the_known_texters() -> None:
 
 def _run(
     monkeypatch: pytest.MonkeyPatch, mode: str, conversation_id: str, *, flagged: bool = False,
+    gate: bool = False,
 ) -> tuple[list[Any], dict[str, Any]]:
     from openexecutive.orchestrator import take_the_lead
     from openexecutive.orchestrator.executive import Executive
@@ -50,7 +51,8 @@ def _run(
     monkeypatch.setattr(outside_mode, "get_mode", lambda **_: mode)
     # The unattended gate (take_the_lead) runs on Hands-off either way; this
     # is about the turn's own check of who is asking.
-    monkeypatch.setattr(take_the_lead, "executive_on", lambda: False)
+    if not gate:
+        monkeypatch.setattr(take_the_lead, "executive_on", lambda: False)
     sent: list[dict[str, Any]] = []
 
     async def send_text(tool_input: dict[str, Any]) -> str:
@@ -98,3 +100,10 @@ def test_balanced_still_waits_on_the_reply(monkeypatch: pytest.MonkeyPatch) -> N
 def test_a_flagged_read_makes_the_reply_wait_on_hands_off(monkeypatch: pytest.MonkeyPatch) -> None:
     sent, result = _run(monkeypatch, outside_mode.TRUST, "c1", flagged=True)
     assert sent == [] and result["status"] == "waiting_for_approval"
+
+
+def test_the_reply_goes_through_the_unattended_gate_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    # As in production: the unattended turn's acting tools go through
+    # take_the_lead's gate (Your rules, Careful, In training, the level).
+    sent, _ = _run(monkeypatch, outside_mode.TRUST, "c1", gate=True)
+    assert [s["conversation_id"] for s in sent] == ["c1"]
