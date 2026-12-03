@@ -100,16 +100,45 @@ def test_share_and_take_back(db: Path) -> None:
     assert episodic.get_active_initiatives(db_path=db, reader=8) == []
 
 
-def test_sharing_folds_into_the_teams_row_of_the_same_title(db: Path) -> None:
+def test_sharing_folds_into_the_teams_running_row_of_the_same_title(db: Path) -> None:
     episodic.store_initiative("Reorg", "active", "mine", db_path=db, private_to_person_id=7)
     mine = episodic.list_initiatives(db_path=db, reader=7)[0]
-    episodic.store_initiative("Reorg", "active", "the team's", db_path=db)
+    episodic.store_initiative("Reorg", "paused", "the team's", db_path=db)
     assert mine.id is not None
 
     shared = episodic.share_initiative(mine.id, shared=True, person_id=7, db_path=db)
     rows = episodic.list_initiatives(db_path=db, everyone=True)
     assert shared is not None and len(rows) == 1
-    assert rows[0].summary == "mine" and rows[0].private_to_person_id is None
+    # The team's row stands as the team has it.
+    assert (rows[0].status, rows[0].summary, rows[0].private_to_person_id) == ("paused", "the team's", None)
+
+
+def test_sharing_leaves_a_completed_team_row_alone(db: Path) -> None:
+    episodic.store_initiative("Q3 hiring plan", "active", "mine", db_path=db, private_to_person_id=7)
+    mine = episodic.list_initiatives(db_path=db, reader=7)[0]
+    episodic.store_initiative("Q3 hiring plan", "completed", "done last week", db_path=db)
+    assert mine.id is not None
+
+    shared = episodic.share_initiative(mine.id, shared=True, person_id=7, db_path=db)
+    assert shared is not None and shared.id == mine.id and shared.shared_by_person_id == 7
+    by_status = {i.status: i.summary for i in episodic.list_initiatives(db_path=db)}
+    assert by_status == {"completed": "done last week", "active": "mine"}
+    assert episodic.share_initiative(mine.id, shared=False, person_id=7, db_path=db) is not None
+
+
+def test_own_projects_reach_the_prompt_only_in_their_own_conversation(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.orchestrator import executive, fact_tools
+
+    monkeypatch.setattr(episodic, "DB_PATH", db)
+    episodic.store_initiative("Project Falcon", "active", "quiet talks", db_path=db, private_to_person_id=7)
+
+    monkeypatch.setattr(fact_tools, "own_chat_person", lambda session: 7)
+    assert "Project Falcon" in executive._with_own_projects("Active initiatives:\n- Team launch", object())
+    # A shared chat, a channel, an email: nobody's own conversation.
+    monkeypatch.setattr(fact_tools, "own_chat_person", lambda session: None)
+    assert executive._with_own_projects("team", object()) == "team"
 
 
 def test_a_team_initiative_from_before_cannot_be_taken_private(db: Path) -> None:

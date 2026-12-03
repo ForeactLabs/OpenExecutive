@@ -964,7 +964,7 @@ def store_initiative(
         existing = conn.execute(
             "SELECT id, status, summary, private_to_person_id FROM initiatives WHERE title = ? "
             "AND (private_to_person_id IS NULL OR private_to_person_id = ?) "
-            "ORDER BY private_to_person_id IS NOT NULL DESC LIMIT 1",
+            "ORDER BY private_to_person_id IS NOT NULL DESC, status = 'completed', updated_at DESC LIMIT 1",
             (title, private_to_person_id),
         ).fetchone()
         if (
@@ -1272,7 +1272,8 @@ def share_initiative(
     (``shared``), or take back one they shared. None when it isn't theirs to
     move: only its owner shares it, and only the person who shared it (kept
     in ``shared_by_person_id``) makes it private again. Sharing one whose
-    title the team already has folds it into the team's row."""
+    title the team is already running folds it into the team's row, which
+    stays as the team has it."""
     resolved = _resolve_db_path(db_path)
     if not resolved.exists():
         return None
@@ -1284,15 +1285,16 @@ def share_initiative(
         if shared:
             if row["private_to_person_id"] != person_id:
                 return None
+            # A project of this title the team is still running: theirs
+            # stands as it is (its status and summary are the team's), and
+            # the private one folds into it. A completed one is left alone
+            # and this one becomes the team's in its own right.
             twin = conn.execute(
-                "SELECT id FROM initiatives WHERE title = ? AND private_to_person_id IS NULL",
+                "SELECT id FROM initiatives WHERE title = ? AND private_to_person_id IS NULL "
+                "AND status != 'completed' ORDER BY updated_at DESC LIMIT 1",
                 (row["title"],),
             ).fetchone()
             if twin is not None:
-                conn.execute(
-                    "UPDATE initiatives SET status = ?, summary = ?, updated_at = ? WHERE id = ?",
-                    (row["status"], row["summary"], now, twin["id"]),
-                )
                 conn.execute("DELETE FROM initiatives WHERE id = ?", (initiative_id,))
                 initiative_id = int(twin["id"])
             else:
