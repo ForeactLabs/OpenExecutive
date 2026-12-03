@@ -3197,6 +3197,19 @@ def test_every_held_steps_card_says_so_for_the_chat(client: TestClient, owner: A
     decision_id, _ = _training_card(owner)
     shown = json.loads(client.get(f"/decisions/{decision_id}").json()["proposed_payload_json"])
     assert shown["held_step"] is True and shown["allow"]["label"]
+    # "On its own next time" is offered only where the server would take it.
+    assert shown["may_allow"] is True
+
+
+def test_on_its_own_next_time_is_offered_only_to_whom_it_is_taken_from(
+    client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.api.routes import decisions
+
+    decision_id, _ = _training_card(owner)
+    monkeypatch.setattr(decisions, "_approver_is_principal", lambda request: False)
+    shown = json.loads(client.get(f"/decisions/{decision_id}").json()["proposed_payload_json"])
+    assert shown["may_allow"] is False
 
 
 def test_one_card_holds_several_calls_of_one_tool(

@@ -3621,11 +3621,18 @@ class Executive:
             for tu, hit, step_tool, step_input, step_mcp in lead_held:
                 # Joined only where one tap is right for each: steps whose
                 # card would be the same person's, and never texts from
-                # someone's phone, whose card names one conversation.
+                # someone's phone, whose card names one conversation. In
+                # training: steps of one kind only (``run_workflow`` is a kind
+                # per workflow), so its "on its own next time" covers each.
+                grant = (
+                    take_the_lead.allowance(step_tool, step_input, mcp=step_mcp)
+                    if hit.kind == take_the_lead.TRAINING else None
+                )
                 key = (
                     step_tool, step_mcp, hit.kind, hit.rule_id, hit.reason,
                     take_the_lead.card_of(step_tool, step_input, hit, source="chat"),
                     tu["id"] if not step_mcp and step_tool in take_the_lead.OWN_DEVICE_TOOLS else "",
+                    grant[0] if grant else "",
                 )
                 lead_cards.setdefault(key, []).append((tu, step_input))
                 lead_hits[key] = hit

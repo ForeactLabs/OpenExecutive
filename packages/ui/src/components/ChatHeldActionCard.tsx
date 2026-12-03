@@ -51,7 +51,10 @@ function readPayload(instance: DecisionInstance): HeldPayload | null {
     const details = Array.isArray(raw.details) ? raw.details : [];
     return {
       heldStep: raw.held_step === true,
-      allowLabel: typeof raw.allow?.label === "string" && raw.allow.label ? raw.allow.label : null,
+      // Only for a reader whose "on its own next time" the server takes
+      // (decisions.get_decision's ``may_allow``).
+      allowLabel:
+        raw.may_allow === true && typeof raw.allow?.label === "string" && raw.allow.label ? raw.allow.label : null,
       summary: raw.summary,
       reason: typeof raw.reason === "string" ? raw.reason : "",
       details: cardDetails(details),

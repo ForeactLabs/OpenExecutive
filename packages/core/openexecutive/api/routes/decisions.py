@@ -508,9 +508,15 @@ def get_decision(instance_id: int, request: Request) -> DecisionInstance:
     top = card_details.top(
         proposed, approver_id=instance.approver_person_id, viewer_id=_resolve_caller_person_id(request),
     )
+    # ``may_allow``: whether this reader's "on its own next time" would be
+    # taken (Approve's ``allow``), so a page offers it only to them.
+    try:
+        may_allow = _approver_is_principal(request) and _provably_principal(request)
+    except Exception:
+        may_allow = False
     # ``held_step``: the card for one held step, whichever check held it
     # (``HELD_STEP_CLASSES``). The chat shows it by this, not by its kind.
-    shown = {**proposed, "may_change": may, "top": top, "held_step": True}
+    shown = {**proposed, "may_change": may, "may_allow": may_allow, "top": top, "held_step": True}
     return served.model_copy(update={"proposed_payload_json": json.dumps(shown, ensure_ascii=False)})
 
 
