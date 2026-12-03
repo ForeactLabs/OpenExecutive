@@ -7921,8 +7921,10 @@ export interface HeldCardTop {
   // and the words it would send, in one line, for that stack's row.
   stack: "" | "text" | "email";
   says: string;
-  // The row shows all of it (a short text), so its Do it may sit on the row.
+  // The row shows all of it (a short text), so its yes may sit on the row.
   quick: boolean;
+  // The yes button's words ("Send"), the same on a row as on the open card.
+  yes: string;
 }
 
 export function heldCardTop(raw: unknown): HeldCardTop | null {
@@ -7936,6 +7938,7 @@ export function heldCardTop(raw: unknown): HeldCardTop | null {
     stack: t.stack === "text" || t.stack === "email" ? t.stack : "",
     says: String(t.says ?? ""),
     quick: t.quick === "yes",
+    yes: yesWord(t.yes),
   };
 }
 

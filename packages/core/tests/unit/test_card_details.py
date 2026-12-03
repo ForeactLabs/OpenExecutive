@@ -397,8 +397,10 @@ def test_a_held_cards_top_says_who_it_waits_on_who_started_it_and_why_it_waits(m
     assert card_details.top(lead, approver_id=12, viewer_id=1) == {
         "waiting_on": "Alex", "started": "I started this",
         "waits": "It waits because it's about money. It's on Alex's list.", "title": "",
-        "because": "it's about money", "stack": "", "says": "", "quick": "",
+        "because": "it's about money", "stack": "", "says": "", "quick": "", "yes": "Do it",
     }
+    # The yes button's words go with it, so a row says what the open card says.
+    assert card_details.top({**lead, "headline": "Text Dana Ruiz"}, approver_id=12, viewer_id=12)["yes"] == "Send"
     # Alex reads their own card.
     assert card_details.top(lead, approver_id=12, viewer_id=12)["waiting_on"] == ""
     asked = {"kind": "level", "reason": "Approvals is on Careful", "requested_by_person_id": 7}

@@ -816,9 +816,14 @@ def top(payload: dict[str, Any], *, approver_id: int | None, viewer_id: int | No
             payload, asker_id=asker_id, approver_id=approver_id, viewer_id=viewer_id,
         ) or str(served(payload).get("headline") or "")
     stack, says = stack_of(payload)
+    # The yes button's words, the same on a row as on the open card.
+    yes = yes_word(
+        str(payload.get("headline") or payload.get("summary") or ""), steps=len(held_steps(payload)) or 1,
+    )
     return {
         "waiting_on": waiting_on, "started": started, "waits": waits, "title": title, "because": because,
         "stack": stack, "says": says, "quick": "yes" if quick_on_row(payload, stack, says, title) else "",
+        "yes": yes,
     }
 
 
