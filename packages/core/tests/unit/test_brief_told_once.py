@@ -291,3 +291,22 @@ async def test_the_briefs_read_activity_without_raised_cards(
     [e async for e in MorningBriefWorkflow().run(MorningBriefInput(), MagicMock())]
     [e async for e in EndOfDayDigestWorkflow().run(EndOfDayDigestInput(), MagicMock())]
     assert seen and all(v is False for v in seen)
+
+
+def test_the_evening_notes_are_marked_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.memory import history, history_brief
+    from openexecutive.workflows import end_of_day_digest
+
+    note = SimpleNamespace(
+        id=7, counterpart="", channel="chat", kind="promised", correction=None,
+        quote="I'll send the deck over to him", summary="Said they will send him the deck.",
+        occurred_at="2026-12-03T15:00:00+00:00", due_date=None,
+    )
+    monkeypatch.setattr(history, "notes_since", lambda *_a, **_k: [note])
+    monkeypatch.setattr(history, "due_notes", lambda *_a, **_k: [])
+    block = history_brief.noted_today_block(1, datetime(2026, 12, 3, tzinfo=UTC), date(2026, 12, 3))
+    assert "(don't guess who 'him', 'her' or 'them' is)" in block.text
+    from openexecutive.briefing.narrative import NOTES_RULE
+
+    prompts = [v for k, v in vars(end_of_day_digest).items() if k.isupper() and isinstance(v, str) and "CARD" not in k]
+    assert sum(NOTES_RULE in p for p in prompts) >= 2
