@@ -16,6 +16,7 @@ import pytest
 
 from openexecutive.agents import overrides as ov_mod
 from openexecutive.briefing.header_context import (
+    drop_misnamed_points,
     keep_cited_points,
     render_header_context,
     tags_in,
@@ -540,3 +541,52 @@ def test_a_point_on_home_says_which_email_it_is(tmp_path: Path, monkeypatch: pyt
         "kind": "mail", "message_id": "m1", "thread_id": "t1", "decision_id": None, "alert_id": None,
         "url": None, "app": None,
     }
+
+
+# --------------------------------------------------------------------------- #
+# drop_misnamed_points
+# --------------------------------------------------------------------------- #
+
+_TWO_PEOPLE = (
+    "MOVED TODAY (what happened or came due today):\n"
+    "[M1] Mail or chat in: Pat Kim (email, 4:57 AM): asks for the Nov 30 order status, arrival by Fri Dec 11.\n"
+    "[M2] Mail or chat in: Parker Ellis (text, 2:10 AM): still wants the call Fri Dec 4 at 10:30am.\n"
+    "[M3] Stuck: the Office lease renewal waits on legal.\n"
+    "\n"
+    "STILL OPEN (background):\n"
+    "- Sam Rivera's expense report\n"
+)
+
+
+def test_a_point_under_another_persons_name_is_dropped() -> None:
+    """Test lab, 12-03: "**Pat Kim's text** — a 2:10 AM text from Parker
+    Ellis is in", so Parker's text showed under Pat's name."""
+    draft = (
+        "**Pat Kim is waiting on the order status.**\n"
+        "- **Pat Kim's order** — Pat asks for the status by Fri Dec 11. [M1]\n"
+        "- **Pat Kim's text** — a text from Parker Ellis is in. [M2]\n"
+        "**Move today:** Reply to Pat."
+    )
+    out = drop_misnamed_points(draft, _TWO_PEOPLE)
+    assert "**Pat Kim's order**" in out
+    assert "Pat Kim's text" not in out
+    assert out.endswith("**Move today:** Reply to Pat.")
+
+
+def test_a_subject_naming_its_own_lines_people_stays() -> None:
+    draft = (
+        "**Two people want answers.**\n"
+        "- **Pat and Parker** — both want answers today. [M1] [M2]\n"
+        "- **Parker Ellis's call** — Fri Dec 4 still stands. [M2]\n"
+        # A plain subject is never judged, and a name nobody's line has is
+        # left to the grounding rule.
+        "- **Office lease** — waits on legal. [M3]\n"
+        "- **Quinn's note** — something. [M3]\n"
+        "- **Sam Rivera** — not a tagged line, left for keep_cited_points. [M9]\n"
+    )
+    assert drop_misnamed_points(draft, _TWO_PEOPLE) == draft.rstrip("\n")
+
+
+def test_months_and_days_are_not_names() -> None:
+    draft = "- **Fri Dec 4 order** — Pat's order is due. [M1]\n"
+    assert drop_misnamed_points(draft, _TWO_PEOPLE) == draft.rstrip("\n")

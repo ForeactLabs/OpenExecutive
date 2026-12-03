@@ -34,6 +34,7 @@ three. Nothing here calls a model.
 """
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, tzinfo
@@ -47,6 +48,8 @@ from openexecutive.utils.clock import clock
 
 if TYPE_CHECKING:
     from openexecutive.briefing.live_signals import LiveSignals
+
+logger = logging.getLogger(__name__)
 
 MAX_POINTS = 3
 
@@ -431,6 +434,90 @@ def needs_you_tags(context: str) -> frozenset[str]:
     return frozenset(tags)
 
 
+def _tagged_lines(context: str) -> dict[str, str]:
+    """Tag → the text of its MOVED TODAY or COMING UP TODAY line, read the
+    same way as ``tags_in``."""
+    lines: dict[str, str] = {}
+    tagged = False
+    for line in context.splitlines():
+        if not line.strip():
+            tagged = False
+        elif line.startswith(("MOVED TODAY (", "COMING UP TODAY (")):
+            tagged = True
+        elif tagged:
+            m = _LINE_TAG_RE.match(line)
+            if m:
+                lines[m.group(1)] = line[m.end():]
+    return lines
+
+
+_WORD_RE = re.compile(r"[A-Za-z][\w'’-]*")
+_POSSESSIVE_RE = re.compile(r"['’]s?$")
+# The bold subject a bullet opens with.
+_SUBJECT_RE = re.compile(r"^\*\*(.+?)\*\*")
+
+
+# Capitalised mid-sentence, but never a name.
+_NOT_NAMES = frozenset({
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+    "january", "february", "march", "april", "june", "july", "august", "september", "october",
+    "november", "december", "mon", "tue", "tues", "wed", "thu", "thur", "thurs", "fri", "sat",
+    "sun", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "am", "pm",
+    "i", "utc", "et", "pt",
+})
+
+
+def _bare(word: str) -> str:
+    return _POSSESSIVE_RE.sub("", word).lower()
+
+
+def _names(text: str) -> set[str]:
+    """Capitalised words in the middle of a sentence: names, mostly. The
+    first word of a line or a sentence is left out, so "Stuck:" or "Mail or
+    chat in:" never counts, while a sender named after the colon does."""
+    names: set[str] = set()
+    start = True
+    for m in _WORD_RE.finditer(text):
+        word = m.group(0)
+        if not start and word[0].isupper() and _bare(word) not in _NOT_NAMES:
+            names.add(_bare(word))
+        start = text[m.end():m.end() + 1] in (".", "!", "?")
+    return names
+
+
+def drop_misnamed_points(text: str, context: str) -> str:
+    """``text`` without the bullets whose bold subject names someone from
+    another line and not from the lines it cites.
+
+    Two lines about different people were made one bullet under the wrong
+    name ("**Pat Kim's text** — a text from Parker Ellis is in"), so the
+    reader saw one person's message under another's. A subject word counts
+    only when it is a name in some tagged line, so a plain subject ("Office
+    lease") is never judged. A bullet citing no known tag is left for
+    ``keep_cited_points``."""
+    lines = _tagged_lines(context)
+    if not lines:
+        return text
+    named = {tag: _names(line) for tag, line in lines.items()}
+    every_name = set().union(*named.values())
+    out: list[str] = []
+    for is_bullet, block in _blocks(text):
+        if is_bullet:
+            cited = [t for ln in block for t in (m.group(1) for m in _TAG_RE.finditer(ln)) if t in lines]
+            subject = _SUBJECT_RE.match(_BULLET_RE.sub("", block[0], count=1).strip())
+            if cited and subject:
+                said = {_bare(w.group(0)) for t in cited for w in _WORD_RE.finditer(lines[t])}
+                wrong = [
+                    w.group(0) for w in _WORD_RE.finditer(subject.group(1))
+                    if w.group(0)[0].isupper() and _bare(w.group(0)) in every_name and _bare(w.group(0)) not in said
+                ]
+                if wrong:
+                    logger.info("header: dropped a point naming %s, who its lines don't name", ", ".join(wrong))
+                    continue
+        out.extend(block)
+    return "\n".join(out)
+
+
 def keep_cited_points(text: str, tags: frozenset[str] | set[str]) -> str:
     """``text`` with every bullet that cites no known tag dropped, the tags
     stripped everywhere, and at most ``MAX_POINTS`` bullets kept. A bullet
@@ -461,6 +548,7 @@ __all__ = [
     "MAX_POINTS",
     "NEEDS_YOU_PREFIXES",
     "HeaderContext",
+    "drop_misnamed_points",
     "keep_cited_points",
     "needs_you_tags",
     "point_citations",
