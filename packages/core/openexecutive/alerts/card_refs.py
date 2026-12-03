@@ -215,17 +215,45 @@ _BUTTON_LABELS = frozenset({
 })
 
 
+# Words that say nothing about which card a line is on.
+_NOT_A_CARD_WORD = frozenset({
+    "with", "from", "that", "this", "your", "their", "them", "they", "about", "into",
+    "over", "have", "been", "will", "what", "when", "which", "there", "here", "just",
+    "needs", "need", "today", "card", "item", "please", "check", "still", "waiting",
+    *(w for label in _BUTTON_LABELS for w in label.split()),
+})
+
+
+def _about_card(words: str, prose: str) -> bool:
+    """Whether ``prose`` names any distinctive word of a card's ``words``
+    (headline or what it needs): a word of four letters or more ("Acme",
+    "notes"), or a token with a digit ("v2.3", "123"). One is enough: the
+    model writes a card in a few words of its own ("Pay Acme today"), and a
+    miss here drops the line's only way to the card."""
+    label = words.lower()
+    tokens = {w for w in re.findall(r"[a-z][a-z'-]{3,}", label) if w not in _NOT_A_CARD_WORD}
+    tokens |= {t.strip(".-") for t in re.findall(r"[a-z]*\d[a-z0-9.-]*", label) if len(t.strip(".-")) > 1}
+    lowered = prose.lower()
+    # A long word may take an ending ("invoice" in "invoices"); a digit
+    # token must stand whole, or "2.3" would name "v2.30".
+    return any(
+        re.search(
+            rf"(?<![a-z0-9]){re.escape(t)}" + (r"(?![a-z0-9.])" if any(c.isdigit() for c in t) else ""),
+            lowered,
+        )
+        for t in tokens
+    )
+
+
 def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
     """``text`` without any card link on a line that isn't about that card.
 
     ``cards`` maps a card's id to its words (headline, what it needs). The
     model copies a card's link onto the line it writes, and once put the
     release-notes card's link on a line about a site sign-in. A line keeps a
-    card's link when it mentions the card (``brief_items.mentioned``); a
-    card not in ``cards`` is left as it is. Text with nothing to drop comes
-    back unchanged."""
-    from openexecutive.briefing.brief_items import _mentioned as mentioned
-
+    card's link when it names any distinctive word of the card
+    (:func:`_about_card`); a card not in ``cards`` is left as it is. Text
+    with nothing to drop comes back unchanged."""
     if not cards or "card=" not in (text or ""):
         return text
     out: list[str] = []
@@ -258,7 +286,7 @@ def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
                 # before it.
                 i = next(k for k, other in enumerate(links) if other.start() == m.start())
                 prose = line[links[i - 1].end() if i else 0: m.start()] + " " + m.group(1)
-            if any(mentioned(w, prose) for w in words if w):
+            if any(_about_card(w, prose) for w in words if w):
                 return m.group(0)
             # A button ("[Review](…)", "[Read it](…)"), or a link set apart
             # at the end of the line ("… vendor. [Pay now](…)"), goes with

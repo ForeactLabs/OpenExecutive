@@ -320,6 +320,23 @@ def test_a_button_at_the_end_goes_and_a_word_in_a_sentence_stays() -> None:
     assert drop("you can [approve](https://a.x/?card=7) it today.", cards) == "you can approve it today."
 
 
+def test_a_short_line_about_its_own_card_keeps_the_link() -> None:
+    cards = {
+        5: ["Vendor invoice from Acme overdue", "Pay the Acme invoice"],
+        7: ["Release notes for v2.3", "Publish them"],
+    }
+    drop = card_refs.drop_misplaced_card_links
+    for line in (
+        "- Pay Acme today [Review](https://a.x/?card=5)",
+        "1. **Acme** — [Review](https://a.x/?card=5)",
+        "- Publish v2.3 notes: [Open](https://a.x/?card=7)",
+        "- The invoices are late [Review](https://a.x/?card=5)",
+    ):
+        assert drop(line, cards) == line
+    # A line about something else still loses it: "v2.30" is not "v2.3".
+    assert drop("- Ship v2.30 [Open](https://a.x/?card=7)", cards) == "- Ship v2.30"
+
+
 def test_a_dropped_button_takes_what_wrapped_it() -> None:
     cards = {9: ["Release notes for 2.0", "Publish the notes"]}
     drop = card_refs.drop_misplaced_card_links
@@ -328,8 +345,8 @@ def test_a_dropped_button_takes_what_wrapped_it() -> None:
     assert drop("- Pay the vendor: [Review](https://a.x/?card=9)", cards) == "- Pay the vendor"
     assert drop("- Pay the vendor. [Pay now](https://a.x/?card=9)", cards) == "- Pay the vendor."
     # A link that ends a sentence keeps its words.
-    assert drop("- Your call with Sam moved, notes are [in the doc](https://a.x/?card=9).", cards) == (
-        "- Your call with Sam moved, notes are in the doc."
+    assert drop("- Your call with Sam moved, the agenda is [in the doc](https://a.x/?card=9).", cards) == (
+        "- Your call with Sam moved, the agenda is in the doc."
     )
 
 
@@ -337,8 +354,8 @@ def test_each_link_on_a_line_goes_with_its_own_words() -> None:
     cards = {5: ["Vendor invoice from Acme overdue", "Pay the Acme invoice"],
              7: ["Site sign-in broken", "Reset the SSO config"]}
     drop = card_refs.drop_misplaced_card_links
-    line = "- Sign-in: [Review](https://a.x/?card=7) and the Acme invoice [Review](https://a.x/?card=5)"
-    assert drop(line, cards) == "- Sign-in: and the Acme invoice [Review](https://a.x/?card=5)"
+    line = "- Payroll: [Review](https://a.x/?card=7) and the Acme invoice [Review](https://a.x/?card=5)"
+    assert drop(line, cards) == "- Payroll: and the Acme invoice [Review](https://a.x/?card=5)"
     swapped = "- The site sign-in [Review](https://a.x/?card=5), the Acme invoice [Open](https://a.x/?card=7)"
     assert drop(swapped, cards) == "- The site sign-in, the Acme invoice"
     right = "- The site sign-in is broken [Review](https://a.x/?card=7), pay the Acme invoice [Open](https://a.x/?card=5)"
