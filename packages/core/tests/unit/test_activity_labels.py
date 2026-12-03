@@ -304,6 +304,12 @@ def test_no_speaker_means_no_mailbox_icon() -> None:
 
 
 def test_message_and_company_calendar_steps_carry_their_service(monkeypatch: pytest.MonkeyPatch) -> None:
+    import types
+
+    from openexecutive import config
+
     assert _round("send_slack_dm")["site"] == "slack.com"
-    assert _round("create_calendar_event")["site"] == "calendar.google.com"
+    for provider, site in (("google", "calendar.google.com"), ("microsoft", "outlook.office.com")):
+        monkeypatch.setattr(config, "get_settings", lambda p=provider: types.SimpleNamespace(calendar_provider=p))
+        assert _round("create_calendar_event")["site"] == site
     assert "site" not in _round("remember_fact")

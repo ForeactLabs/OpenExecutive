@@ -217,7 +217,7 @@ _APP_SITES: dict[str, str] = {
 _SUITES: dict[str, tuple[tuple[re.Pattern[str], str], ...]] = {
     "google_workspace": (
         (re.compile(r"gmail|mail|draft|label|thread"), GMAIL),
-        (re.compile(r"calendar|event"), GOOGLE_CALENDAR),
+        (re.compile(r"calendar|event|freebusy"), GOOGLE_CALENDAR),
         (re.compile(r"doc"), "docs.google.com"),
         (re.compile(r"sheet"), "sheets.google.com"),
         (re.compile(r"slide|presentation"), "slides.google.com"),
@@ -228,7 +228,7 @@ _SUITES: dict[str, tuple[tuple[re.Pattern[str], str], ...]] = {
     ),
     "microsoft_365": (
         (re.compile(r"team|chat|channel"), "teams.microsoft.com"),
-        (re.compile(r"mail|outlook|calendar|event|meeting|contact"), OUTLOOK),
+        (re.compile(r"mail|draft|outlook|calendar|event|meeting|contact"), OUTLOOK),
         (re.compile(r""), "microsoft.com"),
     ),
 }

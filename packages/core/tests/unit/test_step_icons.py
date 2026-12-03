@@ -59,6 +59,8 @@ def test_google_and_microsoft_tools_carry_the_product_they_reach() -> None:
     assert step_icons.app_site("microsoft_365__list-mail-messages") == "outlook.office.com"
     assert step_icons.app_site("microsoft_365__list_calendar_events") == "outlook.office.com"
     assert step_icons.app_site("microsoft_365__send-chat-message") == "teams.microsoft.com"
+    assert step_icons.app_site("microsoft_365__create-reply-draft") == "outlook.office.com"
+    assert step_icons.app_site("google_workspace__query_freebusy") == "calendar.google.com"
     assert step_icons.app_site("microsoft_365__list_drives") == "microsoft.com"
     assert step_icons.app_site("slack__post_message") == "slack.com"
 
