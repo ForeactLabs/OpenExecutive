@@ -505,6 +505,29 @@ def _sender(text: str) -> tuple[str, ...]:
     )
 
 
+def _caps(text: str) -> list[str]:
+    """Each word of ``text``, bare and lowercased, or "" where it is not
+    capitalised."""
+    return [_bare(w.group(0)) if w.group(0)[0].isupper() else "" for w in _WORD_RE.finditer(text)]
+
+
+def _whole(caps: list[str], sender: tuple[str, ...]) -> bool:
+    n = len(sender)
+    return any(tuple(caps[i:i + n]) == sender for i in range(len(caps) - n + 1))
+
+
+def _on_line(line: str, sender: tuple[str, ...]) -> bool:
+    """Whether a cited line has ``sender`` on it. A line from someone must
+    have the whole name ("Pat Lee" is not on a mail from Pat Kim, though
+    both are Pat); a line from no one (a meeting, a watchlist signal) needs
+    one of its words, capitalised ("Sync with Pat" has Pat Kim; "rates
+    price in" has no Sarah Price)."""
+    caps = _caps(line)
+    if _sender(line):
+        return _whole(caps, sender)
+    return any(w in caps for w in sender)
+
+
 def _named(subject: str, sender: tuple[str, ...]) -> bool:
     """Whether ``subject`` names ``sender``: its whole name of two or more
     words, capitalised and in order ("Pat Kim", "Pat Kim's"), or its first
@@ -512,9 +535,8 @@ def _named(subject: str, sender: tuple[str, ...]) -> bool:
     sender's whole name, is not enough, since names and senders are often
     ordinary words ("Sarah Price", "Google Calendar", "Finance")."""
     words = [w.group(0) for w in _WORD_RE.finditer(subject)]
-    caps = [_bare(w) if w[0].isupper() else "" for w in words]
-    n = len(sender)
-    if n > 1 and any(tuple(caps[i:i + n]) == sender for i in range(len(caps) - n + 1)):
+    caps = _caps(subject)
+    if len(sender) > 1 and _whole(caps, sender):
         return True
     return any(c == sender[0] and _POSSESSIVE_RE.search(w) for w, c in zip(words, caps, strict=True))
 
@@ -529,8 +551,9 @@ def drop_misnamed_points(text: str, context: str) -> str:
     only when it names, whole or as "Pat's", who some tagged line is from
     (``_sender``, ``_named``), so a plain subject ("Office lease", "Price
     increase" beside a mail from Sarah Price) is never judged, and the
-    bullet goes only when none of its names is on the lines it cites, so
-    "Pat Kim" over a line that says "Pat" stays. A bullet citing no known tag is left for ``keep_cited_points``."""
+    bullet goes only when none of its names is on the lines it cites
+    (``_on_line``), so "Pat Kim" over a meeting with "Pat" stays and "Pat
+    Lee" over a mail from Pat Kim goes. A bullet citing no known tag is left for ``keep_cited_points``."""
     lines = _tagged_lines(context)
     if not lines:
         return text
@@ -541,11 +564,10 @@ def drop_misnamed_points(text: str, context: str) -> str:
             cited = [t for ln in block for t in (m.group(1) for m in _TAG_RE.finditer(ln)) if t in lines]
             subject = _SUBJECT_RE.match(_BULLET_RE.sub("", block[0], count=1).strip())
             if cited and subject:
-                said = {_bare(w.group(0)) for t in cited for w in _WORD_RE.finditer(lines[t])}
                 names = [s for s in senders if _named(subject.group(1), s)]
                 # Wrong only when none of them is on its lines: a calendar
                 # line may name "Pat" where the mail said "Pat Kim".
-                if names and not any(w in said for s in names for w in s):
+                if names and not any(_on_line(lines[t], s) for t in cited for s in names):
                     logger.info(
                         "header: dropped a point citing %s under a name those lines don't have",
                         " ".join(cited),

@@ -686,3 +686,17 @@ def test_a_chat_ask_is_from_the_name_before_its_time() -> None:
     assert drop_misnamed_points("- **Pat Kim's ask** — Parker wants the call. [M2]\n", context) == ""
     kept = "- **Dana Lee review** — at 2. [M3]\n"
     assert drop_misnamed_points(kept, context) == kept.rstrip("\n")
+
+
+def test_a_shared_first_name_or_a_lowercase_word_is_not_the_person() -> None:
+    context = (
+        "MOVED TODAY (what happened or came due today):\n"
+        "[M1] Mail or chat in: [04:57] email from Pat Kim: Order status\n"
+        "[M2] Mail or chat in: [05:10] email from Pat Lee: Invoice\n"
+        "[M3] Mail or chat in: [06:00] email from Sarah Price: Rates\n"
+        "[M4] Outside signal today (watchlist): vendors price in an 8% rise\n"
+    )
+    assert drop_misnamed_points("- **Pat Lee's order** — status asked. [M1]\n", context) == ""
+    assert drop_misnamed_points("- **Sarah Price's note** — rates rise. [M4]\n", context) == ""
+    kept = "- **Pat Kim's order** — status asked. [M1]\n"
+    assert drop_misnamed_points(kept, context) == kept.rstrip("\n")
