@@ -811,3 +811,30 @@ def test_a_cut_off_line_that_couldnt_be_saved_waits_for_the_next_start(
     monkeypatch.setattr(session_store, "save_message", real)
     assert python_job_later.recover(db) == 1
     assert len(load_messages("chat-1", db)) == 1
+
+
+def test_in_a_shared_chat_the_turn_after_reads_who_said_what(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.api.routes import chat as chat_route
+    from openexecutive.memory.session_store import create_session, save_message
+
+    create_session("chat-1", "Chat", "2026-12-02T00:00:00+00:00", db_path=db)
+    save_message("chat-1", "user", "make the promo video", db, sender_person_id=7)
+    save_message("chat-1", "user", "once it's done, send it to the board", db, sender_person_id=8)
+    seen: list[Any] = []
+
+    async def turn() -> str:
+        seen.append(current_session.get())
+        return "done"
+
+    _fake_turn(monkeypatch, turn)
+    monkeypatch.setattr(
+        python_job_later, "_person",
+        lambda pid: SimpleNamespace(id=pid, is_principal=True, archived=False, kind="team"),
+    )
+    monkeypatch.setattr(chat_route, "chat_people", lambda sid, strict=False: [(7, "Pat", True), (8, "Sara", False)])
+    job = python_job_later._Job("j", "chat-1", 7, "promo video", 0.0)
+    asyncio.run(python_job_later._post(job, {"caller_person_id": 7}, "{}"))
+    [session] = seen
+    lines = [m["content"] for m in session.conversation_history if m["role"] == "user"]
+    assert lines == ["[Pat]: make the promo video", "[Sara]: once it's done, send it to the board"]
+    assert session.shared_chat

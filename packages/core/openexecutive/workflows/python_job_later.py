@@ -365,7 +365,9 @@ async def _post(job: _Job, asker: dict[str, Any], reply: str) -> str:
         await asyncio.to_thread(_save_reply, job, answer, path)
         await _saved(job.session_id, path)
         return answer
-    host, shared, others = await asyncio.to_thread(_chat_now, job.session_id)
+    host, shared, others, named = await asyncio.to_thread(_chat_now, job.session_id)
+    if named is not None:
+        history = named
     carried = Session(
         session_id=job.session_id,
         company_profile=asker.get("company_profile"),
@@ -416,13 +418,15 @@ async def _post(job: _Job, asker: dict[str, Any], reply: str) -> str:
     return answer
 
 
-def _chat_now(session_id: str) -> tuple[bool, bool, bool]:
+def _chat_now(session_id: str) -> tuple[bool, bool, bool, list[dict[str, Any]] | None]:
     """What the web route reads on each turn, read again when the job ends:
-    whether a host page wrote in the chat, whether it is shared, and whether
-    someone no longer in it wrote last. Each fails closed."""
+    whether a host page wrote in the chat, whether it is shared, whether
+    someone no longer in it wrote last, and a shared chat's history with
+    each person's line named (None otherwise). Each fails closed."""
     from openexecutive.api.routes.chat import (
         _former_member_spoke_last,
         _host_wrote_quietly,
+        _named_history,
         chat_people,
     )
     from openexecutive.memory import episodic
@@ -433,17 +437,19 @@ def _chat_now(session_id: str) -> tuple[bool, bool, bool]:
         people = chat_people(session_id, strict=True)
     except Exception:
         logger.warning("python job: couldn't read who is in %s", session_id, exc_info=True)
-        return host, True, True
+        return host, True, True, None
     if not people:
-        return host, False, False
+        return host, False, False, None
     names = {pid: name for pid, name, _ in people}
     owner_id = next((pid for pid, _, is_owner in people if is_owner), None)
     try:
-        others = _former_member_spoke_last(load_messages(session_id, episodic.DB_PATH, with_senders=True), names, owner_id)
+        rows = load_messages(session_id, episodic.DB_PATH, with_senders=True)
     except Exception:
         logger.warning("python job: couldn't read who wrote last in %s", session_id, exc_info=True)
-        others = True
-    return host, True, others
+        return host, True, True, None
+    # Named as the web turn names them, so a line someone else wrote while
+    # the job ran isn't read as the asker's own.
+    return host, True, _former_member_spoke_last(rows, names, owner_id), _named_history(rows, names, owner_id)
 
 
 def _person(person_id: Any) -> Any:
