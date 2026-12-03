@@ -54,15 +54,20 @@ export default function LeadTrainingCard({
   const [error, setError] = useState<string | null>(null);
   const nextTime = useNextTimeRule(parseOffers(card?.offers), onResolved, editing || Object.keys(card?.said ?? {}).length > 0);
 
-  const reload = () =>
+  // Loads the card again; the words a text card now shows, or null.
+  const reload = (): Promise<string | null> =>
     decisionId == null
-      ? Promise.resolve()
+      ? Promise.resolve(null)
       : getLeadCard(decisionId)
           .then((next) => {
             setCard(next);
             setValues({ ...Object.fromEntries(next.fields.map((f) => [f.field, f.value])), ...next.said });
+            return textParts(next.saidDetails.length > 0 ? next.saidDetails : next.details).message;
           })
-          .catch(() => setError("Couldn't load the details of this card."));
+          .catch(() => {
+            setError("Couldn't load the details of this card.");
+            return null;
+          });
   // A text reads like a draft: what a change said here wrote, and Undo.
   const isText = card?.tool === TEXT_TOOL && oneText(card.details);
   const textChanges = useTextChanges(
@@ -285,8 +290,8 @@ export default function LeadTrainingCard({
                 : []),
             ]}
             onSaid={() => {
-              if (isText) textChanges.before();
-              void reload();
+              const noted = isText ? textChanges.before() : null;
+              void reload().then((after) => noted?.(after));
             }}
             suggestions={isText ? TEXT_TONES : []}
             placeholder={isText ? "Tell me what to change…" : undefined}

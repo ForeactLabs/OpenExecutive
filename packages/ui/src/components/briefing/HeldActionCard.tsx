@@ -49,10 +49,19 @@ export default function HeldActionCard({
   const [error, setError] = useState<string | null>(null);
   const nextTime = useNextTimeRule(parseOffers(held?.offers), onResolved, editing || Object.keys(held?.said ?? {}).length > 0);
 
-  const reload = () =>
+  // Loads the card again; the words a text card now shows, or null.
+  const reload = (): Promise<string | null> =>
     decisionId == null
-      ? Promise.resolve()
-      : getHeldAction(decisionId).then(setHeld).catch(() => setError("Couldn't load what it would do."));
+      ? Promise.resolve(null)
+      : getHeldAction(decisionId)
+          .then((next) => {
+            setHeld(next);
+            return textParts(next.saidDetails.length > 0 ? next.saidDetails : next.details).message;
+          })
+          .catch(() => {
+            setError("Couldn't load what it would do.");
+            return null;
+          });
   // A text reads like a draft: what a change said here wrote, and Undo.
   const isText = held?.tool === TEXT_TOOL && oneText(held.details);
   const textChanges = useTextChanges(
@@ -174,8 +183,8 @@ export default function HeldActionCard({
             ),
         }]}
         onSaid={() => {
-          if (isText) textChanges.before();
-          void reload();
+          const noted = isText ? textChanges.before() : null;
+          void reload().then((after) => noted?.(after));
         }}
         suggestions={isText ? TEXT_TONES : []}
         placeholder={isText ? "Tell me what to change…" : undefined}

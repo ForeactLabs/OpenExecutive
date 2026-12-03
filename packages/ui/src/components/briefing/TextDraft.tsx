@@ -6,7 +6,7 @@
 // the words myself". The card's own talk (tone taps, "Tell me what to
 // change…", Undo) and buttons sit under it (StepTalk).
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import { putStepSaid } from "@/lib/api";
 import { highlightPieces } from "@/lib/replyCards";
@@ -15,8 +15,9 @@ import { changedSentences, textParts } from "@/lib/textDraft";
 
 /** What a change said on a text card did, for the card: the sentences it
  * wrote (marked), and Undo, which puts the words back as they read before
- * it (PUT /decisions/{id}/said). Call `before()` as words are said, then
- * load the card again; the change shows once its words arrive. */
+ * it (PUT /decisions/{id}/said). `before()` is called as words are said; it
+ * returns what to call with the words once the card has loaded again, so a
+ * change that left them as they were leaves nothing behind. */
 export function useTextChanges(
   decisionId: number | null | undefined,
   message: string,
@@ -25,24 +26,20 @@ export function useTextChanges(
 ) {
   const [changed, setChanged] = useState<string[]>([]);
   const [undoTo, setUndoTo] = useState<Record<string, string> | null>(null);
-  const prev = useRef<{ message: string; said: Record<string, string> } | null>(null);
-  useEffect(() => {
-    const was = prev.current;
-    if (!was || was.message === message) return;
-    prev.current = null;
-    setChanged(changedSentences(was.message, message));
-    setUndoTo(was.said);
-  }, [message]);
   return {
     changed,
     before: () => {
-      prev.current = { message, said };
+      const was = { message, said };
+      return (after: string | null) => {
+        if (after == null || after === was.message) return;
+        setChanged(changedSentences(was.message, after));
+        setUndoTo(was.said);
+      };
     },
     undo:
       undoTo && decisionId != null
         ? async () => {
             await putStepSaid(decisionId, undoTo);
-            prev.current = null;
             setUndoTo(null);
             setChanged([]);
             await reload();
