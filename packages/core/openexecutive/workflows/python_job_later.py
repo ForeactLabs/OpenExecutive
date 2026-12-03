@@ -18,6 +18,10 @@ web turn does, so it never runs beside one. Open pages read the chat again
 (``chat_live``), and each listener (``on_posted``) hears of it: an install
 can tell the person's phone.
 
+A job that waited on an Approve card (one that reaches sites, on Careful)
+runs the same way once someone taps it (``start_approved``): on its own,
+with its result posted in the chat it was asked in, as the person who asked.
+
 A restart cuts a running job off. Each one is kept in ``python_jobs_running``
 while it runs, and ``recover`` posts a line in its chat at the next start
 saying so, so nobody waits for a result that will never come.
@@ -189,6 +193,45 @@ async def wait_or_carry_on(work: Coroutine[Any, Any, str], *, label: str) -> str
             "it's done, and that they can keep chatting meanwhile. Don't run it again or wait for it."
         ),
     })
+
+
+async def start_approved(work: Coroutine[Any, Any, str], *, session_id: str, person_id: int, label: str) -> str:
+    """Run ``work``, a job someone approved on a card, on its own, and post
+    its result in ``session_id`` as ``person_id``, the person who asked
+    (``_after``), once it ends. What the tap is told."""
+    began, began_at = time.monotonic(), datetime.now(UTC).isoformat()
+    job = _Job(
+        job_id=uuid.uuid4().hex, session_id=session_id, person_id=person_id, label=label,
+        started=began, started_at=began_at,
+    )
+    asker: dict[str, Any] = {name: None for name in _KEPT}
+    asker["caller_person_id"] = person_id
+    asker["company_profile"] = await asyncio.to_thread(_profile)
+    try:
+        await asyncio.to_thread(_record, job)
+    except BaseException:
+        work.close()
+        raise
+    task: asyncio.Task[str] = asyncio.get_running_loop().create_task(work)
+    _tasks.add(task)
+    task.add_done_callback(lambda t: _start(_after(t, job, asker)))
+    return json.dumps({
+        "running": True,
+        "label": label,
+        "note": "The job is running; its result will be posted in the chat it was asked in.",
+    })
+
+
+def _profile() -> Any:
+    """The company profile for the turn that posts the result, or None."""
+    try:
+        from openexecutive.onboarding.profile_builder import load_or_create_profile
+
+        profile = load_or_create_profile()
+        return None if profile.is_empty() else profile
+    except Exception:
+        logger.warning("python job: couldn't read the company profile", exc_info=True)
+        return None
 
 
 @dataclass(frozen=True)

@@ -91,6 +91,10 @@ SCRIPT = "apps_script"
 # A click or typing on an email or chat site in the person's own browser
 # (``browser.tools``), where it can send a message.
 SEND_SITE = "send_site"
+# A Python job that names sites on the internet to reach
+# (``python_job.names_sites``): it reaches outside, so Careful waits on it and
+# Balanced and Hands-off run it.
+JOB_SITES = "job_sites"
 # What Balanced waits for when a feature notices it: words that tried to
 # give it instructions, outside text or mail the check couldn't check (on
 # Balanced a clean outside read never marks the turn, so OUTSIDE_READ there
@@ -105,7 +109,7 @@ BALANCED_WAITS: frozenset[str] = frozenset({
 })
 REASONS: frozenset[str] = frozenset({
     OUTSIDE, OUTSIDE_READ, OWN_MAIL, MAIL_FLAGGED, MAIL_UNCHECKED, MAIL_SHARED, PRIVATE, SHARED, READ_ONLY, NOT_OWNER, UNATTENDED, STRANGER,
-    NEW_PERSON, FILE_PLACE, URL_FETCH, SCRIPT, SEND_SITE,
+    NEW_PERSON, FILE_PLACE, URL_FETCH, SCRIPT, SEND_SITE, JOB_SITES,
 })
 
 # What the card says it waited for, in the owner's words.
@@ -127,6 +131,7 @@ _WHY: dict[str, str] = {
     URL_FETCH: "it has a service fetch a web address",
     SCRIPT: "it runs a script as your Executive's Google account",
     SEND_SITE: "it clicks or types on an email or chat site, where that can send a message",
+    JOB_SITES: "the job reaches sites on the internet",
 }
 
 # A step the owner approved on a card is being carried out
@@ -869,13 +874,14 @@ TURN_OWN: frozenset[str] = frozenset({
 })
 
 
-def carriable(tool: str, *, mcp: bool) -> bool:
+def carriable(tool: str, *, mcp: bool, tool_input: Any = None) -> bool:
     """Whether an Approve tap can carry out ``tool`` exactly: a connected
     app's call that sends or changes something, or a skill the Executive
     runs. A script, a new server, a connected app's look-up ("Search gmail
     messages": its answer is for the turn that asked, which has ended by the
     time anyone taps) or a step only the turn reads (``TURN_OWN``) is the
-    turn's own and can't wait on a card. An extension's tool marked ``card``
+    turn's own and can't wait on a card, except a Python job that reaches
+    sites (``_carried_job``), whose result the tap posts in its chat. An extension's tool marked ``card``
     too (``extensions.card_handler``). A note for review (``create_alert``)
     waits on a card like any send: the person reads what it says before it
     reaches anyone, and their tap raises it as theirs
@@ -884,7 +890,7 @@ def carriable(tool: str, *, mcp: bool) -> bool:
         from openexecutive.orchestrator import take_the_lead
 
         return take_the_lead.mcp_tool_acts(tool)
-    if tool in TURN_OWN:
+    if tool in TURN_OWN and not _carried_job(tool, tool_input):
         return False
     try:
         from openexecutive.orchestrator import extensions
@@ -892,6 +898,17 @@ def carriable(tool: str, *, mcp: bool) -> bool:
     except Exception:
         return False
     return tool in _ALL_SKILL_HANDLERS or extensions.card_handler(tool) is not None
+
+
+def _carried_job(tool: str, tool_input: Any) -> bool:
+    """A Python job that reaches sites: a tap runs it later in the chat it
+    was asked in and posts its result there (``python_job._run_approved``),
+    so it can wait on a card although other jobs are the turn's own."""
+    if tool != "run_python_job":
+        return False
+    from openexecutive.workflows import python_job
+
+    return python_job.names_sites(tool_input)
 
 
 def _requester(session: Any) -> Any:

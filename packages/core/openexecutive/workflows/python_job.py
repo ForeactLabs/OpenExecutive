@@ -38,6 +38,14 @@ sandbox does. A runner may turn a job away with ``{"run_locally": true}`` in a
 non-200 reply (for example, the deployment's quota for it is used up): the
 job then runs in the local sandbox when this machine has one
 (``_local_sandbox_ready``), and fails with the runner's reason otherwise.
+
+A runner that can open sites (``PYTHON_JOB_RUNNER_SITES``) lets a job name
+the ones it needs (``sites``: an API, pages to read); only those open, for
+that job only. Reaching a site is reaching outside: the dispatch guard
+notices it (``levels.JOB_SITES``) and the level decides, so on Careful such a
+job waits on an Approve card, and the tap runs it with its result posted in
+the chat it was asked in (``_run_approved``). Such a job never falls back to
+the local sandbox, which has no network.
 """
 from __future__ import annotations
 
@@ -100,6 +108,28 @@ _SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,120}$")
 _JOB_ID = re.compile(r"^[0-9a-f]{32}$")
 
 _MAX_INPUTS_CHARS = 20_000
+# Sites one job may name: a host ("api.shopify.com") or every host under a
+# name ("*.shopify.com"); never an address, a single word or everything.
+MAX_SITES = 10
+_SITE = re.compile(r"^(\*\.)?(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$")
+_LOCAL_NAMES = ("localhost", "local", "internal", "localdomain", "home.arpa")
+# Names that resolve to whatever address they spell (1.2.3.4.nip.io).
+_ADDRESS_NAMES = ("nip.io", "sslip.io", "xip.io", "traefik.me", "localtest.me", "lvh.me", "nip.direct")
+# Hosts many strangers' sites share: one of them by name is fine, all of them
+# at once (``*.``) is not; nor is every name under a second-level public one
+# (``*.co.uk``).
+_SHARED_BASES = (
+    "amazonaws.com", "cloudfront.net", "workers.dev", "pages.dev", "r2.dev", "github.io",
+    "githubusercontent.com", "googleusercontent.com", "appspot.com", "web.app", "firebaseapp.com",
+    "herokuapp.com", "vercel.app", "netlify.app", "fly.dev", "azurewebsites.net", "blob.core.windows.net",
+    "cloudapp.net", "ngrok.io", "ngrok-free.app", "trycloudflare.com", "onrender.com", "glitch.me",
+    "repl.co", "replit.dev", "pythonanywhere.com", "surge.sh", "webhook.site", "pipedream.net",
+)
+_PUBLIC_SECOND = frozenset({"co", "com", "org", "net", "gov", "ac", "edu", "ltd", "plc", "or", "ne", "go"})
+_ALL_DIGITS = re.compile(r"^[0-9]+$")
+# The chat a job held on a card was asked in, set by the dispatch guard when
+# it holds it (never the model's) and read only while the tap carries it out.
+HELD_CHAT_KEY = "_chat"
 
 TOOL_DEFINITION: dict[str, Any] = {
     "name": TOOL_NAME,
@@ -273,6 +303,7 @@ async def run_job(
     memory_mb: int = 1536,
     inputs: dict[str, Any] | None = None,
     local_timeout_s: float | None = None,
+    sites: list[str] | None = None,
 ) -> dict[str, Any]:
     """Run one job in a fresh sandbox process, which exits when the job ends.
     Never raises (cancellation aside, which kills the process). The reply
@@ -280,18 +311,20 @@ async def run_job(
     from the process itself rather than from anything the job printed.
     With ``PYTHON_JOB_RUNNER_URL`` set the job runs there instead.
     ``local_timeout_s`` (default ``timeout_s``) bounds a job run here: a long
-    timeout meant for the runner never holds the one local slot that long."""
+    timeout meant for the runner never holds the one local slot that long.
+    ``sites`` go to the runner, which opens them for the job; such a job
+    never runs here, where there is no network."""
     from openexecutive.config import get_settings
 
     settings = get_settings()
     if settings.python_job_runner_url:
         result = await _run_remote(
             settings.python_job_runner_url, settings.python_job_runner_key or "",
-            code, files, timeout_s=timeout_s, memory_mb=memory_mb, inputs=inputs,
+            code, files, timeout_s=timeout_s, memory_mb=memory_mb, inputs=inputs, sites=sites,
         )
         if not result.pop("_run_locally", False):
             return result
-        if not _local_sandbox_ready():
+        if sites or not _local_sandbox_ready():
             return result
         logger.info("python job: the runner turned the job away; running it in the local sandbox")
     base = _sandbox_dir()
@@ -353,7 +386,7 @@ def _count(value: Any) -> int | None:
 
 async def _run_remote(
     url: str, key: str, code: str, files: dict[str, bytes], *,
-    timeout_s: float, memory_mb: int, inputs: dict[str, Any] | None,
+    timeout_s: float, memory_mb: int, inputs: dict[str, Any] | None, sites: list[str] | None = None,
 ) -> dict[str, Any]:
     """Run one job on the remote runner. The request is the job the local
     worker reads (less its sandbox paths) plus the time and memory limits;
@@ -382,6 +415,8 @@ async def _run_remote(
         "timeout_s": timeout_s,
         "memory_mb": memory_mb,
     }
+    if sites:
+        job["sites"] = list(sites)
     usage: dict[str, int | None] = {"peak_mb": None, "cpu_ms": None}
     staged: Path | None = None
     try:
@@ -797,13 +832,85 @@ async def _gather_files(tool_input: dict[str, Any]) -> tuple[dict[str, bytes], l
     return files, attached
 
 
+def site_name(value: Any) -> str | None:
+    """``value`` as a site a job may name (lower case, no trailing dot), or
+    None when it isn't one: an address or a name that spells one, a single
+    word, everything, a link rather than a host, a local name, or every
+    host of a platform strangers share (``*.amazonaws.com``, ``*.co.uk``)."""
+    if not isinstance(value, str):
+        return None
+    site = value.strip().lower()
+    if not site.isascii() or any(c.isspace() or not c.isprintable() for c in site):
+        return None
+    site = site.rstrip(".")
+    if not _SITE.fullmatch(site):
+        return None
+    host = site.removeprefix("*.")
+    labels = host.split(".")
+    if any(host == n or host.endswith("." + n) for n in (*_LOCAL_NAMES, *_ADDRESS_NAMES)):
+        return None
+    if sum(1 for label in labels if _ALL_DIGITS.match(label)) >= 4:
+        return None  # an address spelled out under a name
+    if site.startswith("*.") and (host in _SHARED_BASES or (len(labels) == 2 and labels[0] in _PUBLIC_SECOND)):
+        return None
+    return site
+
+
+def sites_offered() -> bool:
+    """Whether jobs here may name sites: a runner that opens them."""
+    from openexecutive.config import get_settings
+
+    settings = get_settings()
+    return bool(settings.python_job_runner_url and settings.python_job_runner_sites)
+
+
+def names_sites(tool_input: Any) -> bool:
+    """Whether a run_python_job call names sites to reach: what the dispatch
+    guard notices (``levels.JOB_SITES``). Any non-empty ``sites`` counts,
+    checked or not, so a malformed list is noticed too."""
+    return isinstance(tool_input, dict) and bool(tool_input.get("sites"))
+
+
+def _sites(tool_input: dict[str, Any]) -> list[str] | str:
+    """The sites the call names, cleaned and sorted ([] for none), or the
+    tool's error for a list that isn't one."""
+    given = tool_input.get("sites")
+    if not given:
+        return []
+    if not sites_offered():
+        return _err(
+            "jobs here run without the internet, so leave out sites; get what the job needs "
+            "with your other tools first and pass it in text_files or files"
+        )
+    if not isinstance(given, list) or len(given) > MAX_SITES:  # input-safety
+        return _err(f"sites must be a list of at most {MAX_SITES} host names")
+    named = [site_name(s) for s in given]
+    bad = [str(g)[:80] for g, n in zip(given, named, strict=True) if n is None]
+    if bad:  # input-safety
+        return _err(
+            "each site is a host name like api.example.com or *.example.com, not a link or an "
+            f"address: {', '.join(bad[:3])}"
+        )
+    return sorted({n for n in named if n})
+
+
 async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
     from openexecutive.config import get_settings
+    from openexecutive.orchestrator import take_the_lead
     from openexecutive.workflows import saved_tools
 
     if not available():
         return _err("Python jobs aren't available on this server.")
     settings = get_settings()
+    sites = _sites(tool_input)
+    if isinstance(sites, str):
+        return sites
+    held_chat = tool_input.get(HELD_CHAT_KEY)
+    asker = take_the_lead.carried_for()
+    if sites and take_the_lead.carrying_out() and isinstance(held_chat, str) and held_chat and asker is not None:
+        # Held on a card, now approved: run it in the chat it was asked in,
+        # as the person who asked, and post its result there.
+        return await _run_approved(tool_input, sites, held_chat, asker)
     code = tool_input.get("code")
     tool_name = tool_input.get("tool")
     save_as = tool_input.get("save_as")
@@ -860,7 +967,7 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
         return await _run_and_reply(
             code, files, attached, inputs, saved, save_as, tool_input,
             timeout_s=settings.python_job_timeout_s, read_outside=read_outside, from_mail=from_mail,
-            turn_outside=turn_outside,
+            turn_outside=turn_outside, sites=sites,
         )
     # A web chat with a job runner: a long job keeps going on its own after
     # a minute, and its result is posted in the chat when it ends.
@@ -869,16 +976,78 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
         _run_and_reply(
             code, files, attached, inputs, saved, save_as, tool_input,
             timeout_s=timeout_s, read_outside=read_outside, from_mail=from_mail,
-            turn_outside=turn_outside,
+            turn_outside=turn_outside, sites=sites,
         ),
         label=python_job_later.label_of(tool_input.get("label")),
+    )
+
+
+async def _run_approved(tool_input: dict[str, Any], sites: list[str], chat: str, person_id: int) -> str:
+    """A job that reached outside and waited on a card, carried out after
+    the tap: its files found in ``chat`` as ``person_id``, the person who
+    asked, then run on its own, its result posted in that chat
+    (``python_job_later.start_approved``). Never kept as a Custom tool: the
+    turn that asked may have read someone else's words."""
+    from openexecutive.config import get_settings
+    from openexecutive.orchestrator.schedule_tools import current_session
+    from openexecutive.orchestrator.session import Session
+    from openexecutive.workflows import python_job_later, saved_tools
+
+    if not await asyncio.to_thread(python_job_later._may_write, chat, person_id):  # input-safety
+        return _err("the chat this job was asked in is gone or no longer theirs; nothing ran")
+    settings = get_settings()
+    asked = {k: v for k, v in tool_input.items() if k not in ("save_as", "description", HELD_CHAT_KEY)}
+    code = asked.get("code")
+    saved: Any = None
+    if asked.get("tool") is not None:
+        saved = saved_tools.get(str(asked["tool"])) if settings.saved_tools_enabled else None
+        if saved is None or not saved.enabled or saved.kind != "python":
+            return _err(f"no kept Python job named {str(asked['tool'])[:60]!r} is turned on; nothing ran")
+        code = saved.script
+    if not isinstance(code, str) or not code.strip() or len(code) > MAX_CODE_CHARS:
+        return _err(f"code must be Python source of at most {MAX_CODE_CHARS} characters")
+    inputs = asked.get("inputs") or {}
+    if not isinstance(inputs, dict) or len(json.dumps(inputs, default=str)) > _MAX_INPUTS_CHARS:
+        return _err("inputs must be an object of at most 20,000 characters as JSON")
+    outer = current_session.get()
+    # The chat it was asked in, as the person who asked: its files are found
+    # there, and what it makes is kept there.
+    in_chat = Session(
+        session_id=chat, caller_person_id=person_id, unattended=True,
+        documents_viewer=getattr(outer, "documents_viewer", None),
+        private_to=getattr(outer, "private_to", None),
+    )
+    token = current_session.set(in_chat)
+    try:
+        gathered = await _gather_files(asked)
+    finally:
+        current_session.reset(token)
+    if isinstance(gathered, str):
+        return gathered
+    files, attached = gathered
+    timeout_s = max(settings.python_job_timeout_s, settings.python_job_background_timeout_s)
+
+    async def work() -> str:
+        token = current_session.set(in_chat)
+        try:
+            # Whether the asking turn read mail isn't known here: its files
+            # count as made from mail, the stricter reading.
+            return await _run_and_reply(
+                code, files, attached, inputs, saved, None, asked,
+                timeout_s=timeout_s, read_outside=True, from_mail=True, sites=sites,
+            )
+        finally:
+            current_session.reset(token)
+
+    return await python_job_later.start_approved(
+        work(), session_id=chat, person_id=person_id, label=python_job_later.label_of(asked.get("label")),
     )
 
 
 async def _run_and_reply(
     code: str, files: dict[str, bytes], attached: list[str], inputs: dict[str, Any], saved: Any,
     save_as: Any, tool_input: dict[str, Any], *, timeout_s: float, read_outside: bool,
-    from_mail: bool, turn_outside: Any = None,
+    from_mail: bool, turn_outside: Any = None, sites: list[str] | None = None,
 ) -> str:
     """Run the job and write the tool's reply: its result, kept files and
     links, and the saved tool. Never raises (cancellation aside)."""
@@ -892,6 +1061,7 @@ async def _run_and_reply(
         memory_mb=settings.python_job_memory_mb, inputs=inputs,
         # A long job's time is the runner's: here, the usual limit.
         local_timeout_s=settings.python_job_timeout_s,
+        sites=sites,
     )
     # The round's other tools ran beside the job: one may have read mail or
     # outside text meanwhile. Whichever reading is stricter counts.
@@ -976,6 +1146,8 @@ async def _run_and_reply(
         # spreadsheet jobs failed with no reason kept): the error's last
         # line, short.
         "error": None if ok else _why(reply),
+        # The sites it reached, so every job's reach is on the record.
+        "sites": sites or None,
     })
     return json.dumps(reply, ensure_ascii=False)
 
@@ -1157,7 +1329,8 @@ def result_file(job_id: str, name: str) -> Path | None:
 def offered_definition() -> dict[str, Any]:
     """TOOL_DEFINITION as this instance offers it: a remote runner with more
     libraries (PYTHON_JOB_EXTRA_LIBRARIES) or command-line tools
-    (PYTHON_JOB_EXTRA_COMMANDS) names them, or the description's
+    (PYTHON_JOB_EXTRA_COMMANDS) names them, and one that opens sites
+    (PYTHON_JOB_RUNNER_SITES) offers ``sites``, or the description's
     "only the libraries listed" would have the model refuse jobs the runner
     can do. Fixed per process, so the cached tool prefix stays stable."""
     from openexecutive.config import get_settings
@@ -1165,14 +1338,39 @@ def offered_definition() -> dict[str, Any]:
     settings = get_settings()
     libraries = settings.python_job_extra_libraries
     commands = settings.python_job_extra_commands
-    if not (settings.python_job_runner_url and (libraries or commands)):
+    sites = sites_offered()
+    if not (settings.python_job_runner_url and (libraries or commands or sites)):
         return TOOL_DEFINITION
     description = TOOL_DEFINITION["description"]
     if libraries:
         description += f" Also installed here: {libraries}."
     if commands:
         description += f" Command-line tools here too (run them with subprocess, files in /in and /out): {commands}."
-    return {**TOOL_DEFINITION, "description": description}
+    if not sites:
+        return {**TOOL_DEFINITION, "description": description}
+    description += (
+        " When the job needs the internet (an API, web pages to read or capture, files to download), "
+        "list in sites every host it reaches, like api.example.com or *.example.com: only those open, "
+        "for this job only, and nothing else does. Reaching a site goes through their Approvals like "
+        "any step that reaches outside. Never put keys or passwords in the code."
+    )
+    schema = TOOL_DEFINITION["input_schema"]
+    return {
+        **TOOL_DEFINITION,
+        "description": description,
+        "input_schema": {
+            **schema,
+            "properties": {
+                **schema["properties"],
+                "sites": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "maxItems": MAX_SITES,
+                    "description": "Hosts the job reaches (api.example.com, *.example.com); none by default.",
+                },
+            },
+        },
+    }
 
 
 PYTHON_JOB_TOOLS: list[dict[str, Any]] = [TOOL_DEFINITION]
