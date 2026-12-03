@@ -660,3 +660,14 @@ def test_a_common_noun_sender_is_not_a_name() -> None:
     )
     draft = "- **Finance review** — the QBR deck is due. [M2]\n- **Team offsite** — plan it. [M2]\n"
     assert drop_misnamed_points(draft, context) == draft.rstrip("\n")
+
+
+def test_a_one_word_sender_needs_a_possessive() -> None:
+    context = (
+        "MOVED TODAY (what happened or came due today):\n"
+        "[M1] Mail or chat in: [04:57] email from Finance: invoice overdue\n"
+        "[M2] Meeting: Quarterly Business Review at 2 PM.\n"
+    )
+    draft = "- **Finance review** — the QBR deck is due. [M2]\n"
+    assert drop_misnamed_points(draft, context) == draft.rstrip("\n")
+    assert drop_misnamed_points("- **Finance's invoice** — overdue. [M2]\n", context) == ""

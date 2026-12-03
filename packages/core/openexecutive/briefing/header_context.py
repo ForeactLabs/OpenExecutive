@@ -503,14 +503,15 @@ def _sender(text: str) -> tuple[str, ...]:
 
 
 def _named(subject: str, sender: tuple[str, ...]) -> bool:
-    """Whether ``subject`` names ``sender``: its whole name, capitalised and
-    in order ("Pat Kim", "Pat Kim's"), or its first name as a possessive
-    ("Pat's"). One word of a name alone is not enough, since surnames and
-    senders are often ordinary words ("Sarah Price", "Google Calendar")."""
+    """Whether ``subject`` names ``sender``: its whole name of two or more
+    words, capitalised and in order ("Pat Kim", "Pat Kim's"), or its first
+    name as a possessive ("Pat's"). One word alone, even a one-word
+    sender's whole name, is not enough, since names and senders are often
+    ordinary words ("Sarah Price", "Google Calendar", "Finance")."""
     words = [w.group(0) for w in _WORD_RE.finditer(subject)]
     caps = [_bare(w) if w[0].isupper() else "" for w in words]
     n = len(sender)
-    if any(tuple(caps[i:i + n]) == sender for i in range(len(caps) - n + 1)):
+    if n > 1 and any(tuple(caps[i:i + n]) == sender for i in range(len(caps) - n + 1)):
         return True
     return any(c == sender[0] and _POSSESSIVE_RE.search(w) for w, c in zip(words, caps, strict=True))
 
