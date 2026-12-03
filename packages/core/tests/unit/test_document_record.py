@@ -192,6 +192,31 @@ def test_a_removal_goes_ahead_when_no_copy_can_be_kept(
     assert not (env["docs"] / "plan.md").exists()
     assert _texts(client) == []
     assert [e[2]["how"] for e in env["events"]][-1] == "removed"
+    assert "plan.md" not in doc_record.added_by(env["docs"])
+
+
+def test_a_copyless_delete_that_fails_indexes_the_document_again(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = TestClient(env["client"].app, raise_server_exceptions=False)
+    _upload(client, b"v1")
+    real_unlink = Path.unlink
+
+    def broken(*a: Any, **k: Any) -> None:
+        raise OSError("disk full")
+
+    def locked(self: Path, *a: Any, **k: Any) -> None:
+        if self.name == "plan.md":
+            raise PermissionError("read-only")
+        real_unlink(self, *a, **k)
+
+    monkeypatch.setattr(doc_record, "keep_earlier", broken)
+    monkeypatch.setattr(Path, "unlink", locked)
+    assert client.delete("/documents/plan.md").status_code == 500
+
+    assert (env["docs"] / "plan.md").read_bytes() == b"v1"
+    assert "plan.md" in env["store"].filenames()
+    assert {m["domain"] for m in env["store"].added if m["filename"] == "plan.md"} == {"finance"}
 
 
 def test_an_unreadable_new_version_leaves_the_old_one_and_its_record(

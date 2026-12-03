@@ -103,16 +103,18 @@ async def _roll_back(
     kept: dict[str, Any] | None,
     *,
     index: bool = True,
+    as_was: dict[str, Any] | None = None,
 ) -> None:
     """Undo a change that didn't go through: the index put back as it was
-    (when ``index``), then the set-aside copy taken back. Run to its end even
+    (when ``index``; ``as_was`` names the document still there when no copy
+    of it was kept), then the set-aside copy taken back. Run to its end even
     when the request is cancelled again while it runs, so a half-undone
     change is never left behind. Best effort: failures are logged."""
     from openexecutive.knowledge import doc_record
 
     async def run() -> None:
         if index:
-            await _index_as_was(store, docs_dir, filename, kept)
+            await _index_as_was(store, docs_dir, filename, kept or as_was)
         if kept:
             try:
                 await asyncio.to_thread(doc_record.undo_keep, docs_dir, kept)
@@ -918,6 +920,12 @@ async def delete_document(
                 "documents: couldn't keep a copy of %r; removing it without one", safe, exc_info=True
             )
             kept = None
+        # What the document is indexed as, should it have to be indexed again.
+        as_was = (
+            None
+            if kept
+            else {"domain": (await asyncio.to_thread(_upload_domains, store, safe)).get(safe)}
+        )
 
         # The chunks first, so a removed document never stays in retrieval.
         try:
@@ -933,8 +941,14 @@ async def delete_document(
             path.unlink()
         except BaseException:  # cancelled too: the change never happened
             # Still there: index it again and take the set-aside back.
-            await _roll_back(store, docs_dir, safe, kept)
+            await _roll_back(store, docs_dir, safe, kept, as_was=as_was)
             raise
+        if not kept:
+            # No earlier copy to carry who added it: drop it with the file.
+            try:
+                await _through(doc_record.forget_added, docs_dir, safe)
+            except Exception:
+                logger.exception("documents: couldn't drop who added %r", safe)
         _log_change("removed", safe, who, set_aside_id=kept["id"] if kept else None)
     await asyncio.to_thread(doc_record.prune_quietly, docs_dir)
     return {"deleted": safe, "earlier_id": kept["id"] if kept else None}

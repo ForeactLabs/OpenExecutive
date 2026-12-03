@@ -236,9 +236,10 @@ export default function CompanyPanel({ onCountChange }: CompanyPanelProps) {
       return;
     setError(null);
     try {
-      await deleteDocument(row.ref);
+      const { earlier_id } = await deleteDocument(row.ref);
       setUploads((prev) => prev.filter((d) => d.filename !== row.ref));
       loadEarlier();
+      if (!earlier_id) setError(`"${row.name}" was deleted, but no copy of it could be kept.`);
     } catch {
       setError("Failed to delete document");
     }

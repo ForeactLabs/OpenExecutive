@@ -829,11 +829,14 @@ export async function listDocuments(): Promise<CompanyDoc[]> {
   return data.documents;
 }
 
-export async function deleteDocument(filename: string): Promise<void> {
+/** `earlier_id` is null when no copy could be kept (a full disk). */
+export async function deleteDocument(filename: string): Promise<{ earlier_id: string | null }> {
   const res = await fetch(`${API_BASE}/documents/${encodeURIComponent(filename)}`, {
     method: "DELETE",
   });
   if (!res.ok) throw new Error("Failed to delete document");
+  const data = await res.json().catch(() => ({}));
+  return { earlier_id: typeof data.earlier_id === "string" ? data.earlier_id : null };
 }
 
 export interface CompanyDocContent {

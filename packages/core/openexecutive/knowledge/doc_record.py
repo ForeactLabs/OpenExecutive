@@ -177,6 +177,14 @@ def record_put_back(docs_dir: Path, entry: dict[str, Any], who: Who) -> None:
         _write(docs_dir, data)
 
 
+def forget_added(docs_dir: Path, filename: str) -> None:
+    """Drop who added ``filename``: it was removed without an earlier copy."""
+    with _LOCK:
+        data = _read(docs_dir)
+        if data["added"].pop(filename, None) is not None:
+            _write(docs_dir, data)
+
+
 def added_by(docs_dir: Path) -> dict[str, dict[str, Any]]:
     """filename → who added it (``person_id``, ``name``, ``at``, ``domain``)."""
     with _LOCK:
