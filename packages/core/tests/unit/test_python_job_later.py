@@ -726,3 +726,26 @@ def test_a_mail_read_beside_the_job_counts_when_it_ends(
     out = asyncio.run(go())
     assert marks == [True]
     assert "save_error" in out and "saved" not in out
+
+
+def test_posting_the_reply_clears_the_row_with_it(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reply and the row go together, so a shutdown just after the post
+    leaves nothing for the next start to post again."""
+    from openexecutive.memory.session_store import create_session, load_messages
+
+    create_session("chat-1", "Chat", "2026-12-02T00:00:00+00:00", db_path=db)
+
+    async def answer() -> str:
+        return "Your promo video is ready."
+
+    _fake_turn(monkeypatch, answer)
+    monkeypatch.setattr(
+        python_job_later, "_person",
+        lambda pid: SimpleNamespace(id=pid, is_principal=True, archived=False, kind="team"),
+    )
+    job = python_job_later._Job("j", "chat-1", 7, "promo video", 0.0)
+    python_job_later._record(job)
+    python_job_later._ended("j", "{}")
+    asyncio.run(python_job_later._post(job, {"caller_person_id": 7}, "{}"))
+    assert python_job_later.recover(db) == 0
+    assert [m["content"] for m in load_messages("chat-1", db)] == ["Your promo video is ready."]

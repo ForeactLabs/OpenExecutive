@@ -263,14 +263,14 @@ async def _post_plain(job: _Job, reply: str) -> str | None:
     """Post the result in plain words without a turn: what was posted, ""
     when the chat is gone, None when it couldn't be posted."""
     from openexecutive.memory import episodic
-    from openexecutive.memory.session_store import get_session_metadata, save_message
+    from openexecutive.memory.session_store import get_session_metadata
 
     path = episodic.DB_PATH
     try:
         if await asyncio.to_thread(get_session_metadata, job.session_id, path) is None:
             return ""
         text = _plain(job, reply)
-        await asyncio.to_thread(save_message, job.session_id, "assistant", text, path)
+        await asyncio.to_thread(_save_reply, job, text, path)
     except Exception:
         logger.exception("python job: couldn't post a long job's result in %s at all", job.session_id)
         return None
@@ -337,7 +337,7 @@ async def _carry_on(job: _Job, asker: dict[str, Any], reply: str) -> str:
 async def _post(job: _Job, asker: dict[str, Any], reply: str) -> str:
     from openexecutive.config import get_settings
     from openexecutive.memory import episodic
-    from openexecutive.memory.session_store import get_session_metadata, load_messages, save_message
+    from openexecutive.memory.session_store import get_session_metadata, load_messages
     from openexecutive.orchestrator.executive import REFUSED_REPLY, Executive
     from openexecutive.orchestrator.mcp_gateway import ensure_active_gateway
     from openexecutive.orchestrator.schedule_tools import current_session
@@ -358,7 +358,7 @@ async def _post(job: _Job, asker: dict[str, Any], reply: str) -> str:
         # turn runs for them, as a follow-up they queued wouldn't
         # (``scheduler.runner``). The result goes up in plain words.
         answer = _plain(job, reply)
-        await asyncio.to_thread(save_message, job.session_id, "assistant", answer, path)
+        await asyncio.to_thread(_save_reply, job, answer, path)
         await _saved(job.session_id, path)
         return answer
     host, shared, others = await asyncio.to_thread(_chat_now, job.session_id)
@@ -407,7 +407,7 @@ async def _post(job: _Job, asker: dict[str, Any], reply: str) -> str:
         current_session.reset(token)
     if not answer or answer == REFUSED_REPLY:
         answer = _plain(job, reply)
-    await asyncio.to_thread(save_message, job.session_id, "assistant", answer, path)
+    await asyncio.to_thread(_save_reply, job, answer, path)
     await _saved(job.session_id, path)
     return answer
 
@@ -513,6 +513,16 @@ def _stuck(job_id: str) -> None:
             conn.execute("UPDATE python_jobs_running SET stuck = 1 WHERE job_id = ?", (job_id,))
     except Exception:
         logger.warning("python job: couldn't note a long job's result is waiting", exc_info=True)
+
+
+def _save_reply(job: _Job, text: str, path: Path) -> None:
+    """Save the reply in the chat and clear the job's row, in one go on one
+    thread: a shutdown while it is being awaited can't leave a posted result
+    on its row, for ``recover`` to post again."""
+    from openexecutive.memory.session_store import save_message
+
+    save_message(job.session_id, "assistant", text, path)
+    _forget(job.job_id)
 
 
 def _forget(job_id: str) -> None:
