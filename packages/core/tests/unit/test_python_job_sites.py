@@ -93,3 +93,16 @@ def test_the_card_says_which_sites() -> None:
         python_job.TOOL_NAME, {"code": "1", "sites": ["API.example.com", "www.shop.com"]}, mcp=False,
     )
     assert title == "Run a job that reaches api.example.com, www.shop.com"
+
+
+def test_a_job_that_reaches_sites_reads_the_web(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What it prints came from those sites: the turn has read outside
+    content, as a web read does, so its later steps are checked for it."""
+    monkeypatch.setenv("PYTHON_JOB_RUNNER_URL", "https://runner.example.com/run")
+    monkeypatch.setenv("PYTHON_JOB_RUNNER_KEY", "k-123")
+    monkeypatch.setenv("PYTHON_JOB_RUNNER_SITES", "true")
+    from openexecutive.orchestrator import outside_content
+
+    job = {"code": "1", "sites": ["api.example.com"]}
+    assert outside_content.source_of(python_job.TOOL_NAME, job) == outside_content.WEB
+    assert outside_content.source_of(python_job.TOOL_NAME, {"code": "1"}) is None
