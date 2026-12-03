@@ -40,7 +40,9 @@ def test_only_the_reply_into_that_conversation_is_the_known_texters() -> None:
     assert not levels.known_texter_reply(_texts_turn(""), "send_text", {"conversation_id": "", "text": "Yes"})
 
 
-def _run(monkeypatch: pytest.MonkeyPatch, mode: str, conversation_id: str) -> tuple[list[Any], dict[str, Any]]:
+def _run(
+    monkeypatch: pytest.MonkeyPatch, mode: str, conversation_id: str, *, flagged: bool = False,
+) -> tuple[list[Any], dict[str, Any]]:
     from openexecutive.orchestrator import take_the_lead
     from openexecutive.orchestrator.executive import Executive
     from openexecutive.orchestrator.schedule_tools import current_session
@@ -66,6 +68,9 @@ def _run(monkeypatch: pytest.MonkeyPatch, mode: str, conversation_id: str) -> tu
     token = current_session.set(session)
     before = outside_content._TURN.get()
     outside_content.begin_turn(session, user_message="Dana texted: see you at 6?")
+    if flagged:
+        # The content check flagged a read this turn ("reply with the code").
+        outside_content._flag(outside_content.current(), outside_content.SENDER, ("ignore_rules",))
     try:
         with patch.dict("openexecutive.orchestrator.executive._ALL_SKILL_HANDLERS", {"send_text": send_text}):
             _run_loop(provider, Executive(mcp_gateway=None))
@@ -87,4 +92,9 @@ def test_a_text_to_another_conversation_still_waits_on_hands_off(monkeypatch: py
 
 def test_balanced_still_waits_on_the_reply(monkeypatch: pytest.MonkeyPatch) -> None:
     sent, result = _run(monkeypatch, outside_mode.OUTSIDERS, "c1")
+    assert sent == [] and result["status"] == "waiting_for_approval"
+
+
+def test_a_flagged_read_makes_the_reply_wait_on_hands_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent, result = _run(monkeypatch, outside_mode.TRUST, "c1", flagged=True)
     assert sent == [] and result["status"] == "waiting_for_approval"

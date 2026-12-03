@@ -414,13 +414,18 @@ def outside_step(session: Any, tool: str, tool_input: Any, *, stranger: bool) ->
     """The reason and level a step the turn's outside read noticed is
     decided with (``decide``): someone off the team asking (``STRANGER``)
     or what was read (``outside_reason``), at the turn's level; the reply
-    to a texter on People at the company's level (``known_texter_reply``).
+    to a texter on People at the company's level (``known_texter_reply``),
+    unless a read this turn was flagged.
     Never raises."""
     try:
         if known_texter_reply(session, tool, tool_input):
-            from openexecutive.orchestrator import outside_mode
+            from openexecutive.orchestrator import outside_content, outside_mode
 
-            return outside_reason(), outside_mode.get_mode()
+            reason = outside_reason()
+            # A flagged read drops the turn below Hands-off, the reply too.
+            if reason == OUTSIDE or getattr(outside_content.current(), "flags", None):
+                return reason, None
+            return reason, outside_mode.get_mode()
     except Exception:
         logger.debug("levels: couldn't read the company's level for a text reply", exc_info=True)
     return (STRANGER if stranger else outside_reason()), None

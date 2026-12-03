@@ -13212,8 +13212,8 @@ delegation:
     reply back into that conversation (send_text with its conversation_id,
     Session.texts_reply_to, levels.known_texter_reply) is decided at the
     company's level with the turn's outside read as its reason
-    (levels.outside_step), so Hands-off sends it and Balanced and Careful
-    wait; everything else that turn asks for stays a stranger's step, on a
+    (levels.outside_step), so Hands-off sends it (unless a read that turn
+    was flagged) and Balanced and Careful wait; everything else that turn asks for stays a stranger's step, on a
     card on every level. A faked number gets nothing more than a reply to
     that number's real owner. send_text is an
     acting tool: the one gate decides; its card records own_device_for
