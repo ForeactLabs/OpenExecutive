@@ -245,3 +245,35 @@ def test_every_registered_executive_tool_has_a_label() -> None:
     # `call_tool` is labelled dynamically from the tool it wraps.
     missing = registered - set(al._LABELS) - {"call_tool"}
     assert not missing, f"tools with no activity label: {sorted(missing)}"
+
+
+def _round(name: str) -> dict:
+    return summarize_activity([{"id": "t1", "name": name, "input": {}}]) or {}
+
+
+def test_own_mail_steps_carry_the_mailbox_the_speaker_connected(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+    import types
+
+    from openexecutive.delegation import gmail
+    from openexecutive.orchestrator.mail_read_tools import AS_CREATOR
+
+    monkeypatch.setattr(gmail, "credentials_dir", lambda: tmp_path)
+    token = AS_CREATOR.set(types.SimpleNamespace(email="Dana@Example.com"))
+    try:
+        # Nothing connected: no mailbox's icon, the envelope stays.
+        assert "site" not in _round("search_my_email")
+        gmail.credential_path("dana@example.com").write_text(json.dumps({"provider": "microsoft"}))
+        assert _round("search_my_email")["site"] == "outlook.office.com"
+        assert _round("my_calendar")["site"] == "outlook.office.com"
+        gmail.credential_path("dana@example.com").write_text(json.dumps({}))
+        assert _round("read_my_email")["site"] == "mail.google.com"
+        assert _round("my_calendar")["site"] == "calendar.google.com"
+    finally:
+        AS_CREATOR.reset(token)
+
+
+def test_message_and_company_calendar_steps_carry_their_service(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _round("send_slack_dm")["site"] == "slack.com"
+    assert _round("create_calendar_event")["site"] == "calendar.google.com"
+    assert "site" not in _round("remember_fact")
