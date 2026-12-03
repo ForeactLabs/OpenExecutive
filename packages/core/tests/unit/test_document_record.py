@@ -173,8 +173,25 @@ def test_a_copy_that_cannot_be_kept_leaves_the_document_alone(
 
     monkeypatch.setattr(doc_record, "keep_earlier", broken)
     assert _upload(client, b"v2").status_code == 500
-    assert client.delete("/documents/plan.md").status_code == 500
     assert (env["docs"] / "plan.md").read_bytes() == b"v1"
+
+
+def test_a_removal_goes_ahead_when_no_copy_can_be_kept(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = env["client"]
+    _upload(client, b"v1")
+
+    def broken(*a: Any, **k: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(doc_record, "keep_earlier", broken)
+    resp = client.delete("/documents/plan.md")
+    assert resp.status_code == 200
+    assert resp.json()["earlier_id"] is None
+    assert not (env["docs"] / "plan.md").exists()
+    assert _texts(client) == []
+    assert [e[2]["how"] for e in env["events"]][-1] == "removed"
 
 
 def test_an_unreadable_new_version_leaves_the_old_one_and_its_record(

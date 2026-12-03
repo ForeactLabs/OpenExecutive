@@ -911,12 +911,13 @@ async def delete_document(
         )
         try:
             kept = await _through(_keep_earlier, store, docs_dir, safe, "removed", who)
-        except OSError as exc:
-            logger.exception("documents: couldn't keep the earlier copy of %r", safe)
-            raise HTTPException(
-                status_code=500,
-                detail=f"Couldn't keep a copy of {safe}, so it wasn't removed.",
-            ) from exc
+        except OSError:
+            # A copy that can't be kept (a full disk) never stops a removal:
+            # it goes ahead without one, and Activity still says who did it.
+            logger.warning(
+                "documents: couldn't keep a copy of %r; removing it without one", safe, exc_info=True
+            )
+            kept = None
 
         # The chunks first, so a removed document never stays in retrieval.
         try:
