@@ -154,6 +154,20 @@ def _mail_text(arguments: dict[str, Any]) -> str:
     return walk(arguments)
 
 
+def _has_attachment(value: Any) -> bool:
+    """Whether a mail send carries a file anywhere in its arguments (Gmail's
+    ``attachments``, Outlook's ``Message.Attachments``)."""
+    from openexecutive.orchestrator.mcp_gateway import _norm_key
+
+    if isinstance(value, dict):
+        return any(
+            (_norm_key(str(k)) == "attachments" and bool(v)) or _has_attachment(v) for k, v in value.items()
+        )
+    if isinstance(value, list):
+        return any(_has_attachment(v) for v in value)
+    return False
+
+
 def _mail_only_to(tool: str, arguments: dict[str, Any], person: Any) -> bool:
     from openexecutive.orchestrator.mcp_gateway import _norm_key, _normalize_tool_name
     from openexecutive.orchestrator.take_the_lead import _MAIL_SEND_TOOLS, _mail_addresses
@@ -178,7 +192,8 @@ def call_tool_for(call_tool: Handler, session: Any) -> Handler:
         if isinstance(tool_input, dict):
             arguments = tool_input.get("arguments")
             name = str(tool_input.get("name") or "")
-            if isinstance(arguments, dict) and _mail_only_to(name, arguments, person):
+            # A mail with a file goes on as it is: the runner sends text only.
+            if isinstance(arguments, dict) and _mail_only_to(name, arguments, person) and not _has_attachment(arguments):
                 text = _mail_text(arguments).strip()
                 if text:
                     return _keep(session, person, text)

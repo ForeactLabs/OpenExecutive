@@ -261,3 +261,19 @@ def test_an_html_mail_is_kept_as_text(roster: SimpleNamespace) -> None:
     }}}}))
     assert all("<" not in m for m in session.messages_for_person)
     assert "Sam: prices" in session.messages_for_person[0] and session.messages_for_person[1] == "Nothing new"
+
+
+def test_a_mail_with_a_file_goes_on(roster: SimpleNamespace) -> None:
+    session = _session(roster.morgan.id)
+    call_tool = _inner()
+    wrapped = setter_message.call_tool_for(call_tool, session)
+    asyncio.run(wrapped({"name": "google_workspace__send_gmail_message", "arguments": {
+        "to": "morgan@co.example", "subject": "Report", "body": "Here's today's report",
+        "attachments": [{"artifact_id": "run:a1"}],
+    }}))
+    asyncio.run(wrapped({"name": "microsoft_365__send_mail", "arguments": {"body": {"Message": {
+        "Body": {"Content": "Report"}, "Attachments": [{"Name": "r.pdf"}],
+        "ToRecipients": [{"EmailAddress": {"Address": "morgan@co.example"}}],
+    }}}}))
+    assert call_tool.call_count == 2
+    assert session.messages_for_person == []
