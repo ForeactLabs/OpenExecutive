@@ -3933,12 +3933,17 @@ def private_turn_for() -> dict[str, Any]:
         return {"private_turn": True}
 
 
-async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bool = False) -> str:
+async def carry_out(
+    payload: dict[str, Any], *, by_principal: bool, own_card: bool = False, own_ask: bool = False,
+) -> str:
     """Do a held action someone approved: the exact call, outside the gate,
     as an unattended run. Returns the tool's result. ``own_card``: the
-    person who asked approved a step held on their own card: their tap is
-    the OK for that call, as the owner's is (a step on someone's own device
-    keeps its own rule, ``own_ok``)."""
+    person who asked approved a step held on their own card, for a tool
+    whose step only ever runs on their own device (an extension's ``card``
+    tool, ``extensions.card_handler``): their tap is the OK for that call,
+    as the owner's is. ``own_ask``: the Approvals card the person who asked
+    tapped is their own (``api.routes.decisions``): their tap is the OK for
+    any step on it, as the owner's is."""
     from contextlib import nullcontext
 
     from openexecutive.orchestrator.people_tools import grant_contact_egress
@@ -3958,10 +3963,10 @@ async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bo
         tool in _OWN_DEVICE_TOOLS and not payload.get("mcp") and asker is not None
         and asker == payload.get("tapped_by")
     )
-    # Anything else held on the asker's own card and tapped by them
-    # (``own_card``: they asked, the card is theirs, they approved it).
+    # Anything else held on the asker's own Approvals card and tapped by
+    # them (``own_ask``: they asked, the card is theirs, they approved it).
     own_step = (
-        own_card and payload.get("held") is True and tool not in _OWN_DEVICE_TOOLS
+        own_ask and payload.get("held") is True and tool not in _OWN_DEVICE_TOOLS
         # A skill that runs others keeps every check for them.
         and tool not in levels.NOT_RELAXED_SKILLS
     )

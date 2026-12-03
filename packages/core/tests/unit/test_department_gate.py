@@ -232,7 +232,7 @@ def test_approving_does_the_exact_call_once(
 ) -> None:
     done: list[dict[str, Any]] = []
 
-    async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bool = False) -> str:
+    async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bool = False, own_ask: bool = False) -> str:
         done.append({**payload, "own_card": own_card})
         return json.dumps({"status": "sent"})
 
@@ -274,7 +274,7 @@ def test_an_email_card_can_be_changed_before_approving(
 ) -> None:
     done: list[dict[str, Any]] = []
 
-    async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bool = False) -> str:
+    async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bool = False, own_ask: bool = False) -> str:
         done.append(payload)
         return json.dumps({"status": "sent"})
 
@@ -508,7 +508,7 @@ def _mail_card(team: dict[str, Person]) -> int:
 def _carry_out(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     done: list[dict[str, Any]] = []
 
-    async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bool = False) -> str:
+    async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bool = False, own_ask: bool = False) -> str:
         done.append(payload)
         return json.dumps({"status": "sent"})
 
@@ -681,7 +681,7 @@ def test_a_go_said_on_a_held_steps_chat_card_carries_it_out(
 def test_a_go_that_fails_once_tried_says_so_and_closes_the_card(
     client: TestClient, team: dict[str, Person], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bool = False) -> str:
+    async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bool = False, own_ask: bool = False) -> str:
         raise TimeoutError
 
     monkeypatch.setattr(ttl, "carry_out", carry_out)
