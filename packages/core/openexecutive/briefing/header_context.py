@@ -457,16 +457,6 @@ _POSSESSIVE_RE = re.compile(r"['’]s?$")
 _SUBJECT_RE = re.compile(r"^\*\*(.+?)\*\*")
 
 
-# Capitalised mid-sentence, but never a name.
-_NOT_NAMES = frozenset({
-    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
-    "january", "february", "march", "april", "june", "july", "august", "september", "october",
-    "november", "december", "mon", "tue", "tues", "wed", "thu", "thur", "thurs", "fri", "sat",
-    "sun", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "am", "pm",
-    "i", "utc", "et", "pt",
-})
-
-
 def _bare(word: str) -> str:
     return _POSSESSIVE_RE.sub("", word).lower()
 
@@ -488,8 +478,8 @@ _CHAT_ASK_RE = re.compile(r"^Chat message asking the reader[^:\n]*: [^,\n]*, ([^
 
 
 def _sender(text: str) -> tuple[str, ...]:
-    """The words of the person a line says it is from, in order and less
-    months, days and time words: the first ``_SENDER_RE`` match of a line in
+    """The capitalised words of the person a line says it is from, in
+    order: the first ``_SENDER_RE`` match of a line in
     ``_FROM_LINES``, or a chat ask's name before its time
     (``_CHAT_ASK_RE``), the slot the renderer writes. Never a match further on,
     inside the quoted subject or preview ("Notes from Board Meeting:
@@ -501,7 +491,7 @@ def _sender(text: str) -> tuple[str, ...]:
         return ()
     return tuple(
         _bare(w.group(0)) for w in _WORD_RE.finditer(m.group(1))
-        if w.group(0)[0].isupper() and _bare(w.group(0)) not in _NOT_NAMES
+        if w.group(0)[0].isupper()
     )
 
 

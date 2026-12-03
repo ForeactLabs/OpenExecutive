@@ -722,3 +722,13 @@ def test_a_line_naming_someone_by_address_is_not_judged() -> None:
     for draft in ("- **Pat Kim's contract** — my follow-up goes out at 3. [M2]\n",
                   "- **Pat's contract** — her mail is in. [M3]\n"):
         assert drop_misnamed_points(draft, context) == draft.rstrip("\n")
+
+
+def test_a_first_name_that_is_a_month_is_still_a_name() -> None:
+    context = (
+        "MOVED TODAY (since 9):\n"
+        "[M1] Mail or chat in: [09:02] email from Jan Novak: Q3 report\n"
+        "[M2] Meeting: 1:1 with Jan at 3 PM.\n"
+    )
+    draft = "- **Jan Novak's 1:1** — at 3. [M2]\n"
+    assert drop_misnamed_points(draft, context) == draft.rstrip("\n")
