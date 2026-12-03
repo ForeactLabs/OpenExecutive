@@ -343,6 +343,16 @@ def test_a_short_line_about_its_own_card_keeps_the_link() -> None:
     assert drop("- Sign in to the rental site [Approve](https://a.x/?card=824)", expense) == (
         "- Sign in to the rental site"
     )
+    # A short headline goes by its short words, whole; a card with no word
+    # to judge by keeps its link.
+    crm = {5: ["CRM bug in API", "Fix it"], 6: ["", ""]}
+    assert drop("- CRM bug in API: fix it today [Review](http://x/?card=5)", crm) == (
+        "- CRM bug in API: fix it today [Review](http://x/?card=5)"
+    )
+    assert drop("- The rapid launch [Review](http://x/?card=5)", crm) == "- The rapid launch"
+    assert drop("- Anything at all [Review](http://x/?card=6)", crm) == (
+        "- Anything at all [Review](http://x/?card=6)"
+    )
     # A line about something else still loses it: "v2.30" is not "v2.3".
     assert drop("- Ship v2.30 [Open](https://a.x/?card=7)", cards) == "- Ship v2.30"
 

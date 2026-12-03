@@ -229,27 +229,41 @@ def _label_words(m: re.Match[str]) -> str:
     return " " if m.group(1).strip().casefold() in _BUTTON_LABELS else " " + m.group(1)
 
 
-def _about_card(words: str, prose: str) -> bool:
-    """Whether ``prose`` names any distinctive word of a card's ``words``
-    (headline or what it needs): a word of four letters or more ("Acme",
-    "notes"), or a token with a digit ("v2.3", "123"). One is enough: the
-    model writes a card in a few words of its own ("Pay Acme today"), and a
-    miss here drops the line's only way to the card. A long word counts by
-    its stem too ("approval" names "Approve")."""
+def _card_tokens(words: str) -> tuple[set[str], bool]:
+    """A card's distinctive words, and whether they must stand whole: words
+    of four letters or more (and the stem of a long one, "approv" for
+    "approval"), tokens with a digit ("v2.3", "123"), else, for a short
+    headline ("CRM bug in API", "NDA for Kim"), its short words."""
     label = words.lower()
     tokens = {w for w in re.findall(r"[a-z][a-z'-]{3,}", label) if w not in _NOT_A_CARD_WORD}
     tokens |= {w[:6] for w in tokens if len(w) >= 7}
-    tokens |= {t.strip(".-") for t in re.findall(r"[a-z]*\d[a-z0-9.-]*", label) if len(t.strip(".-")) > 1}
+    digits = {t.strip(".-") for t in re.findall(r"[a-z]*\d[a-z0-9.-]*", label) if len(t.strip(".-")) > 1}
+    if tokens or digits:
+        return tokens | digits, False
+    from openexecutive.briefing.brief_items import _SHORT_STOP
+
+    return {w for w in re.findall(r"[a-z][a-z'-]+", label) if w not in _SHORT_STOP}, True
+
+
+def _about_card(words: list[str], prose: str) -> bool | None:
+    """Whether ``prose`` names any distinctive word of a card's ``words``
+    (headline, what it needs). One is enough: the model writes a card in a
+    few words of its own ("Pay Acme today"), and a miss here drops the
+    line's only way to the card. None when the card has no word to judge
+    by: then the link stays."""
     lowered = prose.lower()
-    # A long word may take an ending ("invoice" in "invoices"); a digit
-    # token must stand whole, or "2.3" would name "v2.30".
-    return any(
-        re.search(
-            rf"(?<![a-z0-9]){re.escape(t)}" + (r"(?![a-z0-9.])" if any(c.isdigit() for c in t) else ""),
-            lowered,
-        )
-        for t in tokens
-    )
+    judged = False
+    for text in words:
+        tokens, whole = _card_tokens(text or "")
+        judged = judged or bool(tokens)
+        for t in tokens:
+            # A long word may take an ending ("invoice" in "invoices"); a
+            # digit token or a short word must stand whole, or "2.3" would
+            # name "v2.30" and "api" would name "rapid".
+            end = r"(?![a-z0-9.])" if whole or any(c.isdigit() for c in t) else ""
+            if re.search(rf"(?<![a-z0-9]){re.escape(t)}{end}", lowered):
+                return True
+    return False if judged else None
 
 
 def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
@@ -293,7 +307,7 @@ def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
                 # before it.
                 i = next(k for k, other in enumerate(links) if other.start() == m.start())
                 prose = line[links[i - 1].end() if i else 0: m.start()] + _label_words(m)
-            if any(_about_card(w, prose) for w in words if w):
+            if _about_card(words, prose) is not False:
                 return m.group(0)
             # A button ("[Review](…)", "[Read it](…)"), or a link set apart
             # at the end of the line ("… vendor. [Pay now](…)"), goes with
