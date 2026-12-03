@@ -671,3 +671,18 @@ def test_a_one_word_sender_needs_a_possessive() -> None:
     draft = "- **Finance review** — the QBR deck is due. [M2]\n"
     assert drop_misnamed_points(draft, context) == draft.rstrip("\n")
     assert drop_misnamed_points("- **Finance's invoice** — overdue. [M2]\n", context) == ""
+
+
+def test_a_chat_ask_is_from_the_name_before_its_time() -> None:
+    """A chat ask reads "<where>, <name> at <time>: <text>"; a "from" in the
+    text is the asker's words, not who asked."""
+    context = (
+        "MOVED TODAY (what happened or came due today):\n"
+        "[M1] Chat message asking the reader, not answered yet: Slack #launch, Pat Kim at 10:30 AM: "
+        "can you send the deck from Dana Lee: today?\n"
+        "[M2] Mail or chat in: [02:10] text from Parker Ellis: still wants the call\n"
+        "[M3] Meeting: Quarterly Business Review at 2 PM.\n"
+    )
+    assert drop_misnamed_points("- **Pat Kim's ask** — Parker wants the call. [M2]\n", context) == ""
+    kept = "- **Dana Lee review** — at 2. [M3]\n"
+    assert drop_misnamed_points(kept, context) == kept.rstrip("\n")

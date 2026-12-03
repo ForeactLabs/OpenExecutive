@@ -480,20 +480,23 @@ _SENDER_RE = re.compile(r"\bfrom ([^:()\[\]\n]{1,80}?)(?::| \()")
 _FROM_LINES = (
     "Mail or chat in:",
     "Email to the reader's own inbox:",
-    "Chat message asking the reader",
     "Reply overdue from",
 )
+# A chat ask has no "from": "Chat message asking the reader, not answered
+# yet: Slack #launch, Pat Kim at 10:30 AM: text" (``live_signals._chat_asks``).
+_CHAT_ASK_RE = re.compile(r"^Chat message asking the reader[^:\n]*: [^,\n]*, ([^:,\n]{1,60}?)(?: at |: )")
 
 
 def _sender(text: str) -> tuple[str, ...]:
     """The words of the person a line says it is from, in order and less
     months, days and time words: the first ``_SENDER_RE`` match of a line in
-    ``_FROM_LINES``, the slot the renderer writes. Never a match further on,
+    ``_FROM_LINES``, or a chat ask's name before its time
+    (``_CHAT_ASK_RE``), the slot the renderer writes. Never a match further on,
     inside the quoted subject or preview ("Notes from Board Meeting:
     agenda"), which an outside sender writes; and never a title-cased
     subject or meeting title ("Q4 Budget Review"), which is a thing, not a
     person."""
-    m = _SENDER_RE.search(text) if text.startswith(_FROM_LINES) else None
+    m = _SENDER_RE.search(text) if text.startswith(_FROM_LINES) else _CHAT_ASK_RE.match(text)
     if m is None:
         return ()
     return tuple(
