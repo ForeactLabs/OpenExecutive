@@ -92,14 +92,15 @@ _NO_WORRIES = re.compile(r"\bno (?:problem|worries|prob)\b", re.IGNORECASE)
 # "Skip it for now", "later", "not now", "wait", "hold it": the card stays.
 # A plain "skip" is the card's own Skip button, so it drops it (``_DROP``).
 _KEEP = re.compile(r"\b(?:later|wait|hold|not now|for now|not yet|leave it|park it)\b", re.IGNORECASE)
-# So does a skip with a time after it ("skip it until Monday", "skip this
-# one, I'll look tomorrow"). Only after a skip: a plain no often names a day
-# ("No, don't book the Friday call"), and so does a skip ("skip the Friday
-# call"), so a bare weekday is not one of them.
+# So does a skip that says when or that they'll come back ("skip it until
+# Monday", "Skip it. I'll look tomorrow."). Only after a skip, and never a
+# bare day: a no often names one ("No, don't book the Friday call", "skip
+# the call tomorrow").
 _SKIP_UNTIL = re.compile(
-    r"\bskip\b[^.?!]*\b(?:until|till|tomorrow|tonight|next (?:week|month)|this (?:afternoon|evening|week)|"
-    r"in a (?:bit|while|minute|moment))\b",
-    re.IGNORECASE,
+    r"\bskip\b.*\b(?:until|till|next (?:week|month)|in a (?:bit|while|minute|moment)|"
+    r"(?:i'll|i will|we'll|we will|let me|i'm going to|i am going to) "
+    r"(?:look|check|get to|come back|deal with|handle|do|revisit|think|decide))\b",
+    re.IGNORECASE | re.DOTALL,
 )
 # Words too common to tie a yes to one card.
 _COMMON = frozenset(
