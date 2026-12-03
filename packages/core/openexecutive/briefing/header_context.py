@@ -476,12 +476,25 @@ def _bare(word: str) -> str:
 _SENDER_RE = re.compile(r"\bfrom ([^:()\[\]\n]{1,80}?)(?::| \()")
 
 
+# The lines whose first "from …" is who they are from.
+_FROM_LINES = (
+    "Mail or chat in:",
+    "Email to the reader's own inbox:",
+    "Chat message asking the reader",
+    "Reply overdue from",
+)
+
+
 def _names(text: str) -> set[str]:
-    """The words of the people a line says it is from (``_SENDER_RE``), less
-    months, days and time words. Only a sender counts: a title-cased subject
-    or meeting title ("Q4 Budget Review") is a thing, not a person."""
+    """The words of the person a line says it is from, less months, days and
+    time words: the first ``_SENDER_RE`` match of a line in ``_FROM_LINES``,
+    the slot the renderer writes. Never a match further on, inside the
+    quoted subject or preview ("Notes from Board Meeting: agenda"), which an
+    outside sender writes; and never a title-cased subject or meeting title
+    ("Q4 Budget Review"), which is a thing, not a person."""
     names: set[str] = set()
-    for m in _SENDER_RE.finditer(text):
+    m = _SENDER_RE.search(text) if text.startswith(_FROM_LINES) else None
+    if m is not None:
         for w in _WORD_RE.finditer(m.group(1)):
             word = _bare(w.group(0))
             if w.group(0)[0].isupper() and word not in _NOT_NAMES:

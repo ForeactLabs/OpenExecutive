@@ -619,3 +619,14 @@ def test_a_lone_capitalised_word_is_not_a_name() -> None:
 def test_a_reply_overdue_names_its_person() -> None:
     draft = "- **Sam Rivera's reply** — Parker's text is in. [M2]\n"
     assert drop_misnamed_points(draft, _TWO_PEOPLE) == ""
+
+
+def test_a_from_inside_a_subject_names_nobody() -> None:
+    """An outside sender writes the subject: "Notes from Board Meeting" must
+    not make "Board" a person whose name drops the reader's points."""
+    context = _TWO_PEOPLE.replace(
+        "[M7] Reply overdue",
+        "[M8] Mail or chat in: [08:00] email from Dana Lee: Notes from Board Meeting: agenda\n[M7] Reply overdue",
+    )
+    draft = "- **Board prep** — the review is at 2. [M6]\n"
+    assert drop_misnamed_points(draft, context) == draft.rstrip("\n")
