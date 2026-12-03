@@ -363,12 +363,15 @@ def _focus_person(request: Any, name: str) -> Any:
 
     caller = sessions._require_caller(request)
     wanted = " ".join(name.lower().split())
-    seen = [
+    named = [
         p for p in list_people(include_contacts=True)
-        if p.id is not None and not p.archived and chat_topics.person_for(caller, p.id) is not None
+        if p.id is not None and not p.archived
+        and (wanted == (p.email or "").lower() or (wanted and wanted in p.full_name.lower()))
     ]
+    # Who they may see is checked only for the few the name matched.
+    seen = [p for p in named if p.id is not None and chat_topics.person_for(caller, p.id) is not None]
     exact = [p for p in seen if p.full_name.lower() == wanted or (p.email or "").lower() == wanted]
-    found = exact or [p for p in seen if wanted and wanted in p.full_name.lower()]
+    found = exact or seen
     if not found:
         raise Refused(f"There's nobody on People called {_q(name)}.")
     if len(found) > 1:
