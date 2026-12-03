@@ -109,6 +109,8 @@ async def wait_or_carry_on(work: Coroutine[Any, Any, str], *, label: str) -> str
     when it ends. Stopping the turn while it waits stops the job."""
     from openexecutive.orchestrator.schedule_tools import current_session
 
+    # When the job began, not when it was handed off a minute later.
+    began, began_at = time.monotonic(), datetime.now(UTC).isoformat()
     task: asyncio.Task[str] = asyncio.create_task(work)
     try:
         done, _ = await asyncio.wait({task}, timeout=WAIT_IN_TURN_S)
@@ -120,7 +122,8 @@ async def wait_or_carry_on(work: Coroutine[Any, Any, str], *, label: str) -> str
     session = current_session.get()
     job = _Job(
         job_id=uuid.uuid4().hex, session_id=str(session.session_id),
-        person_id=getattr(session, "caller_person_id", None), label=label, started=time.monotonic(),
+        person_id=getattr(session, "caller_person_id", None), label=label, started=began,
+        started_at=began_at,
     )
     asker = _asker(session)
     recorded: asyncio.Task[None] = asyncio.create_task(asyncio.to_thread(_record, job))
@@ -154,6 +157,7 @@ class _Job:
     person_id: int | None
     label: str
     started: float
+    started_at: str = ""
 
 
 # What the follow-up turn keeps of the asking turn, read while that turn is
@@ -337,7 +341,7 @@ def _record(job: _Job) -> None:
             conn.execute(
                 "INSERT INTO python_jobs_running (job_id, session_id, person_id, label, started_at) "
                 "VALUES (?, ?, ?, ?, ?)",
-                (job.job_id, job.session_id, job.person_id, job.label, datetime.now(UTC).isoformat()),
+                (job.job_id, job.session_id, job.person_id, job.label, job.started_at or datetime.now(UTC).isoformat()),
             )
     except Exception:
         logger.warning("python job: couldn't note a long job", exc_info=True)
