@@ -215,8 +215,6 @@ def test_the_card_names_whose_turn_it_is(people: dict[str, int], name: str) -> N
     session = TURNS[name][0](people)
     requester = levels._requester(session)
     expected = TURN_FOR.get(name)
-    if name == "an entry that is gone":
-        expected = None
     assert requester.id == people[expected or "owner"]
 
 

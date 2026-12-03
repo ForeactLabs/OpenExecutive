@@ -561,7 +561,7 @@ def _on_people(person_id: Any) -> Asking:
 
         person = get_person(int(person_id))
     except Exception:
-        logger.debug("levels: couldn't read People for %r", person_id, exc_info=True)
+        logger.warning("levels: couldn't read People for %r", person_id, exc_info=True)
         return Asking(OUTSIDER, matched=True, unsure=True)
     if person is None or person.archived:
         return Asking(OUTSIDER, person, matched=True)
