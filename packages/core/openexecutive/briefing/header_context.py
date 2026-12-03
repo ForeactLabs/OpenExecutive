@@ -493,8 +493,9 @@ def drop_misnamed_points(text: str, context: str) -> str:
     name ("**Pat Kim's text** — a text from Parker Ellis is in"), so the
     reader saw one person's message under another's. A subject word counts
     only when it is a name in some tagged line, so a plain subject ("Office
-    lease") is never judged. A bullet citing no known tag is left for
-    ``keep_cited_points``."""
+    lease") is never judged, and the bullet goes only when none of its names
+    is on the lines it cites, so "Pat Kim" over a line that says "Pat"
+    stays. A bullet citing no known tag is left for ``keep_cited_points``."""
     lines = _tagged_lines(context)
     if not lines:
         return text
@@ -507,10 +508,13 @@ def drop_misnamed_points(text: str, context: str) -> str:
             subject = _SUBJECT_RE.match(_BULLET_RE.sub("", block[0], count=1).strip())
             if cited and subject:
                 said = {_bare(w.group(0)) for t in cited for w in _WORD_RE.finditer(lines[t])}
-                wrong = [
+                names = [
                     w.group(0) for w in _WORD_RE.finditer(subject.group(1))
-                    if w.group(0)[0].isupper() and _bare(w.group(0)) in every_name and _bare(w.group(0)) not in said
+                    if w.group(0)[0].isupper() and _bare(w.group(0)) in every_name
                 ]
+                # Wrong only when none of them is on its lines: a calendar
+                # line may name "Pat" where the mail said "Pat Kim".
+                wrong = names if names and not any(_bare(n) in said for n in names) else []
                 if wrong:
                     logger.info("header: dropped a point naming %s, who its lines don't name", ", ".join(wrong))
                     continue

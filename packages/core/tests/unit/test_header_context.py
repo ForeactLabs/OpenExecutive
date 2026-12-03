@@ -552,6 +552,7 @@ _TWO_PEOPLE = (
     "[M1] Mail or chat in: Pat Kim (email, 4:57 AM): asks for the Nov 30 order status, arrival by Fri Dec 11.\n"
     "[M2] Mail or chat in: Parker Ellis (text, 2:10 AM): still wants the call Fri Dec 4 at 10:30am.\n"
     "[M3] Stuck: the Office lease renewal waits on legal.\n"
+    "[M4] Meeting: Sync with Pat at 3 PM.\n"
     "\n"
     "STILL OPEN (background):\n"
     "- Sam Rivera's expense report\n"
@@ -589,4 +590,10 @@ def test_a_subject_naming_its_own_lines_people_stays() -> None:
 
 def test_months_and_days_are_not_names() -> None:
     draft = "- **Fri Dec 4 order** — Pat's order is due. [M1]\n"
+    assert drop_misnamed_points(draft, _TWO_PEOPLE) == draft.rstrip("\n")
+
+
+def test_a_fuller_form_of_the_lines_own_name_stays() -> None:
+    """Calendar lines often carry a first name where mail has the full one."""
+    draft = "- **Pat Kim sync** — the call is at 3. [M4]\n"
     assert drop_misnamed_points(draft, _TWO_PEOPLE) == draft.rstrip("\n")
