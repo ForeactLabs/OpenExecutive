@@ -15,6 +15,7 @@ import {
   type ActionCard,
   type ActionCardResult,
 } from "@/lib/api";
+import { otherCardIds } from "@/lib/actionChips";
 import { formatRelativeTime } from "@/lib/relativeTime";
 
 // Home: actions the Executive suggested from your email (Act as me) — a
@@ -254,14 +255,11 @@ export function ChatActionCards({
   lockApprove?: boolean;
 }) {
   const { cards, loaded, loadedFor, gone } = useActionCards(ids.join(","));
-  const settled = new Set(loadedFor.split(","));
   const shown = cards.filter((c) => ids.includes(c.decision_id));
   // Any other id is an approval of another kind (a meeting, something asked
   // for in chat), shown by its own card once the action cards are known not to
   // hold it. Each card shows only its own kind.
-  const others = loaded
-    ? ids.filter((id) => settled.has(String(id)) && !cards.some((c) => c.decision_id === id))
-    : [];
+  const others = loaded ? otherCardIds(ids, cards.map((c) => c.decision_id), loadedFor) : [];
   if (shown.length === 0 && others.length === 0) return null;
   return (
     <div className="mt-3 space-y-3">

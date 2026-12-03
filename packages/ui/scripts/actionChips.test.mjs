@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chipSummary, dropReplaced, groupActions, heldCardIds, opensDetails } from "../src/lib/actionChips.ts";
+import { chipSummary, dropReplaced, groupActions, heldCardIds, opensDetails, otherCardIds } from "../src/lib/actionChips.ts";
 
 const drive = (target) => ({
   tool: "google_workspace__search_drive_files",
@@ -119,4 +119,16 @@ test("a card shown while the turn still runs can't be approved until it ends", a
   // isn't taken down and loaded again when they arrive.
   assert.equal(chat.split("ids={heldNow}").length - 1, 1);
   assert.match(chat, /isStreaming[\s\S]{0,400}cardsShownBelow/);
+});
+
+test("an id that came after the last load isn't taken for another kind of card", () => {
+  // 7 is an action card, 9 is not; both were in the load that finished.
+  assert.deepEqual(otherCardIds([7, 9], [7], "7,9"), [9]);
+  // 3 arrived since: until a load that asked for it is back, nothing says
+  // what kind it is, so it is looked up as none.
+  assert.deepEqual(otherCardIds([7, 9, 3], [7], "7,9"), [9]);
+  assert.deepEqual(otherCardIds([7, 9, 3], [7, 3], "7,9,3"), [9]);
+  assert.deepEqual(otherCardIds([7, 9, 3], [7], "7,9,3"), [9, 3]);
+  assert.deepEqual(otherCardIds([12], [], "1,2"), []);
+  assert.deepEqual(otherCardIds([], [], ""), []);
 });
