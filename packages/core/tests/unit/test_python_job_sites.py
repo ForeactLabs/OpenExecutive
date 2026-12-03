@@ -119,3 +119,19 @@ def test_a_job_that_reaches_sites_reads_the_web(monkeypatch: pytest.MonkeyPatch)
     job = {"code": "1", "sites": ["api.example.com"]}
     assert outside_content.source_of(python_job.TOOL_NAME, job) == outside_content.WEB
     assert outside_content.source_of(python_job.TOOL_NAME, {"code": "1"}) is None
+
+
+def test_after_a_mail_or_outside_read_a_job_that_reaches_sites_is_noticed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A job with no network carries on after the owner's mail or an outside
+    read; one that reaches sites could carry what was read to them, so the
+    mail and outside rules notice it and the level decides."""
+    monkeypatch.setenv("PYTHON_JOB_RUNNER_URL", "https://runner.example.com/run")
+    monkeypatch.setenv("PYTHON_JOB_RUNNER_KEY", "k-123")
+    monkeypatch.setenv("PYTHON_JOB_RUNNER_SITES", "true")
+    from openexecutive.delegation import lockdown
+    from openexecutive.orchestrator import outside_content
+
+    job = {"code": "1", "text_files": {"m.txt": "mail"}}
+    assert not lockdown.mail_touched_withholds(python_job.TOOL_NAME, job)
+    assert lockdown.mail_touched_withholds(python_job.TOOL_NAME, {**job, "sites": ["api.example.com"]})
+    assert outside_content.outside_withholds(python_job.TOOL_NAME, {**job, "sites": ["api.example.com"]})
