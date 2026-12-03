@@ -702,9 +702,10 @@ def _names_of(addresses: list[str]) -> list[str]:
 
 
 def _team_only(tool: str, tool_input: dict[str, Any]) -> bool:
-    """Whether everyone the action reaches is on the team. Anyone else (a
-    contact, someone unknown) is the principal's to approve: only their
-    approval opens contact egress, and contacts are private to them."""
+    """Whether everyone the action reaches is on the team. ``card_of`` reads
+    it to pick between a People approval-range holder and the owner for a
+    gate hit; it never moves a teammate's own ask off their card
+    (``levels._approver``)."""
     addresses, _ = _targets(tool, tool_input)
     return _all_team([*_EMAIL_RE.findall("\n".join(_strings(tool_input))), *addresses])
 
