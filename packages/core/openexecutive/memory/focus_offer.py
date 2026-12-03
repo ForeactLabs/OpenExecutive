@@ -219,16 +219,19 @@ def yes_context(owner: int, topic_id: int, *, db_path: Path = DB_PATH) -> str:
     it."""
     with _get_conn(db_path) as conn:
         _ensure(conn)
-        if conn.execute(
-            "SELECT 1 FROM focus_offers WHERE owner_person_id = ? AND topic_id = ? AND answer IS NULL",
+        made = conn.execute(
+            "SELECT answer FROM focus_offers WHERE owner_person_id = ? AND topic_id = ?",
             (owner, topic_id),
-        ).fetchone() is None:
-            return ""
+        ).fetchone()
         topic = conn.execute(
             "SELECT id, name, focus FROM chat_topics WHERE id = ? AND owner_person_id = ?",
             (topic_id, owner),
         ).fetchone()
-        if topic is None:
+        # An open offer, or a yes whose turn didn't get as far as making it a
+        # focus area (it failed or was stopped), so a resend can finish it.
+        if made is None or topic is None:
+            return ""
+        if made["answer"] is not None and (made["answer"] != "yes" or topic["focus"]):
             return ""
         chats = _written_chats(conn, owner, topic_id)
         lines = [
