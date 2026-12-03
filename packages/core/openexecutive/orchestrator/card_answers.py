@@ -218,8 +218,9 @@ _ONE_STEP = {"Send": "Send", "Call": "Call", "Book": "Book it"}
 
 def _buttons(alert_id: int | None) -> tuple[str, ...]:
     """The words that card's own yes button may show: a held step's verb
-    ("Send", "Send all 3": what the web card and the chat apps show), its
-    own line ("Email Leo Park") and Do it. Empty when it can't be read."""
+    ("Send", "Send all 3": what the web card and the chat apps show) and Do
+    it. Not its line ("Email Leo Park"), which no button shows: typed, that
+    reads as a new ask. Empty when it can't be read."""
     if alert_id is None:
         return ()
     try:
@@ -229,15 +230,13 @@ def _buttons(alert_id: int | None) -> tuple[str, ...]:
         alert = alert_store.get_alert(alert_id)
         if alert is None:
             return ()
-        # Only words the server wrote: a held step's own line and verb. A
-        # triage card's label is the model's, from mail it read, so typing
-        # it is not a yes.
+        # Only words the server wrote: a held step's verb. A triage card's
+        # label is the model's, from mail it read, so typing it is not a yes.
         words = [card_details.YES]
         from openexecutive.memory.decision_ledger import instance_id_of
 
         decision = instance_id_of(alert)
         if decision is not None:
-            words.append(" ".join(str(getattr(alert, "action_label", "") or "").split()))
             verb = (card_details.held_top(int(decision), None) or {}).get("yes", "")
             # "Send all 3" is also a yes as the word one such step's button
             # says ("Send", "Book it"); a lone "Do" or "Book" is not.

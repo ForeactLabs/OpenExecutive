@@ -81,7 +81,7 @@ def test_a_plain_yes_is_a_yes(text: str) -> None:
 
 @pytest.mark.parametrize(("text", "button"), [
     ("Send", "Send"), ("send.", "Send"), ("Open it", "Open it"), ("Send all 3", "Send all 3"),
-    ("email dana", "Email Dana"), ("Send, and do this on its own next time", "Send"),
+    ("Send, and do this on its own next time", "Send"),
     ("Call, and next time too", "Call"),
 ])
 def test_the_cards_own_button_words_typed_alone_are_a_yes(text: str, button: str) -> None:
@@ -104,8 +104,8 @@ def test_the_buttons_word_with_next_time_is_a_yes_for_next_time_too() -> None:
 
 def test_a_held_cards_typed_yes_is_the_verb_its_button_shows(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A held step's alert keeps its line as its label ("Email Leo Park"),
-    while the card's button shows the verb ("Send"): typing either is a yes.
-    A real held card: the alert carries its decision as a tag."""
+    while the card's button shows the verb ("Send"): typing the verb is a yes,
+    typing the line is not. A real held card: the alert carries its decision as a tag."""
     from openexecutive.memory import decision_ledger as ledger
     from openexecutive.memory import episodic
     from openexecutive.orchestrator import card_answers
@@ -122,9 +122,10 @@ def test_a_held_cards_typed_yes_is_the_verb_its_button_shows(db: Path, monkeypat
         topic_tags=[ledger.decision_instance_tag(decision_id)], action_label="Email Leo Park",
     )
     buttons = card_answers._buttons(alert_id)
-    assert set(buttons) == {"Email Leo Park", "Do it", "Send"}
+    assert set(buttons) == {"Do it", "Send"}
     assert said_yes("Send", buttons=buttons)
-    assert said_yes("email leo park", buttons=buttons)
+    # Its line is no button's words: typed, it is a new ask ("write Leo a new email").
+    assert not said_yes("Email Leo Park", buttons=buttons)
     assert said_next_time("Send, and do this on its own next time", buttons=buttons)
     assert not said_yes("Call", buttons=buttons)
     # A card of several steps: its whole button text or its bare verb.
