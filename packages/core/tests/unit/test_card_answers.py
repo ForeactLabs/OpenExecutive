@@ -341,6 +341,16 @@ def test_a_no_to_another_card_doesnt_dismiss_this_one(people: SimpleNamespace) -
     assert alert_store.get_alert(other).status == "unread"
 
 
+@pytest.mark.parametrize("text", [
+    "No, don't book the Friday call", "cancel the Monday sync", "No, the meeting was Tuesday",
+    "drop it, after the merger it is moot", "skip the Friday call",
+])
+def test_a_no_that_names_a_day_is_still_a_no(text: str) -> None:
+    from openexecutive.orchestrator.card_answers import said_no
+
+    assert said_no(text)
+
+
 @pytest.mark.parametrize("text", ["skip", "Skip it", "no, skip it"])
 def test_a_typed_skip_does_what_the_skip_button_does(people: SimpleNamespace, text: str) -> None:
     alert_id = _alert()

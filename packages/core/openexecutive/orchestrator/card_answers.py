@@ -91,11 +91,14 @@ _DROP = re.compile(
 _NO_WORRIES = re.compile(r"\bno (?:problem|worries|prob)\b", re.IGNORECASE)
 # "Skip it for now", "later", "not now", "wait", "hold it": the card stays.
 # A plain "skip" is the card's own Skip button, so it drops it (``_DROP``).
-# So does a skip with a time on it ("skip it until Monday", "I'll look tomorrow").
-_KEEP = re.compile(
-    r"\b(?:later|wait|hold|not now|for now|not yet|leave it|park it|until|till|tomorrow|tonight|"
-    r"next (?:week|month)|this (?:afternoon|evening|week)|after (?:lunch|the)|in a (?:bit|while|minute|moment)|"
-    r"(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b",
+_KEEP = re.compile(r"\b(?:later|wait|hold|not now|for now|not yet|leave it|park it)\b", re.IGNORECASE)
+# So does a skip with a time after it ("skip it until Monday", "skip this
+# one, I'll look tomorrow"). Only after a skip: a plain no often names a day
+# ("No, don't book the Friday call"), and so does a skip ("skip the Friday
+# call"), so a bare weekday is not one of them.
+_SKIP_UNTIL = re.compile(
+    r"\bskip\b[^.?!]*\b(?:until|till|tomorrow|tonight|next (?:week|month)|this (?:afternoon|evening|week)|"
+    r"in a (?:bit|while|minute|moment))\b",
     re.IGNORECASE,
 )
 # Words too common to tie a yes to one card.
@@ -166,7 +169,7 @@ def said_no(message: str) -> bool:
     """Whether ``message`` says to drop something: a no or drop word, and
     nothing that means keep it for later ("skip it for now", "not now")."""
     text = _NO_WORRIES.sub(" ", unicodedata.normalize("NFKC", message or "").replace("’", "'"))
-    return bool(_DROP.search(text)) and not _KEEP.search(text) and not _YES.search(text)
+    return bool(_DROP.search(text)) and not (_KEEP.search(text) or _SKIP_UNTIL.search(text)) and not _YES.search(text)
 
 
 # "Yes, and next time too", "from now on", "always": the person also lets it
