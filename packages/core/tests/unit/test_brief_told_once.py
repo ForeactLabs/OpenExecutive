@@ -149,6 +149,13 @@ def test_a_card_link_on_a_line_about_something_else_is_dropped() -> None:
     assert out[3].endswith("[Open](https://a.x/?card=999)")  # not a card it knows: left alone
 
 
+def test_a_card_named_by_its_headline_as_the_link_keeps_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(card_refs, "_base", lambda: "https://app")
+    cards = {5: ["Vendor invoice", "Pay it"]}
+    text = "I closed the [“Vendor invoice”](https://app/?card=5) card yesterday."
+    assert card_refs.drop_misplaced_card_links(text, cards) == text
+
+
 def test_text_without_card_links_comes_back_unchanged() -> None:
     assert card_refs.drop_misplaced_card_links("Quiet day.", {1: ["x"]}) == "Quiet day."
 

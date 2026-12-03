@@ -201,7 +201,7 @@ _ANY_LINK = re.compile(
 
 
 # A Markdown link that opens a card on Home ("[Review](…/?card=824…)").
-_CARD_MD_LINK = re.compile(r"\s?\[[^\]\n]{1,40}\]\(([^)\s]*[?&]card=(\d+)[^)\s]*)\)")
+_CARD_MD_LINK = re.compile(r"\s?\[([^\]\n]{1,40})\]\(([^)\s]*[?&]card=(\d+)[^)\s]*)\)")
 
 
 def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
@@ -219,10 +219,12 @@ def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
         return text
     out: list[str] = []
     for line in text.splitlines():
-        prose = _CARD_MD_LINK.sub("", line)
+        # A link's own text counts: ``name_cards_for`` names a card by its
+        # headline as the link ("[“Vendor invoice”](…)").
+        prose = _CARD_MD_LINK.sub(lambda m: " " + m.group(1), line)
 
         def keep(m: re.Match[str], prose: str = prose) -> str:
-            words = cards.get(int(m.group(2)))
+            words = cards.get(int(m.group(3)))
             if words is None or any(mentioned(w, prose) for w in words if w):
                 return m.group(0)
             return ""
