@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -227,6 +228,10 @@ def test_the_turn_after_runs_as_the_asker_in_a_fresh_session(db: Path, monkeypat
 
     monkeypatch.setattr(executive, "Executive", FakeExecutive)
     monkeypatch.setattr(mcp_gateway, "ensure_active_gateway", no_gateway)
+    monkeypatch.setattr(
+        python_job_later, "_person",
+        lambda pid: SimpleNamespace(id=pid, is_principal=True, archived=False, kind="team"),
+    )
     live = _web(trusted_alert_ids={"a1"})
     live.others_spoke_last = True
     asker = python_job_later._asker(live)
@@ -617,3 +622,29 @@ def test_a_job_cut_off_by_shutdown_is_said_as_cut_off(db: Path, monkeypatch: pyt
     assert python_job_later.recover(db) == 1
     [message] = load_messages("chat-1", db)
     assert message["content"] == python_job_later.CUT_OFF_REPLY.format(label="promo video")
+
+
+@pytest.mark.parametrize("found", [None, SimpleNamespace(id=7, is_principal=False, archived=True, kind="team"),
+                                   SimpleNamespace(id=7, is_principal=False, archived=False, kind="contact")])
+def test_no_turn_runs_for_an_asker_no_longer_on_the_team(
+    db: Path, monkeypatch: pytest.MonkeyPatch, found: Any
+) -> None:
+    """Gone, archived, not a teammate, or a lookup that failed: the result
+    goes up in plain words, and no turn runs with anyone's authority."""
+    from openexecutive.memory.session_store import create_session, load_messages
+
+    create_session("chat-1", "Chat", "2026-12-02T00:00:00+00:00", db_path=db)
+    ran: list[bool] = []
+
+    async def turn() -> str:
+        ran.append(True)
+        return "done"
+
+    _fake_turn(monkeypatch, turn)
+    monkeypatch.setattr(python_job_later, "_person", lambda pid: found)
+    job = python_job_later._Job("j", "chat-1", 7, "promo video", 0.0)
+    reply = json.dumps({"files": [{"show": "[v.mp4](/x)"}]})
+    text = asyncio.run(python_job_later._post(job, {"caller_person_id": 7}, reply))
+    assert not ran
+    assert text == "Your promo video is ready.\n\n[v.mp4](/x)"
+    assert [m["content"] for m in load_messages("chat-1", db)] == [text]

@@ -353,6 +353,14 @@ async def _post(job: _Job, asker: dict[str, Any], reply: str) -> str:
     # who was speaking, and this one has no speaker.
     who = asker.get("caller_person_id")
     person = await asyncio.to_thread(_person, who)
+    if person is None or getattr(person, "archived", False) or getattr(person, "kind", "team") != "team":
+        # Whoever asked isn't on the team now (or couldn't be looked up): no
+        # turn runs for them, as a follow-up they queued wouldn't
+        # (``scheduler.runner``). The result goes up in plain words.
+        answer = _plain(job, reply)
+        await asyncio.to_thread(save_message, job.session_id, "assistant", answer, path)
+        await _saved(job.session_id, path)
+        return answer
     carried = Session(
         session_id=job.session_id,
         company_profile=asker.get("company_profile"),
@@ -361,8 +369,8 @@ async def _post(job: _Job, asker: dict[str, Any], reply: str) -> str:
         caller_person_id=who,
         # A teammate's turn runs for them, as their queued follow-ups do
         # (``scheduler.runner``): their rules, their cards.
-        run_for_person_id=None if person is None or person.is_principal else person.id,
-        set_by_person_id=person.id if person is not None and getattr(person, "kind", "team") == "team" else None,
+        run_for_person_id=None if person.is_principal else person.id,
+        set_by_person_id=person.id,
         shared_chat=asker.get("shared_chat") is True,
         # A shared chat someone else wrote in last runs at its level, as the
         # asking turn did (``outside_mode``).
