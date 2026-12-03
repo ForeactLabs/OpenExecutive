@@ -80,14 +80,46 @@ async def _through(fn: Any, /, *args: Any, **kwargs: Any) -> Any:
     not be taken as never having happened while its thread still runs: this
     waits for it, and raises only what the step itself raised. A step that
     finished is kept, and the rest of the change goes on."""
-    task = asyncio.ensure_future(asyncio.to_thread(fn, *args, **kwargs))
+    return await _to_the_end(asyncio.to_thread(fn, *args, **kwargs))
+
+
+async def _to_the_end(aw: Any) -> Any:
+    """Await ``aw`` to its end, however often the request is cancelled
+    meanwhile, and raise only what it raised itself."""
+    task = asyncio.ensure_future(aw)
     while True:
         try:
             return await asyncio.shield(task)
         except asyncio.CancelledError:
             if task.done():
-                return task.result()  # the step's own result or exception
-            # Cancelled while the thread still runs: wait for it.
+                return task.result()  # its own result or exception
+            # Cancelled while it still runs: wait for it.
+
+
+async def _roll_back(
+    store: Any,
+    docs_dir: Path,
+    filename: str,
+    kept: dict[str, Any] | None,
+    *,
+    index: bool = True,
+) -> None:
+    """Undo a change that didn't go through: the index put back as it was
+    (when ``index``), then the set-aside copy taken back. Run to its end even
+    when the request is cancelled again while it runs, so a half-undone
+    change is never left behind. Best effort: failures are logged."""
+    from openexecutive.knowledge import doc_record
+
+    async def run() -> None:
+        if index:
+            await _index_as_was(store, docs_dir, filename, kept)
+        if kept:
+            try:
+                await asyncio.to_thread(doc_record.undo_keep, docs_dir, kept)
+            except Exception:
+                logger.exception("documents: couldn't take back the set-aside copy of %r", filename)
+
+    await _to_the_end(run())
 
 
 async def _index_as_was(
@@ -239,14 +271,11 @@ async def upload_document(
             # file every parser was too busy to try (a PDF otherwise never
             # raises: it comes back empty, with a note). The document already
             # there is untouched, so it keeps its record.
-            if replaced:
-                await asyncio.to_thread(doc_record.undo_keep, company_docs_dir, replaced)
+            await _roll_back(store, company_docs_dir, safe_filename, replaced, index=False)
             raise unreadable_document_error(safe_filename, exc) from exc
         except BaseException:  # cancelled too: the change never happened
             # It may have written before failing: put the index back too.
-            await _index_as_was(store, company_docs_dir, safe_filename, replaced)
-            if replaced:
-                await asyncio.to_thread(doc_record.undo_keep, company_docs_dir, replaced)
+            await _roll_back(store, company_docs_dir, safe_filename, replaced)
             raise
 
         company_docs_dir.mkdir(parents=True, exist_ok=True)
@@ -254,9 +283,7 @@ async def upload_document(
         try:
             await _through(_place, tmp_path, dest)
         except BaseException:  # cancelled too: the change never happened
-            await _index_as_was(store, company_docs_dir, safe_filename, replaced)
-            if replaced:
-                await asyncio.to_thread(doc_record.undo_keep, company_docs_dir, replaced)
+            await _roll_back(store, company_docs_dir, safe_filename, replaced)
             raise
         # Logged first, and the bookkeeping run to its end: a request
         # cancelled now still leaves who did it.
@@ -571,22 +598,17 @@ async def put_back_earlier_document(
                     busy_raises=True,
                 )
             except IsolatedError as exc:
-                if replaced:
-                    await asyncio.to_thread(doc_record.undo_keep, docs_dir, replaced)
+                await _roll_back(_store(request), docs_dir, filename, replaced, index=False)
                 raise unreadable_document_error(filename, exc) from exc
             except BaseException:  # cancelled too: the change never happened
                 # It may have written before failing: put the index back too.
-                await _index_as_was(_store(request), docs_dir, filename, replaced)
-                if replaced:
-                    await asyncio.to_thread(doc_record.undo_keep, docs_dir, replaced)
+                await _roll_back(_store(request), docs_dir, filename, replaced)
                 raise
             try:
                 docs_dir.mkdir(parents=True, exist_ok=True)
                 await _through(_place, staged, docs_dir / filename)
             except BaseException:  # cancelled too: the change never happened
-                await _index_as_was(_store(request), docs_dir, filename, replaced)
-                if replaced:
-                    await asyncio.to_thread(doc_record.undo_keep, docs_dir, replaced)
+                await _roll_back(_store(request), docs_dir, filename, replaced)
                 raise
 
         # Bookkeeping only: the put-back has gone through either way.
@@ -904,16 +926,13 @@ async def delete_document(
                 where={"filename": safe},
             )
         except BaseException:  # cancelled too: the change never happened
-            if kept:
-                await asyncio.to_thread(doc_record.undo_keep, docs_dir, kept)
+            await _roll_back(store, docs_dir, safe, kept, index=False)
             raise
         try:
             path.unlink()
         except BaseException:  # cancelled too: the change never happened
             # Still there: index it again and take the set-aside back.
-            await _index_as_was(store, docs_dir, safe, kept)
-            if kept:
-                await asyncio.to_thread(doc_record.undo_keep, docs_dir, kept)
+            await _roll_back(store, docs_dir, safe, kept)
             raise
         _log_change("removed", safe, who, set_aside_id=kept["id"] if kept else None)
     await asyncio.to_thread(doc_record.prune_quietly, docs_dir)

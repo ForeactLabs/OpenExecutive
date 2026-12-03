@@ -729,3 +729,30 @@ def test_a_failed_record_write_leaves_no_temp_file(tmp_path: Path, monkeypatch: 
     with pytest.raises(OSError):
         doc_record.record_added(tmp_path, "plan.md", Who())
     assert list(tmp_path.glob(".record.json.*.tmp")) == []
+
+
+async def test_a_rollback_runs_to_its_end_when_cancelled_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    undone: list[str] = []
+
+    async def slow_index(*a: Any, **k: Any) -> None:
+        started.set()
+        await release.wait()
+
+    monkeypatch.setattr(documents, "_index_as_was", slow_index)
+    monkeypatch.setattr(doc_record, "undo_keep", lambda d, e: undone.append(e["id"]))
+
+    task = asyncio.ensure_future(documents._roll_back(None, tmp_path, "plan.md", {"id": "k1"}))
+    await started.wait()
+    task.cancel()
+    await asyncio.sleep(0)
+    task.cancel()
+    await asyncio.sleep(0)
+    release.set()
+    await task  # the caller re-raises its own error once the rollback ends
+    assert undone == ["k1"]
