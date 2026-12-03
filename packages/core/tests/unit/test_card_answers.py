@@ -533,3 +533,12 @@ def test_a_plain_skip_with_thanks_or_a_dash_is_a_no_and_a_longer_one_says_why_it
     for message in ("What is this card?", "Skip it for now"):
         said = card_answers.refusal(session, 7, card_answers.DISMISS, message)
         assert said and "doesn't say no" in said, message
+
+
+def test_a_plain_skip_that_opens_with_ok_is_a_no_and_never_a_yes():
+    for message in ("ok skip it", "Okay, skip this one", "Sure - skip it, thanks"):
+        assert card_answers.said_no(message), message
+        assert not card_answers.said_yes(message), message
+    # A yes with a skip inside it is still neither.
+    for message in ("Yes, send it and skip the other one", "ok skip the intro and send it"):
+        assert not card_answers.said_no(message), message

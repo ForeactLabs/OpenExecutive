@@ -98,7 +98,7 @@ _KEEP = re.compile(r"\b(?:later|wait|hold|not now|for now|not yet|leave it|park 
 # stays, as any skip did before.
 _SKIP = re.compile(r"\bskip\b", re.IGNORECASE)
 _SKIP_PLAIN = re.compile(
-    r"[\s,.\-–—]*(?:(?:no|nope|nah|just|please)[\s,.\-–—]+)?skip(?: (?:it|this|that|them|these|those|(?:this|that) one))?"
+    r"[\s,.\-–—]*(?:(?:no|nope|nah|just|please|ok|okay|sure|alright)[\s,.\-–—]+)?skip(?: (?:it|this|that|them|these|those|(?:this|that) one))?"
     r"(?:[,.]? (?:thanks|thank you|please))?[.! ]*",
     re.IGNORECASE,
 )
@@ -171,10 +171,13 @@ def said_no(message: str) -> bool:
     plain skip (the card's own Skip button), and nothing that means keep it
     for later ("skip it for now", "not now", "skip it until Monday")."""
     text = _NO_WORRIES.sub(" ", unicodedata.normalize("NFKC", message or "").replace("’", "'"))
-    if _KEEP.search(text) or _YES.search(text):
+    if _KEEP.search(text):
         return False
     if _SKIP.search(text):
+        # "Ok, skip it" is the Skip button too, though it opens like a yes.
         return bool(_SKIP_PLAIN.fullmatch(text.strip()))
+    if _YES.search(text):
+        return False
     return bool(_DROP.search(text))
 
 
