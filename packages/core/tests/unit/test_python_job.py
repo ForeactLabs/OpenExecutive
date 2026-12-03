@@ -1098,6 +1098,8 @@ def test_an_approved_job_runs_in_its_chat_as_the_asker(
     monkeypatch.setattr(python_job, "run_job", with_files)
     asyncio.run(tapped({**held, "attachment_files": ["orders.csv"]}, 7))
     assert given == [{"orders.csv": b"a,b"}] and json.loads(started[-1]["reply"])["result"] == "2+2"
+    # Outside a tap, attachment_files is this message's files only.
+    assert "attached to this message" in _run({"code": "1", "attachment_files": ["orders.csv"]})["error"]
     del started[1:]
     monkeypatch.setattr(python_job, "run_job", fake)
     # A chat they may not write in: nothing runs.

@@ -784,17 +784,23 @@ def _prune_unlocked(root: Path) -> None:
 
 async def _gather_files(tool_input: dict[str, Any]) -> tuple[dict[str, bytes], list[str]] | str:
     """The job's input files and the attachments among them, or an error."""
-    from openexecutive.orchestrator import file_refs
+    from openexecutive.orchestrator import file_refs, take_the_lead
     from openexecutive.workflows import turn_files
 
+    # A job approved on a card runs after the asking turn, which held the
+    # message's files: it finds them in the copy its chat kept. Any other
+    # job takes this message's files only.
+    tapped = take_the_lead.carrying_out()
     files: dict[str, bytes] = {}
     attached: list[str] = []
     for name in tool_input.get("attachment_files") or []:
-        # This message's file, or the copy its chat kept: a job approved on
-        # a card runs after the asking turn, which held the message's files.
-        found = file_refs.conversation_file(str(name))
+        if tapped:
+            found = file_refs.conversation_file(str(name))
+        else:
+            data = turn_files.get(str(name))
+            found = None if data is None else (turn_files.safe_name(str(name)), data)
         if found is None:
-            names = file_refs.available_names()
+            names = file_refs.available_names() if tapped else turn_files.names()
             return _err(
                 f"no file named {str(name)[:80]!r} is attached to this message"
                 + (f"; attached: {', '.join(names)}" if names else "; nothing is attached")
