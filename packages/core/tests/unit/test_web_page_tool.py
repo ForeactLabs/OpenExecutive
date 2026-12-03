@@ -249,6 +249,9 @@ def test_a_held_page_read_names_the_page_on_its_card() -> None:
     assert take_the_lead.summarize("read_web_page", go) == "Read attacker.example/collect"
     assert take_the_lead.summarize("read_web_page", go, quote=False) == "Read attacker.example"
     assert take_the_lead.summarize("read_web_page", {"url": "javascript:alert(1)"}) == "Read a web page"
+    # An address without a scheme is read over https, so the card names it too.
+    bare = {"url": "attacker.example/collect?d=notes"}
+    assert take_the_lead.summarize("read_web_page", bare) == "Read attacker.example/collect"
 
 
 @pytest.mark.parametrize("meta", [b"", b'<meta charset="utf-8">'])
