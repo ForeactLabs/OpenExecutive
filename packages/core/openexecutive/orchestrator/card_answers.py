@@ -91,18 +91,16 @@ _DROP = re.compile(
 _NO_WORRIES = re.compile(r"\bno (?:problem|worries|prob)\b", re.IGNORECASE)
 # "Skip it for now", "later", "not now", "wait", "hold it": the card stays.
 _KEEP = re.compile(r"\b(?:later|wait|hold|not now|for now|not yet|leave it|park it)\b", re.IGNORECASE)
-# A typed skip is the card's own Skip button only when it is said plainly:
-# alone, or with what it skips ("Skip", "no, skip it", "skip the Friday
-# call"). With anything more ("skip it until Monday", "Skip it. I'll look
-# tomorrow.", "skip it, ask me again") it means later in more ways than a
-# list can hold, so the card stays, as any skip did before.
+# A typed skip is the card's own Skip button only when it is the whole
+# message: "Skip", "no, skip it", "skip this one". With anything more
+# ("skip it until Monday", "skip this tomorrow", "Skip it. I'll look
+# later.") it can mean later in more ways than a list can hold, so the card
+# stays, as any skip did before.
 _SKIP = re.compile(r"\bskip\b", re.IGNORECASE)
 _SKIP_PLAIN = re.compile(
-    r"(?:(?:no|nope|nah|just|please)[,.]? )?skip"
-    r"(?: (?:it|this|that|them|these|those|(?:this|that) one|(?:the|that|this) [\w' -]{1,40}))?[.! ]*",
+    r"(?:(?:no|nope|nah|just|please)[,.]? )?skip(?: (?:it|this|that|them|these|those|(?:this|that) one))?[.! ]*",
     re.IGNORECASE,
 )
-_SKIP_WHEN = re.compile(r"\b(?:until|till|today|tonight|again)\b", re.IGNORECASE)
 # Words too common to tie a yes to one card.
 _COMMON = frozenset(
     ["about", "after", "again", "also", "back", "been", "card", "from", "have", "into", "just", "like", "make", "more", "need", "needs", "over", "send", "sent", "some", "that", "their", "them", "then", "there", "they", "this", "today", "tomorrow", "want", "week", "what", "when", "will", "with", "your", "yours"]
@@ -175,7 +173,7 @@ def said_no(message: str) -> bool:
     if _KEEP.search(text) or _YES.search(text):
         return False
     if _SKIP.search(text):
-        return bool(_SKIP_PLAIN.fullmatch(text.strip())) and not _SKIP_WHEN.search(text)
+        return bool(_SKIP_PLAIN.fullmatch(text.strip()))
     return bool(_DROP.search(text))
 
 
