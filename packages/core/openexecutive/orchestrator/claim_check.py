@@ -49,7 +49,7 @@ CLAIM_RE = re.compile(
     # A promise to do it later on its own ("I'll post the link when it's
     # done", "once Drew shares it, I'll set it up").
     r"(?:i['’]?ll|i will|and will) (?:post|set (?:it|this|that|them|the \w+) up|set up|follow up|check back|get back)|"
-    r"once (?:it|that|they|he|she|\w+) (?:is|are|has|have|shares?|sends?|replies|comes?)|"
+    r"once [^.?!]{0,60}\b(?:i['’]?ll|i will)\b|"
     # Saying a message went to someone ("I just messaged her", "emailed
     # Pat", "let Kendall know") and anything the reply says it "just" or
     # "already" did.

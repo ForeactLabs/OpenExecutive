@@ -106,6 +106,8 @@ def test_a_promise_to_do_it_later_needs_what_will_do_it() -> None:
         "Once Drew shares it, I'll set it up.",
     ):
         assert claim_check.may_claim(promise), promise
+    # Advice that only starts with "once" is no promise and costs no check.
+    assert not claim_check.may_claim("Once revenue is recognized, book it as deferred.")
     assert "is a claim that something is set up to do it" in claim_check._SYSTEM
     assert "still running and will be posted" in claim_check._SYSTEM
     assert "is not such a promise" in claim_check._SYSTEM
