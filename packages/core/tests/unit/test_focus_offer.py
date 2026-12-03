@@ -191,6 +191,9 @@ def test_the_yes_turn_reads_the_topic_and_records_yes(db: Path, people: dict[str
     with episodic._get_conn(db) as conn:
         row = conn.execute("SELECT answer FROM focus_offers WHERE topic_id = ?", (offer["topic_id"],)).fetchone()
     assert row["answer"] == "yes"
+    # Answered once: a repeat yes reads nothing, and Not now can't flip it.
+    assert chat_route._focus_offer_yes("c3", alex, offer["topic_id"]) == ""
+    assert not focus_offer.answer(alex, offer["topic_id"], False)
 
 
 @pytest.fixture()

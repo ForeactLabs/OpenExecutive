@@ -191,13 +191,13 @@ def seen(owner: int, topic_id: int, reply_id: int, *, now: datetime | None = Non
 
 
 def answer(owner: int, topic_id: int, yes: bool, *, db_path: Path = DB_PATH) -> bool:
-    """Record the owner's answer to their offer on this topic. False when
-    they had no offer on it."""
+    """Record the owner's answer to their offer on this topic, once. False
+    when they had no open offer on it."""
     with _get_conn(db_path) as conn:
         _ensure(conn)
         cur = conn.execute(
             "UPDATE focus_offers SET answer = ?, answered_at = ?, offered_at = COALESCE(offered_at, ?) "
-            "WHERE owner_person_id = ? AND topic_id = ?",
+            "WHERE owner_person_id = ? AND topic_id = ? AND answer IS NULL",
             ("yes" if yes else "no", _now().isoformat(), _now().isoformat(), owner, topic_id),
         )
         return cur.rowcount > 0
@@ -216,7 +216,7 @@ def yes_context(owner: int, topic_id: int, *, db_path: Path = DB_PATH) -> str:
     with _get_conn(db_path) as conn:
         _ensure(conn)
         if conn.execute(
-            "SELECT 1 FROM focus_offers WHERE owner_person_id = ? AND topic_id = ?",
+            "SELECT 1 FROM focus_offers WHERE owner_person_id = ? AND topic_id = ? AND answer IS NULL",
             (owner, topic_id),
         ).fetchone() is None:
             return ""
