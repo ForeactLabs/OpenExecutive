@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chipSummary, dropReplaced, groupActions, opensDetails } from "../src/lib/actionChips.ts";
+import { chipSummary, dropReplaced, groupActions, heldCardIds, opensDetails } from "../src/lib/actionChips.ts";
 
 const drive = (target) => ({
   tool: "google_workspace__search_drive_files",
@@ -76,4 +76,18 @@ test("a draft written again in the same reply drops the earlier draft's chip", (
   // Nothing replaced: the same list back.
   const plain = [draft(70), draft(71)];
   assert.equal(dropReplaced(plain), plain);
+});
+
+test("a turn's held steps name their cards once each, in the order held", () => {
+  assert.deepEqual(
+    heldCardIds([
+      { decision_id: 7 },
+      { tool: "search", summary: "Searched Drive" },
+      { decision_id: null },
+      { decision_id: 3 },
+      { decision_id: 7 },
+    ]),
+    [7, 3],
+  );
+  assert.deepEqual(heldCardIds([]), []);
 });

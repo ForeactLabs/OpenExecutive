@@ -88,3 +88,14 @@ export function dropReplaced<T extends DraftChip>(actions: T[]): T[] {
   if (gone.size === 0) return actions;
   return actions.filter((a) => !(typeof a.draft?.row === "number" && gone.has(a.draft.row)));
 }
+
+/** The approval cards a turn's steps wait on (each chip's `decision_id`),
+ * once each, in the order they were held. The chat shows these cards the
+ * moment a step waits, before the reply has any words. */
+export function heldCardIds(actions: { decision_id?: number | null }[]): number[] {
+  const ids: number[] = [];
+  for (const a of actions) {
+    if (typeof a.decision_id === "number" && !ids.includes(a.decision_id)) ids.push(a.decision_id);
+  }
+  return ids;
+}
