@@ -235,3 +235,8 @@ async def test_a_page_in_its_own_charset_reads_its_prices_right(
     _fetch(monkeypatch, (page, "https://shop.example/x"))
     out = await _call("https://shop.example/x")
     assert price in out["page"], out
+
+
+def test_a_title_after_text_that_grows_when_lowercased_is_cut_right() -> None:
+    body = '<meta name="description" content="İstanbul İzmir"><title>Fiyatlar</title>'.encode()
+    assert web_page_tool._title(body) == "Fiyatlar"

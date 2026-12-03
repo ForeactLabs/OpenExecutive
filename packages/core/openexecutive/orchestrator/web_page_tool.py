@@ -213,19 +213,22 @@ def as_utf8(body: bytes) -> bytes:
 
 def _title(body: bytes) -> str:
     """The first <title>'s text, found in one linear pass (a regex here
-    could be made to backtrack for seconds by a page of open title tags)."""
-    head = body[:200_000].decode("utf-8", errors="replace")
+    could be made to backtrack for seconds by a page of open title tags).
+    Searched in the bytes, lowercased as ASCII only, so a character whose
+    lowercase is longer ("İ") can't shift where the title is cut."""
+    head = body[:200_000]
     lower = head.lower()
-    start = lower.find("<title")
+    start = lower.find(b"<title")
     if start == -1:
         return ""
-    gt = lower.find(">", start)
+    gt = lower.find(b">", start)
     if gt == -1:
         return ""
-    end = lower.find("</title", gt)
+    end = lower.find(b"</title", gt)
     if end == -1:
         return ""
-    return _WS_RE.sub(" ", html.unescape(head[gt + 1:end])).strip()[:_TITLE_CHARS]
+    text = head[gt + 1:end].decode("utf-8", errors="replace")
+    return _WS_RE.sub(" ", html.unescape(text)).strip()[:_TITLE_CHARS]
 
 
 def _not_a_page(body: bytes) -> str | None:
