@@ -2773,6 +2773,11 @@ memory:
     one else is in reads it, so the notes never reach a reader they weren't
     written for. A new chat from the area's page sends focus_area_id with its
     first turn and is filed before that turn runs.
+    Chat makes and tidies focus areas too (do_in_app make_focus_area,
+    make_topic_a_focus_area, the notes, people and documents actions,
+    remove_chat_from_topic), through the same routes, and find_in_app marks
+    which topics are focus areas. Why - asked to "create a focus area and move
+    the chats", the Executive only had topic actions and made a plain topic.
   session_scoping: |
     Retired. Decisions are standing facts read by everyone's turns, so
     format_for_prompt ignores session_id and renders active initiatives only.
@@ -5943,6 +5948,12 @@ chat:
     the change or say it isn't done. Once a turn, never on the last
     iteration, fails open. Why: replies said "Done" or "I'll treat it as
     closed" with no tool call, and the brief kept the item.
+    A promise to do it later on its own ("once Drew shares it, I'll
+    schedule the recap", "I'll post the link when it's done") counts as a
+    claim that something is set up to do it: backed only by a follow-up,
+    watch, scheduled workflow or a job still running; the nudge asks it to
+    set that up now or say plainly nothing will happen unless asked again
+    (Test lab 12-03).
     CLAIM_CHECK_ENABLED (default true). Every call of the turn is shown,
     lines cut shorter on a long turn (render_calls, CALLS_BUDGET_CHARS;
     past 100 calls reads go first, then the middle),
@@ -8150,6 +8161,9 @@ workflows:
     then answers running: true with the job's label; the job runs on with
     PYTHON_JOB_BACKGROUND_TIMEOUT_S (900 s; run_job's local_timeout_s keeps a
     turned-away job here at PYTHON_JOB_TIMEOUT_S) and a python_jobs_running row
+    (run_job gives the runner a whole deadline, RUNNER_MARGIN_S = 180 s past
+    that limit plus 200 MiB at 256 KiB/s, and the job ends as a posted error: Test lab 12-03, a
+    promised spreadsheet link never came)
     (GET /python-jobs/running, caller's own chat only, else []). When it
     ends, an unattended Executive turn under the chat's turn lock, in a
     fresh Session for the asker (_asker keeps only who asked and privacy;
@@ -13206,7 +13220,16 @@ delegation:
     on for the install and that person. New incoming texts wake one unattended turn for that person
     with the texts as untrusted_content source text_message, as a sender off
     the team (Session.sender_off_team, every text: its number can be one the
-    sender picked, so a teammate's number earns nothing). send_text is an
+    sender picked, so a teammate's number earns nothing). One exception
+    (Rufus, 2026-12-03): when the conversation's number is on People
+    (texts.known_person, a teammate's or a contact's; never a group), the
+    reply back into that conversation (send_text with its conversation_id,
+    Session.texts_reply_to, levels.known_texter_reply) is decided at the
+    company's level with the turn's outside read as its reason
+    (levels.outside_step), so Hands-off sends it (unless a read that turn
+    was flagged) and Balanced and Careful wait; everything else that turn asks for stays a stranger's step, on a
+    card on every level. A faked number gets nothing more than a reply to
+    that number's real owner. send_text is an
     acting tool: the one gate decides; its card records own_device_for
     (acting_for, to_words) so a tap carries it out as that person
     (take_the_lead._asker). A reply's card, only when it is its phone owner's own and holds
@@ -13317,7 +13340,13 @@ browser:
     only with send_ok (Hands-off or an approved card, levels.SEND_SITE),
     pinned to the page it was approved on. The extension never types into
     password, card or code fields, blacks them out of screenshots, never acts
-    on browser or store pages, and its Stop bar holds every step 2 minutes.
+    on browser or store pages. It shows no bar while it works (the Stop bar
+    was taken out in 0.4.13); stopping is the chat's Stop.
+    When the extension is installed or updated it injects its page script
+    again into the Open Executive tabs already open (since 0.4.14), in place,
+    so nothing typed is lost: the old copy is cut off from the new extension,
+    so its relay would never ask for a step again. A tab that can't take it
+    is reloaded unless it is the active one.
   handover: |
     browser_hand_over (browser.handover) gives a step to the person: a
     "Waiting on you" bar with Done and Stop, and a Needs you card
@@ -13348,8 +13377,7 @@ browser:
     and pairing (texts_seen, via the background to an Open Executive tab that
     posts /delegation/texts/seen), and types, sends and confirms a text it is
     handed (texts_send_here). The background keeps Google Messages pinned in
-    the extension's own window while Texts is on; a send is ignored while the
-    Stop bar holds steps.
+    the extension's own window while Texts is on.
   customizing: |
     packages/extension/build.mjs stamps name, icons and version and zips it
     for an operator's own store listing. site-rules.js holds the sending
