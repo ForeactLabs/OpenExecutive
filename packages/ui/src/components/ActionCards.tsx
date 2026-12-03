@@ -33,7 +33,10 @@ export function useActionCards(watch = "") {
     const controller = new AbortController();
     getActionCards(controller.signal)
       .then(setCards)
-      .catch(() => setCards((prev) => prev ?? [])); // no card is better than a broken one
+      .catch(() => {
+        // A request a newer one replaced says nothing about the cards.
+        if (!controller.signal.aborted) setCards((prev) => prev ?? []); // no card is better than a broken one
+      });
     return () => controller.abort();
   }, [watch]);
 
