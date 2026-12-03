@@ -332,11 +332,12 @@ def test_a_no_to_another_card_doesnt_dismiss_this_one(people: SimpleNamespace) -
     assert alert_store.get_alert(other).status == "unread"
 
 
-def test_skip_keeps_the_card_even_with_a_no(people: SimpleNamespace) -> None:
+@pytest.mark.parametrize("text", ["skip", "Skip it", "no, skip it"])
+def test_a_typed_skip_does_what_the_skip_button_does(people: SimpleNamespace, text: str) -> None:
     alert_id = _alert()
-    with _turn(people.principal, "no, skip it"):
-        assert "error" in _call(alert_id=alert_id, reply="dismiss")
-    assert alert_store.get_alert(alert_id).status == "unread"
+    with _turn(people.principal, text):
+        assert "error" not in _call(alert_id=alert_id, reply="dismiss")
+    assert alert_store.get_alert(alert_id).status != "unread"
 
 
 def test_the_only_card_needs_a_short_reply(people: SimpleNamespace) -> None:
