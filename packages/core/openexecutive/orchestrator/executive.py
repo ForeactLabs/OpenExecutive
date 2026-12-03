@@ -372,6 +372,22 @@ def _loggable_tool(label: str) -> str:
     return label if _LOGGABLE_TOOL_RE.fullmatch(label) else "call_tool:<unlisted>"
 
 
+def _log_replaced_text(label: str, *, session_id: str | None, turn_id: str | None, iteration: int) -> None:
+    """A text written again to the same conversation in one round: its
+    earlier version went on no card (only the last one did), so the audit
+    trail says so next to its "waiting for approval" row. Kept private,
+    as a text from someone's own phone is theirs."""
+    audit_log(
+        "tool_invocation",
+        f"{label} replaced by a later version of the same text",
+        session_id=session_id,
+        turn_id=turn_id,
+        actor="executive",
+        details={"tool": label, "iteration": iteration, "ok": False, "card": False, "replaced": True},
+        private=True,
+    )
+
+
 def _step_of(tu: dict[str, Any]) -> tuple[str, dict[str, Any] | None, bool]:
     """The step a tool call is, as a card holds it: a connected app's call
     (``call_tool``) is that app's tool and its arguments; any other call is
@@ -3616,10 +3632,12 @@ class Executive:
                     mcp=held_mcp, reason=reason, session=current_session.get(),
                 )
                 kept_ids = {id(tu) for tu, _, _ in group}
-                for tu, _, _ in all_of:
-                    results_by_id[tu["id"]] = (
-                        held_result if id(tu) in kept_ids else take_the_lead.replaced_text_result(held_result)
-                    )
+                for tu, label, _ in all_of:
+                    if id(tu) in kept_ids:
+                        results_by_id[tu["id"]] = held_result
+                        continue
+                    results_by_id[tu["id"]] = take_the_lead.replaced_text_result(held_result)
+                    _log_replaced_text(label, session_id=session_id, turn_id=turn_id, iteration=iteration)
                 # The card shows under this reply (the web chat) and goes to
                 # the chat app the turn came from (Executive.chat's cards).
                 held_chip = levels.waiting_chip(held_result, label=group[0][1], iteration=iteration)
@@ -3683,8 +3701,13 @@ class Executive:
                     })
                 kept_ids = {id(tu) for tu, _ in lead_group}
                 for tu, _ in lead_all:
-                    results_by_id[tu["id"]] = (
-                        lead_result if id(tu) in kept_ids else take_the_lead.replaced_text_result(lead_result)
+                    if id(tu) in kept_ids:
+                        results_by_id[tu["id"]] = lead_result
+                        continue
+                    results_by_id[tu["id"]] = take_the_lead.replaced_text_result(lead_result)
+                    _log_replaced_text(
+                        f"{'mcp' if step_mcp else 'skill'}:{_loggable_tool(step_tool)}",
+                        session_id=session_id, turn_id=turn_id, iteration=iteration,
                     )
                 held_chip = levels.waiting_chip(lead_result, label=step_tool, iteration=iteration)
                 if held_chip is not None:

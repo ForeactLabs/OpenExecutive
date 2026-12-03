@@ -3303,10 +3303,18 @@ def test_a_card_for_several_steps_is_the_owners_unless_each_would_be_the_same_pe
                  more=[{"conversation_id": "b", "text": "Hi"}])
 
 
-def test_undo_puts_a_cards_words_back(client: TestClient, owner: Any) -> None:
+def test_undo_puts_a_cards_words_back(client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """Undo of a change said on a card (PUT /decisions/{id}/said) keeps the
-    fields as given, under the same rules as a change said there."""
+    fields as given, under the same rules as a change said there, and says
+    so in the card's talk."""
+    from types import SimpleNamespace
+
+    from openexecutive.alerts import card_talk, store
+
     decision_id = _held(owner)
+    talk: list[tuple[int, str, str]] = []
+    monkeypatch.setattr(store, "get_alert_by_external", lambda source, external: SimpleNamespace(id=77))
+    monkeypatch.setattr(card_talk, "add_turn", lambda alert_id, who, text, **_: talk.append((alert_id, who, text)))
 
     def said() -> Any:
         instance = ledger.get_decision_instance(decision_id)
@@ -3317,6 +3325,7 @@ def test_undo_puts_a_cards_words_back(client: TestClient, owner: Any) -> None:
     assert response.status_code == 200, response.text
     assert said() == {"text": "Pay it Friday"}
     assert [f["value"] for f in response.json()["fields"]] == ["Pay it Friday"]
+    assert talk == [(77, "me", "Put it back the way it was.")]
     # Back as filed: words equal to the step's own are no change.
     assert client.put(f"/decisions/{decision_id}/said", json={"said": {"text": "Pay the invoice"}}).status_code == 200
     assert said() == {}

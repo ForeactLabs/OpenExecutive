@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from openexecutive.audit import logger as audit_logger
 from openexecutive.orchestrator import take_the_lead
 
 from ._agent_loop_fakes import ToolUseBlock
@@ -50,6 +51,10 @@ def test_a_text_written_twice_is_one_card_of_its_last_version(cards: list[Any]) 
     results = _tool_results(calls[1])
     assert json.loads(results["t1"])["status"] == "replaced" and "card 101" in json.loads(results["t1"])["note"]
     assert json.loads(results["t2"])["decision_instance_id"] == 101
+    # The earlier version is in the audit trail as replaced, with no card.
+    rows = [r for r in audit_logger._default_logger.query(event_type="tool_invocation", limit=50)
+            if (r.details or {}).get("replaced")]
+    assert len(rows) == 1 and rows[0].private and rows[0].details["card"] is False
 
 
 def test_texts_to_different_people_or_times_keep_their_own_cards(cards: list[Any]) -> None:
