@@ -118,13 +118,20 @@ def _domain_entry(domain: Any) -> tuple[str, str]:
     ``_host`` gives (IDNA, so "bücher.de" is "xn--bcher-kva.de") and any path
     it names ("example.com/blog" is ``("example.com", "/blog")``), or
     ``("", "")`` when it isn't a host name."""
-    d = str(domain or "").strip().lstrip(".")
+    d = str(domain or "").strip()
+    # Written as an address or a wildcard ("https://x.com", "*.x.com"): the
+    # host is what is meant, and a subdomain always matches anyway.
+    d = re.sub(r"^[a-z][a-z0-9+.-]*://", "", d, flags=re.IGNORECASE)
+    d = d.removeprefix("*.").lstrip(".")
     if not d:
         return "", ""
     try:
         url = httpx.URL(f"https://{d}")
         host = url.raw_host.decode("ascii").lower().rstrip(".")
     except (httpx.InvalidURL, UnicodeDecodeError, ValueError):
+        host = ""
+    if not host:
+        logger.warning("read_web_page: a web search domain-list entry isn't a host name; it is ignored")
         return "", ""
     return host, url.path.rstrip("/")
 

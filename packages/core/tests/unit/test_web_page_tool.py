@@ -298,3 +298,13 @@ def test_a_domain_list_entry_with_a_path_covers_only_that_path(monkeypatch: pyte
     _settings(monkeypatch, blocked=["shop.example/admin"])
     assert web_page_tool._domain_ok("https://shop.example/admin/orders") is False
     assert web_page_tool._domain_ok("https://shop.example/desks") is True
+
+
+@pytest.mark.parametrize("entry", ["https://competitor.example", "*.competitor.example", "HTTP://competitor.example/"])
+def test_a_domain_list_entry_written_as_an_address_or_wildcard_still_matches(
+    monkeypatch: pytest.MonkeyPatch, entry: str
+) -> None:
+    _settings(monkeypatch, blocked=[entry])
+    assert web_page_tool._domain_ok("https://competitor.example/pricing") is False
+    assert web_page_tool._domain_ok("https://www.competitor.example/pricing") is False
+    assert web_page_tool._domain_ok("https://shop.example/") is True
