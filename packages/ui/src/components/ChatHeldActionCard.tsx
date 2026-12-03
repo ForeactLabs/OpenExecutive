@@ -144,7 +144,7 @@ export default function ChatHeldActionCard({
         <HeldFieldsEdit
           id={instance.id}
           fields={payload.fields}
-          busy={busy !== null || (onApprove !== undefined && approveDisabled)}
+          busy={busy !== null || approveDisabled}
           onCancel={() => setEditing(false)}
           onApprove={(changed) => {
             const input = Object.keys(changed).length > 0 ? changed : undefined;
@@ -183,7 +183,7 @@ export default function ChatHeldActionCard({
               }
               void act("Doing it…", () => approveDecision(instance.id));
             }}
-            disabled={busy !== null || (onApprove !== undefined && approveDisabled)}
+            disabled={busy !== null || approveDisabled}
           >
             {busy ?? "Approve"}
           </Button>

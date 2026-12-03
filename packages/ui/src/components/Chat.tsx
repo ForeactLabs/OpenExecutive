@@ -1756,6 +1756,8 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                   paused={status.show}
                   actions={streamingActions.length > 0 ? streamingActions : undefined}
                   status={liveSlot ?? undefined}
+                  // A held step's card shows already; its Approve waits for the turn to end.
+                  approveDisabled
                 />
               ) : (
                 liveSlot && (
