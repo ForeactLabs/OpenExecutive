@@ -1290,7 +1290,7 @@ async def say_on_card(alert_id: int, body: SayBody, request: Request) -> SayResp
         return await _say_on_card(alert_id, body, request, store.get_alert(alert_id) or existing, line)
     except BaseException:
         if store.set_status_if_open(alert_id, "resolved"):
-            store.stamp_tidied([alert_id], READ_REASON)
+            store.stamp_tidied([alert_id], READ_REASON, at=existing.tidied_at)
         raise
 
 

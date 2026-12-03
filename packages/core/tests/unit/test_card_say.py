@@ -1423,9 +1423,12 @@ def test_words_that_cant_be_taken_leave_a_card_read_away_in_tidied_up(
     aid = _card(db, needs="fyi", suggested_action="")
     assert client.post(f"/alerts/{aid}/seen").json() == {"cleared": True}
     monkeypatch.setattr(alerts_route, "_may_approve", lambda alert, request: False)
+    read_at = alert_store.get_alert(aid).tidied_at
     assert _say(client, aid, "Try again").status_code == 403
     card = alert_store.get_alert(aid)
     assert card is not None and card.status == "resolved" and card.tidied_reason == alerts_route.READ_REASON
+    # Back as it was, read when it was read.
+    assert card.tidied_at == read_at
 
 
 def test_someone_elses_read_card_isnt_reopened_by_a_viewer(
