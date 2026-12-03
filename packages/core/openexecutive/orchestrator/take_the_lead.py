@@ -3967,6 +3967,8 @@ async def carry_out(
     # them (``own_ask``: they asked, the card is theirs, they approved it).
     own_step = (
         own_ask and payload.get("held") is True and tool not in _OWN_DEVICE_TOOLS
+        # Held on a turn that was sure they asked (``levels._their_own_ask``).
+        and payload.get("own_ask") is True
         # A skill that runs others keeps every check for them.
         and tool not in levels.NOT_RELAXED_SKILLS
     )

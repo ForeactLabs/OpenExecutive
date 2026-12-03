@@ -93,6 +93,7 @@ def hold(
     held: bool = False,
     more: list[dict[str, Any]] | None = None,
     offers: list[dict[str, str]] | None = None,
+    own_ask: bool = False,
 ) -> int:
     """Make a held action a decision for its approver, with a card on Today.
     The same action still waiting is that card, not a new one. ``held``: the
@@ -176,6 +177,9 @@ def hold(
         # can be approved, since the summary keeps only the start.
         "details": card_details.plain_steps(tool, steps),
         **({"held": True} if held else {}),
+        # The turn was sure its asker asked (``levels._their_own_ask``):
+        # their tap on their own card is the OK for it (``carry_out``).
+        **({"own_ask": True} if own_ask else {}),
         **({"steps": steps} if more else {}),
         **({"offers": offers} if offers and not more else {}),
     }

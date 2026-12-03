@@ -1150,6 +1150,7 @@ def hold_many(
             held=True,
             more=steps[1:],
             offers=_rule_offers(tool, steps[0], reason, mcp=mcp) if len(steps) == 1 else None,
+            own_ask=_their_own_ask(session, requester),
         )
     except Exception:
         logger.exception("levels: couldn't put %s on a card", tool)

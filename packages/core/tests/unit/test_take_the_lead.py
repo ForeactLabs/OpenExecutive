@@ -3174,11 +3174,14 @@ def test_a_teammates_tap_on_their_own_card_runs_it_as_approved(owner: Any, monke
 
     monkeypatch.setitem(executive._ALL_SKILL_HANDLERS, "email_person", email)
     payload = {"held": True, "tool": "email_person", "input": {"to": "dana@else.example"},
-               "requested_by_person_id": sam}
+               "requested_by_person_id": sam, "own_ask": True}
     asyncio.run(ttl.carry_out({**payload, "tapped_by": sam}, by_principal=False, own_card=True, own_ask=True))
     asyncio.run(ttl.carry_out({**payload, "tapped_by": sam}, by_principal=False, own_card=False))
     # A send from another path that marks only own_card (an Act-as-me
     # draft) keeps the gateway's checks.
     asyncio.run(ttl.carry_out({**payload, "tapped_by": sam}, by_principal=False, own_card=True))
+    # A card held on a turn not sure they asked carries no own_ask.
+    asyncio.run(ttl.carry_out({**payload, "own_ask": False, "tapped_by": sam}, by_principal=False,
+                              own_card=True, own_ask=True))
     assert seen[0] == (True, True)
-    assert seen[1][0] is False and seen[2][0] is False
+    assert seen[1][0] is False and seen[2][0] is False and seen[3][0] is False

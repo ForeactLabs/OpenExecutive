@@ -1070,3 +1070,31 @@ def test_every_call_on_one_card_counts_for_whose_card_it_is(team: dict[str, Pers
                             session=unproven)
     instance = ledger.get_decision_instance(json.loads(held)["decision_instance_id"])
     assert instance is not None and instance.approver_person_id == team["owner"].id
+
+
+def test_a_tap_on_a_card_from_an_unproven_turn_keeps_every_check(
+    client: TestClient, team: dict[str, Person], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A From header naming Sam: a step inside the team is still Sam's card,
+    but his tap runs it with every check, since the turn wasn't sure he
+    asked."""
+    from openexecutive.orchestrator import mcp_gateway
+
+    sent: list[bool] = []
+
+    class Gateway:
+        async def call_tool(self, call: dict[str, Any]) -> str:
+            sent.append(levels.relaxed())
+            return json.dumps({"status": "sent"})
+
+    monkeypatch.setattr(mcp_gateway, "get_active_gateway", lambda: Gateway())
+    mail = {"to": "ria@co.example", "subject": "Hi", "body": "Hi"}
+    unproven = Session(session_id="e", origin_channel="email", caller_person_id=team["sam"].id)
+    held = levels.hold("google_workspace__send_gmail_message", mail, mcp=True, reason=levels.OWN_MAIL,
+                       session=unproven)
+    decision_id = json.loads(held)["decision_instance_id"]
+    instance = ledger.get_decision_instance(decision_id)
+    assert instance is not None and instance.approver_person_id == team["sam"].id
+    response = client.post(f"/decisions/{decision_id}/approve", json={}, headers={"x-caller-email": SAM})
+    assert response.status_code == 200, response.text
+    assert sent == [False]
