@@ -742,3 +742,16 @@ def test_an_accented_first_name_is_a_name() -> None:
     )
     draft = "- **Ángel Ruiz's call** — at 4. [M4]\n"
     assert drop_misnamed_points(draft, context) == draft.rstrip("\n")
+
+
+def test_a_first_name_possessive_is_held_to_the_first_name() -> None:
+    """A mail from Dana that mentions Pat has Pat on it, though Pat Kim's
+    own line is elsewhere."""
+    context = (
+        "MOVED TODAY (since 9):\n"
+        "[M1] Reply overdue from Pat Kim (2 awaited)\n"
+        "[M2] Mail or chat in: [09:02] email from Dana Lee: Pat signed the contract\n"
+    )
+    draft = "- **Pat's contract** — Dana says it is signed. [M2]\n"
+    assert drop_misnamed_points(draft, context) == draft.rstrip("\n")
+    assert drop_misnamed_points("- **Pat Kim's contract** — signed. [M2]\n", context) == ""

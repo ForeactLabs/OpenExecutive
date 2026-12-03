@@ -507,9 +507,9 @@ def _whole(caps: list[str], sender: tuple[str, ...]) -> bool:
 
 
 def _on_line(line: str, sender: tuple[str, ...]) -> bool:
-    """Whether a cited line has ``sender`` on it. A line from someone must
-    have the whole name ("Pat Lee" is not on a mail from Pat Kim, though
-    both are Pat); a line from no one (a meeting, a watchlist signal) needs
+    """Whether a cited line has ``sender`` (the name a subject used) on it.
+    A line from someone must have that name whole ("Pat Lee" is not on a
+    mail from Pat Kim, though both are Pat); a line from no one (a meeting, a watchlist signal) needs
     one of its words, capitalised ("Sync with Pat" has Pat Kim; "rates
     price in" has no Sarah Price)."""
     caps = _caps(line)
@@ -523,17 +523,20 @@ def _on_line(line: str, sender: tuple[str, ...]) -> bool:
     return "@" in line or any(w in caps for w in sender)
 
 
-def _named(subject: str, sender: tuple[str, ...]) -> bool:
-    """Whether ``subject`` names ``sender``: its whole name of two or more
-    words, capitalised and in order ("Pat Kim", "Pat Kim's"), or its first
-    name as a possessive ("Pat's"). One word alone, even a one-word
-    sender's whole name, is not enough, since names and senders are often
-    ordinary words ("Sarah Price", "Google Calendar", "Finance")."""
+def _named(subject: str, sender: tuple[str, ...]) -> tuple[str, ...]:
+    """The part of ``sender``'s name that ``subject`` uses, or ``()``: its
+    whole name of two or more words, capitalised and in order ("Pat Kim",
+    "Pat Kim's"), or its first name as a possessive ("Pat's"). One word
+    alone, even a one-word sender's whole name, is not enough, since names
+    and senders are often ordinary words ("Sarah Price", "Google Calendar",
+    "Finance")."""
     words = [w.group(0) for w in _WORD_RE.finditer(subject)]
     caps = _caps(subject)
     if len(sender) > 1 and _whole(caps, sender):
-        return True
-    return any(c == sender[0] and _POSSESSIVE_RE.search(w) for w, c in zip(words, caps, strict=True))
+        return sender
+    if any(c == sender[0] and _POSSESSIVE_RE.search(w) for w, c in zip(words, caps, strict=True)):
+        return sender[:1]
+    return ()
 
 
 def drop_misnamed_points(text: str, context: str) -> str:
@@ -559,7 +562,9 @@ def drop_misnamed_points(text: str, context: str) -> str:
             cited = [t for ln in block for t in (m.group(1) for m in _TAG_RE.finditer(ln)) if t in lines]
             subject = _SUBJECT_RE.match(_BULLET_RE.sub("", block[0], count=1).strip())
             if cited and subject:
-                names = [s for s in senders if _named(subject.group(1), s)]
+                # Each held to the name the subject used: "Pat's" over a
+                # mail from Dana Lee that says "Pat signed" stays.
+                names = [n for n in (_named(subject.group(1), s) for s in senders) if n]
                 # Wrong only when none of them is on its lines: a calendar
                 # line may name "Pat" where the mail said "Pat Kim".
                 if names and not any(_on_line(lines[t], s) for t in cited for s in names):
