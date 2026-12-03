@@ -253,7 +253,10 @@ async def _remove_topic(request: Any, topic_id: str, value: str) -> str:
 
 async def _make_focus_area(request: Any, item_id: str, value: str) -> str:
     from openexecutive.api.routes import sessions
+    from openexecutive.memory.chat_topics import MAX_TOPIC_CHARS
 
+    if len(value) > MAX_TOPIC_CHARS:
+        raise Refused(f"A focus area's name is at most {MAX_TOPIC_CHARS} characters. Pick a shorter one.")
     area = await _call(sessions.create_focus_area, sessions.FocusAreaCreate(name=value), request)
     return f"Made the focus area {_q(area.name)}"
 

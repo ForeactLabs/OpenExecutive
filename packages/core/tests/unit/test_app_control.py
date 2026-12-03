@@ -607,6 +607,33 @@ def test_a_topic_made_by_mistake_becomes_a_focus_area(roster: dict[str, Any]) ->
         assert not (chat_topics.focus_area(owner.id, int(tid)) or {})["focus"], action
 
 
+def test_focus_area_documents_and_a_long_name(roster: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.memory import chat_topics
+
+    monkeypatch.setattr(sessions_route, "_company_doc_names", lambda: {"lease.pdf", "photos.pdf"})
+    owner = roster["owner"]
+    session = _web(owner, _chat(owner.id, "s-d", "House"))
+    out = _run(app_control.handle_do_in_app,
+               {"action": "make_focus_area", "id": "new", "value": "x" * (chat_topics.MAX_TOPIC_CHARS + 1)}, session)
+    assert out.get("status") != "done" and "shorter" in json.dumps(out), out
+    _run(app_control.handle_do_in_app, {"action": "move_chat_to_topic", "id": "this", "value": "House"}, session)
+    tid = _run(app_control.handle_find_in_app, {"kind": "topic"}, session)["items"][0]["id"]
+
+    def area() -> dict[str, Any]:
+        return chat_topics.focus_area(owner.id, int(tid)) or {}
+
+    # A document on a plain topic makes it a focus area, keeping what's there.
+    for name in ("lease.pdf", "photos.pdf", "lease.pdf"):
+        out = _run(app_control.handle_do_in_app,
+                   {"action": "add_document_to_focus_area", "id": tid, "value": name}, session)
+        assert out == {"status": "done", "did": f"Added “{name}” to “House”"}, out
+    assert area()["focus"] and sorted(area()["files"]) == ["lease.pdf", "photos.pdf"]
+    out = _run(app_control.handle_do_in_app,
+               {"action": "remove_document_from_focus_area", "id": tid, "value": "lease.pdf"}, session)
+    assert out == {"status": "done", "did": "Took “lease.pdf” off “House”"}, out
+    assert area()["files"] == ["photos.pdf"] and area()["focus"]
+
+
 def test_a_teammate_cannot_name_a_contact_on_their_focus_area(roster: dict[str, Any]) -> None:
     contact = people_store.upsert_person(full_name="Lechel Host", email="host@stay.example", kind="contact")
     people_registry.invalidate()
