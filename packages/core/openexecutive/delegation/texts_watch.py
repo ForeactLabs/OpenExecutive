@@ -159,10 +159,12 @@ async def look(person_id: int) -> bool:
         mine = [x.id for x in new if x.conversation_id == conv.id]
         _note_later(person_id, conv, [x for x in new if x.conversation_id == conv.id])
         prompt = await asyncio.to_thread(prompt_for, person, [(conv, t)], counts)
-        # Every text is outside words, even one showing a teammate's number:
-        # a text's number can be one its sender picked, and nothing checks it
-        # the way mail's sender is checked. The turn says so; Approvals weighs it.
-        off_team = True
+        # A text from a number on People (a teammate's or a contact's) is
+        # answered at the person's Approvals level, as anyone they know; one
+        # from a number on nobody's People entry, or in a group, is from
+        # someone off the team, which Hands-off never covers. Either way the
+        # texts' words are quoted outside words, checked like any read.
+        off_team = await asyncio.to_thread(texts.known_person, conv) is None
         before = await asyncio.to_thread(texts.last_send_id, person_id)
         try:
             said = await _turn(person, prompt, off_team=off_team)

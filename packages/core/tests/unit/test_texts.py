@@ -1408,6 +1408,57 @@ def test_the_watchers_turn_is_marked_as_answering_a_text(monkeypatch: pytest.Mon
     assert seen and seen[0].answers_a_text is True and seen[0].sender_off_team is False
 
 
+def test_hands_off_runs_a_reply_to_someone_on_people_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A text from a number on People is answered at the company's level, so
+    Hands-off runs its reply; one from anyone else runs at Balanced, where a
+    reply to someone off the team waits on a card."""
+    from openexecutive.orchestrator import executive as executive_mod
+    from openexecutive.orchestrator import outside_mode
+
+    seen: list[Any] = []
+
+    class FakeExecutive:
+        def __init__(self, **_: Any) -> None:
+            pass
+
+        async def chat(self, *, session: Any, **_: Any) -> None:
+            seen.append(session)
+
+    async def gateway() -> None:
+        return None
+
+    monkeypatch.setattr(executive_mod, "Executive", FakeExecutive)
+    monkeypatch.setattr("openexecutive.orchestrator.mcp_gateway.ensure_active_gateway", gateway)
+    monkeypatch.setattr(outside_mode, "get_mode", lambda **_: outside_mode.TRUST)
+    person = type("P", (), {"id": 7, "is_principal": True})()
+    asyncio.run(texts_watch._turn(person, "hi", off_team=False))
+    asyncio.run(texts_watch._turn(person, "hi", off_team=True))
+    known, stranger = seen
+    assert outside_mode.for_turn(known) == outside_mode.TRUST
+    assert outside_mode.for_turn(stranger) == outside_mode.OUTSIDERS
+
+
+def test_a_group_text_is_from_someone_off_the_team(ids: dict[str, int], monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.people.models import ContactDetail
+
+    mate = people_store.upsert_person(full_name="Tia Teammate", email="tia@team.example", kind="team")
+    people_store.set_person_details(mate, [ContactDetail(kind="mobile", value="+1 555 201 0100")])
+    people_registry.invalidate()
+    owner = ids["principal"]
+    _on(owner)
+    tx.record(owner, [_item("g", conv="g", title="+1 555 201 0100", sender="+1 555 201 0100",
+                            number="+1 555 201 0100", is_group=True, text="Who's in?")])
+    off: list[bool] = []
+
+    async def turn(person: Any, prompt: str, *, off_team: bool = False) -> None:
+        off.append(off_team)
+
+    monkeypatch.setattr(texts_watch, "_turn", turn)
+    assert asyncio.run(texts_watch.look(owner)) is True
+    # Anyone can be in a group: Hands-off never covers it.
+    assert off == [True]
+
+
 def test_a_new_numbers_echo_never_lands_in_another_numbers_conversation(ids: dict[str, int]) -> None:
     owner = ids["principal"]
     _on(owner)
@@ -1417,7 +1468,7 @@ def test_a_new_numbers_echo_never_lands_in_another_numbers_conversation(ids: dic
     assert len(fresh) == 1
 
 
-def test_a_text_showing_a_teammates_number_is_still_outside_words(
+def test_a_text_from_a_teammates_number_follows_the_level(
     ids: dict[str, int], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from openexecutive.people.models import ContactDetail
@@ -1436,10 +1487,11 @@ def test_a_text_showing_a_teammates_number_is_still_outside_words(
 
     monkeypatch.setattr(texts_watch, "_turn", turn)
     assert asyncio.run(texts_watch.look(owner)) is True
-    assert off == [True]
+    # On People, so answered at the person's level; its words are still quoted.
+    assert off == [False]
 
 
-def test_a_contacts_text_is_outside_words(ids: dict[str, int], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_contacts_text_follows_the_level(ids: dict[str, int], monkeypatch: pytest.MonkeyPatch) -> None:
     from openexecutive.people.models import ContactDetail
 
     vendor = people_store.upsert_person(full_name="Val Vendor", email="val@vendor.example", kind="contact")
@@ -1456,7 +1508,7 @@ def test_a_contacts_text_is_outside_words(ids: dict[str, int], monkeypatch: pyte
 
     monkeypatch.setattr(texts_watch, "_turn", turn)
     assert asyncio.run(texts_watch.look(owner)) is True
-    assert off == [True]
+    assert off == [False]
 
 
 # --- how a text shows in Done for you --------------------------------------
