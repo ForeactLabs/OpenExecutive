@@ -148,12 +148,13 @@ async def write(person: Person, now: datetime | None = None) -> TeammateBrief | 
 
     now_label, _ = _now_and_reader(now)
     facts = await asyncio.to_thread(render_facts_for_prompt, reader=pid)
-    rendered = render_briefing_context(
+    # Off the event loop: it reads People and the requests table.
+    rendered = await asyncio.to_thread(lambda: render_briefing_context(
         period_label=local_today(now), today_data=data, activity=activity,
         since=since, handled=handled, mode="team", live=LiveSignals(),
         live_window="since the last brief", now_label=now_label,
         standing_facts=facts, reader=reader, requests_of=pid, told=told,
-    )
+    ))
     text = await synthesize_briefing_narrative(
         today_data=data, activity=activity, period_label=local_today(now),
         standalone=True, since=since, handled=handled, mode="team",
