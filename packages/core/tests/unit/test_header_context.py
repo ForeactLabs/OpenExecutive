@@ -732,3 +732,13 @@ def test_a_first_name_that_is_a_month_is_still_a_name() -> None:
     )
     draft = "- **Jan Novak's 1:1** — at 3. [M2]\n"
     assert drop_misnamed_points(draft, context) == draft.rstrip("\n")
+
+
+def test_an_accented_first_name_is_a_name() -> None:
+    context = (
+        "MOVED TODAY (since 9):\n"
+        "[M3] Mail or chat in: [09:05] email from Ángel Ruiz: deal\n"
+        "[M4] Meeting: Call with Ángel at 4 PM.\n"
+    )
+    draft = "- **Ángel Ruiz's call** — at 4. [M4]\n"
+    assert drop_misnamed_points(draft, context) == draft.rstrip("\n")

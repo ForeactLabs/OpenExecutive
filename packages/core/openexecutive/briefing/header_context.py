@@ -451,7 +451,7 @@ def _tagged_lines(context: str) -> dict[str, str]:
     return lines
 
 
-_WORD_RE = re.compile(r"[A-Za-z][\w'’-]*")
+_WORD_RE = re.compile(r"[^\W\d_][\w'’-]*")
 _POSSESSIVE_RE = re.compile(r"['’]s?$")
 # The bold subject a bullet opens with.
 _SUBJECT_RE = re.compile(r"^\*\*(.+?)\*\*")
