@@ -188,12 +188,12 @@ _STILL_ASKS = re.compile(
 )
 
 
-def said_next_time(message: str) -> bool:
+def said_next_time(message: str, *, buttons: tuple[str, ...] = ()) -> bool:
     """Whether ``message`` says yes for next time too, plainly: a yes as
     ``said_yes``, words that mean from now on, and nothing that keeps it
     asking ("but ask me next time", "this once")."""
     text = unicodedata.normalize("NFKC", message or "").replace("’", "'")
-    return said_yes(message) and bool(_NEXT_TIME.search(text)) and not _STILL_ASKS.search(text)
+    return said_yes(message, buttons=buttons) and bool(_NEXT_TIME.search(text)) and not _STILL_ASKS.search(text)
 
 
 def _buttons(alert_id: int | None) -> tuple[str, ...]:
@@ -230,8 +230,16 @@ def said_yes(message: str, *, buttons: tuple[str, ...] = ()) -> bool:
     text = _NO_WORRIES.sub(" ", unicodedata.normalize("NFKC", message or "").replace("’", "'")).strip()
     if not text or text.endswith("?"):
         return False
-    if text.rstrip(".! ").casefold() in {word.strip().casefold() for word in buttons}:
-        return True
+    said = text.rstrip(".! ").casefold()
+    for word in buttons:
+        word = word.strip().casefold()
+        if not word or not said.startswith(word):
+            continue
+        # Alone, or with only "and next time too" after it (the chat apps'
+        # own option: "Send, and do this on its own next time").
+        rest = said[len(word):]
+        if not rest or (rest[0] in ", " and _NEXT_TIME.search(rest) and not _NO.search(rest)):
+            return True
     return bool(_YES.search(text)) and not _NO.search(text)
 
 
@@ -485,7 +493,7 @@ async def handle_answer_card(tool_input: dict[str, Any]) -> str:
         if reply == ANSWER:
             return _error("This card is approved or skipped, not answered. Ask whether to go ahead.")
         allow = reply == APPROVE and tool_input.get("allow") is True
-        if allow and not said_next_time(message):
+        if allow and not said_next_time(message, buttons=_buttons(alert_id)):
             return _error(
                 "Their message doesn't say to do it on its own next time. Do it once, or ask "
                 "whether to let it do this on its own from now on."

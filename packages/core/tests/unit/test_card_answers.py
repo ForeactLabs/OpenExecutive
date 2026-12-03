@@ -81,7 +81,8 @@ def test_a_plain_yes_is_a_yes(text: str) -> None:
 
 @pytest.mark.parametrize(("text", "button"), [
     ("Send", "Send"), ("send.", "Send"), ("Open it", "Open it"), ("Send all 3", "Send all 3"),
-    ("email dana", "Email Dana"),
+    ("email dana", "Email Dana"), ("Send, and do this on its own next time", "Send"),
+    ("Call, and next time too", "Call"),
 ])
 def test_the_cards_own_button_words_typed_alone_are_a_yes(text: str, button: str) -> None:
     assert said_yes(text, buttons=(button,))
@@ -92,6 +93,12 @@ def test_the_cards_own_button_words_typed_alone_are_a_yes(text: str, button: str
 ])
 def test_another_buttons_words_are_not_a_yes(text: str, button: str) -> None:
     assert not said_yes(text, buttons=(button,) if button else ())
+
+
+def test_the_buttons_word_with_next_time_is_a_yes_for_next_time_too() -> None:
+    assert said_next_time("Send, and do this on its own next time", buttons=("Send",))
+    assert not said_next_time("Send, but ask me next time", buttons=("Send",))
+    assert not said_next_time("Call, and next time too", buttons=("Send",))
 
 
 def test_a_held_cards_typed_yes_is_the_verb_its_button_shows(monkeypatch: pytest.MonkeyPatch) -> None:
