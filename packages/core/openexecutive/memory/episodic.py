@@ -1408,7 +1408,11 @@ def update_initiative(
     if summary is not None:
         fields.append(("summary", summary))
     if not fields:
-        return get_initiative(initiative_id, resolved) is not None
+        # Whoever it belongs to: the caller already checked it is theirs to change.
+        with _get_conn(resolved) as conn:
+            return conn.execute(
+                "SELECT 1 FROM initiatives WHERE id = ?", (initiative_id,)
+            ).fetchone() is not None
     fields.append(("updated_at", datetime.now(UTC).isoformat()))
     set_clause = ", ".join(f"{name} = ?" for name, _ in fields)
     values = [value for _, value in fields] + [initiative_id]
