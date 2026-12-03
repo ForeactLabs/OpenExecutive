@@ -294,6 +294,17 @@ TOLD = "told"
 SEEN = "seen"
 
 
+def merge_items(base: dict[str, str], top: dict[str, str]) -> dict[str, str]:
+    """``top`` over ``base`` (two briefs' items), except that a raised line
+    either one told stays told: a brief sent late that told it must not lose
+    that to a newer one that left it out."""
+    out = {**base, **top}
+    for k in base.keys() | top.keys():
+        if k.startswith("ask:") and TOLD in (base.get(k), top.get(k)):
+            out[k] = TOLD
+    return out
+
+
 def ask_key(request_id: int) -> str:
     """The key a raised or put-right line is told under in a brief's items
     (``briefing.brief_items``)."""

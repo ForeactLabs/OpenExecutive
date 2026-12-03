@@ -262,6 +262,8 @@ def test_a_kept_brief_sent_after_a_newer_one_does_not_replace_it(
     monkeypatch.setattr(held_messages, "_connect", lambda db_path=None: original(tmp_path / "held.db"))
     old = asyncio.run(teammate_brief.write(_person(5), NOW))
     assert old is not None
+    # It told a raised line that the newer one, written while it waited, left out.
+    old = replace(old, items={**old.items, "ask:5": "told"})
     first = held_messages.hold(5, old.text, source=teammate_brief.KIND, release_at=NOW)
     teammate_brief.record_kept(5, old, first)
     # A second one kept while the first still waits keeps both.
@@ -269,7 +271,7 @@ def test_a_kept_brief_sent_after_a_newer_one_does_not_replace_it(
     teammate_brief.record_kept(5, old, second)
     assert [e["held_id"] for e in teammate_brief._read_kept(5)] == [first, second]
     # The next day's brief went straight out, then the first kept one was sent.
-    newer = replace(old, text="Newer brief", fingerprint="newer", items={"newer:item": "s"})
+    newer = replace(old, text="Newer brief", fingerprint="newer", items={"newer:item": "s", "ask:5": "seen"})
     teammate_brief.record_delivered(5, newer, at="2099-01-01T00:00:00+00:00")
     held_messages.mark_sent([first])
     teammate_brief.settle_kept(5)

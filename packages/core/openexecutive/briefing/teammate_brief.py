@@ -267,7 +267,7 @@ def settle_kept(person_id: int, now: datetime | None = None) -> bool:
     True while one written in the last ``KEPT_FRESH_FOR`` is still waiting to
     go out. Never raises."""
     from openexecutive.alerts.lifecycle import parse_aware
-    from openexecutive.briefing import brief_items, brief_state
+    from openexecutive.briefing import brief_items, brief_requests, brief_state
     from openexecutive.people.held_messages import status
 
     try:
@@ -297,13 +297,15 @@ def settle_kept(person_id: int, now: datetime | None = None) -> bool:
             last_at = parse_aware(last.generated_at) if last else None
             this_at = parse_aware(as_of)
             if last_at is not None and (this_at is None or last_at > this_at):
-                brief_items.record(KIND, {**items, **brief_items.told(KIND, person_id)}, person_id)
+                brief_items.record(
+                    KIND, brief_requests.merge_items(items, brief_items.told(KIND, person_id)), person_id,
+                )
                 continue
             # On top of what is already told: another kept one settled in this
             # pass (written while this one waited) may hold items this lacks.
             record_delivered(person_id, TeammateBrief(
                 text=str(entry.get("text", "")), fingerprint=str(entry.get("fingerprint", "")),
-                items={**brief_items.told(KIND, person_id), **items},
+                items=brief_requests.merge_items(brief_items.told(KIND, person_id), items),
             ), at=as_of or None)
         if len(waiting) + len(unread) != len(entries):
             _write_kept(person_id, waiting + unread)
