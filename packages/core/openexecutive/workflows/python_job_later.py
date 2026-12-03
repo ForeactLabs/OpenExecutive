@@ -57,7 +57,11 @@ CREATE TABLE IF NOT EXISTS python_jobs_running (
     session_id TEXT NOT NULL,
     person_id INTEGER,
     label TEXT NOT NULL,
-    started_at TEXT NOT NULL
+    started_at TEXT NOT NULL,
+    -- The job's reply once it ended, while the turn that posts it runs: a
+    -- restart then posts it in plain words (``recover``), and the chat no
+    -- longer lists it as running.
+    result TEXT
 )
 """
 
@@ -216,6 +220,7 @@ async def _after(task: asyncio.Task[str], job: _Job, asker: dict[str, Any]) -> N
         reply = json.dumps({"error": "the job failed on the server before it could finish"})
     else:
         reply = task.result()
+    await asyncio.to_thread(_ended, job.job_id, reply)
     text: str | None
     try:
         text = await _carry_on(job, asker, reply)
@@ -224,8 +229,8 @@ async def _after(task: asyncio.Task[str], job: _Job, asker: dict[str, Any]) -> N
         # The plain words at least: the files are kept, so their links work.
         text = await _post_plain(job, reply)
     if text is None:
-        # Nothing reached the chat: the row stays, so the chat hears at the
-        # next start that the job's result never came (``recover``).
+        # Nothing reached the chat: the row stays with the result, so the
+        # next start posts it (``recover``).
         return
     await asyncio.to_thread(_forget, job.job_id)
     if not text:
@@ -424,6 +429,15 @@ def _record(job: _Job) -> None:
         logger.warning("python job: couldn't note a long job", exc_info=True)
 
 
+def _ended(job_id: str, reply: str) -> None:
+    """Note that a long job ended, with its reply."""
+    try:
+        with _conn() as conn:
+            conn.execute("UPDATE python_jobs_running SET result = ? WHERE job_id = ?", (reply, job_id))
+    except Exception:
+        logger.warning("python job: couldn't note a long job ended", exc_info=True)
+
+
 def _forget(job_id: str) -> None:
     try:
         with _conn() as conn:
@@ -437,7 +451,8 @@ def running(session_id: str, db_path: Path | None = None) -> list[dict[str, Any]
     try:
         with _conn(db_path) as conn:
             rows = conn.execute(
-                "SELECT label, started_at FROM python_jobs_running WHERE session_id = ? ORDER BY started_at",
+                "SELECT label, started_at FROM python_jobs_running WHERE session_id = ? AND result IS NULL "
+                "ORDER BY started_at",
                 (session_id,),
             ).fetchall()
     except Exception:
@@ -456,16 +471,23 @@ def recover(db_path: Path | None = None) -> int:
     path = db_path or episodic.DB_PATH
     try:
         with _conn(path) as conn:
-            rows = conn.execute("SELECT job_id, session_id, label FROM python_jobs_running").fetchall()
+            rows = conn.execute(
+                "SELECT job_id, session_id, person_id, label, result FROM python_jobs_running"
+            ).fetchall()
             conn.execute("DELETE FROM python_jobs_running")
     except Exception:
         logger.warning("python job: couldn't read cut-off jobs", exc_info=True)
         return 0
     told = 0
-    for _, session_id, label in rows:
+    for job_id, session_id, person_id, label, result in rows:
+        # A job that ended before the restart has its result: posted plainly.
+        text = (
+            _plain(_Job(job_id, session_id, person_id, label, 0.0), result) if result is not None
+            else CUT_OFF_REPLY.format(label=label)
+        )
         try:
             if get_session_metadata(session_id, db_path=path) is not None:
-                save_message(session_id, "assistant", CUT_OFF_REPLY.format(label=label), db_path=path)
+                save_message(session_id, "assistant", text, db_path=path)
                 told += 1
         except Exception:
             logger.warning("python job: couldn't tell a chat its job was cut off", exc_info=True)

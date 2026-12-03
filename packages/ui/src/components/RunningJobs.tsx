@@ -49,6 +49,11 @@ export function RunningJobs({
     const check = async () => {
       const listed = await getRunningJobs(sessionId);
       if (cancelled) return;
+      if (listed === null) {
+        // Couldn't ask just now: keep what is shown and ask again.
+        if (hadJobs.current) timer = setTimeout(check, POLL_MS);
+        return;
+      }
       setFound({ sessionId, jobs: listed });
       if (hadJobs.current && listed.length === 0) finished.current();
       hadJobs.current = listed.length > 0;

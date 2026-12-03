@@ -446,15 +446,16 @@ export interface VoiceStatus {
 // A long Python job still running in a chat (workflows/python_job_later.py).
 export type RunningJob = { label: string; started_at: string };
 
-// The long jobs running in a chat; none when it can't be read.
-export async function getRunningJobs(sessionId: string): Promise<RunningJob[]> {
+// The long jobs running in a chat; null when it can't be read just now (a
+// deploy, a dropped connection), which is not the same as none.
+export async function getRunningJobs(sessionId: string): Promise<RunningJob[] | null> {
   try {
     const res = await fetch(`${API_BASE}/python-jobs/running?session_id=${encodeURIComponent(sessionId)}`);
-    if (!res.ok) return [];
+    if (!res.ok) return null;
     const body = (await res.json()) as { jobs?: RunningJob[] };
-    return Array.isArray(body.jobs) ? body.jobs : [];
+    return Array.isArray(body.jobs) ? body.jobs : null;
   } catch {
-    return [];
+    return null;
   }
 }
 

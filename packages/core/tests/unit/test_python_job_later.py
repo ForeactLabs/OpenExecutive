@@ -422,7 +422,14 @@ def test_when_nothing_can_be_posted_the_row_stays_for_the_restart(db: Path, monk
         await python_job_later._after(task, job, {})
 
     asyncio.run(go())
-    assert [j["label"] for j in python_job_later.running("chat-1")] == ["promo video"]
+    # Not running any more (the chip stops), and the next start posts it.
+    assert python_job_later.running("chat-1") == []
+    from openexecutive.memory.session_store import create_session, load_messages
+
+    create_session("chat-1", "Chat", "2026-12-02T00:00:00+00:00", db_path=db)
+    assert python_job_later.recover(db) == 1
+    [message] = load_messages("chat-1", db)
+    assert message["content"].startswith("Your promo video is ready.")
 
 
 def test_a_label_is_plain_words_and_sits_inside_the_outside_block() -> None:
