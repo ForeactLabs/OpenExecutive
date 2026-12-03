@@ -627,6 +627,10 @@ def test_focus_area_documents_and_a_long_name(roster: dict[str, Any], monkeypatc
     out = _run(app_control.handle_do_in_app, {"action": "delete_focus_area", "id": empty}, session)
     assert out.get("status") != "done" and out.get("card") == "Delete the focus area “Empty” and its notes", out
     assert (chat_topics.focus_area(owner.id, int(empty)) or {})["focus"]
+    # A card tapped later checks again: the topic may be a focus area by then.
+    with pytest.raises(app_control.Refused):
+        asyncio.run(app_control.CATALOG.actions["remove_topic"].run(app_control._AsSpeaker(owner), empty, ""))
+    assert (chat_topics.focus_area(owner.id, int(empty)) or {})["focus"]
     _run(app_control.handle_do_in_app, {"action": "move_chat_to_topic", "id": "this", "value": "House"}, session)
     tid = next(t["id"] for t in _run(app_control.handle_find_in_app, {"kind": "topic"}, session)["items"]
                if t["title"] == "House")

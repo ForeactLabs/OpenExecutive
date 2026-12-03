@@ -471,6 +471,17 @@ async def _plain_keeps_it(request: Any, topic_id: str, value: str) -> str:
     return value
 
 
+async def _remove_plain_topic(request: Any, topic_id: str, value: str) -> str:
+    # Checked again at the run: a card tapped later may find it a focus area now.
+    await _not_a_focus_area(request, topic_id, value)
+    return await _remove_topic(request, topic_id, value)
+
+
+async def _make_plain(request: Any, topic_id: str, value: str) -> str:
+    await _plain_keeps_it(request, topic_id, value)
+    return await _set_focus(request, topic_id, False)
+
+
 async def _delete_focus_area(request: Any, topic_id: str, value: str) -> str:
     from openexecutive.api.routes import sessions
 
@@ -1290,7 +1301,7 @@ _ACTIONS = (
     Action("merge_topic", "topic", "Move every chat in a topic into another topic", _merge_topic,
            value="the other topic's name"),
     Action("remove_topic", "topic", "Remove a topic (not a focus area); its chats stay, under no topic",
-           _remove_topic, prepare=_not_a_focus_area),
+           _remove_plain_topic, prepare=_not_a_focus_area),
     # Focus areas (a topic the person made one; rename, pin and merge are the topic's)
     Action("make_focus_area", "new_focus_area",
            "Make a focus area: chats in it keep its notes, documents and people in mind. A topic of the "
@@ -1298,7 +1309,7 @@ _ACTIONS = (
            _make_focus_area, value="the focus area's name"),
     Action("make_topic_a_focus_area", "topic", "Make a topic a focus area, chats and all", _fixed(_set_focus, True)),
     Action("make_focus_area_a_topic", "topic", "Make a focus area with chats a plain topic again; its chats stay",
-           _fixed(_set_focus, False), prepare=_plain_keeps_it),
+           _make_plain, prepare=_plain_keeps_it),
     Action("delete_focus_area", "topic", "Delete a focus area with its notes, documents and people; its chats stay",
            _delete_focus_area, topic="delete", card="Delete the focus area {title} and its notes"),
     Action("add_focus_area_notes", "topic",
