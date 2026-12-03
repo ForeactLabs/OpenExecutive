@@ -751,6 +751,11 @@ def test_a_text_told_late_or_found_on_a_scroll_back_is_not_since_then(
     assert text_tools.since_held(owner, conv.id, seen) == ""
     tx.record(owner, [_item("old", text="Last month's", at=sent - timedelta(days=30))])
     assert text_tools.since_held(owner, conv.id, seen) == ""
+    # A scroll back kept last before the hold doesn't move the cut back.
+    tx.record(owner, [_item("hi", text="hi", at=sent - timedelta(hours=1))])
+    seen = text_tools.seen_upto({"conversation_id": conv.id})
+    tx.record(owner, [_item("ok", text="ok", at=sent - timedelta(minutes=30))])
+    assert text_tools.since_held(owner, conv.id, seen) == ""
     tx.record(owner, [_item("c", text="Never mind, sorted", at=sent.replace(second=0))])
     assert text_tools.since_held(owner, conv.id, seen) == "Never mind, sorted"
 

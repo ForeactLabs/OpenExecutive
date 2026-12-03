@@ -529,9 +529,9 @@ def since_held(person_id: int, conversation_id: Any, after: Any) -> str:
         if conv is None or conv.person_id != person_id:
             return ""
         kept = texts.texts(conv.id)
-        seen = next((t for t in kept if t.id == after), None)
-        # Cut to its minute, the most a phone's list says of a text's time.
-        held = _at(seen.at) if seen is not None else None
+        # The newest time among the texts it saw, cut to its minute (the most
+        # a phone's list says of a text's time).
+        held = max((when for t in kept if t.id <= after and (when := _at(t.at)) is not None), default=None)
         since = held.replace(second=0, microsecond=0) if held is not None else None
         lines: list[str] = []
         for t in kept:
