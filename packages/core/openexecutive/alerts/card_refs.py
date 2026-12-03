@@ -252,7 +252,7 @@ def _card_tokens(words: str, *, action: bool = False) -> tuple[set[str], bool]:
         return tokens | digits, False
     from openexecutive.briefing.brief_items import _SHORT_STOP
 
-    return {w for w in re.findall(r"[a-z][a-z'-]+", label) if w not in _SHORT_STOP}, True
+    return {w for w in re.findall(r"[a-z][a-z'-]+", label) if w not in _SHORT_STOP and w not in skip}, True
 
 
 def _about_card(words: list[str], prose: str) -> bool | None:
@@ -271,7 +271,9 @@ def _about_card(words: list[str], prose: str) -> bool | None:
             # A long word may take an ending ("invoice" in "invoices"); a
             # digit token or a short word must stand whole, or "2.3" would
             # name "v2.30" and "api" would name "rapid".
-            end = r"(?![a-z0-9.])" if whole or any(c.isdigit() for c in t) else ""
+            # A short word stands whole of a hyphen too ("sign" is not
+            # "sign-in").
+            end = r"(?![a-z0-9.-])" if whole else r"(?![a-z0-9.])" if any(c.isdigit() for c in t) else ""
             if re.search(rf"(?<![a-z0-9]){re.escape(t)}{end}", lowered):
                 return True
     return False if judged else None
