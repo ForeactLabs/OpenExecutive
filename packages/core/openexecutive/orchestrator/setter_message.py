@@ -120,17 +120,26 @@ def handlers_for(handlers: dict[str, Handler], session: Any) -> dict[str, Handle
 
 def _mail_text(arguments: dict[str, Any]) -> str:
     """A mail send's text: Gmail's ``body``, else the first ``content``
-    string anywhere in it (Outlook's ``body.Message.Body.Content``)."""
+    string anywhere in it (Outlook's ``body.Message.Body.Content``), as plain
+    text when its format says HTML (Gmail's ``body_format``, Outlook's
+    ``contentType`` beside the content): the runner sends it as written."""
+    from openexecutive.integrations.workspace._html import html_to_text
+    from openexecutive.orchestrator.mcp_gateway import _norm_key
+
+    def is_html(holder: dict[str, Any], *keys: str) -> bool:
+        return any(
+            _norm_key(str(k)) in keys and str(v).strip().lower() == "html" for k, v in holder.items()
+        )
+
     body = arguments.get("body")
     if isinstance(body, str):
-        return body
-    from openexecutive.orchestrator.mcp_gateway import _norm_key
+        return html_to_text(body) if is_html(arguments, "bodyformat") else body
 
     def walk(value: Any) -> str:
         if isinstance(value, dict):
             for key, v in value.items():
                 if isinstance(v, str) and _norm_key(str(key)) == "content":
-                    return v
+                    return html_to_text(v) if is_html(value, "contenttype") else v
             for v in value.values():
                 found = walk(v)
                 if found:

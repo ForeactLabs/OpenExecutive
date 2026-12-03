@@ -246,3 +246,18 @@ def test_every_send_to_them_goes_in_the_one_message(roster: SimpleNamespace) -> 
     send = _fire(action_id, chat)
     send.assert_called_once()
     assert send.call_args.args[2] == "Inbox: nothing from Sam.\n\nCalendar: setup Tue 2 pm."
+
+
+def test_an_html_mail_is_kept_as_text(roster: SimpleNamespace) -> None:
+    session = _session(roster.morgan.id)
+    wrapped = setter_message.call_tool_for(_inner(), session)
+    asyncio.run(wrapped({"name": "google_workspace__send_gmail_message", "arguments": {
+        "to": "morgan@co.example", "subject": "x", "body_format": "html",
+        "body": "<p>3 new emails:</p><ul><li>Sam: prices</li></ul>",
+    }}))
+    asyncio.run(wrapped({"name": "microsoft_365__send_mail", "arguments": {"body": {"Message": {
+        "Body": {"ContentType": "HTML", "Content": "<p>Nothing new</p>"},
+        "ToRecipients": [{"EmailAddress": {"Address": "morgan@co.example"}}],
+    }}}}))
+    assert all("<" not in m for m in session.messages_for_person)
+    assert "Sam: prices" in session.messages_for_person[0] and session.messages_for_person[1] == "Nothing new"
