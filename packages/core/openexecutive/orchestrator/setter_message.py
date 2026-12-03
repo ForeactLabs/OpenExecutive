@@ -1,0 +1,159 @@
+"""The message a follow-up's run writes for the person who set it.
+
+A follow-up a teammate set for themselves ("check the inbox every hour and
+tell me what came in") runs without them, and the runner sends what the run
+wrote to their own address, once (``scheduler.runner._run_teammate_followup``).
+The run is told to write the message and send nothing, but its stored intent
+often says "send Logan a short update", so it would also send it itself: a
+second copy, or a "Message someone" card for every hour that stacks up while
+the runner's email already went.
+
+On such a run (``Session.message_for_person_id``), a send to that person —
+``message_person`` with their id (or with an id that names nobody, which on
+this run can only mean them), a chat DM to one of their own ids, or a mail
+send only to their own addresses — is the message itself: its text is kept on
+the session (``Session.messages_for_person``) and the runner sends it, once.
+Every other step goes on to the turn's own handlers as before.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+Handler = Callable[[dict[str, Any]], Awaitable[Any]]
+
+# The chat DM tools: the argument that names who they reach, and the
+# person's own id for it.
+_DM_TOOLS: dict[str, tuple[str, str]] = {
+    "send_telegram_message": ("chat_id", "telegram_chat_id"),
+    "send_slack_dm": ("user_id", "slack_user_id"),
+    "send_discord_dm": ("discord_user_id", "discord_user_id"),
+}
+
+_KEPT_NOTE = (
+    "This is the message to {name}: it is sent to them once, when this run "
+    "ends, so it is not sent again here. Reply with it as your answer."
+)
+
+
+def setter_of(session: Any) -> Any | None:
+    """The person this run writes a message for, or None on any other turn."""
+    person_id = getattr(session, "message_for_person_id", None)
+    if person_id is None:
+        return None
+    from openexecutive.people.store import get_person
+
+    try:
+        return get_person(int(person_id))
+    except Exception:
+        return None
+
+
+def _keep(session: Any, person: Any, text: str) -> str:
+    kept = getattr(session, "messages_for_person", None)
+    if isinstance(kept, list):
+        kept.append(text.strip())
+    name = getattr(person, "full_name", "") or "them"
+    return json.dumps({"status": "kept", "note": _KEPT_NOTE.format(name=name)})
+
+
+def _names_them(tool: str, tool_input: dict[str, Any], person: Any) -> bool:
+    if tool == "message_person":
+        try:
+            person_id = int(tool_input.get("person_id"))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return True
+        if person_id == person.id:
+            return True
+        from openexecutive.people.store import get_person
+
+        # An id on nobody: on this run the one person it can mean is them.
+        other = get_person(person_id)
+        return other is None or bool(getattr(other, "archived", False))
+    key, attr = _DM_TOOLS[tool]
+    own = str(getattr(person, attr, None) or "").strip()
+    return bool(own) and str(tool_input.get(key) or "").strip() == own
+
+
+def handlers_for(handlers: dict[str, Handler], session: Any) -> dict[str, Handler]:
+    """``handlers`` with a send to the run's person kept as its message."""
+    person = setter_of(session)
+    if person is None:
+        return handlers
+    out = dict(handlers)
+    for name in ("message_person", *_DM_TOOLS):
+        inner = handlers.get(name)
+        if inner is None:
+            continue
+
+        async def wrapped(tool_input: dict[str, Any], _name: str = name, _inner: Handler = inner) -> Any:
+            if isinstance(tool_input, dict) and _names_them(_name, tool_input, person):
+                text = str(tool_input.get("text") or "").strip()
+                if text:
+                    return _keep(session, person, text)
+            return await _inner(tool_input)
+
+        out[name] = wrapped
+    return out
+
+
+def _mail_text(arguments: dict[str, Any]) -> str:
+    """A mail send's text: Gmail's ``body``, else the first ``content``
+    string anywhere in it (Outlook's ``body.Message.Body.Content``)."""
+    body = arguments.get("body")
+    if isinstance(body, str):
+        return body
+    from openexecutive.orchestrator.mcp_gateway import _norm_key
+
+    def walk(value: Any) -> str:
+        if isinstance(value, dict):
+            for key, v in value.items():
+                if isinstance(v, str) and _norm_key(str(key)) == "content":
+                    return v
+            for v in value.values():
+                found = walk(v)
+                if found:
+                    return found
+        elif isinstance(value, list):
+            for v in value:
+                found = walk(v)
+                if found:
+                    return found
+        return ""
+
+    return walk(arguments)
+
+
+def _mail_only_to(tool: str, arguments: dict[str, Any], person: Any) -> bool:
+    from openexecutive.orchestrator.mcp_gateway import _norm_key, _normalize_tool_name
+    from openexecutive.orchestrator.take_the_lead import _MAIL_SEND_TOOLS, _mail_addresses
+
+    if _normalize_tool_name(tool) not in _MAIL_SEND_TOOLS:
+        return False
+    recipients = _mail_addresses(arguments, _norm_key)
+    if not recipients:
+        return False
+    own = {a.strip().lower() for a in [person.email or "", *person.email_aliases] if a and a.strip()}
+    return recipients <= own
+
+
+def call_tool_for(call_tool: Handler, session: Any) -> Handler:
+    """The gateway's ``call_tool`` with a mail send only to the run's person
+    kept as its message."""
+    person = setter_of(session)
+    if person is None:
+        return call_tool
+
+    async def handler(tool_input: dict[str, Any]) -> Any:
+        if isinstance(tool_input, dict):
+            arguments = tool_input.get("arguments")
+            name = str(tool_input.get("name") or "")
+            if isinstance(arguments, dict) and _mail_only_to(name, arguments, person):
+                text = _mail_text(arguments).strip()
+                if text:
+                    return _keep(session, person, text)
+        return await call_tool(tool_input)
+
+    return handler
