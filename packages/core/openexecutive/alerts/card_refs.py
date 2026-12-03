@@ -245,6 +245,11 @@ def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
         kept = _CARD_MD_LINK.sub(keep, line)
         if link_only and not _CARD_MD_LINK.search(kept):
             continue  # a bullet that only held a dropped link goes with it
+        if kept != line:
+            # What wrapped a dropped button goes too: "Pay the vendor ()."
+            # or "Pay the vendor —".
+            kept = re.sub(r"\s*\(\s*\)", "", kept)
+            kept = re.sub(r"(?:\s+[—–-]+|\s*:)(\s*[.!]?)\s*$", r"\1", kept)
         out.append(kept)
     return "\n".join(out)
 

@@ -262,6 +262,14 @@ def test_a_button_at_the_end_goes_and_a_word_in_a_sentence_stays() -> None:
     assert drop("you can [approve](https://a.x/?card=7) it today.", cards) == "you can approve it today."
 
 
+def test_a_dropped_button_takes_what_wrapped_it() -> None:
+    cards = {9: ["Release notes for 2.0", "Publish the notes"]}
+    drop = card_refs.drop_misplaced_card_links
+    assert drop("- Pay the vendor ([Review](https://a.x/?card=9)).", cards) == "- Pay the vendor."
+    assert drop("- Pay the vendor — [Review](https://a.x/?card=9)", cards) == "- Pay the vendor"
+    assert drop("- Pay the vendor: [Review](https://a.x/?card=9)", cards) == "- Pay the vendor"
+
+
 def test_text_without_card_links_comes_back_unchanged() -> None:
     assert card_refs.drop_misplaced_card_links("Quiet day.", {1: ["x"]}) == "Quiet day."
 
