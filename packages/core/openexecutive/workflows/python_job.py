@@ -845,17 +845,22 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
         return gathered
     files, attached = gathered
 
-    from openexecutive.workflows import python_job_later
-
     # Read now, while this turn is still the one asking (a long job's reply
     # is written after the turn has ended), and again when the job ends, for
     # a read that ran beside it in the same round (``_run_and_reply``).
-    read_outside = save_as is not None and _read_outside_this_turn()
+    from openexecutive.orchestrator import outside_content
+    from openexecutive.workflows import python_job_later
+
+    # The asking turn's record, kept: once that turn ends, ``current()`` no
+    # longer finds it, and a long job ends after it.
+    turn_outside = outside_content.current()
+    read_outside = save_as is not None and _read_outside_this_turn(turn_outside)
     from_mail = _used_mail()
     if not python_job_later.claim():
         return await _run_and_reply(
             code, files, attached, inputs, saved, save_as, tool_input,
             timeout_s=settings.python_job_timeout_s, read_outside=read_outside, from_mail=from_mail,
+            turn_outside=turn_outside,
         )
     # A web chat with a job runner: a long job keeps going on its own after
     # a minute, and its result is posted in the chat when it ends.
@@ -864,6 +869,7 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
         _run_and_reply(
             code, files, attached, inputs, saved, save_as, tool_input,
             timeout_s=timeout_s, read_outside=read_outside, from_mail=from_mail,
+            turn_outside=turn_outside,
         ),
         label=python_job_later.label_of(tool_input.get("label")),
     )
@@ -872,7 +878,7 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
 async def _run_and_reply(
     code: str, files: dict[str, bytes], attached: list[str], inputs: dict[str, Any], saved: Any,
     save_as: Any, tool_input: dict[str, Any], *, timeout_s: float, read_outside: bool,
-    from_mail: bool,
+    from_mail: bool, turn_outside: Any = None,
 ) -> str:
     """Run the job and write the tool's reply: its result, kept files and
     links, and the saved tool. Never raises (cancellation aside)."""
@@ -889,7 +895,7 @@ async def _run_and_reply(
     )
     # The round's other tools ran beside the job: one may have read mail or
     # outside text meanwhile. Whichever reading is stricter counts.
-    read_outside = read_outside or (save_as is not None and _read_outside_this_turn())
+    read_outside = read_outside or (save_as is not None and _read_outside_this_turn(turn_outside))
     from_mail = from_mail or _used_mail()
     usage = body.pop("_usage", None) or {}
     reported_rss = body.pop("rss_mb", None)
@@ -986,16 +992,19 @@ def _used_mail() -> bool:
         return True
 
 
-def _read_outside_this_turn() -> bool:
+def _read_outside_this_turn(turn_outside: Any = None) -> bool:
     """Whether this turn read the owner's mail or anything from outside the
-    team. Fails closed."""
+    team. ``turn_outside``, the asking turn's record kept when the job
+    started, is read even after that turn has ended. Fails closed."""
     from openexecutive.delegation.settings import turn_delegation
     from openexecutive.orchestrator import outside_content
     from openexecutive.orchestrator.schedule_tools import current_session
 
     try:
         pinned = turn_delegation(current_session.get())
-        return bool(getattr(pinned, "read_mail", False)) or outside_content.read_outside()
+        if bool(getattr(pinned, "read_mail", False)) or outside_content.read_outside():
+            return True
+        return turn_outside is not None and (turn_outside.read or bool(turn_outside.pending))
     except Exception:
         return True
 

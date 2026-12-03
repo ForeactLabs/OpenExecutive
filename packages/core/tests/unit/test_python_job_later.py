@@ -699,7 +699,7 @@ def test_a_mail_read_beside_the_job_counts_when_it_ends(
     monkeypatch.setattr(python_job, "available", lambda: True)
     mail = {"read": False}
     monkeypatch.setattr(file_refs, "turn_used_mail_files", lambda: mail["read"])
-    monkeypatch.setattr(python_job, "_read_outside_this_turn", lambda: mail["read"])
+    monkeypatch.setattr(python_job, "_read_outside_this_turn", lambda turn=None: mail["read"])
     marks: list[bool] = []
 
     def _keep(session_id: Any, files: Any, *, from_mail: bool = False) -> list[str]:
@@ -838,3 +838,22 @@ def test_in_a_shared_chat_the_turn_after_reads_who_said_what(db: Path, monkeypat
     lines = [m["content"] for m in session.conversation_history if m["role"] == "user"]
     assert lines == ["[Pat]: make the promo video", "[Sara]: once it's done, send it to the board"]
     assert session.shared_chat
+
+
+def test_an_outside_read_beside_a_long_job_counts_after_the_turn_ended(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The asking turn's record is kept when the job starts: a read it noted
+    counts at the job's end even though that turn has ended by then, when
+    ``outside_content.current()`` no longer finds it."""
+    from openexecutive.orchestrator import outside_content
+
+    monkeypatch.setattr("openexecutive.delegation.settings.turn_delegation", lambda s: None)
+    state = outside_content.TurnOutside(session_id="chat-1")
+    token = current_session.set(_web())
+    try:
+        assert not python_job._read_outside_this_turn(state)
+        state.sources.add("web")
+        state.ended = True
+        assert outside_content.current() is None
+        assert python_job._read_outside_this_turn(state)
+    finally:
+        current_session.reset(token)
