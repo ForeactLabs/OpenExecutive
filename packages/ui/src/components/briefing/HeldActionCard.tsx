@@ -10,7 +10,7 @@ import { useEffect, useState } from "react";
 
 import HeldFieldsEdit from "@/components/HeldFieldsEdit";
 import { YES } from "@/lib/cardWords";
-import { TEXT_TONES, TEXT_TOOL, textParts } from "@/lib/textDraft";
+import { oneText, TEXT_TONES, TEXT_TOOL, textParts } from "@/lib/textDraft";
 import {
   approveDecision,
   approveLeadCard,
@@ -54,7 +54,7 @@ export default function HeldActionCard({
       ? Promise.resolve()
       : getHeldAction(decisionId).then(setHeld).catch(() => setError("Couldn't load what it would do."));
   // A text reads like a draft: what a change said here wrote, and Undo.
-  const isText = held?.tool === TEXT_TOOL;
+  const isText = held?.tool === TEXT_TOOL && oneText(held.details);
   const textChanges = useTextChanges(
     decisionId,
     textParts(held ? (held.saidDetails.length > 0 ? held.saidDetails : held.details) : []).message,

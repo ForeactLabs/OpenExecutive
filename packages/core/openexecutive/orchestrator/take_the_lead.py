@@ -207,7 +207,7 @@ def own_device_slot(tool: str, tool_input: dict[str, Any], *, mcp: bool, step_id
     conversation_id = str(tool_input.get("conversation_id") or "").strip()
     if conversation_id:
         return f"conversation:{conversation_id}"
-    to = re.sub(r"\D", "", str(tool_input.get("to") or ""))[-10:]
+    to = re.sub(r"[^\d+]", "", str(tool_input.get("to") or ""))
     return f"to:{to}" if to else f"step:{step_id}"
 
 
@@ -219,6 +219,22 @@ def latest_text_only(tool: str, steps: list[Any], *, mcp: bool) -> list[Any]:
     if mcp or tool not in _OWN_DEVICE_TOOLS or len(steps) < 2:
         return steps
     return steps[-1:]
+
+
+def replaced_text_result(card_result: str) -> str:
+    """What a text written again later in the same round, to the same
+    conversation, answers: it went nowhere, and the later version is what
+    waits on the card (``latest_text_only``)."""
+    try:
+        card = json.loads(card_result)
+    except (TypeError, ValueError):
+        card = {}
+    where = f" (card {card['decision_instance_id']})" if isinstance(card, dict) and card.get("decision_instance_id") else ""
+    return json.dumps({
+        "status": "replaced",
+        "note": "This text did not go: you wrote another text to the same conversation right after it, and only "
+        f"that later version is on the card{where}. If both were meant to go, say so in the later one's words.",
+    })
 
 
 def on_own_device(tool: str) -> bool:

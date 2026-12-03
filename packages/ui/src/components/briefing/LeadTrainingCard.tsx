@@ -14,7 +14,7 @@ import { useEffect, useState } from "react";
 import GoOnItsOwnOffer from "@/components/briefing/GoOnItsOwnOffer";
 import Button from "@/components/ui/Button";
 import { YES } from "@/lib/cardWords";
-import { TEXT_TONES, TEXT_TOOL, textParts } from "@/lib/textDraft";
+import { oneText, TEXT_TONES, TEXT_TOOL, textParts } from "@/lib/textDraft";
 import {
   approveLeadCard,
   getLeadCard,
@@ -64,7 +64,7 @@ export default function LeadTrainingCard({
           })
           .catch(() => setError("Couldn't load the details of this card."));
   // A text reads like a draft: what a change said here wrote, and Undo.
-  const isText = card?.tool === TEXT_TOOL;
+  const isText = card?.tool === TEXT_TOOL && oneText(card.details);
   const textChanges = useTextChanges(
     decisionId,
     textParts(card ? (card.saidDetails.length > 0 ? card.saidDetails : card.details) : []).message,

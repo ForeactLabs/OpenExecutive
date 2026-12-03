@@ -33,6 +33,12 @@ export function textParts(details: readonly CardDetail[]): TextParts {
   return { quotes, to, message };
 }
 
+/** Whether a card's details are one text's (a card of several shows each
+ * step numbered, "1. To", and reads as a list, never as one draft). */
+export function oneText(details: readonly CardDetail[]): boolean {
+  return details.length > 0 && !details.some((d) => /^\d+\. /.test(d.field));
+}
+
 function sentences(text: string): string[] {
   return text
     .split(/(?<=[.!?])\s+|\n+/)

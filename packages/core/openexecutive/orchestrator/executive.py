@@ -3611,8 +3611,11 @@ class Executive:
                     levels.hold_many, held_tool, [held_input for _, _, held_input in group],
                     mcp=held_mcp, reason=reason, session=current_session.get(),
                 )
+                kept_ids = {id(tu) for tu, _, _ in group}
                 for tu, _, _ in all_of:
-                    results_by_id[tu["id"]] = held_result
+                    results_by_id[tu["id"]] = (
+                        held_result if id(tu) in kept_ids else take_the_lead.replaced_text_result(held_result)
+                    )
                 # The card shows under this reply (the web chat) and goes to
                 # the chat app the turn came from (Executive.chat's cards).
                 held_chip = levels.waiting_chip(held_result, label=group[0][1], iteration=iteration)
@@ -3673,8 +3676,11 @@ class Executive:
                     lead_result = json.dumps({
                         "error": f"{step_tool} was not done and couldn't be put on a card for their OK. Do not retry.",
                     })
+                kept_ids = {id(tu) for tu, _ in lead_group}
                 for tu, _ in lead_all:
-                    results_by_id[tu["id"]] = lead_result
+                    results_by_id[tu["id"]] = (
+                        lead_result if id(tu) in kept_ids else take_the_lead.replaced_text_result(lead_result)
+                    )
                 held_chip = levels.waiting_chip(lead_result, label=step_tool, iteration=iteration)
                 if held_chip is not None:
                     yield held_chip

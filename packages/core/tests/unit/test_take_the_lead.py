@@ -3343,9 +3343,18 @@ def test_a_text_written_twice_to_one_person_is_one_card_of_its_last_version() ->
     # Someone else, or a number, is a card of its own.
     assert ttl.own_device_slot("send_text", {"conversation_id": "c2", "text": "x"}, mcp=False, step_id="c") != slot
     assert ttl.own_device_slot("send_text", {"to": "+1 (555) 010-0100"}, mcp=False, step_id="d") == (
-        ttl.own_device_slot("send_text", {"to": "5550100100"}, mcp=False, step_id="e"))
+        ttl.own_device_slot("send_text", {"to": "+15550100100"}, mcp=False, step_id="e"))
+    # Numbers that only share their last ten digits are different people.
+    assert ttl.own_device_slot("send_text", {"to": "+44 20 7946 0958"}, mcp=False, step_id="d") != (
+        ttl.own_device_slot("send_text", {"to": "+1 207 946 0958"}, mcp=False, step_id="e"))
     assert ttl.own_device_slot("send_text", {"text": "x"}, mcp=False, step_id="f") == "step:f"
     # Only the last one goes on the card; any other tool keeps every step.
     assert ttl.latest_text_only("send_text", [first, rewrite], mcp=False) == [rewrite]
     assert ttl.latest_text_only("rename_file", [first, rewrite], mcp=False) == [first, rewrite]
     assert ttl.own_device_slot("rename_file", first, mcp=False, step_id="a") == ""
+
+
+def test_a_replaced_text_says_it_did_not_go_and_names_the_card() -> None:
+    result = json.loads(ttl.replaced_text_result(json.dumps({"decision_instance_id": 42, "status": "waiting"})))
+    assert result["status"] == "replaced" and "card 42" in result["note"] and "did not go" in result["note"]
+    assert json.loads(ttl.replaced_text_result("not json"))["status"] == "replaced"
