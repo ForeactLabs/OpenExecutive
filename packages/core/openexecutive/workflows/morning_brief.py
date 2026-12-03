@@ -447,7 +447,8 @@ class MorningBriefWorkflow(Workflow):
             # is: without them yesterday's "call tomorrow" read as today's
             # and the brief named its own reader.
             now_label, reader = _now_and_reader(now)
-            rendered = render_briefing_context(
+            # Off the event loop: it reads People and the requests table.
+            rendered = await asyncio.to_thread(lambda: render_briefing_context(
                 period_label=period, today_data=today_data, activity=activity,
                 since=since, handled=handled,
                 pending_watch_suggestions=pending_suggestions, mode=mode,
@@ -459,7 +460,7 @@ class MorningBriefWorkflow(Workflow):
                 # them alone, never a brief someone else started.
                 requests_of=today_route.principal_id() if private_ok else None,
                 told=told,
-            )
+            ))
             # standalone=True → the enumerated DM brief (no cards beside it),
             # not the /today header synthesis.
             artifact_text = await synthesize_briefing_narrative(
