@@ -1075,6 +1075,22 @@ def test_an_approved_job_runs_in_its_chat_as_the_asker(
     reply = json.loads(one["reply"])
     assert reply["result"] == "2+2" and "saved" not in reply and "save_error" not in reply
     assert sessions[0].session_id == "chat-9" and sessions[0].caller_person_id == 7
+    # A file sent with the asking message: that turn is over by the tap, so
+    # it comes from the copy the chat kept.
+    from openexecutive.orchestrator import conversation_files
+
+    conversation_files.keep("chat-9", {"orders.csv": b"a,b"})
+    given: list[dict[str, bytes]] = []
+
+    async def with_files(code: str, files: dict[str, bytes], **_: Any) -> dict[str, Any]:
+        given.append(files)
+        return {"result": code, "files": {}}
+
+    monkeypatch.setattr(python_job, "run_job", with_files)
+    asyncio.run(tapped({**held, "attachment_files": ["orders.csv"]}, 7))
+    assert given == [{"orders.csv": b"a,b"}] and json.loads(started[-1]["reply"])["result"] == "2+2"
+    del started[1:]
+    monkeypatch.setattr(python_job, "run_job", fake)
     # A chat they may not write in: nothing runs.
     assert "nothing ran" in json.loads(asyncio.run(tapped({**held, "_chat": "chat-other"}, 7)))["error"]
     assert len(started) == 1
