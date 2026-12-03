@@ -1726,10 +1726,6 @@ export async function getSuggestedPrompts(
   return res.json();
 }
 
-// One suggested next message for the chat composer, grounded in the tail of
-// the session. Resolves to null on any non-OK response — the composer then
-// keeps its static placeholder — but rejects on abort so callers can tell a
-// cancelled fetch apart from "no suggestion".
 export interface FocusOffer {
   topic_id: number;
   name: string;
@@ -1739,8 +1735,8 @@ export interface FocusOffer {
 }
 
 /** The offer under the latest reply to make this chat's busy topic a focus
- *  area (the owner's own chats only). Null when there is none, or on a
- *  failure. */
+ *  area (the owner's own chats only). Null when there is none or on a
+ *  non-OK response; rejects on abort. */
 export async function getFocusOffer(
   sessionId: string,
   replyId: number,
@@ -1774,6 +1770,10 @@ export async function declineFocusOffer(sessionId: string, topicId: number): Pro
   });
 }
 
+// One suggested next message for the chat composer, grounded in the tail of
+// the session. Resolves to null on any non-OK response — the composer then
+// keeps its static placeholder — but rejects on abort so callers can tell a
+// cancelled fetch apart from "no suggestion".
 export async function getFollowupSuggestion(
   sessionId: string,
   signal?: AbortSignal,
