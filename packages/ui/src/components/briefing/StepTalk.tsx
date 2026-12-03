@@ -15,6 +15,8 @@ import { SayBox, Turns } from "./CardTalk";
 
 // The key Skip runs under (an option's key is its label).
 const SKIP = "\u0000skip";
+// The key Undo runs under.
+const UNDO = "\u0000undo";
 // How long "Done" shows on the button before the card goes.
 const DONE_SHOWN_MS = 1200;
 
@@ -143,11 +145,14 @@ export default function StepTalk({
       {undo && !off && (
         <button
           type="button"
-          onClick={() =>
+          onClick={() => {
+            // The card's buttons wait while it puts the words back.
+            setRunning(UNDO);
             void undo()
               .then(() => setTurns((t) => [...t, { who: "me", text: "Put it back the way it was." }]))
               .catch((err) => setError(err instanceof Error ? err.message : "Couldn't undo that."))
-          }
+              .finally(() => setRunning(null));
+          }}
           className="mt-1 text-sm text-accent hover:underline"
         >
           Undo
