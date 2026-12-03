@@ -361,6 +361,7 @@ async def _post(job: _Job, asker: dict[str, Any], reply: str) -> str:
         await asyncio.to_thread(save_message, job.session_id, "assistant", answer, path)
         await _saved(job.session_id, path)
         return answer
+    host, shared, others = await asyncio.to_thread(_chat_now, job.session_id)
     carried = Session(
         session_id=job.session_id,
         company_profile=asker.get("company_profile"),
@@ -371,10 +372,14 @@ async def _post(job: _Job, asker: dict[str, Any], reply: str) -> str:
         # (``scheduler.runner``): their rules, their cards.
         run_for_person_id=None if person.is_principal else person.id,
         set_by_person_id=person.id,
-        shared_chat=asker.get("shared_chat") is True,
-        # A shared chat someone else wrote in last runs at its level, as the
-        # asking turn did (``outside_mode``).
-        others_spoke_last=asker.get("others_spoke_last") is True,
+        # The chat as it is now, since others may have written in it while
+        # the job ran, and as it was when asked, whichever is stricter: a
+        # host page's line means it only reads and advises (``from_host``),
+        # and a shared chat someone not on it wrote in last runs at its
+        # level (``outside_mode``).
+        from_host=host,
+        shared_chat=shared or asker.get("shared_chat") is True,
+        others_spoke_last=others or asker.get("others_spoke_last") is True,
         private_to=asker.get("private_to"),
         private_to_principal=asker.get("private_to_principal") is True,
         documents_viewer=asker.get("documents_viewer"),
@@ -405,6 +410,36 @@ async def _post(job: _Job, asker: dict[str, Any], reply: str) -> str:
     await asyncio.to_thread(save_message, job.session_id, "assistant", answer, path)
     await _saved(job.session_id, path)
     return answer
+
+
+def _chat_now(session_id: str) -> tuple[bool, bool, bool]:
+    """What the web route reads on each turn, read again when the job ends:
+    whether a host page wrote in the chat, whether it is shared, and whether
+    someone no longer in it wrote last. Each fails closed."""
+    from openexecutive.api.routes.chat import (
+        _former_member_spoke_last,
+        _host_wrote_quietly,
+        chat_people,
+    )
+    from openexecutive.memory import episodic
+    from openexecutive.memory.session_store import load_messages
+
+    host = _host_wrote_quietly(session_id)
+    try:
+        people = chat_people(session_id, strict=True)
+    except Exception:
+        logger.warning("python job: couldn't read who is in %s", session_id, exc_info=True)
+        return host, True, True
+    if not people:
+        return host, False, False
+    names = {pid: name for pid, name, _ in people}
+    owner_id = next((pid for pid, _, is_owner in people if is_owner), None)
+    try:
+        others = _former_member_spoke_last(load_messages(session_id, episodic.DB_PATH, with_senders=True), names, owner_id)
+    except Exception:
+        logger.warning("python job: couldn't read who wrote last in %s", session_id, exc_info=True)
+        others = True
+    return host, True, others
 
 
 def _person(person_id: Any) -> Any:

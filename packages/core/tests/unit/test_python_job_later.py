@@ -27,6 +27,10 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(episodic, "DB_PATH", path)
     episodic.initialize_db(path)
     monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **k: None)
+    # A chat of one no host page wrote in, unless a test says otherwise (the
+    # real reads use the default database).
+    monkeypatch.setattr("openexecutive.api.routes.chat._host_wrote_quietly", lambda sid: False)
+    monkeypatch.setattr("openexecutive.api.routes.chat.chat_people", lambda sid, strict=False: [])
     return path
 
 
@@ -648,3 +652,35 @@ def test_no_turn_runs_for_an_asker_no_longer_on_the_team(
     assert not ran
     assert text == "Your promo video is ready.\n\n[v.mp4](/x)"
     assert [m["content"] for m in load_messages("chat-1", db)] == [text]
+
+
+def test_the_turn_after_reads_the_chat_as_it_is_when_the_job_ends(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A host page that wrote in the chat while the job ran makes the turn
+    only read and advise; a chat whose people can't be read is taken as
+    shared, with someone not on it writing last."""
+    from openexecutive.api.routes import chat as chat_route
+    from openexecutive.memory.session_store import create_session
+
+    create_session("chat-1", "Chat", "2026-12-02T00:00:00+00:00", db_path=db)
+    seen: list[Any] = []
+
+    async def turn() -> str:
+        seen.append(current_session.get())
+        return "done"
+
+    def unreadable(sid: str, strict: bool = False) -> list[Any]:
+        raise RuntimeError("locked")
+
+    _fake_turn(monkeypatch, turn)
+    monkeypatch.setattr(
+        python_job_later, "_person",
+        lambda pid: SimpleNamespace(id=pid, is_principal=True, archived=False, kind="team"),
+    )
+    monkeypatch.setattr(chat_route, "_host_wrote_quietly", lambda sid: True)
+    monkeypatch.setattr(chat_route, "chat_people", unreadable)
+    job = python_job_later._Job("j", "chat-1", 7, "promo video", 0.0)
+    asyncio.run(python_job_later._post(job, {"caller_person_id": 7}, "{}"))
+    [session] = seen
+    assert session.from_host and session.shared_chat and session.others_spoke_last
