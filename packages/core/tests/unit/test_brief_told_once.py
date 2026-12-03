@@ -311,6 +311,21 @@ def test_each_link_on_a_line_goes_with_its_own_words() -> None:
     assert drop(right, cards) == right
 
 
+def test_a_link_under_a_multi_line_item_goes_with_the_item() -> None:
+    cards = {7: ["Invoice 123 overdue", "Pay invoice"], 9: ["Release notes for 2.0", "Publish the notes"]}
+    drop = card_refs.drop_misplaced_card_links
+    item = "- **Invoice 123 overdue**\n  Pay it today.\n  [Review](https://a.x/?card=7)"
+    assert drop(item, cards) == item
+    other = "- **Invoice 123 overdue**\n  Pay it today.\n  [Review](https://a.x/?card=9)"
+    assert "card=9" not in drop(other, cards)
+    # A new item starts fresh: the one above doesn't vouch for it.
+    two = "- **Invoice 123 overdue**\n- The site sign-in works again. [Review](https://a.x/?card=7)"
+    assert "card=7" not in drop(two, cards)
+    # An unindented line is its own paragraph.
+    para = "Invoice 123 is overdue.\nThe site sign-in works again. [Review](https://a.x/?card=7)"
+    assert "card=7" not in drop(para, cards)
+
+
 def test_text_without_card_links_comes_back_unchanged() -> None:
     assert card_refs.drop_misplaced_card_links("Quiet day.", {1: ["x"]}) == "Quiet day."
 

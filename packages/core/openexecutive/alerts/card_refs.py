@@ -204,6 +204,10 @@ _ANY_LINK = re.compile(
 _CARD_MD_LINK = re.compile(r"\s?\[([^\]\n]{1,40})\]\(([^)\s]*[?&]card=(\d+)[^)\s]*)\)")
 
 
+# Where a new item starts: a bullet, a numbered line or a heading.
+_ITEM_START = re.compile(r"(?:[-*•]|\d+[.)]|#+)\s")
+
+
 # The words a brief writes on a card's button (narrative.LINK_RULE and the
 # app's own buttons), told apart from a link on words of a sentence.
 _BUTTON_LABELS = frozenset({
@@ -225,18 +229,21 @@ def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
     if not cards or "card=" not in (text or ""):
         return text
     out: list[str] = []
-    above = ""
+    item = ""
     for line in text.split("\n"):
         # A link's own text counts: ``name_cards_for`` names a card by its
         # headline as the link ("[“Vendor invoice”](…)").
         prose = _CARD_MD_LINK.sub(lambda m: " " + m.group(1), line)
         link_only = bool(line.strip()) and bool(re.fullmatch(r"[-*•\d.)\s]*", _CARD_MD_LINK.sub("", line)))
-        if link_only:
-            # A line that is only a link ("  [Review](…)", "  - [Review](…)")
-            # belongs to the bullet above it.
-            prose = f"{above} {prose}"
-        elif line.strip():
-            above = prose
+        if not line.strip():
+            item = ""
+        elif link_only or (item and line[:1].isspace() and not _ITEM_START.match(line.lstrip())):
+            # A line under an item ("  Pay it today.", "  [Review](…)")
+            # belongs to it: judged with the item's lines so far.
+            item = f"{item} {prose}"
+            prose = item
+        else:
+            item = prose
 
         links = list(_CARD_MD_LINK.finditer(line))
 
