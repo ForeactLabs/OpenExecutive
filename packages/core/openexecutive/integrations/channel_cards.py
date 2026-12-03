@@ -182,18 +182,22 @@ def version(decision_id: int, text: str, instance: Any = None) -> str:
 
 
 def _without_quote(text: str) -> str:
-    """A held step's card without the lines quoting the other side (they
-    open "What I'll do": ``card_text``). They are read from the kept texts
-    when the card is drawn and go when those do, and a tap answers for the
-    step, so they aren't part of the card's version."""
-    from openexecutive.orchestrator.card_details import THEY_WROTE
+    """A held step's card without the lines quoting texts (they open "What
+    I'll do": ``card_text``): what the other side wrote, and what came in
+    after it was held. They are read from the kept texts when the card is
+    drawn and go or grow as those do, and a tap answers for the step, so
+    they aren't part of the card's version."""
+    from openexecutive.orchestrator.card_details import SINCE_THEN, THEY_WROTE
 
+    heads = {f"{THEY_WROTE}:", f"{SINCE_THEN}:"}
     lines = text.split("\n")
     for i in range(len(lines) - 1):
-        if lines[i] == WILL_DO and lines[i + 1] == f"{THEY_WROTE}:":
-            end = i + 2
-            while end < len(lines) and lines[end].startswith("> "):
+        if lines[i] == WILL_DO and lines[i + 1] in heads:
+            end = i + 1
+            while end < len(lines) and lines[end] in heads:
                 end += 1
+                while end < len(lines) and lines[end].startswith("> "):
+                    end += 1
             return "\n".join(lines[: i + 1] + lines[end:])
     return text
 
@@ -326,11 +330,12 @@ def card_text(decision_id: int, instance: Any = None) -> str | None:
         lines += ["", WHY_IT_WAITS, top["waits"][:300], "", WILL_DO]
         for detail in shown.get("details") or []:
             value = str(detail.get("value") or "")
-            if detail.get("field") == card_details.THEY_WROTE and quoted is None:
-                # The other side's words, each line marked as a quote, so a
-                # line of theirs ("To: …") never reads as one of the step's.
+            if detail.get("field") in (card_details.THEY_WROTE, card_details.SINCE_THEN):
+                # Texts' words (theirs, and what came after it was held),
+                # each line marked as a quote, so a line of theirs ("To: …")
+                # never reads as one of the step's.
                 quote = [f"{detail['field']}:", *(f"> {line}" for line in value.splitlines() if line.strip())]
-                quoted = (len(lines), len(quote))
+                quoted = (quoted[0], quoted[1] + len(quote)) if quoted else (len(lines), len(quote))
                 lines += quote
                 continue
             if detail.get("href"):

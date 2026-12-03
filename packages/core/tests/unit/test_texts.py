@@ -617,12 +617,15 @@ def test_a_card_from_the_turn_on_new_texts_sends_when_its_person_taps_it(
     kept = ttl.own_device_for("send_text", tool_input, card_of=owner)
     (dana_text,) = tx.texts(conv.id)
     # Only which texts it answers is kept on the card, never their words.
-    assert kept == {"acting_for": owner, "to_words": "Dana Ruiz", "replying_to": [dana_text.id]}
+    assert kept == {
+        "acting_for": owner, "to_words": "Dana Ruiz", "replying_to": [dana_text.id], "seen_upto": dana_text.id,
+    }
     assert "Friday works?" not in json.dumps(kept)
     # On anyone else's card (a hold for their role goes to the owner), and
     # where the card's person isn't known, their texts are never kept.
     assert ttl.own_device_for("send_text", tool_input) == {"acting_for": owner, "to_words": "Dana Ruiz"}
     assert "replying_to" not in ttl.own_device_for("send_text", tool_input, card_of=ids["teammate"])
+    assert "seen_upto" not in ttl.own_device_for("send_text", tool_input, card_of=ids["teammate"])
     assert ttl.own_device_for("message_person", {"person_id": 1}) == {}
     payload = {"held": True, "tool": "send_text", "input": tool_input, "mcp": False, **kept}
     shown = card_details.served(payload, reader_id=owner)
@@ -690,6 +693,60 @@ def test_a_reply_card_shows_only_what_they_wrote_since_the_persons_last_text(
     assert text_tools.replying_to(said) == []
     # Nor are the owner's texts read for anyone else by their ids.
     assert text_tools.they_wrote(ids["teammate"], kept_ids) == ""
+
+
+def test_a_held_reply_card_shows_what_came_after_it_was_held(ids: dict[str, int], as_turn_for: Any) -> None:
+    """They ask, a reply is held, then they write again and the person
+    answers from their own phone: the card shows both above the reply, so
+    a tap never sends an answer the conversation has moved past unseen."""
+    from openexecutive.orchestrator import card_details
+
+    owner = ids["principal"]
+    _on(owner)
+    tx.record(owner, [_item("a", text="Does she know you opened it?")])
+    (conv,) = tx.conversations(owner)
+    as_turn_for(owner)
+    said = {"conversation_id": conv.id, "text": "Not sure, I'll get back to you."}
+    kept = ttl.own_device_for("send_text", said, card_of=owner)
+    payload = {"held": True, "tool": "send_text", "input": said, "mcp": False, "summary": "Text Dana Ruiz", **kept}
+
+    def fields() -> list[str]:
+        return [d["field"] for d in card_details.served(payload, reader_id=owner)["details"]]
+
+    # Nothing new yet: no Since then.
+    assert card_details.SINCE_THEN not in fields()
+    tx.record(owner, [
+        _item("b", text="Okay", at=NOW + timedelta(minutes=1)),
+        _item("c", text="You: Just tell her you got it", outgoing=True, at=NOW + timedelta(minutes=2)),
+        _item("d", text="You: thanks!", at=NOW + timedelta(minutes=3)),
+    ])
+    shown = card_details.served(payload, reader_id=owner)["details"]
+    assert [d["field"] for d in shown][:2] == [card_details.THEY_WROTE, card_details.SINCE_THEN]
+    assert shown[1]["value"] == "Okay\nYou: Just tell her you got it\nYou: thanks!"
+    # Only for the person whose phone it is.
+    for reader in (ids["teammate"], None):
+        assert "Just tell her" not in json.dumps(card_details.served(payload, reader_id=reader))
+    assert text_tools.since_held(ids["teammate"], conv.id, kept["seen_upto"]) == ""
+    # A run keeps its newest texts.
+    tx.record(owner, [_item(f"e{n}", text=f"more {n}", at=NOW + timedelta(minutes=4 + n)) for n in range(4)])
+    assert text_tools.since_held(owner, conv.id, kept["seen_upto"]).splitlines() == ["more 1", "more 2", "more 3"]
+
+
+def test_a_chat_app_card_keeps_its_version_when_texts_come_in_after_it(
+    ids: dict[str, int], as_turn_for: Any,
+) -> None:
+    """The quote lines (They wrote, Since then) aren't part of a chat-app
+    card's version: a tap answers for the step, which hasn't changed."""
+    from openexecutive.integrations import channel_cards
+
+    text = "\n".join([
+        "Text Dana", "", channel_cards.WILL_DO, "They wrote:", "> Friday?", "Since then:", "> You: ok",
+        "To: Dana Ruiz", "Message: Yes",
+    ])
+    bare = "\n".join(["Text Dana", "", channel_cards.WILL_DO, "To: Dana Ruiz", "Message: Yes"])
+    assert channel_cards._without_quote(text) == bare
+    only_since = "\n".join(["Text Dana", "", channel_cards.WILL_DO, "Since then:", "> ok", "To: Dana Ruiz", "Message: Yes"])
+    assert channel_cards._without_quote(only_since) == bare
 
 
 def test_a_group_reply_card_says_who_wrote_each_text(ids: dict[str, int], as_turn_for: Any) -> None:

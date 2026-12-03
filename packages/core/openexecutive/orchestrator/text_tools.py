@@ -477,6 +477,62 @@ def replying_to(tool_input: dict[str, Any]) -> list[int]:
         return []
 
 
+def seen_upto(tool_input: dict[str, Any]) -> int | None:
+    """The id of the latest kept text in the conversation a ``send_text``
+    goes to, as the reply is held: what came after it is news the reply
+    never saw (``since_held``). None when the conversation isn't this
+    turn's person's or has no kept text. Never raises."""
+    conversation_id = str(tool_input.get("conversation_id") or "").strip()
+    if not conversation_id:
+        return None
+    try:
+        conv = own_conversation(conversation_id)
+        if conv is None:
+            return None
+        from openexecutive.delegation import texts
+
+        latest = texts.texts(conv.id, limit=1)
+        return latest[-1].id if latest else None
+    except Exception:
+        logger.debug("text_tools: couldn't read the latest text", exc_info=True)
+        return None
+
+
+def since_held(person_id: int, conversation_id: Any, after: Any) -> str:
+    """The texts that came in that conversation after a reply was held
+    (ids above ``after``), as kept now, for the person whose phone it is:
+    one per line, their own marked "You: " (a text sent from the phone, or
+    the list's "You: …"), a group's with who wrote each, the newest kept
+    when the run is long. Shown on the held reply's card so a tap never
+    sends a reply the conversation has moved past without them seeing it.
+    "" when nothing came, the texts aren't kept, or the conversation isn't
+    theirs. Never raises."""
+    if not isinstance(after, int) or isinstance(after, bool) or not isinstance(conversation_id, str):
+        return ""
+    try:
+        from openexecutive.delegation import texts
+
+        conv = texts.conversation(conversation_id)
+        if conv is None or conv.person_id != person_id:
+            return ""
+        lines: list[str] = []
+        for t in texts.texts(conv.id):
+            words = t.text.strip()
+            if t.id <= after or not words:
+                continue
+            if t.outgoing:
+                lines.append(f"You: {words}")
+            elif texts.reads_as_own(words):
+                lines.append(words)
+            else:
+                lines.append(f"{t.sender}: {words}" if conv.is_group and t.sender else words)
+        said = "\n".join(lines[-REPLYING_TO_TEXTS:])
+        return said if len(said) <= REPLYING_TO_CHARS else "…" + said[-(REPLYING_TO_CHARS - 1):].lstrip()
+    except Exception:
+        logger.debug("text_tools: couldn't read the newer texts", exc_info=True)
+        return ""
+
+
 def they_wrote(person_id: int, ids: Any) -> str:
     """The words of those texts as kept now, for the person whose phone it
     is: one per line, a group's with who wrote each, the newest kept when
