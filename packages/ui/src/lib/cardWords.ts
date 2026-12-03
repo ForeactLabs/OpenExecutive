@@ -15,6 +15,6 @@ export function yesWord(value: unknown): string {
 
 /** The yes button of a card holding `n` picked things: "Do it", "Do all 3". */
 export function yesFor(n: number, all = true): string {
-  if (n <= 1 && all) return YES;
+  if (n <= 1) return YES;
   return all ? `Do all ${n}` : `Do ${n}`;
 }

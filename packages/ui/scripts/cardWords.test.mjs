@@ -19,7 +19,7 @@ test("a card of picked things says how many its yes does", () => {
   assert.equal(yesFor(3), "Do all 3");
   // Some left out: only the ticked ones.
   assert.equal(yesFor(2, false), "Do 2");
-  assert.equal(yesFor(1, false), "Do 1");
+  assert.equal(yesFor(1, false), "Do it");
 });
 
 test("yes is Do it and no is Skip", () => {
