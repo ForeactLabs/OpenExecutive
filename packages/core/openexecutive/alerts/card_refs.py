@@ -238,21 +238,30 @@ _ACTION_VERBS = frozenset({
 })
 
 
-def _card_tokens(words: str, *, action: bool = False) -> tuple[set[str], bool]:
-    """A card's distinctive words, and whether they must stand whole: words
-    of four letters or more (and the stem of a long one, "approv" for
-    "approval"), tokens with a digit ("v2.3", "123"), else, for a short
-    headline ("CRM bug in API", "NDA for Kim"), its short words."""
+def _card_tokens(words: str, *, action: bool = False) -> set[tuple[str, bool]]:
+    """A card's distinctive words, each with whether it must stand whole:
+    words of four letters or more (and the stem of a long one, "approv" for
+    "approval"), short names ("Sam", "Kim"), tokens with a digit ("v2.3",
+    "123"), else, for a short headline ("CRM bug in API", "NDA for Kim"),
+    its short words."""
+    from openexecutive.briefing.brief_items import _SHORT_STOP
+
     label = words.lower()
     skip = _NOT_A_CARD_WORD | _ACTION_VERBS if action else _NOT_A_CARD_WORD
     tokens = {w for w in re.findall(r"[a-z][a-z'-]{3,}", label) if w not in skip}
     tokens |= {w[:6] for w in tokens if len(w) >= 7}
     digits = {t.strip(".-") for t in re.findall(r"[a-z]*\d[a-z0-9.-]*", label) if len(t.strip(".-")) > 1}
+    # The model often names a card by the person on it ("Sam is waiting"):
+    # a short capitalised word in the headline, past its first word (a
+    # capital there is only the start: "Pay the vendor").
+    names = set() if action else {
+        m.group(0).lower() for m in re.finditer(r"(?<![\w'-])[A-Z][a-z]{1,2}(?=(?:'s)?(?![\w'-]))", words or "")
+        if m.start() > 0 and m.group(0).lower() not in _SHORT_STOP and m.group(0).lower() not in skip
+    }
     if tokens or digits:
-        return tokens | digits, False
-    from openexecutive.briefing.brief_items import _SHORT_STOP
-
-    return {w for w in re.findall(r"[a-z][a-z'-]+", label) if w not in _SHORT_STOP and w not in skip}, True
+        return {(t, False) for t in tokens} | {(t, True) for t in digits | names}
+    short = {w for w in re.findall(r"[a-z][a-z'-]+", label) if w not in _SHORT_STOP and w not in skip}
+    return {(t, True) for t in short | names}
 
 
 def _about_card(words: list[str], prose: str) -> bool | None:
@@ -265,15 +274,14 @@ def _about_card(words: list[str], prose: str) -> bool | None:
     judged = False
     for i, text in enumerate(words):
         # The first of a card's words is its headline, the rest what it needs.
-        tokens, whole = _card_tokens(text or "", action=i > 0)
+        tokens = _card_tokens(text or "", action=i > 0)
         judged = judged or bool(tokens)
-        for t in tokens:
+        for t, whole in tokens:
             # A long word may take an ending ("invoice" in "invoices"); a
-            # digit token or a short word must stand whole, or "2.3" would
-            # name "v2.30" and "api" would name "rapid".
-            # A short word stands whole of a hyphen too ("sign" is not
-            # "sign-in").
-            end = r"(?![a-z0-9.-])" if whole else r"(?![a-z0-9.])" if any(c.isdigit() for c in t) else ""
+            # short word or a digit token must stand whole, of a hyphen
+            # too, or "api" would name "rapid", "sign" "sign-in" and "2.3"
+            # "v2.30".
+            end = r"(?![a-z0-9.-])" if whole else ""
             if re.search(rf"(?<![a-z0-9]){re.escape(t)}{end}", lowered):
                 return True
     return False if judged else None
