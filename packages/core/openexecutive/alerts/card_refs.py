@@ -238,30 +238,39 @@ _ACTION_VERBS = frozenset({
 })
 
 
+# Short verbs a headline or an action may open with ("Pay the vendor",
+# "Fix SSO"), and short words any line has: any card might, so they don't
+# say which card a line is on.
+_SHORT_VERBS = frozenset({
+    "pay", "fix", "get", "set", "add", "buy", "run", "ask", "see", "let", "put",
+    "try", "use", "cut", "owe", "say", "sign", "call", "send", "read", "open",
+    # and short words any line has
+    "his", "her", "him", "its", "all", "any", "one", "two", "off", "per", "via",
+    "old", "big", "top", "day", "way", "few", "own", "our", "too", "yes", "not",
+    "but", "how", "who", "why", "had", "did", "may", "yet", "got", "end",
+})
+
+
 def _card_tokens(words: str, *, action: bool = False) -> set[tuple[str, bool]]:
     """A card's distinctive words, each with whether it must stand whole:
     words of four letters or more (and the stem of a long one, "approv" for
-    "approval"), short names ("Sam", "Kim"), tokens with a digit ("v2.3",
-    "123"), else, for a short headline ("CRM bug in API", "NDA for Kim"),
-    its short words."""
+    "approval"), tokens with a digit ("v2.3", "123") and short words ("Sam",
+    "NDA", "API"), a possessive taken off ("Kim's" is "Kim"). From what the
+    card needs, short words only when it has nothing longer ("Call Bob")."""
     from openexecutive.briefing.brief_items import _SHORT_STOP
 
-    label = words.lower()
+    label = re.sub(r"'s\b", "", (words or "").lower())
     skip = _NOT_A_CARD_WORD | _ACTION_VERBS if action else _NOT_A_CARD_WORD
     tokens = {w for w in re.findall(r"[a-z][a-z'-]{3,}", label) if w not in skip}
     tokens |= {w[:6] for w in tokens if len(w) >= 7}
     digits = {t.strip(".-") for t in re.findall(r"[a-z]*\d[a-z0-9.-]*", label) if len(t.strip(".-")) > 1}
-    # The model often names a card by the person on it ("Sam is waiting"):
-    # a short capitalised word in the headline, past its first word (a
-    # capital there is only the start: "Pay the vendor").
-    names = set() if action else {
-        m.group(0).lower() for m in re.finditer(r"(?<![\w'-])[A-Z][a-z]{1,2}(?=(?:'s)?(?![\w'-]))", words or "")
-        if m.start() > 0 and m.group(0).lower() not in _SHORT_STOP and m.group(0).lower() not in skip
+    short = {
+        w for w in re.findall(r"(?<![a-z0-9'-])[a-z]{2,3}(?![a-z0-9'-])", label)
+        if w not in _SHORT_STOP and w not in skip and w not in _SHORT_VERBS
     }
-    if tokens or digits:
-        return {(t, False) for t in tokens} | {(t, True) for t in digits | names}
-    short = {w for w in re.findall(r"[a-z][a-z'-]+", label) if w not in _SHORT_STOP and w not in skip}
-    return {(t, True) for t in short | names}
+    if action and (tokens or digits):
+        short = set()
+    return {(t, False) for t in tokens} | {(t, True) for t in digits | short}
 
 
 def _about_card(words: list[str], prose: str) -> bool | None:

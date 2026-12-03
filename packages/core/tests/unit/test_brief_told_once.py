@@ -396,7 +396,15 @@ def test_a_short_line_about_its_own_card_keeps_the_link() -> None:
     ):
         assert drop(line, sam) == line
     assert "card=5" not in drop("1. Samantha's lease is up [Review](https://a.x/?card=5)", sam)
-    # Only past the headline's first word, and never from what it needs.
+    # A possessive name, a short word beside it, a name that opens it.
+    kim = {6: ["Kim's NDA", "Sign it"], 5: ["Sam needs the Q3 budget signed off", "Approve the budget"]}
+    for line in (
+        "- The NDA [Review](https://a.x/?card=6)",
+        "- Kim is waiting. [Review](https://a.x/?card=6)",
+        "- Sam is waiting on you. [Review](https://a.x/?card=5)",
+    ):
+        assert drop(line, kim) == line
+    # A short verb opening it, or what it needs, names no card.
     pay = {6: ["Pay Sam's invoice", "Pay it by Friday"]}
     assert "card=6" not in drop("1. Pay the landlord [Review](https://a.x/?card=6)", pay)
     assert "card=6" in drop("1. Sam sent it again [Review](https://a.x/?card=6)", pay)
