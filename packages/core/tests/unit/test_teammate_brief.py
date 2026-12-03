@@ -367,7 +367,9 @@ def test_a_raised_line_the_brief_told_is_not_raised_again(
     monkeypatch.setattr(brief_requests, "_db", lambda path=None: path or db)
     monkeypatch.setattr(brief_requests, "render_parts", _REAL_RENDER_PARTS)
     line = "You said the Lakeside invoice went out Friday. Want me to mark it sent?"
-    row, _ = brief_requests.place(brief_requests.KIND_RAISE, line, source_quote="q", person_id=5)
+    row, _ = brief_requests.place(
+        brief_requests.KIND_RAISE, line, source_quote="q", person_id=5, session_id="s1"
+    )
     assert row is not None
     board["texts"] = [
         "**Do today**\n1. Approve the Lakeside PO.\n\n"
@@ -378,5 +380,14 @@ def test_a_raised_line_the_brief_told_is_not_raised_again(
     assert first.items.get(brief_requests.ask_key(row.id)) == "told"
     teammate_brief.record_delivered(5, first)
     board["data"]["proposals"].append(_card(302, "Sign the Catoosa lease"))
-    assert asyncio.run(teammate_brief.write(_person(5), NOW + timedelta(days=1))) is not None
-    assert line not in board["contexts"][-1]
+    second = asyncio.run(teammate_brief.write(_person(5), NOW + timedelta(days=1)))
+    assert second is not None and line not in board["contexts"][-1]
+    teammate_brief.record_delivered(5, second)
+    # Nothing else moves, but they bring it up again in another chat: the
+    # same words under a new id are news, and this brief raises it.
+    again, _ = brief_requests.place(
+        brief_requests.KIND_RAISE, line, source_quote="it went out", person_id=5, session_id="s2"
+    )
+    assert again is not None
+    assert asyncio.run(teammate_brief.write(_person(5), NOW + timedelta(days=2))) is not None
+    assert line in board["contexts"][-1]

@@ -357,7 +357,7 @@ class MorningBriefWorkflow(Workflow):
         # Every raised line in force, told or not, as the teammate brief does:
         # a line filed on a day nothing else changed is news.
         raised_lines = (
-            (await asyncio.to_thread(brief_requests.render_parts, today_route.principal_id()))[0]
+            await asyncio.to_thread(brief_requests.in_force_key, today_route.principal_id())
             if _private_ok() else ""
         )
         fingerprint = brief_state.build_brief_fingerprint(

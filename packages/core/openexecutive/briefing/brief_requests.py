@@ -289,6 +289,18 @@ def render_parts(
     return raise_block, leave_block
 
 
+def in_force_key(person_id: int | None, *, now: datetime | None = None, db_path: Path | None = None) -> str:
+    """Every line in force for ``person_id``, told or not, by id and text:
+    what a brief's fingerprint reads. A told line that stays is not news; one
+    filed again (a new id, the same words) is. Never raises."""
+    if person_id is None:
+        return ""
+    return "\n".join(
+        f"{ask_key(r.id)} {r.kind} {r.text}"
+        for r in active(now=now, db_path=db_path) if r.person_id == person_id
+    )
+
+
 # Words every raised line shares ("You said …", "Want me to …", "I can't
 # confirm …"): a brief about anything else has them too, so they never count
 # toward telling a line.
