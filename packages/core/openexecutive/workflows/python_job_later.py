@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import json
 import logging
 import re
@@ -214,7 +215,10 @@ def _asker(session: Any) -> dict[str, Any]:
 
 
 def _start(coro: Coroutine[Any, Any, None]) -> None:
-    task = asyncio.get_running_loop().create_task(coro)
+    # A clean context: a done callback carries the asking turn's, with its
+    # audit row scope, delegation pin and approvals, which the unattended
+    # turn after the job must not inherit (``audit.context``).
+    task = asyncio.get_running_loop().create_task(coro, context=contextvars.Context())
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
 
@@ -552,8 +556,9 @@ def running(session_id: str, db_path: Path | None = None) -> list[dict[str, Any]
 
 def recover(db_path: Path | None = None) -> int:
     """At start: every long job still listed was cut off by the restart. Say
-    so in its chat (if the chat is still there) and clear it. Returns how
-    many. Never raises."""
+    so in its chat (if the chat is still there) and clear it. A row whose
+    line couldn't be saved stays for the next start. Returns how many were
+    told. Never raises."""
     from openexecutive.memory import episodic
     from openexecutive.memory.session_store import get_session_metadata, save_message
 
@@ -563,7 +568,6 @@ def recover(db_path: Path | None = None) -> int:
             rows = conn.execute(
                 "SELECT job_id, session_id, person_id, label, result FROM python_jobs_running"
             ).fetchall()
-            conn.execute("DELETE FROM python_jobs_running")
     except Exception:
         logger.warning("python job: couldn't read cut-off jobs", exc_info=True)
         return 0
@@ -578,6 +582,8 @@ def recover(db_path: Path | None = None) -> int:
             if get_session_metadata(session_id, db_path=path) is not None:
                 save_message(session_id, "assistant", text, db_path=path)
                 told += 1
+            with _conn(path) as conn:
+                conn.execute("DELETE FROM python_jobs_running WHERE job_id = ?", (job_id,))
         except Exception:
             logger.warning("python job: couldn't tell a chat its job was cut off", exc_info=True)
     return told

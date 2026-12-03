@@ -749,3 +749,65 @@ def test_posting_the_reply_clears_the_row_with_it(db: Path, monkeypatch: pytest.
     asyncio.run(python_job_later._post(job, {"caller_person_id": 7}, "{}"))
     assert python_job_later.recover(db) == 0
     assert [m["content"] for m in load_messages("chat-1", db)] == ["Your promo video is ready."]
+
+
+def test_the_turn_after_a_job_runs_outside_the_asking_turns_context(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A done callback carries the asking turn's context (its audit row
+    scope among it); the turn after the job starts from a clean one."""
+    import contextvars
+
+    monkeypatch.setattr(python_job_later, "WAIT_IN_TURN_S", 0.05)
+    marker: contextvars.ContextVar[str] = contextvars.ContextVar("marker", default="clean")
+    seen: list[str] = []
+
+    async def fake_carry_on(job: Any, asker: Any, reply: str) -> str:
+        seen.append(marker.get())
+        return "done"
+
+    monkeypatch.setattr(python_job_later, "_carry_on", fake_carry_on)
+    monkeypatch.setattr(python_job_later, "_listeners", [])
+
+    async def go() -> None:
+        done = asyncio.Event()
+
+        async def work() -> str:
+            await done.wait()
+            return "{}"
+
+        token = current_session.set(_web())
+        scope = marker.set("asking turn's private scope")
+        try:
+            await python_job_later.wait_or_carry_on(work(), label="v")
+        finally:
+            marker.reset(scope)
+            current_session.reset(token)
+        done.set()
+        for _ in range(100):
+            if seen:
+                break
+            await asyncio.sleep(0.01)
+
+    asyncio.run(go())
+    assert seen == ["clean"]
+
+
+def test_a_cut_off_line_that_couldnt_be_saved_waits_for_the_next_start(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.memory import session_store
+    from openexecutive.memory.session_store import create_session, load_messages
+
+    create_session("chat-1", "Chat", "2026-12-02T00:00:00+00:00", db_path=db)
+    python_job_later._record(python_job_later._Job("j", "chat-1", 7, "promo video", 0.0))
+    real = session_store.save_message
+
+    def locked(*_: Any, **__: Any) -> None:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(session_store, "save_message", locked)
+    assert python_job_later.recover(db) == 0
+    monkeypatch.setattr(session_store, "save_message", real)
+    assert python_job_later.recover(db) == 1
+    assert len(load_messages("chat-1", db)) == 1
