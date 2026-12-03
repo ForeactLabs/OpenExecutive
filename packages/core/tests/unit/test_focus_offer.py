@@ -269,3 +269,15 @@ def test_a_shared_chat_gets_no_offer_and_no_yes(db: Path, people: dict[str, int]
     assert focus_offer.offer_for("c3", alex, reply, now=NOW, db_path=db) is None
     assert chat_route._focus_offer_yes("c3", alex, offer["topic_id"]) == ""
     assert focus_offer.answer(alex, offer["topic_id"], False)  # still open
+
+
+def test_a_chat_only_someone_else_wrote_in_does_not_count(db: Path, people: dict[str, int]) -> None:
+    alex = people["alex"]
+    _chat(db, "c1", alex, "Cruise booking", NOW - timedelta(days=3))
+    session_store.create_session("c2", "Chat c2", (NOW - timedelta(days=2)).isoformat(), caller_person_id=alex,
+                                 db_path=db)
+    session_store.save_message("c2", "user", "Sabin's question", sender_person_id=people["sabin"], db_path=db)
+    session_store.save_message("c2", "assistant", "Answer in c2", db_path=db)
+    chat_topics.set_auto_topic("c2", alex, "Cruise booking", db_path=db)
+    reply = _chat(db, "c3", alex, "Cruise booking", NOW - timedelta(days=2))
+    assert focus_offer.offer_for("c3", alex, reply, now=NOW, db_path=db) is None

@@ -78,7 +78,8 @@ def _written_chats(conn: Any, owner: int, topic_id: int) -> list[Any]:
         """
         SELECT s.session_id, s.title, s.created_at, s.updated_at FROM sessions s
         WHERE s.topic_id = ? AND s.caller_person_id = ? AND instr(s.session_id, ':') = 0
-          AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = s.session_id AND m.role = 'user')
+          AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = s.session_id AND m.role = 'user'
+                      AND (m.sender_person_id = s.caller_person_id OR m.sender_person_id IS NULL))
         ORDER BY s.updated_at DESC
         """,
         (topic_id, owner),
@@ -252,8 +253,9 @@ def yes_context(owner: int, topic_id: int, *, db_path: Path = DB_PATH) -> str:
         ]
         for chat in chats[:DIGEST_CHATS]:
             ask = conn.execute(
-                "SELECT content FROM chat_messages WHERE session_id = ? AND role = 'user' ORDER BY id LIMIT 1",
-                (chat["session_id"],),
+                "SELECT content FROM chat_messages WHERE session_id = ? AND role = 'user' "
+                "AND (sender_person_id = ? OR sender_person_id IS NULL) ORDER BY id LIMIT 1",
+                (chat["session_id"], owner),
             ).fetchone()
             reply = conn.execute(
                 "SELECT content FROM chat_messages WHERE session_id = ? AND role = 'assistant' "
