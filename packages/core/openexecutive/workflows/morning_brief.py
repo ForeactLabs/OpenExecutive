@@ -354,11 +354,18 @@ class MorningBriefWorkflow(Workflow):
         from openexecutive.briefing import brief_items, brief_requests
 
         told = await asyncio.to_thread(brief_items.told, BRIEF_KIND)
+        # Every raised line in force, told or not, as the teammate brief does:
+        # a line filed on a day nothing else changed is news.
+        raised_lines = (
+            (await asyncio.to_thread(brief_requests.render_parts, today_route.principal_id()))[0]
+            if _private_ok() else ""
+        )
         fingerprint = brief_state.build_brief_fingerprint(
             today_data=today_data, activity=activity, handled=handled, since=since,
             pending_watch_suggestions=pending_suggestions, mode=mode,
             live_keys=live.keys, reflection_flags=reflection_flags,
-            teammate_changes=teammate_changes, owner_notes=owner_notes.keys,
+            teammate_changes="\n\n".join(b for b in (teammate_changes, raised_lines) if b),
+            owner_notes=owner_notes.keys,
             getting_started=first_week.keys,
         )
         previous = brief_state.last_delivered(BRIEF_KIND)
