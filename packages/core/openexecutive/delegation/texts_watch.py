@@ -168,7 +168,11 @@ async def look(person_id: int) -> bool:
         # level (``levels.known_texter_reply``); nothing else the text asks
         # for does, since its number can be faked and the reply reaches only
         # the number's real owner.
-        reply_to = conv.id if await asyncio.to_thread(texts.known_person, conv) is not None else ""
+        # By the conversation's own number only: a title that looks like a
+        # number can be a sender ID anyone picks.
+        reply_to = conv.id if len(texts.digits(conv.number or "")) >= 7 and await asyncio.to_thread(
+            texts.known_person, conv,
+        ) is not None else ""
         before = await asyncio.to_thread(texts.last_send_id, person_id)
         try:
             said = await _turn(person, prompt, off_team=off_team, reply_to=reply_to)
