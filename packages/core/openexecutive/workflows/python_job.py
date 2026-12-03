@@ -82,8 +82,8 @@ _MAX_INPUT_BYTES = 25 * 2**20
 _LIMITS = f"at most {_MAX_INPUT_FILES} files and {_MAX_INPUT_BYTES // 2**20} MB in all"
 _TOO_MUCH = (
     f"too many or too large files for one job ({_LIMITS}). To the person: that is more than "
-    f"can be opened here at once ({_LIMITS}); a file that big is too big on its own, and "
-    "several files can go a few at a time"
+    f"can be opened here at once ({_LIMITS}): a single file over {_MAX_INPUT_BYTES // 2**20} MB "
+    "is too big to open here; otherwise they can go a few at a time"
 )
 _MAX_OUTPUT_FILES = 20
 # Free space a streamed reply must leave on the company volume.
