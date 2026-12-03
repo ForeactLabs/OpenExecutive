@@ -26,6 +26,7 @@ from __future__ import annotations
 import logging
 import re
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
@@ -102,9 +103,15 @@ def _connect(db_path: Path | None) -> sqlite3.Connection:
         "  session_id TEXT,"
         "  created_at TEXT NOT NULL,"
         "  expires_at TEXT NOT NULL,"
-        "  removed_at TEXT"
+        "  removed_at TEXT,"
+        "  told_at TEXT"
         ")"
     )
+    cols = {r[1] for r in conn.execute(f"PRAGMA table_info({TABLE})")}  # noqa: S608
+    if "told_at" not in cols:
+        # A line a delivered brief told (mark_told): taking it back later
+        # leaves it counted in in_force_key, so the key never goes back.
+        conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN told_at TEXT")  # noqa: S608
     return conn
 
 
@@ -251,6 +258,30 @@ def remove(request_id: int, *, db_path: Path | None = None) -> bool:
         conn.close()
 
 
+def mark_told(keys: Iterable[object] | None, *, db_path: Path | None = None) -> None:
+    """Note on each line whose :func:`ask_key` is in ``keys`` (a delivered
+    brief's items) that a brief told it. Never raises."""
+    ids = [int(k[4:]) for k in keys or () if isinstance(k, str) and k.startswith("ask:") and k[4:].isdigit()]
+    if not ids:
+        return
+    path = _db(db_path)
+    if not path.exists():
+        return
+    try:
+        conn = _connect(db_path)
+        try:
+            conn.execute(
+                f"UPDATE {TABLE} SET told_at = ? WHERE told_at IS NULL AND id IN "  # noqa: S608
+                f"({','.join('?' * len(ids))})",
+                (_now().isoformat(), *ids),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        logger.warning("brief_requests: couldn't mark told", exc_info=True)
+
+
 def ask_key(request_id: int) -> str:
     """The key a raised or put-right line is told under in a brief's items
     (``briefing.brief_items``)."""
@@ -292,7 +323,7 @@ def render_parts(
 def in_force_key(person_id: int | None, *, db_path: Path | None = None) -> str:
     """What a brief's fingerprint reads of ``person_id``'s lines: the newest
     one ever filed. A new line, or one filed again (a new id, the same
-    words), is news; one told, expiring or removed is not. Never raises."""
+    words), is news; one told, expiring or taken back is not. Never raises."""
     if person_id is None:
         return ""
     path = _db(db_path)
@@ -303,10 +334,12 @@ def in_force_key(person_id: int | None, *, db_path: Path | None = None) -> str:
         try:
             row = conn.execute(
                 # A leave-out line asks a brief to say less: never news.
-                # One taken back is not news either; one that expired was
-                # in force for a brief already, so it still counts.
+                # One taken back before any brief told it is not news
+                # either. One a brief told still counts when taken back, and
+                # one that expired was in force for a brief already: the key
+                # never goes back to an older line.
                 f"SELECT MAX(id) FROM {TABLE} WHERE person_id IS ? AND kind != ? "  # noqa: S608
-                "AND removed_at IS NULL",
+                "AND (removed_at IS NULL OR told_at IS NOT NULL)",
                 (person_id, KIND_LEAVE_OUT),
             ).fetchone()
         finally:

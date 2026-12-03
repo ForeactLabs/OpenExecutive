@@ -147,6 +147,12 @@ def test_the_fingerprint_moves_only_for_a_line_to_tell(tmp_path: Path) -> None:
     )
     assert again is not None and brief_requests.in_force_key(1, db_path=db) != key
     assert rid != again.id
+    # A brief tells it, then it is taken back: the key stays where it was,
+    # not back to an older line.
+    told_key = brief_requests.in_force_key(1, db_path=db)
+    brief_requests.mark_told({brief_requests.ask_key(again.id): "told", "card:9": "x"}, db_path=db)
+    assert brief_requests.remove(again.id, db_path=db)
+    assert brief_requests.in_force_key(1, db_path=db) == told_key
 
 
 def test_a_leave_out_line_is_never_told_away(tmp_path: Path) -> None:
