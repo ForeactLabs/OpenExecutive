@@ -699,7 +699,7 @@ def yes_for(count: int) -> str:
     return YES if count <= 1 else f"Do all {count}"
 
 
-def served(payload: dict[str, Any], *, reader_id: int | None = None) -> dict[str, Any]:
+def served(payload: dict[str, Any], *, reader_id: int | None = None, waiting: bool = True) -> dict[str, Any]:
     """A held step's payload as a page reads it: its details in plain words
     (cards held before this read raw), its title naming the file it works
     on, and no field long enough to be a file's bytes. Approve never reads
@@ -709,7 +709,9 @@ def served(payload: dict[str, Any], *, reader_id: int | None = None) -> dict[str
     (``reader_id`` equal to ``acting_for``); no one when the reader isn't
     known, and nothing once the texts are no longer kept. The same goes for
     what came in after it was held (``seen_upto``): shown as Since then, so
-    a tap never sends a reply the conversation has moved past unseen."""
+    a tap never sends a reply the conversation has moved past unseen, and
+    only while it still ``waiting``: once answered, what came after is
+    history, not news it was decided on."""
     tool_input = payload.get("input")
     if not isinstance(tool_input, dict):
         return payload
@@ -722,7 +724,7 @@ def served(payload: dict[str, Any], *, reader_id: int | None = None) -> dict[str
 
             if payload.get("replying_to"):
                 they_wrote = words_of(reader_id, payload.get("replying_to"))
-            if payload.get("seen_upto") is not None:
+            if waiting and payload.get("seen_upto") is not None:
                 since = since_held(reader_id, tool_input.get("conversation_id"), payload.get("seen_upto"))
     steps = held_steps(payload)
     out["details"] = plain_steps(str(payload.get("tool") or ""), steps) + _why(payload, steps)

@@ -730,6 +730,26 @@ def test_a_held_reply_card_shows_what_came_after_it_was_held(ids: dict[str, int]
     # A run keeps its newest texts.
     tx.record(owner, [_item(f"e{n}", text=f"more {n}", at=NOW + timedelta(minutes=4 + n)) for n in range(4)])
     assert text_tools.since_held(owner, conv.id, kept["seen_upto"]).splitlines() == ["more 1", "more 2", "more 3"]
+    # Once answered, what came after is history: no Since then.
+    assert card_details.SINCE_THEN not in [
+        d["field"] for d in card_details.served(payload, reader_id=owner, waiting=False)["details"]
+    ]
+    from types import SimpleNamespace
+
+    from openexecutive.api.routes import decisions as routes
+    from openexecutive.memory.decision_ledger import STATUS_PROPOSED
+
+    class Row(SimpleNamespace):
+        def model_copy(self, *, update: dict[str, Any]) -> Row:
+            return Row(**{**self.__dict__, **update})
+
+    for status, shown in ((STATUS_PROPOSED, True), ("approved_unchanged", False), ("rejected", False)):
+        row = Row(
+            decision_class="department_action", status=status, final_payload_json=None,
+            proposed_payload_json=json.dumps(payload),
+        )
+        served = json.loads(routes._served(row, owner).proposed_payload_json)  # type: ignore[arg-type]
+        assert (card_details.SINCE_THEN in [d["field"] for d in served["details"]]) is shown
 
 
 def test_a_text_told_late_or_found_on_a_scroll_back_is_not_since_then(

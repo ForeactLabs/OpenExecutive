@@ -13202,7 +13202,8 @@ delegation:
     saw (an old text found on a scroll back isn't news), as "Since then" (text_tools.since_held:
     theirs, the person's own marked "You: ", the latest three, same
     reader only), so a tap never sends a reply the conversation has moved
-    past unseen; display only, nothing waits on it. Both details carry
+    past unseen; only while the card waits (served's waiting, from
+    /decisions' status), display only, nothing waits on it. Both details carry
     quote: true (a step's own fields never do); a chat-app card quotes only
     those and, when it is long, cuts They wrote first and Since then to its
     head and its newest text, short, with "(more in the app)". They wrote is left out of the card's
