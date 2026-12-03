@@ -335,8 +335,8 @@ async def _add_focus_notes_locked(request: Any, topic_id: str, value: str) -> st
     # set_notes cuts at the limit, which would drop what was just added.
     if len(notes) > max(chat_topics.MAX_NOTES_CHARS, len(area.notes)):
         raise Refused(
-            f"The notes on {_q(area.name)} have no room for that. Replace them with a shorter version "
-            "(replace_focus_area_notes) that keeps what still matters."
+            f"The notes on {_q(area.name)} have no room for that. Ask the person what to cut, or show "
+            "them a shorter version and replace the notes (replace_focus_area_notes) once they agree."
         )
     await _update_focus_area(request, area, promote=True, notes=notes)
     return f"Added notes to {_q(area.name)}"
@@ -1315,7 +1315,8 @@ _ACTIONS = (
     Action("add_focus_area_notes", "topic",
            "Add to a focus area's notes, what its chats keep in mind (a plain topic becomes a focus area)",
            _add_focus_notes, value="the notes to add", long_value=_NOTES_MAX),
-    Action("replace_focus_area_notes", "topic", "Replace a focus area's notes", _set_focus_notes,
+    Action("replace_focus_area_notes", "topic",
+           "Replace a focus area's notes with what the person asked for (their old notes are gone)", _set_focus_notes,
            value="the whole new notes", long_value=_NOTES_MAX),
     Action("add_person_to_focus_area", "topic", "Add someone on People to a focus area", _add_focus_person,
            value="the person's name"),
