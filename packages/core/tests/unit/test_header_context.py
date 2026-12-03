@@ -755,3 +755,16 @@ def test_a_first_name_possessive_is_held_to_the_first_name() -> None:
     draft = "- **Pat's contract** — Dana says it is signed. [M2]\n"
     assert drop_misnamed_points(draft, context) == draft.rstrip("\n")
     assert drop_misnamed_points("- **Pat Kim's contract** — signed. [M2]\n", context) == ""
+
+
+def test_a_shorter_display_name_is_the_same_person() -> None:
+    context = (
+        "MOVED TODAY (since 9):\n"
+        "[M1] Reply overdue from Pat Kim (2 awaited)\n"
+        "[M2] Chat message asking the reader, not answered yet: Slack #launch, Pat at 10:30 AM: can you send the deck?\n"
+        "[M3] Mail or chat in: [09:02] email from Pat: Re: contract\n"
+        "[M4] Mail or chat in: [09:05] email from Pat Lee: Invoice\n"
+    )
+    for draft in ("- **Pat Kim's ask** — wants the deck. [M2]\n", "- **Pat Kim's mail** — contract. [M3]\n"):
+        assert drop_misnamed_points(draft, context) == draft.rstrip("\n")
+    assert drop_misnamed_points("- **Pat Lee's ask** — wants the deck. [M1]\n", context) == ""

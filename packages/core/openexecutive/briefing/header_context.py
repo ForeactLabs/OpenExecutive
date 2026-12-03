@@ -517,7 +517,10 @@ def _on_line(line: str, sender: tuple[str, ...]) -> bool:
     if own:
         # Read the way ``_sender`` reads a name: capitalised words only, so
         # "Anna van Dijk" is ("anna", "dijk") on its own line too.
-        return own == sender or _whole([w for w in caps if w], sender)
+        # A shorter form of the same name ("Pat" in Slack for Pat Kim)
+        # is the same person.
+        short = min(len(own), len(sender))
+        return own[:short] == sender[:short] or _whole([w for w in caps if w], sender)
     # A line naming someone only by address ("to pat@acme.com", "from
     # pat@acme.com:") can't be told apart, so it is never held against them.
     return "@" in line or any(w in caps for w in sender)
