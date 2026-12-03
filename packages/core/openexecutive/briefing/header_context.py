@@ -471,35 +471,21 @@ def _bare(word: str) -> str:
     return _POSSESSIVE_RE.sub("", word).lower()
 
 
-# Words that start a sentence or a line's label, capitalised but never part
-# of a name.
-_NOT_NAME_WORDS = frozenset({
-    "the", "a", "an", "re", "fwd", "fw", "mail", "email", "chat", "meeting", "stuck", "new", "reply",
-    "draft", "overdue", "from", "to", "with", "and", "or", "for", "of", "on", "in", "at", "by",
-})
+# Who a line is from, as the renderer writes it: "[09:02] email from Pat
+# Kim: subject", "Reply overdue from Pat Kim (2 awaited)".
+_SENDER_RE = re.compile(r"\bfrom ([^:()\[\]\n]{1,80}?)(?::| \()")
 
 
 def _names(text: str) -> set[str]:
-    """The words of full names in ``text``: two or more capitalised words in
-    a row ("Pat Kim", "Parker Ellis"), less months, days, time words and
-    label words. A lone capitalised word ("Board", "Q4", "Office", "Sync")
-    is never taken for a name: it is as often a thing as a person."""
+    """The words of the people a line says it is from (``_SENDER_RE``), less
+    months, days and time words. Only a sender counts: a title-cased subject
+    or meeting title ("Q4 Budget Review") is a thing, not a person."""
     names: set[str] = set()
-    run: list[str] = []
-    end = -1
-    for m in _WORD_RE.finditer(text):
-        word = _bare(m.group(0))
-        joined = m.start() - end <= 1 and text[end:m.start()] in ("", " ")
-        is_name = m.group(0)[0].isupper() and word not in _NOT_NAMES and word not in _NOT_NAME_WORDS
-        if is_name and (joined or not run):
-            run.append(word)
-        else:
-            if len(run) >= 2:
-                names.update(run)
-            run = [word] if is_name else []
-        end = m.end()
-    if len(run) >= 2:
-        names.update(run)
+    for m in _SENDER_RE.finditer(text):
+        for w in _WORD_RE.finditer(m.group(1)):
+            word = _bare(w.group(0))
+            if w.group(0)[0].isupper() and word not in _NOT_NAMES:
+                names.add(word)
     return names
 
 
@@ -510,8 +496,8 @@ def drop_misnamed_points(text: str, context: str) -> str:
     Two lines about different people were made one bullet under the wrong
     name ("**Pat Kim's text** — a text from Parker Ellis is in"), so the
     reader saw one person's message under another's. A subject word counts
-    only when it is part of a full name in some tagged line (``_names``), so
-    a plain subject ("Office lease", "Q4 order") is never judged, and the bullet goes only when none of its names
+    only when it names who some tagged line is from (``_names``), so a plain
+    subject ("Office lease", "Q4 budget") is never judged, and the bullet goes only when none of its names
     is on the lines it cites, so "Pat Kim" over a line that says "Pat"
     stays. A bullet citing no known tag is left for ``keep_cited_points``."""
     lines = _tagged_lines(context)

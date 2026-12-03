@@ -549,11 +549,13 @@ def test_a_point_on_home_says_which_email_it_is(tmp_path: Path, monkeypatch: pyt
 
 _TWO_PEOPLE = (
     "MOVED TODAY (what happened or came due today):\n"
-    "[M1] Mail or chat in: Pat Kim (email, 4:57 AM): asks for the Nov 30 order status, arrival by Fri Dec 11.\n"
-    "[M2] Mail or chat in: Parker Ellis (text, 2:10 AM): still wants the call Fri Dec 4 at 10:30am.\n"
+    "[M1] Mail or chat in: [04:57] email from Pat Kim: Order status, Nov 30 order, arrival by Fri Dec 11\n"
+    "[M2] Mail or chat in: [02:10] text from Parker Ellis: still wants the call Fri Dec 4 at 10:30am\n"
     "[M3] Stuck: the Office lease renewal waits on legal.\n"
     "[M4] Meeting: Sync with Pat at 3 PM.\n"
-    "[M5] Mail or chat in: Dana Lee (email): sent the Q4 deck to the Board.\n"
+    "[M5] Mail or chat in: [09:02] email from Dana Lee: Re: Q4 Budget Review - deck for the Board\n"
+    "[M6] Meeting: Quarterly Business Review at 2 PM.\n"
+    "[M7] Reply overdue from Sam Rivera (2 awaited)\n"
     "\n"
     "STILL OPEN (background):\n"
     "- Sam Rivera's expense report\n"
@@ -607,5 +609,13 @@ def test_a_lone_capitalised_word_is_not_a_name() -> None:
         "- **Office lease** — Pat asks about it. [M1]\n"
         "- **Q4 order status** — Pat asks. [M1]\n"
         "- **Board deck** — Parker mentioned it. [M2]\n"
+        # A title-cased subject or meeting title is not a name.
+        "- **Q4 budget** — sign-off waits on legal. [M3]\n"
+        "- **Business review deck** — Pat asks. [M1]\n"
     )
     assert drop_misnamed_points(draft, _TWO_PEOPLE) == draft.rstrip("\n")
+
+
+def test_a_reply_overdue_names_its_person() -> None:
+    draft = "- **Sam Rivera's reply** — Parker's text is in. [M2]\n"
+    assert drop_misnamed_points(draft, _TWO_PEOPLE) == ""
