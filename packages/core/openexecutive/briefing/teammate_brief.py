@@ -135,8 +135,8 @@ async def write(person: Person, now: datetime | None = None) -> TeammateBrief | 
 
     fingerprint = brief_state.build_brief_fingerprint(
         today_data=data, activity=activity, handled=handled, since=since, mode="team",
-        # Every line in force, told or not: a line told yesterday leaving
-        # the block is not news.
+        # The newest line filed: a line told yesterday, or expiring, is not
+        # news; one filed again is.
         teammate_changes=in_force,
     )
     previous = brief_state.last_delivered(kind)

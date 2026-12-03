@@ -389,5 +389,9 @@ def test_a_raised_line_the_brief_told_is_not_raised_again(
         brief_requests.KIND_RAISE, line, source_quote="it went out", person_id=5, session_id="s2"
     )
     assert again is not None
-    assert asyncio.run(teammate_brief.write(_person(5), NOW + timedelta(days=2))) is not None
-    assert line in board["contexts"][-1]
+    third = asyncio.run(teammate_brief.write(_person(5), NOW + timedelta(days=2)))
+    assert third is not None and line in board["contexts"][-1]
+    teammate_brief.record_delivered(5, third)
+    # The line goes (expired or removed) and nothing else moves: no message.
+    assert brief_requests.remove(again.id)
+    assert asyncio.run(teammate_brief.write(_person(5), NOW + timedelta(days=5))) is None

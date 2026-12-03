@@ -354,8 +354,8 @@ class MorningBriefWorkflow(Workflow):
         from openexecutive.briefing import brief_items, brief_requests
 
         told = await asyncio.to_thread(brief_items.told, BRIEF_KIND)
-        # Every raised line in force, told or not, as the teammate brief does:
-        # a line filed on a day nothing else changed is news.
+        # The newest raised line, as the teammate brief does: a line filed on
+        # a day nothing else changed is news; one told or expiring is not.
         raised_lines = (
             await asyncio.to_thread(brief_requests.in_force_key, today_route.principal_id())
             if _private_ok() else ""

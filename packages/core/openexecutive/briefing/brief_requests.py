@@ -289,16 +289,27 @@ def render_parts(
     return raise_block, leave_block
 
 
-def in_force_key(person_id: int | None, *, now: datetime | None = None, db_path: Path | None = None) -> str:
-    """Every line in force for ``person_id``, told or not, by id and text:
-    what a brief's fingerprint reads. A told line that stays is not news; one
-    filed again (a new id, the same words) is. Never raises."""
+def in_force_key(person_id: int | None, *, db_path: Path | None = None) -> str:
+    """What a brief's fingerprint reads of ``person_id``'s lines: the newest
+    one ever filed. A new line, or one filed again (a new id, the same
+    words), is news; one told, expiring or removed is not. Never raises."""
     if person_id is None:
         return ""
-    return "\n".join(
-        f"{ask_key(r.id)} {r.kind} {r.text}"
-        for r in active(now=now, db_path=db_path) if r.person_id == person_id
-    )
+    path = _db(db_path)
+    if not path.exists():
+        return ""
+    try:
+        conn = _connect(db_path)
+        try:
+            row = conn.execute(
+                f"SELECT MAX(id) FROM {TABLE} WHERE person_id IS ?", (person_id,)  # noqa: S608
+            ).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        logger.warning("brief_requests: couldn't read", exc_info=True)
+        return ""
+    return f"newest line: {row[0]}" if row and row[0] is not None else ""
 
 
 # Words every raised line shares ("You said …", "Want me to …", "I can't
