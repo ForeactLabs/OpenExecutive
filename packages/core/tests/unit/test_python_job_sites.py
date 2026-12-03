@@ -80,10 +80,12 @@ def test_careful_puts_a_job_that_reaches_sites_on_a_card_for_its_chat(monkeypatc
 def test_a_job_held_outside_a_web_chat_keeps_no_chat(monkeypatch: pytest.MonkeyPatch) -> None:
     """A chat app shows no post made later: tapped, the job runs and
     answers on the card instead."""
+    # The owner on their own verified chat app.
+    monkeypatch.setattr("openexecutive.orchestrator.executive.principal_only_withheld", lambda session: frozenset())
     job = {"code": "1", "sites": ["api.example.com"], "_chat": "someone-elses"}
     ran, held, result = _turn(monkeypatch, outside_mode.ASK, job, web=False)
-    [(tool, kept, _)] = held
-    assert tool == python_job.TOOL_NAME and "_chat" not in kept
+    [(tool, kept, reason)] = held
+    assert tool == python_job.TOOL_NAME and reason == levels.JOB_SITES and "_chat" not in kept
 
 
 @pytest.mark.parametrize("mode", [outside_mode.OUTSIDERS, outside_mode.TRUST])

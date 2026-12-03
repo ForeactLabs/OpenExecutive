@@ -874,14 +874,15 @@ TURN_OWN: frozenset[str] = frozenset({
 })
 
 
-def carriable(tool: str, *, mcp: bool, tool_input: Any = None) -> bool:
+def carriable(tool: str, *, mcp: bool, tool_input: Any = None, reason: str | None = None) -> bool:
     """Whether an Approve tap can carry out ``tool`` exactly: a connected
     app's call that sends or changes something, or a skill the Executive
     runs. A script, a new server, a connected app's look-up ("Search gmail
     messages": its answer is for the turn that asked, which has ended by the
     time anyone taps) or a step only the turn reads (``TURN_OWN``) is the
-    turn's own and can't wait on a card, except a Python job that reaches
-    sites (``_carried_job``), whose result the tap posts in its chat. An extension's tool marked ``card``
+    turn's own and can't wait on a card, except a Python job held because
+    it reaches sites (``_carried_job``), whose result the tap posts in its
+    chat. An extension's tool marked ``card``
     too (``extensions.card_handler``). A note for review (``create_alert``)
     waits on a card like any send: the person reads what it says before it
     reaches anyone, and their tap raises it as theirs
@@ -890,7 +891,7 @@ def carriable(tool: str, *, mcp: bool, tool_input: Any = None) -> bool:
         from openexecutive.orchestrator import take_the_lead
 
         return take_the_lead.mcp_tool_acts(tool)
-    if tool in TURN_OWN and not _carried_job(tool, tool_input):
+    if tool in TURN_OWN and not _carried_job(tool, tool_input, reason):
         return False
     try:
         from openexecutive.orchestrator import extensions
@@ -900,11 +901,13 @@ def carriable(tool: str, *, mcp: bool, tool_input: Any = None) -> bool:
     return tool in _ALL_SKILL_HANDLERS or extensions.card_handler(tool) is not None
 
 
-def _carried_job(tool: str, tool_input: Any) -> bool:
-    """A Python job that reaches sites: a tap runs it later in the chat it
-    was asked in and posts its result there (``python_job._run_approved``),
-    so it can wait on a card although other jobs are the turn's own."""
-    if tool != "run_python_job":
+def _carried_job(tool: str, tool_input: Any, reason: str | None) -> bool:
+    """A Python job held because it reaches sites (``JOB_SITES``): a tap
+    runs it later in the chat it was asked in and posts its result there
+    (``python_job._run_approved``), so it can wait on a card although other
+    jobs are the turn's own. Held for any other reason (an unattended run,
+    a stranger), it stays the turn's own, as before."""
+    if tool != "run_python_job" or reason != JOB_SITES:
         return False
     from openexecutive.workflows import python_job
 

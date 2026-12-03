@@ -3501,7 +3501,7 @@ class Executive:
                     tu["id"] not in script_ids
                     and (held_mcp or tu["name"] not in MCP_TOOL_NAMES)
                     and isinstance(held_input, dict)
-                    and levels.carriable(held_tool, mcp=held_mcp, tool_input=held_input)
+                    and levels.carriable(held_tool, mcp=held_mcp, tool_input=held_input, reason=reason)
                 )
                 logger.info("%s:%s held for approval (%s)", kind, _loggable_tool(label), reason)
                 audit_log(

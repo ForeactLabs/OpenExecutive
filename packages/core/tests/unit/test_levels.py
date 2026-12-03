@@ -164,9 +164,14 @@ def test_a_job_that_reaches_sites_can_wait_on_a_card(monkeypatch: pytest.MonkeyP
     monkeypatch.setenv("PYTHON_JOB_RUNNER_KEY", "k-123")
     monkeypatch.setenv("PYTHON_JOB_RUNNER_SITES", "true")
     job = {"code": "1", "sites": ["api.example.com"]}
-    assert levels.carriable("run_python_job", mcp=False, tool_input=job)
-    assert not levels.carriable("run_python_job", mcp=False, tool_input={"code": "1", "sites": []})
-    assert not levels.carriable("read_document", mcp=False, tool_input=job)
+    assert levels.carriable("run_python_job", mcp=False, tool_input=job, reason=levels.JOB_SITES)
+    assert not levels.carriable(
+        "run_python_job", mcp=False, tool_input={"code": "1", "sites": []}, reason=levels.JOB_SITES,
+    )
+    assert not levels.carriable("read_document", mcp=False, tool_input=job, reason=levels.JOB_SITES)
+    # Held for another reason (an unattended run, a stranger): still the turn's own.
+    assert not levels.carriable("run_python_job", mcp=False, tool_input=job, reason=levels.UNATTENDED)
+    assert not levels.carriable("run_python_job", mcp=False, tool_input=job)
     assert levels.decide(levels.JOB_SITES, mode=outside_mode.ASK) == levels.CARD
     assert levels.decide(levels.JOB_SITES, mode=outside_mode.OUTSIDERS) == levels.RUN
     assert levels.decide(levels.JOB_SITES, mode=outside_mode.TRUST) == levels.RUN
