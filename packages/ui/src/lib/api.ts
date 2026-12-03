@@ -337,6 +337,10 @@ export interface StreamChatOptions {
   // A new chat started inside one of the caller's focus areas: the server
   // files it there, so its first turn already reads the area.
   focusAreaId?: number;
+  // The caller tapped "Make it a focus area" on the offer under a reply
+  // (FocusOfferCard): this turn reads that topic so the Executive makes it
+  // one. JSON route only.
+  focusOfferTopicId?: number;
   // Safety net only. The normal stop path leaves the stream open and lets the
   // server wind down and send `stopped` + `done`; this aborts the fetch
   // outright if that never arrives.
@@ -380,6 +384,7 @@ export async function* streamChat(
         approve_input: opts?.approveCard?.input ?? undefined,
         approve_allow: opts?.approveCard?.allow ? true : undefined,
         focus_area_id: opts?.focusAreaId ?? undefined,
+        focus_offer_topic_id: opts?.focusOfferTopicId ?? undefined,
       }),
       signal: opts?.signal,
     });
@@ -1725,6 +1730,40 @@ export async function getSuggestedPrompts(
 // the session. Resolves to null on any non-OK response — the composer then
 // keeps its static placeholder — but rejects on abort so callers can tell a
 // cancelled fetch apart from "no suggestion".
+export interface FocusOffer {
+  topic_id: number;
+  name: string;
+  chats: number;
+  since: string;
+  reply_id: number;
+}
+
+/** The offer under the latest reply to make this chat's busy topic a focus
+ *  area (the owner's own chats only). Null when there is none, or on a
+ *  failure. */
+export async function getFocusOffer(
+  sessionId: string,
+  replyId: number,
+  signal?: AbortSignal,
+): Promise<FocusOffer | null> {
+  const res = await fetch(
+    `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/focus-offer?reply_id=${replyId}`,
+    { signal },
+  );
+  if (!res.ok) return null;
+  const body = (await res.json()) as FocusOffer | null;
+  return body && typeof body.topic_id === "number" ? body : null;
+}
+
+/** "Not now": the offer on that topic doesn't come back. */
+export async function declineFocusOffer(sessionId: string, topicId: number): Promise<void> {
+  await fetch(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/focus-offer/not-now`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ topic_id: topicId }),
+  });
+}
+
 export async function getFollowupSuggestion(
   sessionId: string,
   signal?: AbortSignal,

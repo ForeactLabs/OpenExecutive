@@ -23,6 +23,7 @@ import OverflowMenu from "./ui/OverflowMenu";
 import { SharePanel } from "./sessions/ChatHistory";
 import { MemoryUpdatedChip } from "./memories/MemoryChanges";
 import { CarriedCard, MovedNote } from "./ChatBranch";
+import FocusOfferCard, { focusOfferYesText } from "./FocusOfferCard";
 import {
   ACCEPTED_FILE_TYPES,
   MAX_FILES_PER_TURN,
@@ -40,6 +41,9 @@ import {
   getBrowserStarters,
   getBrowserStatus,
   getFollowupSuggestion,
+  getFocusOffer,
+  declineFocusOffer,
+  type FocusOffer,
   getSession,
   moveToNewChat,
   undoChatMove,
@@ -426,6 +430,34 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     }
   }
 
+  // The offer under the latest reply to make this chat's busy topic a focus
+  // area (components/FocusOfferCard). The owner's own chats only; a channel's
+  // chat lives in that app.
+  const [focusOfferOf, setFocusOfferOf] = useState<{ sessionId: string; offer: FocusOffer } | null>(null);
+  const focusOfferCtrlRef = useRef<AbortController | null>(null);
+  const focusOffer = focusOfferOf && focusOfferOf.sessionId === sessionId ? focusOfferOf.offer : null;
+
+  function loadFocusOffer(id: string, replyId: number | undefined) {
+    focusOfferCtrlRef.current?.abort();
+    focusOfferCtrlRef.current = null;
+    // No reset here: a stale offer never shows, since it must match this
+    // chat and its latest reply.
+    if (member || !replyId || id.includes(":")) return;
+    const ctrl = new AbortController();
+    focusOfferCtrlRef.current = ctrl;
+    getFocusOffer(id, replyId, ctrl.signal)
+      .then((offer) => {
+        if (focusOfferCtrlRef.current === ctrl && offer) setFocusOfferOf({ sessionId: id, offer });
+      })
+      .catch(() => {});
+  }
+
+  function clearFocusOffer() {
+    focusOfferCtrlRef.current?.abort();
+    focusOfferCtrlRef.current = null;
+    setFocusOfferOf(null);
+  }
+
   function loadFollowup(id: string) {
     followupCtrlRef.current?.abort();
     const ctrl = new AbortController();
@@ -444,9 +476,12 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   useEffect(() => {
     if (initialSessionId && endsOnReply(initialMessages)) loadFollowup(initialSessionId);
     if (initialSessionId) loadBranch(initialSessionId);
+    if (initialSessionId && endsOnReply(initialMessages))
+      loadFocusOffer(initialSessionId, initialMessages?.[initialMessages.length - 1]?.id);
     return () => {
       followupCtrlRef.current?.abort();
       branchCtrlRef.current?.abort();
+      focusOfferCtrlRef.current?.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -474,6 +509,9 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     setSharing(false);
     if (initialSessionId && endsOnReply(initialMessages)) loadFollowup(initialSessionId);
     if (initialSessionId) loadBranch(initialSessionId);
+    if (initialSessionId && endsOnReply(initialMessages))
+      loadFocusOffer(initialSessionId, initialMessages?.[initialMessages.length - 1]?.id);
+    else focusOfferCtrlRef.current?.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialSessionId]);
 
@@ -726,6 +764,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     memoryText?: string,
     queuedFollowup = false,
     approveCard?: { id: number; input?: Record<string, string>; allow?: boolean },
+    focusOfferTopicId?: number,
   ) {
     // Carrying on in the chat ends the find, so the reply scrolls into view.
     closeFind();
@@ -753,6 +792,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
       setFileError(null);
     }
     clearFollowup();
+    clearFocusOffer();
     setMessages((prev) => [...prev, { role: "user", content: userBubbleContent }]);
     pinScrollPendingRef.current = true;
     setPinned(true);
@@ -834,6 +874,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
         signal,
         memoryText: turnMemoryText,
         approveCard,
+        focusOfferTopicId,
         focusAreaId: adoptedSessionIdRef.current ? undefined : startInFocusArea,
       })) {
         turnClock.markEvent();
@@ -980,6 +1021,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
         // is half an answer, and without an id there is nothing to key on.
         if (!wasStopped && replyId && doneSessionId) loadFollowup(doneSessionId);
         if (replyId && doneSessionId) loadBranch(doneSessionId);
+        if (!wasStopped && replyId && doneSessionId) loadFocusOffer(doneSessionId, replyId);
         if (replyId && doneSessionId) {
           const watched = { sessionId: doneSessionId, since: turnSince };
           const id = replyId;
@@ -1726,6 +1768,21 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                         onUndo={member ? undefined : () => void handleUndoMove(m.move_id)}
                       />
                     ))}
+                {!member &&
+                  !isLoading &&
+                  msg.role === "assistant" &&
+                  i === messages.length - 1 &&
+                  focusOffer &&
+                  focusOffer.reply_id === msg.id && (
+                    <FocusOfferCard
+                      offer={focusOffer}
+                      onYes={() => void handleSend(focusOfferYesText(focusOffer), undefined, false, undefined, focusOffer.topic_id)}
+                      onNotNow={() => {
+                        clearFocusOffer();
+                        if (sessionId) void declineFocusOffer(sessionId, focusOffer.topic_id).catch(() => {});
+                      }}
+                    />
+                  )}
                 {msg.role === "assistant" && i === messages.length - 1 && browserDismissed !== i && msg.browser_needed && (
                   <BrowserExtensionCard
                     storeUrl={msg.browser_needed.store_url}
