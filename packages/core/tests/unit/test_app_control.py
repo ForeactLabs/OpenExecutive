@@ -547,8 +547,8 @@ def test_make_a_focus_area_and_tidy_chats_into_it(roster: dict[str, Any]) -> Non
     assert out == {"status": "done", "did": "Made the focus area “VRBO Christmas rental”"}, out
     for sid in ("s-v1", "s-v2"):
         out = _run(app_control.handle_do_in_app,
-                   {"action": "move_chat_to_topic", "id": sid, "value": "vrbo christmas rental"}, session)
-        assert out == {"status": "done", "did": f"Moved “{sid}” to the focus area “vrbo christmas rental”"}, out
+                   {"action": "move_chat_to_topic", "id": sid, "value": "vrbo christmas rental."}, session)
+        assert out == {"status": "done", "did": f"Moved “{sid}” to the focus area “VRBO Christmas rental”"}, out
     found = _run(app_control.handle_find_in_app, {"kind": "topic"}, session)["items"]
     assert [(t["title"], t["detail"]) for t in found] == [("VRBO Christmas rental", "focus area")]
     tid = found[0]["id"]

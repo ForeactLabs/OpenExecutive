@@ -107,9 +107,17 @@ async def _file_chat(request: Any, session_id: str, value: str) -> str:
     summary = await _call(
         sessions.update_session, session_id, sessions.SessionUpdate(topic_name=value), request,
     )
-    wanted = " ".join(value.lower().split())
-    focus = any(t.focus and t.name.lower() == wanted for t in await _topics(request))
-    return f"Moved {_q(summary.title)} to the {'focus area' if focus else 'topic'} {_q(value)}"
+    from openexecutive.memory import chat_topics
+
+    # By the id it was filed under (the route cleans the name), read straight
+    # from the store: listing topics would start the backfill's model calls.
+    caller = sessions._require_caller(request)
+    topic = (
+        await asyncio.to_thread(chat_topics.owned_topic, caller, summary.topic_id)
+        if summary.topic_id is not None else None
+    )
+    kind = "focus area" if topic is not None and topic["focus"] else "topic"
+    return f"Moved {_q(summary.title)} to the {kind} {_q(topic['name'] if topic else value)}"
 
 
 async def _unfile_chat(request: Any, session_id: str, value: str) -> str:
