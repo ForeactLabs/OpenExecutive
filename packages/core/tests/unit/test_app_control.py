@@ -616,6 +616,11 @@ def test_focus_area_documents_and_a_long_name(roster: dict[str, Any], monkeypatc
     out = _run(app_control.handle_do_in_app,
                {"action": "make_focus_area", "id": "new", "value": "x" * (chat_topics.MAX_TOPIC_CHARS + 1)}, session)
     assert out.get("status") != "done" and "shorter" in json.dumps(out), out
+    _run(app_control.handle_do_in_app, {"action": "make_focus_area", "id": "new", "value": "Empty"}, session)
+    empty = _run(app_control.handle_find_in_app, {"kind": "topic"}, session)["items"][0]["id"]
+    out = _run(app_control.handle_do_in_app, {"action": "make_focus_area_a_topic", "id": empty}, session)
+    assert out["status"] == "done" and "gone" in out["did"], out
+    assert _run(app_control.handle_find_in_app, {"kind": "topic"}, session)["items"] == []
     _run(app_control.handle_do_in_app, {"action": "move_chat_to_topic", "id": "this", "value": "House"}, session)
     tid = _run(app_control.handle_find_in_app, {"kind": "topic"}, session)["items"][0]["id"]
 

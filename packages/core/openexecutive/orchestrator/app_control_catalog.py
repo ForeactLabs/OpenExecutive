@@ -276,6 +276,10 @@ async def _set_focus(request: Any, topic_id: str, focus: bool) -> str:
     area = await _call(sessions.update_focus_area, tid, sessions.FocusAreaUpdate(focus=focus), request)
     if focus:
         return f"Made {_q(area.name)} a focus area"
+    if area.chat_count == 0:
+        # A plain topic with no chat isn't kept (chat_topics.list_topics), so
+        # say what that means rather than "its chats stay".
+        return f"{_q(area.name)} had no chats, so as a plain topic it's gone, with its notes, documents and people"
     return f"Made {_q(area.name)} a plain topic again"
 
 
@@ -1202,7 +1206,8 @@ _ACTIONS = (
            "same name becomes one, chats and all (use id \"new\")",
            _make_focus_area, value="the focus area's name"),
     Action("make_topic_a_focus_area", "topic", "Make a topic a focus area, chats and all", _fixed(_set_focus, True)),
-    Action("make_focus_area_a_topic", "topic", "Make a focus area a plain topic again; its chats stay",
+    Action("make_focus_area_a_topic", "topic",
+           "Make a focus area a plain topic again; its chats stay (one with no chats goes, with its notes)",
            _fixed(_set_focus, False)),
     Action("add_focus_area_notes", "topic",
            "Add to a focus area's notes, what its chats keep in mind (a plain topic becomes a focus area)",
