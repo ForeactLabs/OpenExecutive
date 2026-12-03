@@ -488,3 +488,106 @@ def test_a_chat_carries_on_with_one_job_at_a_time(runner: None, monkeypatch: pyt
             current_session.reset(token)
 
     asyncio.run(go())
+
+
+def test_the_chat_lists_a_job_until_its_result_is_posted(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A page reloads when the list empties, so an ended job stays listed
+    while the turn after it writes the reply."""
+    listed: list[list[dict[str, str]]] = []
+
+    async def slow_post(job: Any, asker: Any, reply: str) -> str:
+        listed.append(python_job_later.running("chat-1"))
+        return "Your promo video is ready."
+
+    monkeypatch.setattr(python_job_later, "_carry_on", slow_post)
+    monkeypatch.setattr(python_job_later, "_listeners", [])
+    job = python_job_later._Job("j", "chat-1", 7, "promo video", 0.0)
+    python_job_later._record(job)
+
+    async def go() -> None:
+        async def work() -> str:
+            return "{}"
+
+        task = asyncio.create_task(work())
+        await task
+        await python_job_later._after(task, job, {})
+
+    asyncio.run(go())
+    assert [j["label"] for j in listed[0]] == ["promo video"]
+    assert python_job_later.running("chat-1") == []
+
+
+def _fake_turn(monkeypatch: pytest.MonkeyPatch, chat: Any) -> None:
+    from openexecutive.orchestrator import executive, mcp_gateway
+
+    class FakeExecutive:
+        def __init__(self, **_: Any) -> None:
+            pass
+
+        async def chat(self, **_: Any) -> str:
+            return str(await chat())
+
+    async def no_gateway() -> None:
+        return None
+
+    monkeypatch.setattr(executive, "Executive", FakeExecutive)
+    monkeypatch.setattr(mcp_gateway, "ensure_active_gateway", no_gateway)
+
+
+def test_a_turn_after_that_hangs_gives_up_and_posts_the_plain_words(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.config import get_settings
+    from openexecutive.memory.session_store import create_session, load_messages
+
+    create_session("chat-1", "Chat", "2026-12-02T00:00:00+00:00", db_path=db)
+
+    async def hang() -> str:
+        await asyncio.sleep(60)
+        return "never"
+
+    _fake_turn(monkeypatch, hang)
+    settings = get_settings().model_copy(update={"chat_stream_timeout_s": 0.05, "committee_extra_timeout_s": 0.0})
+    monkeypatch.setattr("openexecutive.config.get_settings", lambda: settings)
+    job = python_job_later._Job("j", "chat-1", 7, "promo video", 0.0)
+    reply = json.dumps({"files": [{"show": "[v.mp4](/x)"}]})
+    text = asyncio.run(python_job_later._post(job, {}, reply))
+    assert text == "Your promo video is ready.\n\n[v.mp4](/x)"
+    assert [m["content"] for m in load_messages("chat-1", db)] == [text]
+
+
+def test_a_hiccup_after_the_reply_is_saved_doesnt_post_it_twice(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.memory import session_store
+    from openexecutive.memory.session_store import create_session, load_messages
+
+    create_session("chat-1", "Chat", "2026-12-02T00:00:00+00:00", db_path=db)
+
+    async def answer() -> str:
+        return "Your promo video is ready."
+
+    def locked(*_: Any, **__: Any) -> None:
+        raise RuntimeError("database is locked")
+
+    _fake_turn(monkeypatch, answer)
+    monkeypatch.setattr(session_store, "update_session_timestamp", locked)
+
+    async def carry_on(job: Any, asker: Any, reply: str) -> str:
+        return await python_job_later._post(job, asker, reply)
+
+    monkeypatch.setattr(python_job_later, "_carry_on", carry_on)
+    monkeypatch.setattr(python_job_later, "_listeners", [])
+    job = python_job_later._Job("j", "chat-1", 7, "promo video", 0.0)
+    python_job_later._record(job)
+
+    async def go() -> None:
+        async def work() -> str:
+            return "{}"
+
+        task = asyncio.create_task(work())
+        await task
+        await python_job_later._after(task, job, {})
+
+    asyncio.run(go())
+    assert [m["content"] for m in load_messages("chat-1", db)] == ["Your promo video is ready."]

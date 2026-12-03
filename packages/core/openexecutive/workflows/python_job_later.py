@@ -59,9 +59,13 @@ CREATE TABLE IF NOT EXISTS python_jobs_running (
     label TEXT NOT NULL,
     started_at TEXT NOT NULL,
     -- The job's reply once it ended, while the turn that posts it runs: a
-    -- restart then posts it in plain words (``recover``), and the chat no
-    -- longer lists it as running.
-    result TEXT
+    -- restart then posts it in plain words (``recover``). The chat lists the
+    -- job until its result is posted, so an open page reads the chat again
+    -- only once the reply is there.
+    result TEXT,
+    -- 1 when nothing could be posted: the row waits for the next start, and
+    -- the chat no longer lists the job.
+    stuck INTEGER NOT NULL DEFAULT 0
 )
 """
 
@@ -236,7 +240,8 @@ async def _after(task: asyncio.Task[str], job: _Job, asker: dict[str, Any]) -> N
         text = await _post_plain(job, reply)
     if text is None:
         # Nothing reached the chat: the row stays with the result, so the
-        # next start posts it (``recover``).
+        # next start posts it (``recover``), and the chat stops listing it.
+        await asyncio.to_thread(_stuck, job.job_id)
         return
     await asyncio.to_thread(_forget, job.job_id)
     if not text:
@@ -255,13 +260,8 @@ async def _after(task: asyncio.Task[str], job: _Job, asker: dict[str, Any]) -> N
 async def _post_plain(job: _Job, reply: str) -> str | None:
     """Post the result in plain words without a turn: what was posted, ""
     when the chat is gone, None when it couldn't be posted."""
-    from openexecutive.api import chat_live
     from openexecutive.memory import episodic
-    from openexecutive.memory.session_store import (
-        get_session_metadata,
-        save_message,
-        update_session_timestamp,
-    )
+    from openexecutive.memory.session_store import get_session_metadata, save_message
 
     path = episodic.DB_PATH
     try:
@@ -269,13 +269,25 @@ async def _post_plain(job: _Job, reply: str) -> str | None:
             return ""
         text = _plain(job, reply)
         await asyncio.to_thread(save_message, job.session_id, "assistant", text, path)
-        await asyncio.to_thread(update_session_timestamp, job.session_id, path)
     except Exception:
         logger.exception("python job: couldn't post a long job's result in %s at all", job.session_id)
         return None
-    with contextlib.suppress(Exception):
-        chat_live.publish(job.session_id, POSTED_EVENT)
+    await _saved(job.session_id, path)
     return text
+
+
+async def _saved(session_id: str, path: Path) -> None:
+    """After the reply is saved: the chat's time and the open pages. Best
+    effort, so a hiccup here never posts the result twice."""
+    from openexecutive.api import chat_live
+    from openexecutive.memory.session_store import update_session_timestamp
+
+    try:
+        await asyncio.to_thread(update_session_timestamp, session_id, path)
+    except Exception:
+        logger.warning("python job: couldn't touch the chat after posting", exc_info=True)
+    with contextlib.suppress(Exception):
+        chat_live.publish(session_id, POSTED_EVENT)
 
 
 def _ok(reply: str) -> bool:
@@ -321,14 +333,9 @@ async def _carry_on(job: _Job, asker: dict[str, Any], reply: str) -> str:
 
 
 async def _post(job: _Job, asker: dict[str, Any], reply: str) -> str:
-    from openexecutive.api import chat_live
+    from openexecutive.config import get_settings
     from openexecutive.memory import episodic
-    from openexecutive.memory.session_store import (
-        get_session_metadata,
-        load_messages,
-        save_message,
-        update_session_timestamp,
-    )
+    from openexecutive.memory.session_store import get_session_metadata, load_messages, save_message
     from openexecutive.orchestrator.executive import REFUSED_REPLY, Executive
     from openexecutive.orchestrator.mcp_gateway import ensure_active_gateway
     from openexecutive.orchestrator.schedule_tools import current_session
@@ -363,15 +370,21 @@ async def _post(job: _Job, asker: dict[str, Any], reply: str) -> str:
         documents_viewer=asker.get("documents_viewer"),
     )
     minutes = max(1, round((time.monotonic() - job.started) / 60))
+    settings = get_settings()
     answer = ""
     token = current_session.set(carried)
     try:
-        answer = (await Executive(mcp_gateway=await ensure_active_gateway()).chat(
-            user_message=_prompt(job, reply, minutes),
-            session=carried,
-            person_id=job.person_id,
-            # Nothing of this turn is the person's own words.
-            memory_text="",
+        # As long as a web turn may take: a turn that hangs would hold the
+        # chat's lock, and the result, for good.
+        answer = (await asyncio.wait_for(
+            Executive(mcp_gateway=await ensure_active_gateway()).chat(
+                user_message=_prompt(job, reply, minutes),
+                session=carried,
+                person_id=job.person_id,
+                # Nothing of this turn is the person's own words.
+                memory_text="",
+            ),
+            settings.chat_stream_timeout_s + settings.committee_extra_timeout_s,
         )).strip()
     except Exception:
         logger.exception("python job: the turn after a long job failed in %s", job.session_id)
@@ -380,9 +393,7 @@ async def _post(job: _Job, asker: dict[str, Any], reply: str) -> str:
     if not answer or answer == REFUSED_REPLY:
         answer = _plain(job, reply)
     await asyncio.to_thread(save_message, job.session_id, "assistant", answer, path)
-    await asyncio.to_thread(update_session_timestamp, job.session_id, path)
-    with contextlib.suppress(Exception):
-        chat_live.publish(job.session_id, POSTED_EVENT)
+    await _saved(job.session_id, path)
     return answer
 
 
@@ -447,6 +458,14 @@ def _ended(job_id: str, reply: str) -> None:
         logger.warning("python job: couldn't note a long job ended", exc_info=True)
 
 
+def _stuck(job_id: str) -> None:
+    try:
+        with _conn() as conn:
+            conn.execute("UPDATE python_jobs_running SET stuck = 1 WHERE job_id = ?", (job_id,))
+    except Exception:
+        logger.warning("python job: couldn't note a long job's result is waiting", exc_info=True)
+
+
 def _forget(job_id: str) -> None:
     try:
         with _conn() as conn:
@@ -456,11 +475,13 @@ def _forget(job_id: str) -> None:
 
 
 def running(session_id: str, db_path: Path | None = None) -> list[dict[str, Any]]:
-    """The long jobs running in a chat: label and when each started."""
+    """The long jobs in a chat whose result isn't posted yet: label and
+    when each started. A job that has ended stays listed while its result
+    is being posted, so a page that reloads when the list empties finds it."""
     try:
         with _conn(db_path) as conn:
             rows = conn.execute(
-                "SELECT label, started_at FROM python_jobs_running WHERE session_id = ? AND result IS NULL "
+                "SELECT label, started_at FROM python_jobs_running WHERE session_id = ? AND stuck = 0 "
                 "ORDER BY started_at",
                 (session_id,),
             ).fetchall()
