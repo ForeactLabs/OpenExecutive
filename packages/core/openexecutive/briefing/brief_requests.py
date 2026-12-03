@@ -302,7 +302,9 @@ def in_force_key(person_id: int | None, *, db_path: Path | None = None) -> str:
         conn = _connect(db_path)
         try:
             row = conn.execute(
-                f"SELECT MAX(id) FROM {TABLE} WHERE person_id IS ?", (person_id,)  # noqa: S608
+                # A leave-out line asks a brief to say less: never news.
+                f"SELECT MAX(id) FROM {TABLE} WHERE person_id IS ? AND kind != ?",  # noqa: S608
+                (person_id, KIND_LEAVE_OUT),
             ).fetchone()
         finally:
             conn.close()

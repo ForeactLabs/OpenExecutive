@@ -128,6 +128,18 @@ def test_a_line_whose_words_are_all_on_a_card_is_told_when_asked(tmp_path: Path)
     }
 
 
+def test_the_fingerprint_moves_only_for_a_line_to_tell(tmp_path: Path) -> None:
+    db = tmp_path / "br.db"
+    assert brief_requests.in_force_key(1, db_path=db) == ""
+    rid = _raise(db, "You said the Acme invoice was paid. Want me to close it?")
+    key = brief_requests.in_force_key(1, db_path=db)
+    assert key.endswith(str(rid))
+    _raise(db, "Leave the parking statement out of my brief", kind=brief_requests.KIND_LEAVE_OUT)
+    assert brief_requests.in_force_key(1, db_path=db) == key
+    assert brief_requests.remove(rid, db_path=db)
+    assert brief_requests.in_force_key(1, db_path=db) == key
+
+
 def test_a_leave_out_line_is_never_told_away(tmp_path: Path) -> None:
     db = tmp_path / "br.db"
     rid = _raise(db, "the Halcyon renewal", kind=brief_requests.KIND_LEAVE_OUT)
