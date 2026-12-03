@@ -200,8 +200,12 @@ OWN_DEVICE_TOOLS = _OWN_DEVICE_TOOLS
 REWRITE_LIKENESS = 0.6
 
 
+_WORD = re.compile(r"[\w']+")
+
+
 def _rewrites(earlier: str, later: str) -> bool:
-    a, b = earlier.lower().split(), later.lower().split()
+    # Words only: "Sure" and "Sure!" are the same text written twice.
+    a, b = _WORD.findall(earlier.lower()), _WORD.findall(later.lower())
     return bool(a and b) and difflib.SequenceMatcher(None, a, b).ratio() >= REWRITE_LIKENESS
 
 

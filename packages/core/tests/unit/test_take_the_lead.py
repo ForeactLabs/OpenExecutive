@@ -3369,6 +3369,12 @@ def test_a_text_written_twice_to_one_person_is_one_card_of_its_last_version() ->
     assert ttl.own_device_slot("send_text", {"to": "+44 20 7946 0958"}, mcp=False, step_id="d") != (
         ttl.own_device_slot("send_text", {"to": "+1 207 946 0958"}, mcp=False, step_id="e"))
     assert ttl.own_device_slot("send_text", {"text": "x"}, mcp=False, step_id="f") == "step:f"
+    # Only punctuation changed: the same text written twice.
+    short: dict[str, list[tuple[str, str]]] = {}
+    sure = ttl.own_device_slot("send_text", {"conversation_id": "c9", "text": "Sure"}, mcp=False, step_id="g", seen=short)
+    assert ttl.own_device_slot(
+        "send_text", {"conversation_id": "c9", "text": "Sure!"}, mcp=False, step_id="h", seen=short,
+    ) == sure
     # Only the last one goes on the card; any other tool keeps every step.
     assert ttl.latest_text_only("send_text", [first, rewrite], mcp=False) == [rewrite]
     assert ttl.latest_text_only("rename_file", [first, rewrite], mcp=False) == [first, rewrite]
