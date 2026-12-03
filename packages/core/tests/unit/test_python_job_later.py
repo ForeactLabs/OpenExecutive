@@ -31,6 +31,7 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     # real reads use the default database).
     monkeypatch.setattr("openexecutive.api.routes.chat._host_wrote_quietly", lambda sid: False)
     monkeypatch.setattr("openexecutive.api.routes.chat.chat_people", lambda sid, strict=False: [])
+    monkeypatch.setattr(python_job_later, "_may_write", lambda sid, pid: True)
     return path
 
 
@@ -857,3 +858,58 @@ def test_an_outside_read_beside_a_long_job_counts_after_the_turn_ended(monkeypat
         assert python_job._read_outside_this_turn(state)
     finally:
         current_session.reset(token)
+
+
+def test_no_turn_runs_when_the_asker_may_no_longer_write_in_the_chat(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unshared, or it read its owner's mail, while the job ran: the result
+    goes up in plain words and no turn runs as the asker."""
+    from openexecutive.memory.session_store import create_session, load_messages
+
+    create_session("chat-1", "Chat", "2026-12-02T00:00:00+00:00", db_path=db)
+    ran: list[bool] = []
+
+    async def turn() -> str:
+        ran.append(True)
+        return "done"
+
+    _fake_turn(monkeypatch, turn)
+    monkeypatch.setattr(
+        python_job_later, "_person",
+        lambda pid: SimpleNamespace(id=pid, is_principal=False, archived=False, kind="team"),
+    )
+    monkeypatch.setattr(python_job_later, "_may_write", lambda sid, pid: False)
+    job = python_job_later._Job("j", "chat-1", 8, "promo video", 0.0)
+    text = asyncio.run(python_job_later._post(job, {"caller_person_id": 8}, "{}"))
+    assert not ran and text == "Your promo video is ready."
+    assert [m["content"] for m in load_messages("chat-1", db)] == [text]
+
+
+@pytest.mark.parametrize(
+    ("owner", "mail_private", "teammates_own", "principal", "shared", "expected"),
+    [
+        (8, False, False, False, False, True),   # their own chat
+        (1, False, False, False, True, True),    # shared with them
+        (1, False, False, False, False, False),  # unshared meanwhile
+        (1, True, False, True, True, False),     # read its owner's mail
+        (3, False, True, True, False, False),    # a teammate's own chat, not shared
+        (1, False, False, True, False, True),    # the principal in a chat that isn't a teammate's own
+        (None, False, False, True, False, False),  # an ownerless row is nobody's here
+    ],
+)
+def test_who_may_still_write_in_a_chat(
+    monkeypatch: pytest.MonkeyPatch, owner: Any, mail_private: bool, teammates_own: bool,
+    principal: bool, shared: bool, expected: bool,
+) -> None:
+    from openexecutive.api.routes import chat as chat_route
+    from openexecutive.memory import session_store
+    from openexecutive.people import store as people_store
+
+    monkeypatch.setattr(session_store, "get_session_owner", lambda sid: (True, owner))
+    monkeypatch.setattr(chat_route, "_mail_private", lambda sid: mail_private)
+    monkeypatch.setattr(chat_route, "_shared_space", lambda sid: False)
+    monkeypatch.setattr(chat_route, "_teammates_own", lambda o: teammates_own)
+    monkeypatch.setattr(people_store, "is_principal_or_self", lambda pid, o: principal)
+    monkeypatch.setattr(chat_route, "_shared_member", lambda sid, pid: shared)
+    assert chat_route.person_may_write("chat-1", 8) is expected

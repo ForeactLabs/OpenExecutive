@@ -358,10 +358,16 @@ async def _post(job: _Job, asker: dict[str, Any], reply: str) -> str:
     # who was speaking, and this one has no speaker.
     who = asker.get("caller_person_id")
     person = await asyncio.to_thread(_person, who)
-    if person is None or getattr(person, "archived", False) or getattr(person, "kind", "team") != "team":
-        # Whoever asked isn't on the team now (or couldn't be looked up): no
-        # turn runs for them, as a follow-up they queued wouldn't
-        # (``scheduler.runner``). The result goes up in plain words.
+    if (
+        person is None or getattr(person, "archived", False) or getattr(person, "kind", "team") != "team"
+        # The chat may have changed hands while the job ran (unshared, or
+        # it read its owner's mail): the same rule as a web turn's.
+        or not await asyncio.to_thread(_may_write, job.session_id, person.id)
+    ):
+        # Whoever asked isn't on the team now, may no longer write in this
+        # chat, or couldn't be looked up: no turn runs for them, as a
+        # follow-up they queued wouldn't (``scheduler.runner``). The result
+        # goes up in plain words.
         answer = _plain(job, reply)
         await asyncio.to_thread(_save_reply, job, answer, path)
         await _saved(job.session_id, path)
@@ -451,6 +457,12 @@ def _chat_now(session_id: str) -> tuple[bool, bool, bool, list[dict[str, Any]] |
     # Named as the web turn names them, so a line someone else wrote while
     # the job ran isn't read as the asker's own.
     return host, True, _former_member_spoke_last(rows, names, owner_id), _named_history(rows, names, owner_id)
+
+
+def _may_write(session_id: str, person_id: int) -> bool:
+    from openexecutive.api.routes.chat import person_may_write
+
+    return person_may_write(session_id, person_id)
 
 
 def _person(person_id: Any) -> Any:
