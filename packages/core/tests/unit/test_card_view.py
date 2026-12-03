@@ -72,11 +72,11 @@ def test_a_plan_in_its_own_words_says_do_it() -> None:
 
 
 def test_a_card_another_joined_says_do_it() -> None:
-    """It holds more than its own step, so its button names no single one."""
-    assert picks(view(occurrence_count=2, decision_instance_id=12, topic_tags=["decision_class:meeting_scheduling"]))[0][:2] == (
-        "approve", "Do it",
-    )
-    assert picks(view(occurrence_count=2, action_label="Email Dana"))[0][:2] == ("approve", "Email Dana")
+    """Its label is cleared when another joins, so it names no single step;
+    a meeting still says Book it, as it does in chat and the chat apps."""
+    assert picks(view(occurrence_count=2))[0][:2] == ("approve", "Do it")
+    booking = view(occurrence_count=2, decision_instance_id=12, topic_tags=["decision_class:meeting_scheduling"])
+    assert picks(booking)[0][:2] == ("approve", "Book it")
 
 
 def test_a_card_whose_text_cant_change_keeps_edit() -> None:

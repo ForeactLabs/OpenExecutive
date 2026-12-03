@@ -491,11 +491,10 @@ def card_view(
     # to approve. Only a meeting to book says its verb ("Book it", as its
     # card does in chat and in the chat apps): a plan in the Executive's own
     # words starts a turn, so a "Send" there would promise a send the tap
-    # itself does not make. A card another has joined (``one_card._join``)
-    # holds more than its own step, so it says Do it too.
+    # itself does not make. A card another has joined (``one_card._join``
+    # clears its label) says Do it the same way.
     label = (getattr(item, "action_label", "") or "").strip()
-    joined = int(getattr(item, "occurrence_count", 1) or 1) > 1
-    plain = BOOK if decision and BOOKING_TAG in tags and not joined else YES
+    plain = BOOK if decision and BOOKING_TAG in tags else YES
     approve = (
         ("Done" if handed_over else label or plain)
         if not no_approve and not artifact and not failed_run
