@@ -1781,7 +1781,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                   focusOffer.reply_id === msg.id && (
                     <FocusOfferCard
                       offer={focusOffer}
-                      onYes={() => void handleSend(focusOfferYesText(focusOffer), undefined, false, undefined, focusOffer.topic_id)}
+                      onYes={() => void handleSend(focusOfferYesText(focusOffer), undefined, true, undefined, focusOffer.topic_id)}
                       onNotNow={() => {
                         clearFocusOffer();
                         if (sessionId) void declineFocusOffer(sessionId, focusOffer.topic_id).catch(() => {});
