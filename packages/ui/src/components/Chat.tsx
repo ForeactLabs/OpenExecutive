@@ -1756,8 +1756,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                   paused={status.show}
                   actions={streamingActions.length > 0 ? streamingActions : undefined}
                   status={liveSlot ?? undefined}
-                  // A held step's card shows already; its Approve waits for the turn to end.
-                  lockApprove
+                  cardsShownBelow
                 />
               ) : (
                 liveSlot && (
@@ -1770,13 +1769,19 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                     <div className="flex-1 pt-1.5">
                       <div className="text-xs text-fg-muted mb-3 font-medium tracking-wide uppercase">{executiveName}</div>
                       {liveSlot}
-                      {/* A step that waits shows its card at once, before the
-                          reply has any words (the reply's own Message shows
-                          it from then on). */}
-                      {heldNow.length > 0 && <ChatActionCards ids={heldNow} lockApprove />}
                     </div>
                   </div>
                 )
+              )}
+              {/* A step that waits shows its card at once, before the reply
+                  has any words, and it stays put when they come: one place
+                  for both, lined up under the reply. Approve waits for the
+                  turn to end. */}
+              {heldNow.length > 0 && (streamingContent || liveSlot) && (
+                // The reply has no avatar column on a phone; the progress line's mark is always there.
+                <div className={`-mt-8 mb-8 ${streamingContent ? "sm:pl-11" : "pl-11"}`}>
+                  <ChatActionCards ids={heldNow} lockApprove />
+                </div>
               )}
 
               {stepsPanel}

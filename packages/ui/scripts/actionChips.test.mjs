@@ -105,4 +105,8 @@ test("a card shown while the turn still runs can't be approved until it ends", a
   );
   const chat = await src("Chat.tsx");
   assert.match(chat, /<ChatActionCards ids=\{heldNow\} lockApprove \/>/);
+  // One place for it before and after the reply's first words, so it
+  // isn't taken down and loaded again when they arrive.
+  assert.equal(chat.split("ids={heldNow}").length - 1, 1);
+  assert.match(chat, /isStreaming[\s\S]{0,400}cardsShownBelow/);
 });

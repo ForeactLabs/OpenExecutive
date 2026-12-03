@@ -70,8 +70,9 @@ interface MessageProps {
   // on from there (ChatHeldActionCard). Off while a turn runs.
   onApproveCard?: (id: number, input?: Record<string, string>) => Promise<void> | void;
   approveDisabled?: boolean;
-  // This reply is still streaming: its held cards show, without Approve yet.
-  lockApprove?: boolean;
+  // The chat shows this reply's cards itself, under it (a reply still
+  // streaming: the cards stay put from before its first words).
+  cardsShownBelow?: boolean;
 }
 
 // The small text buttons under a message (Copy, Try again, Edit).
@@ -302,7 +303,7 @@ export default function Message({
   memory,
   onApproveCard,
   approveDisabled,
-  lockApprove,
+  cardsShownBelow,
 }: MessageProps) {
   const executiveName = useExecutiveName();
   // Approval cards this reply left, shown under it (ActionCards).
@@ -428,7 +429,7 @@ export default function Message({
 
         {memory}
 
-        {cardIds.length > 0 && <ChatActionCards ids={cardIds} onApprove={onApproveCard} approveDisabled={approveDisabled} lockApprove={lockApprove} />}
+        {cardIds.length > 0 && !cardsShownBelow && <ChatActionCards ids={cardIds} onApprove={onApproveCard} approveDisabled={approveDisabled} />}
 
         {!isStreaming && chatDrafts.map((d) => <ChatDraftCard key={d.row} draft={d} />)}
 
