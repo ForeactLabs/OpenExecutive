@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -49,7 +49,7 @@ def test_a_brief_for_no_one_keeps_what_was_told(tmp_path: Path) -> None:
 def test_a_line_the_brief_left_out_stays_untold(tmp_path: Path) -> None:
     db = tmp_path / "br.db"
     _raise(db, "Jamie's contact name may be misspelled. Want me to change it?")
-    assert brief_requests.told_states(1, {}, "**Do today**\n1. Sign the lease.", db_path=db) == {}
+    assert "told" not in brief_requests.told_states(1, {}, "**Do today**\n1. Sign the lease.", db_path=db).values()
 
 
 def test_an_unrelated_brief_with_the_same_boilerplate_tells_nothing(tmp_path: Path) -> None:
@@ -60,7 +60,7 @@ def test_an_unrelated_brief_with_the_same_boilerplate_tells_nothing(tmp_path: Pa
         "- Sam said the launch post is flat. Want me to nudge him?\n"
         "- I can't confirm the search for venues ran. Want me to check?"
     )
-    assert brief_requests.told_states(1, {}, said, db_path=db) == {}
+    assert "told" not in brief_requests.told_states(1, {}, said, db_path=db).values()
 
 
 def test_a_short_line_can_be_told(tmp_path: Path) -> None:
@@ -74,7 +74,7 @@ def test_a_line_the_context_never_showed_stays_untold(tmp_path: Path) -> None:
     db = tmp_path / "br.db"
     _raise(db, "You said the Acme invoice was paid. Want me to close it?")
     said = "- The Acme invoice card is still open."
-    assert brief_requests.told_states(1, {}, said, rendered="NEEDS YOU: Acme invoice", db_path=db) == {}
+    assert "told" not in brief_requests.told_states(1, {}, said, rendered="NEEDS YOU: Acme invoice", db_path=db).values()
 
 
 def test_a_card_on_the_same_subject_doesnt_tell_the_line(tmp_path: Path) -> None:
@@ -83,7 +83,7 @@ def test_a_card_on_the_same_subject_doesnt_tell_the_line(tmp_path: Path) -> None
     rid = _raise(db, line)
     rendered = f"NEEDS YOU:\n- Vendor invoice from Acme is overdue (close it once paid)\n\nRAISE:\n- {line}"
     card_only = "**Needs you**\n1. Vendor invoice from Acme is overdue: close it once the payment clears."
-    assert brief_requests.told_states(1, {}, card_only, rendered=rendered, db_path=db) == {}
+    assert "told" not in brief_requests.told_states(1, {}, card_only, rendered=rendered, db_path=db).values()
     raised = card_only + "\n\nYou said the vendor invoice was handled. Should I close it?"
     assert brief_requests.told_states(1, {}, raised, rendered=rendered, db_path=db) == {
         brief_requests.ask_key(rid): "told"
@@ -121,7 +121,7 @@ def test_a_line_whose_words_are_all_on_a_card_is_told_when_asked(tmp_path: Path)
     rid = _raise(db, line)
     rendered = f"NEEDS YOU:\n- Vendor invoice overdue (needs: close it once paid)\n\nRAISE:\n- {line}"
     card_only = "1. Vendor invoice overdue: close it once paid."
-    assert brief_requests.told_states(1, {}, card_only, rendered=rendered, db_path=db) == {}
+    assert "told" not in brief_requests.told_states(1, {}, card_only, rendered=rendered, db_path=db).values()
     asked = card_only + "\nYou said the vendor invoice was paid, so should I close it?"
     assert brief_requests.told_states(1, {}, asked, rendered=rendered, db_path=db) == {
         brief_requests.ask_key(rid): "told"
@@ -147,26 +147,20 @@ def test_the_fingerprint_moves_only_for_a_line_to_tell(tmp_path: Path) -> None:
     )
     assert again is not None and brief_requests.in_force_key(1, db_path=db) != key
     assert rid != again.id
-    # A brief tells it, then it is taken back: the key stays where it was,
-    # not back to an older line.
-    told_key = brief_requests.in_force_key(1, db_path=db)
-    brief_requests.mark_told({brief_requests.ask_key(again.id): "told", "card:9": "x"}, db_path=db)
+    # A delivered brief had it in force, told or not, then it is taken back:
+    # the key stays where it was, not back to an older line, across briefs.
+    seen_key = brief_requests.in_force_key(1, db_path=db)
+    brief_requests.mark_seen(
+        {brief_requests.ask_key(again.id): brief_requests.SEEN, "card:9": "x"}, db_path=db
+    )
     assert brief_requests.remove(again.id, db_path=db)
-    assert brief_requests.in_force_key(1, db_path=db) == told_key
-    # In force when a brief was delivered, left out of it, then taken back:
-    # that brief's key holds it, so the key stays.
-    late = _raise(db, "You said the Lakeside deposit cleared. Want me to log it?")
-    delivered = datetime.now(UTC) + timedelta(seconds=1)
-    seen_key = brief_requests.in_force_key(1, since=delivered, db_path=db)
-    assert seen_key.endswith(str(late))
-    with patch.object(brief_requests, "_now", return_value=delivered + timedelta(hours=1)):
-        assert brief_requests.remove(late, db_path=db)
-    assert brief_requests.in_force_key(1, since=delivered, db_path=db) == seen_key
-    # Filed and taken back since that brief: still no news.
-    with patch.object(brief_requests, "_now", return_value=delivered + timedelta(hours=2)):
-        brief = _raise(db, "You said the Lakeside keys came back. Want me to note it?")
-        assert brief_requests.remove(brief, db_path=db)
-    assert brief_requests.in_force_key(1, since=delivered, db_path=db) == seen_key
+    assert brief_requests.in_force_key(1, db_path=db) == seen_key
+    brief_requests.mark_seen({}, db_path=db)  # the next brief has nothing of it
+    assert brief_requests.in_force_key(1, db_path=db) == seen_key
+    # Filed and taken back between two briefs: still no news.
+    brief = _raise(db, "You said the Lakeside keys came back. Want me to note it?")
+    assert brief_requests.remove(brief, db_path=db)
+    assert brief_requests.in_force_key(1, db_path=db) == seen_key
 
 
 def test_a_leave_out_line_is_never_told_away(tmp_path: Path) -> None:

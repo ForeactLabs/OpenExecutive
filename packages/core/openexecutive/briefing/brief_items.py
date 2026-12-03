@@ -247,9 +247,9 @@ def record(kind: str, states: dict[str, str], person_id: int | None = None) -> N
         return
     from openexecutive.briefing import brief_requests
 
-    # The raised lines it told stay counted in the brief's fingerprint even
-    # once taken back (brief_requests.in_force_key).
-    brief_requests.mark_told(states)
+    # The raised lines in force for it stay counted in the brief's
+    # fingerprint even once taken back (brief_requests.in_force_key).
+    brief_requests.mark_seen(states)
 
 
 def unchanged(key: str | None, state: str, told_items: dict[str, str] | None) -> bool:

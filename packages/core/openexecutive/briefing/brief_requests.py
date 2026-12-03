@@ -104,14 +104,14 @@ def _connect(db_path: Path | None) -> sqlite3.Connection:
         "  created_at TEXT NOT NULL,"
         "  expires_at TEXT NOT NULL,"
         "  removed_at TEXT,"
-        "  told_at TEXT"
+        "  seen_at TEXT"
         ")"
     )
     cols = {r[1] for r in conn.execute(f"PRAGMA table_info({TABLE})")}  # noqa: S608
-    if "told_at" not in cols:
-        # A line a delivered brief told (mark_told): taking it back later
-        # leaves it counted in in_force_key, so the key never goes back.
-        conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN told_at TEXT")  # noqa: S608
+    if "seen_at" not in cols:
+        # A line in force for a delivered brief (mark_seen): taking it back
+        # later leaves it counted in in_force_key, so the key never goes back.
+        conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN seen_at TEXT")  # noqa: S608
     return conn
 
 
@@ -258,9 +258,10 @@ def remove(request_id: int, *, db_path: Path | None = None) -> bool:
         conn.close()
 
 
-def mark_told(keys: Iterable[object] | None, *, db_path: Path | None = None) -> None:
+def mark_seen(keys: Iterable[object] | None, *, db_path: Path | None = None) -> None:
     """Note on each line whose :func:`ask_key` is in ``keys`` (a delivered
-    brief's items) that a brief told it. Never raises."""
+    brief's items: every line in force for it, told or not) that a
+    delivered brief had it. Never raises."""
     ids = [int(k[4:]) for k in keys or () if isinstance(k, str) and k.startswith("ask:") and k[4:].isdigit()]
     if not ids:
         return
@@ -271,7 +272,7 @@ def mark_told(keys: Iterable[object] | None, *, db_path: Path | None = None) -> 
         conn = _connect(db_path)
         try:
             conn.execute(
-                f"UPDATE {TABLE} SET told_at = ? WHERE told_at IS NULL AND id IN "  # noqa: S608
+                f"UPDATE {TABLE} SET seen_at = ? WHERE seen_at IS NULL AND id IN "  # noqa: S608
                 f"({','.join('?' * len(ids))})",
                 (_now().isoformat(), *ids),
             )
@@ -279,7 +280,12 @@ def mark_told(keys: Iterable[object] | None, *, db_path: Path | None = None) -> 
         finally:
             conn.close()
     except sqlite3.Error:
-        logger.warning("brief_requests: couldn't mark told", exc_info=True)
+        logger.warning("brief_requests: couldn't mark seen", exc_info=True)
+
+
+# A line's state in a brief's items: told, or in force but not yet told.
+TOLD = "told"
+SEEN = "seen"
 
 
 def ask_key(request_id: int) -> str:
@@ -307,7 +313,7 @@ def render_parts(
     rows = [
         r for r in active(now=now, db_path=db_path)
         if r.person_id == person_id
-        and (r.kind == KIND_LEAVE_OUT or ask_key(r.id) not in told_keys)
+        and (r.kind == KIND_LEAVE_OUT or told_keys.get(ask_key(r.id)) != TOLD)
     ]
     to_raise = [r for r in rows if r.kind == KIND_RAISE]
     fixed = [r for r in rows if r.kind == KIND_FIXED]
@@ -320,34 +326,27 @@ def render_parts(
     return raise_block, leave_block
 
 
-def in_force_key(
-    person_id: int | None, *, since: datetime | None = None, db_path: Path | None = None
-) -> str:
+def in_force_key(person_id: int | None, *, db_path: Path | None = None) -> str:
     """What a brief's fingerprint reads of ``person_id``'s lines: the newest
     one ever filed. A new line, or one filed again (a new id, the same
-    words), is news; one told, expiring or taken back is not. ``since`` is
-    when the last brief was delivered. Never raises."""
+    words), is news; one told, expiring or taken back is not. Never raises."""
     if person_id is None:
         return ""
     path = _db(db_path)
     if not path.exists():
         return ""
-    # No delivered brief yet: nothing taken back was in force for one.
-    cut = since.astimezone(UTC).isoformat() if since else ""
     try:
         conn = _connect(db_path)
         try:
             row = conn.execute(
                 # A leave-out line asks a brief to say less: never news.
                 # One filed and taken back between two briefs is not news
-                # either. One taken back after a brief told it, or after the
-                # last brief was delivered while it was in force, still
-                # counts, as does one that expired: the key a delivered brief
-                # holds doesn't go back to an older line.
+                # either. One a delivered brief had in force (mark_seen)
+                # still counts when taken back, as does one that expired:
+                # the key a delivered brief holds never goes back.
                 f"SELECT MAX(id) FROM {TABLE} WHERE person_id IS ? AND kind != ? "  # noqa: S608
-                "AND (removed_at IS NULL OR told_at IS NOT NULL "
-                "OR (created_at <= ? AND removed_at > ?))",
-                (person_id, KIND_LEAVE_OUT, cut, cut),
+                "AND (removed_at IS NULL OR seen_at IS NOT NULL)",
+                (person_id, KIND_LEAVE_OUT),
             ).fetchone()
         finally:
             conn.close()
@@ -415,11 +414,11 @@ def told_states(
     now: datetime | None = None,
     db_path: Path | None = None,
 ) -> dict[str, str]:
-    """The person's raised and put-right lines a delivered brief has told,
-    keyed by :func:`ask_key`, to keep with the brief's other items: one
-    told before (while it is still in force), and one the brief as ``said``
-    mentions. A line the brief left out stays untold, so the next one says
-    it. With ``rendered`` (the context the brief was written from), only a
+    """The person's raised and put-right lines in force for a brief, keyed
+    by :func:`ask_key`, to keep with the brief's other items: ``TOLD`` for
+    one told before (while it is still in force) and one the brief as
+    ``said`` mentions, ``SEEN`` for the rest. A line the brief left out stays
+    untold, so the next one says it. With ``rendered`` (the context the brief was written from), only a
     line that context showed: one filed while the brief was being written
     was never in front of it. Never raises."""
     if person_id is None:
@@ -432,8 +431,10 @@ def told_states(
             continue
         key = ask_key(r.id)
         shown = rendered is None or r.text in rendered
-        if key in (told or {}) or (shown and _told_in(r.text, said, rendered)):
-            out[key] = "told"
+        if (told or {}).get(key) == TOLD or (shown and _told_in(r.text, said, rendered)):
+            out[key] = TOLD
+        else:
+            out[key] = SEEN
     return out
 
 

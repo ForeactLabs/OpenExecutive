@@ -357,7 +357,7 @@ class MorningBriefWorkflow(Workflow):
         # The newest raised line, as the teammate brief does: a line filed on
         # a day nothing else changed is news; one told or expiring is not.
         raised_lines = (
-            await asyncio.to_thread(lambda: brief_requests.in_force_key(today_route.principal_id(), since=since))
+            await asyncio.to_thread(brief_requests.in_force_key, today_route.principal_id())
             if _private_ok() else ""
         )
         fingerprint = brief_state.build_brief_fingerprint(
