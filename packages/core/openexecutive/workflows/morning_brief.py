@@ -503,7 +503,12 @@ class MorningBriefWorkflow(Workflow):
         )
         # What this brief told: what its context showed and the brief itself
         # mentions, so an item cut by a list's limit, the word limit or
-        # grounding stays news for the next one.
+        # grounding stays news for the next one. The lines raised from their
+        # chats it told: said once.
+        asks = await asyncio.to_thread(
+            brief_requests.told_states,
+            today_route.principal_id() if private_ok else None, told, artifact_text, rendered=rendered,
+        )
         yield WorkflowEvent(
             type="result",
             data={
@@ -513,11 +518,7 @@ class MorningBriefWorkflow(Workflow):
                 "private_to_principal": private_used,
                 "brief_items": {
                     **brief_items.item_states(today_data, rendered, told, artifact_text),
-                    # The lines raised from their chats it told: said once.
-                    **brief_requests.told_states(
-                        today_route.principal_id() if private_ok else None, told, artifact_text,
-                        rendered=rendered,
-                    ),
+                    **asks,
                 },
             },
         )

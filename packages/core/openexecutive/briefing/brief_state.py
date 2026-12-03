@@ -467,8 +467,8 @@ MOVE_WORDS: dict[str, str] = {
     "nudge": "I plan to remind whoever it waits on",
     "draft": "I plan to draft the reply",
     "suggest_workflow": "I plan to suggest a workflow for it",
-    "merge": "it repeats another card",
-    "close": "it looks no longer needed",
+    "merge": "I plan to merge it with the card it repeats",
+    "close": "I plan to close it, as it looks no longer needed",
 }
 
 

@@ -401,3 +401,9 @@ def test_an_escalated_card_is_the_readers_decision_not_my_next_step() -> None:
     text = render_briefing_context(period_label="2026-09-11", today_data=today, activity=[], since=since)
     assert "- item 1 (needs the reader's decision)" in text
     assert "my next step" not in text
+
+
+def test_every_next_step_is_a_plan() -> None:
+    from openexecutive.briefing.brief_state import MOVE_WORDS
+
+    assert all(words.startswith("I plan to") for words in MOVE_WORDS.values())

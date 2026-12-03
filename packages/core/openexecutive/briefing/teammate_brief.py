@@ -127,7 +127,8 @@ async def write(person: Person, now: datetime | None = None) -> TeammateBrief | 
     activity = await asyncio.to_thread(_activity, pid, since, departments)
     handled = brief_state.handled_since(since, owned_by=pid)
     told = await asyncio.to_thread(brief_items.told, KIND, pid)
-    raise_block, _ = render_parts(pid, told=told)
+    raise_block, _ = await asyncio.to_thread(render_parts, pid, told=told)
+    in_force, _ = await asyncio.to_thread(render_parts, pid)
     at_risk = [d for d in data["departments"] if d.get("at_risk_count") or d.get("off_track_count")]
     if not (data["proposals"] or at_risk or activity or handled or raise_block):
         return None  # nothing on their plate: no message
@@ -136,7 +137,7 @@ async def write(person: Person, now: datetime | None = None) -> TeammateBrief | 
         today_data=data, activity=activity, handled=handled, since=since, mode="team",
         # Every line in force, told or not: a line told yesterday leaving
         # the block is not news.
-        teammate_changes=render_parts(pid)[0],
+        teammate_changes=in_force,
     )
     previous = brief_state.last_delivered(kind)
     if previous is not None and previous.input_hash == fingerprint:
@@ -178,12 +179,10 @@ async def write(person: Person, now: datetime | None = None) -> TeammateBrief | 
     text = brief_items.drop_empty_lines(text)
     text = keep_app_links(await asyncio.to_thread(name_cards_for, text, pid))
     text = drop_misplaced_card_links(text, card_words(data["proposals"]))
+    asks = await asyncio.to_thread(brief_requests.told_states, pid, told, text, rendered=rendered)
     return TeammateBrief(
         text=text, fingerprint=fingerprint,
-        items={
-            **brief_items.item_states(data, rendered, told, text),
-            **brief_requests.told_states(pid, told, text, rendered=rendered),
-        },
+        items={**brief_items.item_states(data, rendered, told, text), **asks},
     )
 
 

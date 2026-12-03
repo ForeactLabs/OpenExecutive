@@ -172,8 +172,9 @@ CARD_OWNER_RULE = (
 # came back with a name guessed, and a five-day-old "on our daily tomorrow"
 # as today's meeting.
 NOTES_RULE = (
-    "A line under FROM YOUR NOTES marked 'don't guess who' names nobody: "
-    "never say who 'him', 'her' or 'them' is; keep the reader's own words. A note marked 'ask if it happened' is "
+    "A line under FROM YOUR NOTES marked 'don't guess who' has no one on "
+    "record: keep every name the note gives, add none it doesn't, and never "
+    "say who an unnamed 'him', 'her' or 'them' is; keep the reader's own words. A note marked 'ask if it happened' is "
     "past its date: ask whether it happened, with the day it was noted, "
     "and never tie it to a meeting on today's calendar."
 )
