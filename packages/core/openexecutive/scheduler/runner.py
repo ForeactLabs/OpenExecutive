@@ -1835,7 +1835,7 @@ async def _run_teammate_followup(
                 # What it tried to send them is the message; its reply then
                 # only says it did.
                 if session.messages_for_person:
-                    text = session.messages_for_person[-1]
+                    text = "\n\n".join(dict.fromkeys(session.messages_for_person))
                 if not text:
                     raise RuntimeError("the Executive wrote no message")
                 delivery = await _send_on_plan(creator, [action.channel], text, label="Follow-up")

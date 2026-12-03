@@ -34,7 +34,8 @@ _DM_TOOLS: dict[str, tuple[str, str]] = {
 
 _KEPT_NOTE = (
     "This is the message to {name}: it is sent to them once, when this run "
-    "ends, so it is not sent again here. Reply with it as your answer."
+    "ends, together with anything else you send them on this run, so it is "
+    "not sent again here. Reply with it as your answer."
 )
 
 
@@ -69,9 +70,10 @@ def _names_them(tool: str, tool_input: dict[str, Any], person: Any) -> bool:
             return True
         from openexecutive.people.store import get_person
 
-        # An id on nobody: on this run the one person it can mean is them.
-        other = get_person(person_id)
-        return other is None or bool(getattr(other, "archived", False))
+        # An id on nobody (the lab saw person_id 0): on this run the one person
+        # it can mean is them, and passed on it would only become a card. A
+        # real person, archived or not, is someone else: the tool answers.
+        return get_person(person_id) is None
     key, attr = _DM_TOOLS[tool]
     own = str(getattr(person, attr, None) or "").strip()
     return bool(own) and str(tool_input.get(key) or "").strip() == own

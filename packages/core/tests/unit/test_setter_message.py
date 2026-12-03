@@ -225,3 +225,24 @@ def test_an_artifact_that_cant_be_read_goes_to_the_tool(roster: SimpleNamespace)
         }))
     inner.assert_called_once()
     assert session.messages_for_person == []
+
+
+def test_an_archived_person_is_someone_else(roster: SimpleNamespace) -> None:
+    people_store.archive_person(roster.sam.id)
+    session = _session(roster.morgan.id)
+    inner = _inner()
+    handlers = setter_message.handlers_for({"message_person": inner}, session)
+    asyncio.run(handlers["message_person"]({"person_id": roster.sam.id, "text": "Hi Sam"}))
+    inner.assert_called_once()
+
+
+def test_every_send_to_them_goes_in_the_one_message(roster: SimpleNamespace) -> None:
+    action_id = _followup(roster.morgan.id, "morgan@co.example")
+
+    async def chat(self: Any, *, user_message: str, session: Session, **_: Any) -> str:
+        session.messages_for_person.extend(["Inbox: nothing from Sam.", "Calendar: setup Tue 2 pm.", "Inbox: nothing from Sam."])
+        return "Done."
+
+    send = _fire(action_id, chat)
+    send.assert_called_once()
+    assert send.call_args.args[2] == "Inbox: nothing from Sam.\n\nCalendar: setup Tue 2 pm."
