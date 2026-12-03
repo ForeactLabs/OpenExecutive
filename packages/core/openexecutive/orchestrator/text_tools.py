@@ -480,8 +480,8 @@ def replying_to(tool_input: dict[str, Any]) -> list[int]:
 def seen_upto(tool_input: dict[str, Any]) -> int | None:
     """The id of the latest kept text in the conversation a ``send_text``
     goes to, as the reply is held: what came after it is news the reply
-    never saw (``since_held``). None when the conversation isn't this
-    turn's person's or has no kept text. Never raises."""
+    never saw (``since_held``); 0 when none is kept. None when the
+    conversation isn't this turn's person's. Never raises."""
     conversation_id = str(tool_input.get("conversation_id") or "").strip()
     if not conversation_id:
         return None
@@ -493,8 +493,9 @@ def seen_upto(tool_input: dict[str, Any]) -> int | None:
 
         # By id, the order texts were kept in, as ``since_held`` reads it:
         # a text told late with an earlier time is still one the reply saw.
+        # None kept (tidied away): every text from now on is news.
         kept = texts.texts(conv.id)
-        return max(t.id for t in kept) if kept else None
+        return max(t.id for t in kept) if kept else 0
     except Exception:
         logger.debug("text_tools: couldn't read the latest text", exc_info=True)
         return None

@@ -755,6 +755,25 @@ def test_a_text_told_late_or_found_on_a_scroll_back_is_not_since_then(
     assert text_tools.since_held(owner, conv.id, seen) == "Never mind, sorted"
 
 
+def test_a_reply_held_with_no_text_kept_still_shows_what_comes_after(
+    ids: dict[str, int], as_turn_for: Any,
+) -> None:
+    """Its texts tidied away, the conversation is still theirs: anything
+    that comes in after the hold is Since then."""
+    owner = ids["principal"]
+    _on(owner)
+    tx.record(owner, [_item("a", text="Lunch?")])
+    (conv,) = tx.conversations(owner)
+    with tx._connect() as conn:
+        conn.execute(f"DELETE FROM {tx.TEXTS_TABLE} WHERE conversation_id=?", (conv.id,))
+    as_turn_for(owner)
+    seen = text_tools.seen_upto({"conversation_id": conv.id})
+    assert seen == 0
+    assert text_tools.since_held(owner, conv.id, seen) == ""
+    tx.record(owner, [_item("b", text="Don't send that", at=NOW + timedelta(minutes=1))])
+    assert text_tools.since_held(owner, conv.id, seen) == "Don't send that"
+
+
 def test_a_chat_app_card_drawn_before_a_new_text_is_shown_again_not_carried_out() -> None:
     """What they wrote isn't part of a chat-app card's version (it goes as
     the kept texts do); what came in after the hold is, so a tap on a card
