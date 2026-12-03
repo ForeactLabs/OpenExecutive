@@ -62,11 +62,15 @@ export default function ChatHeldActionCard({
   id,
   onApprove,
   approveDisabled = false,
+  lockApprove = false,
 }: {
   id: number;
   // Resolves once the chat's turn has ended (or nothing was sent).
   onApprove?: (id: number, input?: Record<string, string>) => Promise<void> | void;
   approveDisabled?: boolean;
+  // The turn that held this step is still running: no Approve yet, with or
+  // without a chat handler (``approveDisabled`` only stops one through the chat).
+  lockApprove?: boolean;
 }) {
   const [instance, setInstance] = useState<DecisionInstance | null>(null);
   // Approve went to the chat, which carries on from it.
@@ -94,7 +98,7 @@ export default function ChatHeldActionCard({
   // card as the server has it now (done, or still waiting when it was
   // refused or nothing was sent), so it never stays "Approved" on a guess.
   const viaChat = async (input?: Record<string, string>) => {
-    if (!onApprove || approveDisabled) return;
+    if (!onApprove || approveDisabled || lockApprove) return;
     setHanded(true);
     setEditing(false);
     let now: DecisionInstance | null = null;
@@ -148,7 +152,7 @@ export default function ChatHeldActionCard({
           id={instance.id}
           fields={payload.fields}
           yes={payload.yes}
-          busy={busy !== null || (onApprove !== undefined && approveDisabled)}
+          busy={busy !== null || lockApprove || (onApprove !== undefined && approveDisabled)}
           onCancel={() => setEditing(false)}
           onApprove={(changed) => {
             const input = Object.keys(changed).length > 0 ? changed : undefined;
@@ -187,12 +191,12 @@ export default function ChatHeldActionCard({
               }
               void act("Doing it…", () => approveDecision(instance.id));
             }}
-            disabled={busy !== null || (onApprove !== undefined && approveDisabled)}
+            disabled={busy !== null || lockApprove || (onApprove !== undefined && approveDisabled)}
           >
             {busy ?? payload.yes}
           </Button>
           {payload.fields.length > 0 && (
-            <Button variant="secondary" onClick={() => setEditing(true)} disabled={busy !== null}>
+            <Button variant="secondary" onClick={() => setEditing(true)} disabled={busy !== null || lockApprove}>
               Edit
             </Button>
           )}
