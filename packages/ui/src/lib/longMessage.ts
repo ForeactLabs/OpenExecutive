@@ -16,7 +16,7 @@ export interface LongMessage {
 }
 
 export function longMessage(text: string): LongMessage {
-  const trimmed = text.replace(/\s+$/, "");
+  const trimmed = text.trimEnd();
   const lines = trimmed ? trimmed.split(/\r\n|\r|\n/).length : 0;
   return { folds: lines > FOLD_LINES || trimmed.length > FOLD_CHARS, lines };
 }
