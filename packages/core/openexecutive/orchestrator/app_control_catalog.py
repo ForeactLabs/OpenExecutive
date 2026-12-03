@@ -28,6 +28,7 @@ from functools import partial
 from typing import Any
 
 from openexecutive.memory import workspace_settings
+from openexecutive.memory.chat_topics import MAX_NOTES_CHARS as _NOTES_MAX
 from openexecutive.orchestrator.app_control import (
     Action,
     Item,
@@ -270,35 +271,39 @@ async def _set_focus(request: Any, topic_id: str, focus: bool) -> str:
 async def _focus_area(request: Any, topic_id: str) -> Any:
     from openexecutive.api.routes import sessions
 
-    tid = await _topic_id(request, topic_id)
-    area = await _call(sessions.get_focus_area, tid, request)
-    if not area.focus:
-        # Notes, documents and people are what a focus area is: giving a plain
-        # topic one makes it a focus area, as asked, so its chats read them.
-        area = await _call(sessions.update_focus_area, tid, sessions.FocusAreaUpdate(focus=True), request)
-    return area
+    return await _call(sessions.get_focus_area, await _topic_id(request, topic_id), request)
 
 
-async def _update_focus_area(request: Any, area: Any, body: Any) -> Any:
+async def _update_focus_area(request: Any, area: Any, promote: bool = False, **change: Any) -> Any:
+    """One PATCH, so a refused input changes nothing. ``promote``: notes,
+    documents and people are what a focus area is, so adding them to a plain
+    topic makes it one, in the same write, so its chats read them. Taking
+    something off never does."""
     from openexecutive.api.routes import sessions
 
-    return await _call(sessions.update_focus_area, area.id, body, request)
+    if promote and not area.focus:
+        change["focus"] = True
+    return await _call(sessions.update_focus_area, area.id, sessions.FocusAreaUpdate(**change), request)
 
 
 async def _add_focus_notes(request: Any, topic_id: str, value: str) -> str:
-    from openexecutive.api.routes import sessions
-
     area = await _focus_area(request, topic_id)
+    from openexecutive.memory import chat_topics
+
     notes = "\n\n".join(n for n in (area.notes.strip(), value.strip()) if n)
-    await _update_focus_area(request, area, sessions.FocusAreaUpdate(notes=notes))
+    # set_notes cuts at the limit, which would drop what was just added.
+    if len(notes) > max(chat_topics.MAX_NOTES_CHARS, len(area.notes)):
+        raise Refused(
+            f"The notes on {_q(area.name)} have no room for that. Replace them with a shorter version "
+            "(replace_focus_area_notes) that keeps what still matters."
+        )
+    await _update_focus_area(request, area, promote=True, notes=notes)
     return f"Added notes to {_q(area.name)}"
 
 
 async def _set_focus_notes(request: Any, topic_id: str, value: str) -> str:
-    from openexecutive.api.routes import sessions
-
     area = await _focus_area(request, topic_id)
-    await _update_focus_area(request, area, sessions.FocusAreaUpdate(notes=value))
+    await _update_focus_area(request, area, promote=True, notes=value)
     return f"Changed the notes on {_q(area.name)}"
 
 
@@ -326,19 +331,16 @@ def _focus_person(request: Any, name: str) -> Any:
 
 
 async def _add_focus_person(request: Any, topic_id: str, value: str) -> str:
-    from openexecutive.api.routes import sessions
 
     area = await _focus_area(request, topic_id)
     person = await asyncio.to_thread(_focus_person, request, value)
     ids = [p.id for p in area.people]
-    if person.id not in ids:
-        ids.append(person.id)
-        await _update_focus_area(request, area, sessions.FocusAreaUpdate(people=ids))
+    if person.id not in ids or not area.focus:
+        await _update_focus_area(request, area, promote=True, people=sorted({*ids, person.id}))
     return f"Added {person.full_name} to {_q(area.name)}"
 
 
 async def _remove_focus_person(request: Any, topic_id: str, value: str) -> str:
-    from openexecutive.api.routes import sessions
 
     area = await _focus_area(request, topic_id)
     wanted = " ".join(value.lower().split())
@@ -347,30 +349,28 @@ async def _remove_focus_person(request: Any, topic_id: str, value: str) -> str:
         on = ", ".join(p.name for p in area.people) or "nobody"
         raise Refused(f"Say which person to take off {_q(area.name)}. It has {on}.")
     ids = [p.id for p in area.people if p.id != gone[0].id]
-    await _update_focus_area(request, area, sessions.FocusAreaUpdate(people=ids))
+    await _update_focus_area(request, area, people=ids)
     return f"Took {gone[0].name} off {_q(area.name)}"
 
 
 async def _add_focus_file(request: Any, topic_id: str, value: str) -> str:
-    from openexecutive.api.routes import sessions
 
     area = await _focus_area(request, topic_id)
     files = [f.filename for f in area.files]
-    if value not in files:
-        files.append(value)
-        # The route checks it is one of the company's documents.
-        await _update_focus_area(request, area, sessions.FocusAreaUpdate(files=files))
+    if value not in files or not area.focus:
+        # The route checks it is one of the company's documents before it
+        # writes anything.
+        await _update_focus_area(request, area, promote=True, files=[*files, value] if value not in files else files)
     return f"Added {_q(value)} to {_q(area.name)}"
 
 
 async def _remove_focus_file(request: Any, topic_id: str, value: str) -> str:
-    from openexecutive.api.routes import sessions
 
     area = await _focus_area(request, topic_id)
     files = [f.filename for f in area.files]
     if value not in files:
         raise Refused(f"{_q(area.name)} has no document called {_q(value)}. It has {', '.join(files) or 'none'}.")
-    await _update_focus_area(request, area, sessions.FocusAreaUpdate(files=[f for f in files if f != value]))
+    await _update_focus_area(request, area, files=[f for f in files if f != value])
     return f"Took {_q(value)} off {_q(area.name)}"
 
 
@@ -1195,9 +1195,9 @@ _ACTIONS = (
            _fixed(_set_focus, False)),
     Action("add_focus_area_notes", "topic",
            "Add to a focus area's notes, what its chats keep in mind (a plain topic becomes a focus area)",
-           _add_focus_notes, value="the notes to add"),
+           _add_focus_notes, value="the notes to add", long_value=_NOTES_MAX),
     Action("replace_focus_area_notes", "topic", "Replace a focus area's notes", _set_focus_notes,
-           value="the whole new notes"),
+           value="the whole new notes", long_value=_NOTES_MAX),
     Action("add_person_to_focus_area", "topic", "Add someone on People to a focus area", _add_focus_person,
            value="the person's name"),
     Action("remove_person_from_focus_area", "topic", "Take someone off a focus area", _remove_focus_person,

@@ -585,6 +585,21 @@ def test_a_topic_made_by_mistake_becomes_a_focus_area(roster: dict[str, Any]) ->
     assert out["status"] == "done", out
     area = chat_topics.focus_area(owner.id, int(tid))
     assert area is not None and area["focus"] and area["chat_count"] == 1
+    # Notes with no room left say so rather than report what was cut.
+    full = "Gate code\n" + "x" * (chat_topics.MAX_NOTES_CHARS - 10)
+    out = _run(app_control.handle_do_in_app, {"action": "replace_focus_area_notes", "id": tid, "value": full}, session)
+    assert out["status"] == "done", out
+    out = _run(app_control.handle_do_in_app, {"action": "add_focus_area_notes", "id": tid, "value": "more"}, session)
+    assert out.get("status") != "done", out
+    assert (chat_topics.focus_area(owner.id, int(tid)) or {})["notes"] == full
+    # A refused input, or taking something off, leaves a plain topic plain.
+    _run(app_control.handle_do_in_app, {"action": "make_focus_area_a_topic", "id": tid}, session)
+    for action, value in (("add_person_to_focus_area", "Nobody"), ("add_document_to_focus_area", "nope.pdf"),
+                          ("remove_document_from_focus_area", "nope.pdf"),
+                          ("remove_person_from_focus_area", "Ben")):
+        out = _run(app_control.handle_do_in_app, {"action": action, "id": tid, "value": value}, session)
+        assert out.get("status") != "done", (action, out)
+        assert not (chat_topics.focus_area(owner.id, int(tid)) or {})["focus"], action
 
 
 def test_a_teammate_cannot_name_a_contact_on_their_focus_area(roster: dict[str, Any]) -> None:
