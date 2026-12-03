@@ -526,9 +526,11 @@ def _stuck(job_id: str) -> None:
 
 
 def _save_reply(job: _Job, text: str, path: Path) -> None:
-    """Save the reply in the chat and clear the job's row, in one go on one
-    thread: a shutdown while it is being awaited can't leave a posted result
-    on its row, for ``recover`` to post again."""
+    """Save the reply in the chat, then clear the job's row, on one thread:
+    a shutdown while it is awaited can't stop between the two and leave a
+    posted result on its row for ``recover`` to post again. (A delete that
+    fails right after the save leaves the row; the next start then posts
+    the result once more in plain words.)"""
     from openexecutive.memory.session_store import save_message
 
     save_message(job.session_id, "assistant", text, path)

@@ -6,6 +6,7 @@ import { getRunningJobs, type RunningJob } from "@/lib/api";
 
 // How often a chat with a job still running asks whether it is done.
 const POLL_MS = 10_000;
+const MAX_RETRY_MS = 60_000;
 
 /** "1:12" from seconds. */
 export function elapsedLabel(seconds: number): string {
@@ -46,14 +47,18 @@ export function RunningJobs({
     if (!sessionId) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let misses = 0;
     const check = async () => {
       const listed = await getRunningJobs(sessionId);
       if (cancelled) return;
       if (listed === null) {
-        // Couldn't ask just now: keep what is shown and ask again.
-        if (hadJobs.current) timer = setTimeout(check, POLL_MS);
+        // Couldn't ask just now (a restart, say): keep what is shown and ask
+        // again, a little later each time.
+        misses += 1;
+        timer = setTimeout(check, Math.min(POLL_MS * 2 ** misses, MAX_RETRY_MS));
         return;
       }
+      misses = 0;
       setFound({ sessionId, jobs: listed });
       if (hadJobs.current && listed.length === 0) finished.current();
       hadJobs.current = listed.length > 0;
