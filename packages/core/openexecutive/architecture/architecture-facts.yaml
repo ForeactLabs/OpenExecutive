@@ -2797,7 +2797,9 @@ memory:
     in the owner's own chat, when the chat's topic is one the model made and
     has 3 chats they wrote in, on 2 different days, one active in the last 14
     days; at most one offer a week, each topic once (focus_offers table; Not
-    now or moving on ends it). Yes sends focus_offer_topic_id with a chat
+    now or moving on ends it). An offer counts from when the chat shows it
+    (focus-offer/seen); until then it moves on to the latest reply, so one
+    fetched and dropped before it rendered costs nothing. Yes sends focus_offer_topic_id with a chat
     message; that turn alone reads a <focus_offer> block (user turn, own chat
     only) with the topic id and each chat's first ask and last answer, and the
     Executive makes it with the do_in_app actions above, under Approvals. Why -

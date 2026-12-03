@@ -843,6 +843,23 @@ def get_focus_offer(session_id: str, reply_id: int, request: Request) -> FocusOf
     return FocusOffer(**found) if found else None
 
 
+class FocusOfferSeen(BaseModel):
+    topic_id: int
+    reply_id: int
+
+
+@router.post("/sessions/{session_id:session}/focus-offer/seen", status_code=status.HTTP_204_NO_CONTENT)
+def see_focus_offer(session_id: str, body: FocusOfferSeen, request: Request) -> Response:
+    """The chat showed the owner's offer: from now on it counts, and carrying
+    on past it ends it."""
+    caller = _require_owner(request, session_id)
+    from openexecutive.memory import focus_offer
+
+    if not focus_offer.seen(caller, body.topic_id, body.reply_id):
+        raise HTTPException(status_code=404, detail="Offer not found")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post("/sessions/{session_id:session}/focus-offer/not-now", status_code=status.HTTP_204_NO_CONTENT)
 def decline_focus_offer(session_id: str, body: FocusOfferAnswer, request: Request) -> Response:
     """The owner said "Not now": the offer on that topic doesn't come back."""

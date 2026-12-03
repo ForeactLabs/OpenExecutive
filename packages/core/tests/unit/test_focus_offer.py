@@ -85,11 +85,16 @@ def test_offers_once_a_topic_has_chats_on_different_days(db: Path, people: dict[
     offer = focus_offer.offer_for("c3", alex, reply, now=NOW, db_path=db)
     assert offer is not None
     assert (offer["name"], offer["chats"], offer["since"]) == ("Cruise booking", 3, "2026-11-30")
-    # The same reply shows it again (a reload); another reply doesn't.
-    assert focus_offer.offer_for("c3", alex, reply, now=NOW, db_path=db) == offer
+    # Not shown yet (dropped before it rendered): it moves to the latest reply.
     newer = session_store.save_message("c3", "assistant", "more", db_path=db)
+    moved = focus_offer.offer_for("c3", alex, newer, now=NOW, db_path=db)
+    assert moved is not None and moved["reply_id"] == newer
+    # Once shown, the same reply shows it again (a reload); another doesn't.
+    assert focus_offer.seen(alex, offer["topic_id"], newer, now=NOW, db_path=db)
+    assert focus_offer.offer_for("c3", alex, newer, now=NOW, db_path=db) == moved
+    newest = session_store.save_message("c3", "assistant", "again", db_path=db)
+    assert focus_offer.offer_for("c3", alex, newest, now=NOW, db_path=db) is None
     assert focus_offer.offer_for("c3", alex, newer, now=NOW, db_path=db) is None
-    assert focus_offer.offer_for("c3", alex, reply, now=NOW, db_path=db) is None
 
 
 def test_no_offer_for_one_day_old_chats_or_chats_they_never_wrote_in(db: Path, people: dict[str, int]) -> None:
@@ -126,6 +131,12 @@ def test_one_offer_a_week_and_not_now_is_for_good(db: Path, people: dict[str, in
     _chat(db, "d1", alex, "Holiday meal", NOW - timedelta(days=3))
     _chat(db, "d2", alex, "Holiday meal", NOW - timedelta(days=2))
     other = _chat(db, "d3", alex, "Holiday meal", NOW - timedelta(days=1))
+    # An offer nobody saw doesn't count towards the one a week.
+    assert focus_offer.offer_for("d3", alex, other, now=NOW, db_path=db) is not None
+    assert focus_offer.seen(alex, offer["topic_id"], reply, now=NOW, db_path=db)
+    with episodic._get_conn(db) as conn:
+        conn.execute("DELETE FROM focus_offers WHERE topic_id != ?", (offer["topic_id"],))
+    other = session_store.save_message("d3", "assistant", "next", db_path=db)
     assert focus_offer.offer_for("d3", alex, other, now=NOW, db_path=db) is None
     later = NOW + timedelta(days=8)
     assert focus_offer.offer_for("d3", alex, other, now=later, db_path=db) is not None
@@ -160,6 +171,9 @@ def test_routes_show_and_decline_the_offer(
     assert res.status_code == 200 and res.json()["name"] == "Cruise booking"
     assert client.get(f"/sessions/c3/focus-offer?reply_id={reply}", headers=SABIN).status_code == 404
     topic = res.json()["topic_id"]
+    seen = {"topic_id": topic, "reply_id": reply}
+    assert client.post("/sessions/c3/focus-offer/seen", json=seen, headers=SABIN).status_code == 404
+    assert client.post("/sessions/c3/focus-offer/seen", json=seen, headers=ALEX).status_code == 204
     assert client.post("/sessions/c3/focus-offer/not-now", json={"topic_id": topic}, headers=ALEX).status_code == 204
     assert client.get(f"/sessions/c3/focus-offer?reply_id={reply}", headers=ALEX).json() is None
     missing = client.post("/sessions/c3/focus-offer/not-now", json={"topic_id": topic + 99}, headers=ALEX)

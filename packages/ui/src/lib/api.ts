@@ -1755,6 +1755,16 @@ export async function getFocusOffer(
   return body && typeof body.topic_id === "number" ? body : null;
 }
 
+/** The chat showed the offer: from now on it counts, and carrying on past
+ *  it ends it. */
+export async function seeFocusOffer(sessionId: string, topicId: number, replyId: number): Promise<void> {
+  await fetch(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/focus-offer/seen`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ topic_id: topicId, reply_id: replyId }),
+  });
+}
+
 /** "Not now": the offer on that topic doesn't come back. */
 export async function declineFocusOffer(sessionId: string, topicId: number): Promise<void> {
   await fetch(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/focus-offer/not-now`, {

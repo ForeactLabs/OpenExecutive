@@ -43,6 +43,7 @@ import {
   getFollowupSuggestion,
   getFocusOffer,
   declineFocusOffer,
+  seeFocusOffer,
   type FocusOffer,
   getSession,
   moveToNewChat,
@@ -447,7 +448,11 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     focusOfferCtrlRef.current = ctrl;
     getFocusOffer(id, replyId, ctrl.signal)
       .then((offer) => {
-        if (focusOfferCtrlRef.current === ctrl && offer) setFocusOfferOf({ sessionId: id, offer });
+        if (focusOfferCtrlRef.current !== ctrl || !offer) return;
+        setFocusOfferOf({ sessionId: id, offer });
+        // It counts from here: one fetched and dropped before it showed
+        // (a message sent straight away) costs nothing.
+        void seeFocusOffer(id, offer.topic_id, offer.reply_id).catch(() => {});
       })
       .catch(() => {});
   }

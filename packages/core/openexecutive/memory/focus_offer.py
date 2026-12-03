@@ -14,10 +14,12 @@ When it offers:
   days, with one of them active in the last ``WINDOW_DAYS`` days;
 - they had no offer in the last ``QUIET_DAYS`` days.
 
-Each topic is offered once. "Not now", or leaving the offer, means it never
-asks about that topic again; they can still ask for a focus area any time.
-An offer stays on the reply it came with until they answer it or the chat
-moves on.
+Each topic is offered once. "Not now", or carrying on past the offer once
+it was on screen, means it never asks about that topic again; they can still
+ask for a focus area any time. An offer counts from when the chat shows it
+(``seen``): until then it moves on to the latest reply, so one fetched and
+dropped before it rendered costs nothing, and only shown offers count
+towards the one a week.
 
 On yes the turn reads ``yes_context``: the topic and what its chats were
 about, so the Executive can write the description and pick the people and
@@ -61,7 +63,7 @@ def _ensure(conn: Any) -> None:
             topic_id         INTEGER NOT NULL,
             session_id       TEXT NOT NULL,
             reply_id         INTEGER NOT NULL,
-            offered_at       TEXT NOT NULL,
+            offered_at       TEXT,
             answer           TEXT,
             answered_at      TEXT,
             PRIMARY KEY (owner_person_id, topic_id)
@@ -105,7 +107,9 @@ def offer_for(
     """The offer to show under ``reply_id`` in the owner's chat, or None.
 
     The first time a topic qualifies the offer is recorded against this
-    reply, so it shows again on that same reply (a reload) and nowhere else.
+    reply. Until the chat shows it (``seen``) it moves on to whichever reply
+    is the latest; once shown, it comes back on that same reply (a reload)
+    and nowhere else.
     """
     now = now or _now()
     if ":" in session_id:
@@ -130,19 +134,32 @@ def offer_for(
         ).fetchone()
         if latest is None or latest["id"] != reply_id:
             return None
+        # Shown offers on other topics in the last week (one a week).
+        recent = conn.execute(
+            "SELECT 1 FROM focus_offers WHERE owner_person_id = ? AND topic_id != ? AND offered_at >= ?",
+            (owner, topic["id"], _iso(now - timedelta(days=QUIET_DAYS))),
+        ).fetchone()
         made = conn.execute(
-            "SELECT session_id, reply_id, answer FROM focus_offers WHERE owner_person_id = ? AND topic_id = ?",
+            "SELECT session_id, reply_id, answer, offered_at FROM focus_offers "
+            "WHERE owner_person_id = ? AND topic_id = ?",
             (owner, topic["id"]),
         ).fetchone()
         if made is not None:
-            if made["answer"] is None and made["session_id"] == session_id and made["reply_id"] == reply_id:
-                chats = _written_chats(conn, owner, int(topic["id"]))
-                return _as_offer(topic, chats, reply_id) if chats else None
-            return None
-        recent = conn.execute(
-            "SELECT 1 FROM focus_offers WHERE owner_person_id = ? AND offered_at >= ?",
-            (owner, _iso(now - timedelta(days=QUIET_DAYS))),
-        ).fetchone()
+            if made["answer"] is not None:
+                return None
+            if made["offered_at"] is not None:
+                if (made["session_id"], made["reply_id"]) != (session_id, reply_id):
+                    return None
+            elif recent is not None:
+                return None
+            chats = _written_chats(conn, owner, int(topic["id"]))
+            if not chats:
+                return None
+            conn.execute(
+                "UPDATE focus_offers SET session_id = ?, reply_id = ? WHERE owner_person_id = ? AND topic_id = ?",
+                (session_id, reply_id, owner, topic["id"]),
+            )
+            return _as_offer(topic, chats, reply_id)
         if recent is not None:
             return None
         chats = _written_chats(conn, owner, int(topic["id"]))
@@ -151,11 +168,26 @@ def offer_for(
         if len(chats) < MIN_CHATS or len(days) < MIN_DAYS or not active:
             return None
         conn.execute(
-            "INSERT OR IGNORE INTO focus_offers (owner_person_id, topic_id, session_id, reply_id, offered_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (owner, topic["id"], session_id, reply_id, now.isoformat()),
+            "INSERT OR IGNORE INTO focus_offers (owner_person_id, topic_id, session_id, reply_id) "
+            "VALUES (?, ?, ?, ?)",
+            (owner, topic["id"], session_id, reply_id),
         )
         return _as_offer(topic, chats, reply_id)
+
+
+def seen(owner: int, topic_id: int, reply_id: int, *, now: datetime | None = None, db_path: Path = DB_PATH) -> bool:
+    """The chat showed the owner's offer under ``reply_id``: from now on it
+    counts (one a week) and stays on that reply. False when there is no
+    such offer still open."""
+    when = (now or _now()).isoformat()
+    with _get_conn(db_path) as conn:
+        _ensure(conn)
+        cur = conn.execute(
+            "UPDATE focus_offers SET offered_at = COALESCE(offered_at, ?) "
+            "WHERE owner_person_id = ? AND topic_id = ? AND reply_id = ? AND answer IS NULL",
+            (when, owner, topic_id, reply_id),
+        )
+        return cur.rowcount > 0
 
 
 def answer(owner: int, topic_id: int, yes: bool, *, db_path: Path = DB_PATH) -> bool:
@@ -164,8 +196,9 @@ def answer(owner: int, topic_id: int, yes: bool, *, db_path: Path = DB_PATH) -> 
     with _get_conn(db_path) as conn:
         _ensure(conn)
         cur = conn.execute(
-            "UPDATE focus_offers SET answer = ?, answered_at = ? WHERE owner_person_id = ? AND topic_id = ?",
-            ("yes" if yes else "no", _now().isoformat(), owner, topic_id),
+            "UPDATE focus_offers SET answer = ?, answered_at = ?, offered_at = COALESCE(offered_at, ?) "
+            "WHERE owner_person_id = ? AND topic_id = ?",
+            ("yes" if yes else "no", _now().isoformat(), _now().isoformat(), owner, topic_id),
         )
         return cur.rowcount > 0
 
