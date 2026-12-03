@@ -491,16 +491,28 @@ def seen_upto(tool_input: dict[str, Any]) -> int | None:
             return None
         from openexecutive.delegation import texts
 
-        latest = texts.texts(conv.id, limit=1)
-        return latest[-1].id if latest else None
+        # By id, the order texts were kept in, as ``since_held`` reads it:
+        # a text told late with an earlier time is still one the reply saw.
+        kept = texts.texts(conv.id)
+        return max(t.id for t in kept) if kept else None
     except Exception:
         logger.debug("text_tools: couldn't read the latest text", exc_info=True)
         return None
 
 
+def _at(at: str) -> datetime | None:
+    try:
+        when = datetime.fromisoformat(at)
+    except ValueError:
+        return None
+    return when if when.tzinfo is not None else when.replace(tzinfo=UTC)
+
+
 def since_held(person_id: int, conversation_id: Any, after: Any) -> str:
     """The texts that came in that conversation after a reply was held
-    (ids above ``after``), as kept now, for the person whose phone it is:
+    (kept after text ``after``, and not from before its minute: an older
+    text found later, on a first look or a scroll back, isn't news), as
+    kept now, for the person whose phone it is:
     one per line, their own marked "You: " (a text sent from the phone, or
     the list's "You: …"), a group's with who wrote each, the newest kept
     when the run is long. Shown on the held reply's card so a tap never
@@ -515,10 +527,18 @@ def since_held(person_id: int, conversation_id: Any, after: Any) -> str:
         conv = texts.conversation(conversation_id)
         if conv is None or conv.person_id != person_id:
             return ""
+        kept = texts.texts(conv.id)
+        seen = next((t for t in kept if t.id == after), None)
+        # Cut to its minute, the most a phone's list says of a text's time.
+        held = _at(seen.at) if seen is not None else None
+        since = held.replace(second=0, microsecond=0) if held is not None else None
         lines: list[str] = []
-        for t in texts.texts(conv.id):
+        for t in kept:
             words = t.text.strip()
             if t.id <= after or not words:
+                continue
+            when = _at(t.at)
+            if since is not None and when is not None and when < since:
                 continue
             if t.outgoing:
                 lines.append(f"You: {words}")

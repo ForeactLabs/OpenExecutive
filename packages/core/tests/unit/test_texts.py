@@ -732,21 +732,87 @@ def test_a_held_reply_card_shows_what_came_after_it_was_held(ids: dict[str, int]
     assert text_tools.since_held(owner, conv.id, kept["seen_upto"]).splitlines() == ["more 1", "more 2", "more 3"]
 
 
-def test_a_chat_app_card_keeps_its_version_when_texts_come_in_after_it(
+def test_a_text_told_late_or_found_on_a_scroll_back_is_not_since_then(
     ids: dict[str, int], as_turn_for: Any,
 ) -> None:
-    """The quote lines (They wrote, Since then) aren't part of a chat-app
-    card's version: a tap answers for the step, which hasn't changed."""
+    """Texts are news by the order they were kept in, not by the time the
+    phone's list gives them (to the minute): a text kept before the hold
+    with an earlier time, or an old one found later, never shows as Since
+    then; one that came after it, in the same minute, does."""
+    owner = ids["principal"]
+    _on(owner)
+    sent = NOW.replace(second=40, microsecond=0) - timedelta(hours=1)
+    tx.record(owner, [_item("a", text="You: On it", outgoing=True, at=sent)])
+    tx.record(owner, [_item("b", text="Friday?", at=sent.replace(second=0))])
+    (conv,) = tx.conversations(owner)
+    as_turn_for(owner)
+    seen = text_tools.seen_upto({"conversation_id": conv.id})
+    assert seen == max(t.id for t in tx.texts(conv.id))
+    assert text_tools.since_held(owner, conv.id, seen) == ""
+    tx.record(owner, [_item("old", text="Last month's", at=sent - timedelta(days=30))])
+    assert text_tools.since_held(owner, conv.id, seen) == ""
+    tx.record(owner, [_item("c", text="Never mind, sorted", at=sent.replace(second=0))])
+    assert text_tools.since_held(owner, conv.id, seen) == "Never mind, sorted"
+
+
+def test_a_chat_app_card_drawn_before_a_new_text_is_shown_again_not_carried_out() -> None:
+    """What they wrote isn't part of a chat-app card's version (it goes as
+    the kept texts do); what came in after the hold is, so a tap on a card
+    drawn before it shows the card again with it instead of sending."""
+    from types import SimpleNamespace
+
     from openexecutive.integrations import channel_cards
 
-    text = "\n".join([
-        "Text Dana", "", channel_cards.WILL_DO, "They wrote:", "> Friday?", "Since then:", "> You: ok",
-        "To: Dana Ruiz", "Message: Yes",
-    ])
+    held = SimpleNamespace(proposed_payload_json="{}")
+
+    def card(*since: str) -> str:
+        return "\n".join([
+            "Text Dana", "", channel_cards.WILL_DO, "They wrote:", "> Friday?",
+            *(["Since then:", *(f"> {line}" for line in since)] if since else []),
+            "To: Dana Ruiz", "Message: Yes",
+        ])
+
     bare = "\n".join(["Text Dana", "", channel_cards.WILL_DO, "To: Dana Ruiz", "Message: Yes"])
-    assert channel_cards._without_quote(text) == bare
-    only_since = "\n".join(["Text Dana", "", channel_cards.WILL_DO, "Since then:", "> ok", "To: Dana Ruiz", "Message: Yes"])
-    assert channel_cards._without_quote(only_since) == bare
+    assert channel_cards._without_quote(card()) == bare
+    assert channel_cards._without_quote(card("ok")) == "\n".join([
+        "Text Dana", "", channel_cards.WILL_DO, "Since then:", "> ok", "To: Dana Ruiz", "Message: Yes",
+    ])
+    gone = card().replace("They wrote:\n> Friday?\n", "")
+    assert channel_cards.version(1, card(), held) == channel_cards.version(1, gone, held)
+    assert channel_cards.version(1, card(), held) != channel_cards.version(1, card("Never mind"), held)
+
+
+def test_a_long_chat_app_card_still_says_something_came_after_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cut for length, They wrote goes first; Since then keeps its head and
+    points to the app, so a new text still changes the card."""
+    from types import SimpleNamespace
+
+    from openexecutive.integrations import channel_cards
+    from openexecutive.orchestrator import card_details
+
+    since = {"value": ""}
+
+    def served(payload: dict[str, Any], *, reader_id: int | None = None) -> dict[str, Any]:
+        details = [{"field": "They wrote", "value": "note " * 200, "quote": True}]
+        if since["value"]:
+            details.append({"field": "Since then", "value": since["value"], "quote": True})
+        return {"details": [*details, {"field": "Message", "value": "Yes"}]}
+
+    monkeypatch.setattr(card_details, "served", served)
+    monkeypatch.setattr(card_details, "held_steps", lambda payload: [{"tool": "x", "input": {}}])
+    monkeypatch.setattr(card_details, "top", lambda *a, **k: {"title": "Text Dana", "started": "I started this", "waits": "It waits"})
+    instance = SimpleNamespace(
+        id=5, decision_class="department_action", approver_person_id=1, status="proposed",
+        proposed_payload_json=json.dumps({"held": True, "tool": "send_text", "input": {}}),
+    )
+    monkeypatch.setattr(channel_cards, "CARD_MAX", 300)
+    before = channel_cards.card_text(5, instance)
+    since["value"] = "later " * 100
+    after = channel_cards.card_text(5, instance)
+    assert before is not None and after is not None
+    assert "note note" not in after and "Message: Yes" in after
+    assert "Since then:\n> (more in the app)" in after
+    assert channel_cards.version(5, before, instance) != channel_cards.version(5, after, instance)
 
 
 def test_a_steps_own_since_then_field_is_one_of_its_lines_not_a_quote(monkeypatch: pytest.MonkeyPatch) -> None:
