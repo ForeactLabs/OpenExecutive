@@ -97,7 +97,7 @@ _KEEP = re.compile(r"\b(?:later|wait|hold|not now|for now|not yet|leave it|park 
 # bare day: a no often names one ("No, don't book the Friday call", "skip
 # the call tomorrow").
 _SKIP_UNTIL = re.compile(
-    r"\bskip\b.*\b(?:until|till|next (?:week|month)|in a (?:bit|while|minute|moment)|"
+    r"\bskip\b.*\b(?:until|till|remind me|for (?:today|tonight|the moment)|next (?:week|month)|in a (?:bit|while|minute|moment)|"
     r"(?:i'll|i will|we'll|we will|let me|i'm going to|i am going to) "
     r"(?:look|check|get to|come back|revisit|think|decide))\b",
     re.IGNORECASE | re.DOTALL,

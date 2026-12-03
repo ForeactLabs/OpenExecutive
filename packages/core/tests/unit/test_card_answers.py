@@ -370,7 +370,7 @@ def test_a_dismiss_needs_their_message_to_say_no(people: SimpleNamespace) -> Non
 @pytest.mark.parametrize("text", [
     "skip it for now", "not now, what's the weather", "no, later", "hold it",
     "skip it until Monday", "skip this one, I will look tomorrow", "skip till next week",
-    "Skip it. I'll look tomorrow.",
+    "Skip it. I'll look tomorrow.", "Skip it, remind me tomorrow", "skip for today",
 ])
 def test_later_keeps_the_card(people: SimpleNamespace, text: str) -> None:
     alert_id = _alert()
