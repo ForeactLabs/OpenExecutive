@@ -405,8 +405,79 @@ def card_link(p: dict[str, Any]) -> str:
     return f" — link: {url}" if url else ""
 
 
+def principal_person_id() -> int | None:
+    """The principal's person id, or None. Never raises."""
+    try:
+        from openexecutive.people.store import find_principal_person
+
+        principal = find_principal_person()
+    except Exception:
+        logger.debug("brief_state: principal lookup failed", exc_info=True)
+        return None
+    return principal.id if principal is not None else None
+
+
+class CardOwners:
+    """Whose list each card a brief names is on, said only when it is not
+    the reader's: the brief put a card routed to a teammate first under the
+    owner's **Do today**, with the review's "route" as the owner's job.
+    Names are read once per brief. A card routed to nobody is the
+    principal's (``api.routes.today``)."""
+
+    def __init__(self, reader_id: int | None) -> None:
+        self.reader_id = reader_id
+        self._names: dict[int, str] = {}
+
+    def _name(self, person_id: int) -> str:
+        if person_id not in self._names:
+            name = ""
+            try:
+                from openexecutive.people.store import get_person
+
+                person = get_person(person_id)
+                name = " ".join(str(getattr(person, "full_name", "") or "").split())[:60]
+            except Exception:
+                logger.debug("brief_state: owner name read failed", exc_info=True)
+            self._names[person_id] = name
+        return self._names[person_id]
+
+    def note(self, p: dict[str, Any]) -> str:
+        """`` [on Alex Cohen's list, not the reader's]`` for a card routed
+        to someone else, else ""."""
+        routed = p.get("routed_to_person_id")
+        if self.reader_id is None or not isinstance(routed, int) or routed == self.reader_id:
+            return ""
+        who = self._name(routed)
+        return f" [on {who}'s list, not the reader's]" if who else " [on a teammate's list, not the reader's]"
+
+    def with_link(self, p: dict[str, Any]) -> str:
+        """The owner note, or the card's link when it is the reader's own: a
+        teammate's card is not on the reader's Needs you, so its link opened
+        Home with nothing there."""
+        note = self.note(p)
+        return note if note else card_link(p)
+
+
+# The alert review's next move for a card (``agents.alert_review.MOVES``), in
+# the briefs' words: it is what the Executive plans, never the reader's job
+# (the brief turned "route" into "Route the third-party claim").
+MOVE_WORDS: dict[str, str] = {
+    "route": "I plan to pass it to whoever should handle it",
+    "nudge": "I plan to remind whoever it waits on",
+    "escalate": "I think it needs the reader's decision",
+    "draft": "I plan to draft the reply",
+    "suggest_workflow": "I plan to suggest a workflow for it",
+    "merge": "it repeats another card",
+    "close": "it looks no longer needed",
+}
+
+
 def carried_lines(
-    carried: list[dict[str, Any]], now: datetime, limit: int = CARRIED_LIMIT
+    carried: list[dict[str, Any]],
+    now: datetime,
+    limit: int = CARRIED_LIMIT,
+    *,
+    owners: CardOwners | None = None,
 ) -> list[str]:
     """The briefs' STILL OPEN FROM BEFORE block: one line per older open
     proposal, ``- <headline> — needs: <suggested action> (open Nd) — link:
@@ -424,7 +495,7 @@ def carried_lines(
         line += f" (open {days}d"
         if p.get("review_verdict") == "likely_stale":
             line += ", likely stale"
-        lines.append(line + ")" + card_link(p))
+        lines.append(line + ")" + (owners.with_link(p) if owners else card_link(p)))
     rest = len(carried) - limit
     if rest > 0:
         from openexecutive.alerts.card_refs import on_home_note
@@ -742,6 +813,9 @@ __all__ = [
     "scope_for",
     "since_for",
     "split_proposals",
+    "CardOwners",
+    "MOVE_WORDS",
+    "principal_person_id",
     "suppress_unchanged_enabled",
     "suppressed_line",
 ]

@@ -97,7 +97,7 @@ def _activity(person_id: int, since: datetime, departments: list[str]) -> list[d
 async def write(person: Person, now: datetime | None = None) -> TeammateBrief | None:
     """Their brief, or None when there is nothing new for them (or nothing
     could be read). Raises only on a model failure, for the caller to log."""
-    from openexecutive.briefing import brief_items, brief_state
+    from openexecutive.briefing import brief_items, brief_requests, brief_state
     from openexecutive.briefing.brief_requests import render_parts
     from openexecutive.briefing.live_signals import LiveSignals
     from openexecutive.briefing.narrative import (
@@ -126,7 +126,8 @@ async def write(person: Person, now: datetime | None = None) -> TeammateBrief | 
     departments = data.pop("_departments", [])
     activity = await asyncio.to_thread(_activity, pid, since, departments)
     handled = brief_state.handled_since(since, owned_by=pid)
-    raise_block, _ = render_parts(pid)
+    told = await asyncio.to_thread(brief_items.told, KIND, pid)
+    raise_block, _ = render_parts(pid, told=told)
     at_risk = [d for d in data["departments"] if d.get("at_risk_count") or d.get("off_track_count")]
     if not (data["proposals"] or at_risk or activity or handled or raise_block):
         return None  # nothing on their plate: no message
@@ -139,7 +140,6 @@ async def write(person: Person, now: datetime | None = None) -> TeammateBrief | 
     if previous is not None and previous.input_hash == fingerprint:
         return None  # nothing new since their last one: no message
 
-    told = await asyncio.to_thread(brief_items.told, KIND, pid)
     reader = person_reader(pid)
     from openexecutive.workflows.morning_brief import _now_and_reader
 
@@ -159,7 +159,12 @@ async def write(person: Person, now: datetime | None = None) -> TeammateBrief | 
     if text.strip() == QUIET_PRINCIPAL:
         return None
 
-    from openexecutive.alerts.card_refs import keep_app_links, name_cards_for
+    from openexecutive.alerts.card_refs import (
+        card_words,
+        drop_misplaced_card_links,
+        keep_app_links,
+        name_cards_for,
+    )
     from openexecutive.briefing.grounding import ground_brief
 
     text, _ = await ground_brief(
@@ -170,9 +175,13 @@ async def write(person: Person, now: datetime | None = None) -> TeammateBrief | 
     )
     text = brief_items.drop_empty_lines(text)
     text = keep_app_links(await asyncio.to_thread(name_cards_for, text, pid))
+    text = drop_misplaced_card_links(text, card_words(data["proposals"]))
     return TeammateBrief(
         text=text, fingerprint=fingerprint,
-        items=brief_items.item_states(data, rendered, told, text),
+        items={
+            **brief_items.item_states(data, rendered, told, text),
+            **brief_requests.told_states(pid, told, text),
+        },
     )
 
 

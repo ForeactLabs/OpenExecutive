@@ -334,6 +334,10 @@ class MorningBriefWorkflow(Workflow):
         try:
             activity_response = today_route._build_activity(
                 20, since=since, exclude_workflows=today_route.RHYTHM_WORKFLOWS,
+                # Cards are in the proposals already, and a closed one read
+                # as live ("I'm waiting to be let in" the morning after),
+                # as for the header and the teammate brief.
+                include_alert_raised=False,
                 # The principal's own items only where they alone read it.
                 viewer=today_route.principal_id() if _private_ok() else None,
             )
@@ -347,7 +351,7 @@ class MorningBriefWorkflow(Workflow):
         # What the last delivered brief told the principal, item by item, and
         # what this one would: an item told before and unchanged is one
         # closing "Still open" line, not a sentence again (briefing.brief_items).
-        from openexecutive.briefing import brief_items
+        from openexecutive.briefing import brief_items, brief_requests
 
         told = await asyncio.to_thread(brief_items.told, BRIEF_KIND)
         fingerprint = brief_state.build_brief_fingerprint(
@@ -488,9 +492,15 @@ class MorningBriefWorkflow(Workflow):
             name_cards_for, artifact_text, card_reader,
             principal=for_principal, include_private=private_used,
         )
-        from openexecutive.alerts.card_refs import keep_app_links
+        from openexecutive.alerts.card_refs import (
+            card_words,
+            drop_misplaced_card_links,
+            keep_app_links,
+        )
 
-        artifact_text = keep_app_links(artifact_text)
+        artifact_text = drop_misplaced_card_links(
+            keep_app_links(artifact_text), card_words(today_data["proposals"]),
+        )
         # What this brief told: what its context showed and the brief itself
         # mentions, so an item cut by a list's limit, the word limit or
         # grounding stays news for the next one.
@@ -501,7 +511,13 @@ class MorningBriefWorkflow(Workflow):
                 "suppressed": False,
                 "since": since.isoformat(),
                 "private_to_principal": private_used,
-                "brief_items": brief_items.item_states(today_data, rendered, told, artifact_text),
+                "brief_items": {
+                    **brief_items.item_states(today_data, rendered, told, artifact_text),
+                    # The lines raised from their chats it told: said once.
+                    **brief_requests.told_states(
+                        today_route.principal_id() if private_ok else None, told, artifact_text,
+                    ),
+                },
             },
         )
 

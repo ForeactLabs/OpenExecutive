@@ -25,7 +25,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import quote, urlsplit
 
 logger = logging.getLogger(__name__)
@@ -198,6 +198,48 @@ _ANY_LINK = re.compile(
     r"|(?P<bare>(?:https?://|www\.)[^\s<>()\[\]]+)",
     re.IGNORECASE | re.MULTILINE,
 )
+
+
+# A Markdown link that opens a card on Home ("[Review](…/?card=824…)").
+_CARD_MD_LINK = re.compile(r"\s?\[[^\]\n]{1,40}\]\(([^)\s]*[?&]card=(\d+)[^)\s]*)\)")
+
+
+def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
+    """``text`` without any card link on a line that isn't about that card.
+
+    ``cards`` maps a card's id to its words (headline, what it needs). The
+    model copies a card's link onto the line it writes, and once put the
+    release-notes card's link on a line about a VRBO sign-in. A line keeps a
+    card's link when it mentions the card (``brief_items.mentioned``); a
+    card not in ``cards`` is left as it is. Text with nothing to drop comes
+    back unchanged."""
+    from openexecutive.briefing.brief_items import mentioned
+
+    if not cards or "card=" not in (text or ""):
+        return text
+    out: list[str] = []
+    for line in text.splitlines():
+        prose = _CARD_MD_LINK.sub("", line)
+
+        def keep(m: re.Match[str], prose: str = prose) -> str:
+            words = cards.get(int(m.group(2)))
+            if words is None or any(mentioned(w, prose) for w in words if w):
+                return m.group(0)
+            return ""
+
+        out.append(_CARD_MD_LINK.sub(keep, line))
+    return "\n".join(out)
+
+
+def card_words(proposals: list[dict[str, Any]]) -> dict[int, list[str]]:
+    """What :func:`drop_misplaced_card_links` matches a card on: its
+    headline and what it needs, by id."""
+    out: dict[int, list[str]] = {}
+    for p in proposals or []:
+        alert_id = p.get("alert_id")
+        if isinstance(alert_id, int):
+            out[alert_id] = [str(p.get("headline") or ""), str(p.get("suggested_action") or "")]
+    return out
 
 
 def keep_app_links(text: str) -> str:

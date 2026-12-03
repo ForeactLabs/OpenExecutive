@@ -45,7 +45,7 @@ def test_render_context_splits_new_vs_carried_and_lists_handled() -> None:
         period_label="2026-09-11", today_data=_today(), activity=[], since=since, handled=handled,
     )
     assert "NEEDS YOU — NEW SINCE LAST BRIEF:" in text
-    assert "- item 1 (why now: SLA ends today) [next move: nudge]" in text
+    assert "- item 1 (why now: SLA ends today) (my next step: I plan to remind whoever it waits on)" in text
     # Older items are each named, never only counted.
     assert "STILL OPEN FROM BEFORE" in text
     assert "- item 2 (open 2d, likely stale)" in text

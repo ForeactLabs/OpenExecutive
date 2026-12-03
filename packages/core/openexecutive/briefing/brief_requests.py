@@ -10,7 +10,8 @@ alone):
 - ``raise``: something the conversation review (``memory.chat_review``)
   found it could not fix itself ("You said the vendor invoice was handled.
   Want me to close it?"). The next brief raises it once, then it expires
-  (``RAISE_DAYS``).
+  (``RAISE_DAYS``). A brief that told a line keeps it as told
+  (``told_states``), so the next brief leaves it out.
 
 The leave-out list renders last in the brief's context, after the quiet-day
 check (like the standing facts), so it never makes a quiet day look busy; a
@@ -171,6 +172,10 @@ def place(
     rejected = text_rejection(kind, body)
     if rejected:
         return None, rejected
+    if kind == KIND_FIXED and "?" in body:
+        # It asks the person something, so it is not already done: a line
+        # to raise ("Want me to search and check them?").
+        kind = KIND_RAISE
     current = now or _now()
     days = {KIND_LEAVE_OUT: LEAVE_OUT_DAYS, KIND_FIXED: FIXED_DAYS}.get(kind, RAISE_DAYS)
     expires = current + timedelta(days=days)
@@ -232,15 +237,33 @@ def remove(request_id: int, *, db_path: Path | None = None) -> bool:
         conn.close()
 
 
+def ask_key(request_id: int) -> str:
+    """The key a raised or put-right line is told under in a brief's items
+    (``briefing.brief_items``)."""
+    return f"ask:{request_id}"
+
+
 def render_parts(
-    person_id: int | None, *, now: datetime | None = None, db_path: Path | None = None
+    person_id: int | None,
+    *,
+    told: dict[str, str] | None = None,
+    now: datetime | None = None,
+    db_path: Path | None = None,
 ) -> tuple[str, str]:
     """``(raise_block, leave_out_block)`` for the context of ``person_id``'s
     brief; each is "" when there is nothing to say. Only that person's own
-    lines render. Never raises."""
+    lines render. With ``told`` (what this person's last delivered brief
+    told, ``brief_items.told``), a line to raise or a line put right that a
+    brief already told is left out: it is said once, not in every brief
+    until it expires. Never raises."""
     if person_id is None:
         return "", ""
-    rows = [r for r in active(now=now, db_path=db_path) if r.person_id == person_id]
+    told_keys = told or {}
+    rows = [
+        r for r in active(now=now, db_path=db_path)
+        if r.person_id == person_id
+        and (r.kind == KIND_LEAVE_OUT or ask_key(r.id) not in told_keys)
+    ]
     to_raise = [r for r in rows if r.kind == KIND_RAISE]
     fixed = [r for r in rows if r.kind == KIND_FIXED]
     leave_out = [r for r in rows if r.kind == KIND_LEAVE_OUT]
@@ -250,6 +273,33 @@ def render_parts(
     ) if b)
     leave_block = "\n".join([LEAVE_OUT_HEADER, *(f"- {r.text}" for r in leave_out)]) if leave_out else ""
     return raise_block, leave_block
+
+
+def told_states(
+    person_id: int | None,
+    told: dict[str, str] | None,
+    said: str | None,
+    *,
+    now: datetime | None = None,
+    db_path: Path | None = None,
+) -> dict[str, str]:
+    """The person's raised and put-right lines a delivered brief has told,
+    keyed by :func:`ask_key`, to keep with the brief's other items: one
+    told before (while it is still in force), and one the brief as ``said``
+    mentions. A line the brief left out stays untold, so the next one says
+    it. Never raises."""
+    if person_id is None:
+        return {}
+    from openexecutive.briefing.brief_items import mentioned
+
+    out: dict[str, str] = {}
+    for r in active(now=now, db_path=db_path):
+        if r.person_id != person_id or r.kind == KIND_LEAVE_OUT:
+            continue
+        key = ask_key(r.id)
+        if key in (told or {}) or mentioned(r.text, said):
+            out[key] = "told"
+    return out
 
 
 def raise_split(

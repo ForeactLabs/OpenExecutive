@@ -1,0 +1,215 @@
+"""The morning brief's fixes: closed cards, whose list a card is on, lines
+from chats told once, notes that name nobody, and card links on the wrong
+line."""
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import MagicMock
+
+import pytest
+
+from openexecutive.alerts import card_refs
+from openexecutive.briefing import brief_requests, brief_state
+
+# --------------------------------------------------------------------------- #
+# Lines raised from chats: told once
+# --------------------------------------------------------------------------- #
+
+
+def _raise(db: Path, text: str, *, kind: str = brief_requests.KIND_RAISE, person: int = 1) -> int:
+    row, why = brief_requests.place(kind, text, source_quote="q", person_id=person, db_path=db)
+    assert row is not None, why
+    return row.id
+
+
+def test_a_raised_line_a_brief_told_is_left_out_of_the_next(tmp_path: Path) -> None:
+    db = tmp_path / "br.db"
+    rid = _raise(db, "The cruise details are still not retrieved. Want me to try again?")
+    first, _ = brief_requests.render_parts(1, told={}, db_path=db)
+    assert "cruise details" in first
+
+    told = brief_requests.told_states(1, {}, "- The cruise details still aren't retrieved.", db_path=db)
+    assert told == {brief_requests.ask_key(rid): "told"}
+    again, _ = brief_requests.render_parts(1, told=told, db_path=db)
+    assert again == ""
+    # Kept as told while it is in force, whatever the next brief says.
+    assert brief_requests.told_states(1, told, "Nothing about it.", db_path=db) == told
+    # Without what was told (Home's header), it still shows.
+    assert "cruise details" in brief_requests.render_parts(1, db_path=db)[0]
+
+
+def test_a_line_the_brief_left_out_stays_untold(tmp_path: Path) -> None:
+    db = tmp_path / "br.db"
+    _raise(db, "Quinton's contact name may be misspelled. Want me to change it?")
+    assert brief_requests.told_states(1, {}, "**Do today**\n1. Sign the lease.", db_path=db) == {}
+
+
+def test_a_leave_out_line_is_never_told_away(tmp_path: Path) -> None:
+    db = tmp_path / "br.db"
+    rid = _raise(db, "the Halcyon renewal", kind=brief_requests.KIND_LEAVE_OUT)
+    _, leave = brief_requests.render_parts(1, told={brief_requests.ask_key(rid): "told"}, db_path=db)
+    assert "Halcyon" in leave
+    assert brief_requests.told_states(1, {}, "the Halcyon renewal", db_path=db) == {}
+
+
+def test_a_put_right_line_that_asks_is_a_line_to_raise(tmp_path: Path) -> None:
+    db = tmp_path / "br.db"
+    row, _ = brief_requests.place(
+        brief_requests.KIND_FIXED,
+        "I can't confirm a web search ran for the resume tips. Want me to search and check them?",
+        source_quote="q", person_id=1, db_path=db,
+    )
+    assert row is not None and row.kind == brief_requests.KIND_RAISE
+
+
+# --------------------------------------------------------------------------- #
+# Whose list a card is on
+# --------------------------------------------------------------------------- #
+
+
+def _card(alert_id: int, routed: int | None, headline: str = "Third-party post claims a release") -> dict[str, Any]:
+    return {
+        "alert_id": alert_id, "headline": headline, "suggested_action": "Email Alex",
+        "routed_to_person_id": routed, "created_at": "2026-01-01T00:00:00+00:00",
+    }
+
+
+def test_a_teammates_card_says_whose_it_is_and_has_no_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(card_refs, "_base", lambda: "https://app.example")
+    from openexecutive.people import store as people_store
+
+    monkeypatch.setattr(
+        people_store, "get_person",
+        lambda pid, db_path=None: SimpleNamespace(full_name="Alex Cohen") if pid == 12 else None,
+    )
+    owners = brief_state.CardOwners(1)
+    assert owners.with_link(_card(875, 12)) == " [on Alex Cohen's list, not the reader's]"
+    assert owners.with_link(_card(824, 1)) == " — link: https://app.example/?card=824"
+    assert owners.with_link(_card(861, None)) == " — link: https://app.example/?card=861"
+    lines = brief_state.carried_lines([_card(875, 12)], datetime(2026, 1, 3, tzinfo=UTC), owners=owners)
+    assert "Alex Cohen's list" in lines[0] and "link:" not in lines[0]
+
+
+def test_the_brief_context_marks_a_teammates_card_and_words_the_next_step(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.briefing.narrative import render_briefing_context
+    from openexecutive.people import store as people_store
+
+    monkeypatch.setattr(
+        people_store, "get_person",
+        lambda pid, db_path=None: SimpleNamespace(full_name="Alex Cohen") if pid == 12 else None,
+    )
+    monkeypatch.setattr(brief_state, "principal_person_id", lambda: 1)
+    card = {**_card(875, 12), "created_at": datetime.now(UTC).isoformat(), "recommended_move": "route"}
+    text = render_briefing_context(
+        period_label="2026-12-03",
+        today_data={"departments": [], "people": [], "proposals": [card]},
+        activity=[], since=datetime.now(UTC) - timedelta(hours=1),
+    )
+    assert "[on Alex Cohen's list, not the reader's]" in text
+    assert "next move: route" not in text
+    assert "(my next step: I plan to pass it to whoever should handle it)" in text
+
+
+# --------------------------------------------------------------------------- #
+# Card links only on their own line
+# --------------------------------------------------------------------------- #
+
+
+def test_a_card_link_on_a_line_about_something_else_is_dropped() -> None:
+    cards = card_refs.card_words([
+        {"alert_id": 824, "headline": "Open Executive v0.8.1 release notes", "suggested_action": "Review the notes"},
+        {"alert_id": 861, "headline": "Alex's LinkedIn launch post is flat", "suggested_action": ""},
+    ])
+    text = (
+        "- Sign in to VRBO so I can pull the December reservation. [Approve](https://a.x/?card=824&company=c)\n"
+        "- The v0.8.1 release notes are waiting on your review. [Review](https://a.x/?card=824&company=c)\n"
+        "- Alex's LinkedIn post is flat at 1,087 reactions. [Review](https://a.x/?card=861)\n"
+        "- Something about card nine. [Open](https://a.x/?card=999)"
+    )
+    out = card_refs.drop_misplaced_card_links(text, cards).splitlines()
+    assert out[0] == "- Sign in to VRBO so I can pull the December reservation."
+    assert out[1].endswith("[Review](https://a.x/?card=824&company=c)")
+    assert out[2].endswith("[Review](https://a.x/?card=861)")
+    assert out[3].endswith("[Open](https://a.x/?card=999)")  # not a card it knows: left alone
+
+
+def test_text_without_card_links_comes_back_unchanged() -> None:
+    assert card_refs.drop_misplaced_card_links("Quiet day.", {1: ["x"]}) == "Quiet day."
+
+
+# --------------------------------------------------------------------------- #
+# Notes that name nobody, and old ones
+# --------------------------------------------------------------------------- #
+
+
+def test_a_note_days_past_its_date_is_asked_about_and_names_nobody(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.memory import history, history_brief
+
+    note = SimpleNamespace(
+        id=183, counterpart="", channel="chat", kind="promised", correction=None,
+        quote="I'll walk through the costs with him on our daily tomorrow",
+        summary="Said they will walk through the costs with him on their daily tomorrow.",
+        occurred_at="2026-11-28T23:03:06+00:00", due_date="2026-11-29",
+    )
+    monkeypatch.setattr(history, "due_notes", lambda *_a, **_k: [note])
+    block = history_brief.due_soon_block(1, date(2026, 12, 3))
+    assert "overdue since 2026-11-29, ask if it happened:" in block.text
+    assert "(names nobody: never say who it is with)" in block.text
+
+    yesterday = SimpleNamespace(**{**note.__dict__, "due_date": "2026-12-02", "counterpart": "Alex Cohen"})
+    monkeypatch.setattr(history, "due_notes", lambda *_a, **_k: [yesterday])
+    block = history_brief.due_soon_block(1, date(2026, 12, 3))
+    assert "overdue since 2026-12-02: " in block.text
+    assert "ask if it happened" not in block.text and "names nobody" not in block.text
+
+
+# --------------------------------------------------------------------------- #
+# Closed cards stay out of the briefs' activity
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.asyncio
+async def test_the_briefs_read_activity_without_raised_cards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.api.routes import today as today_route
+    from openexecutive.api.routes.today import ActivityResponse, TodayResponse
+    from openexecutive.briefing import narrative as briefing_narrative
+    from openexecutive.briefing import narrative_cache
+    from openexecutive.workflows.end_of_day_digest import (
+        EndOfDayDigestInput,
+        EndOfDayDigestWorkflow,
+    )
+    from openexecutive.workflows.morning_brief import MorningBriefInput, MorningBriefWorkflow
+
+    monkeypatch.setattr(narrative_cache, "DB_PATH", tmp_path / "cache.db")
+    monkeypatch.setattr(brief_state, "handled_since", lambda since, limit=20: [])
+    seen: list[Any] = []
+
+    def _activity(limit: int, since: Any = None, **kw: Any) -> ActivityResponse:
+        seen.append(kw.get("include_alert_raised", True))
+        return ActivityResponse(items=[])
+
+    async def _synth(**_kw: object) -> str:
+        return "BRIEF"
+
+    monkeypatch.setattr(today_route, "_build_activity", _activity)
+    monkeypatch.setattr(
+        today_route, "_build_today", lambda **_kw: TodayResponse(departments=[], people=[], proposals=[]),
+    )
+    monkeypatch.setattr(briefing_narrative, "synthesize_briefing_narrative", _synth)
+    from openexecutive.briefing import live_signals
+
+    async def _no_calendar(*_a: object, **_k: object) -> None:
+        return None
+
+    monkeypatch.setattr(live_signals, "refresh_calendar", _no_calendar)
+
+    [e async for e in MorningBriefWorkflow().run(MorningBriefInput(), MagicMock())]
+    [e async for e in EndOfDayDigestWorkflow().run(EndOfDayDigestInput(), MagicMock())]
+    assert seen and all(v is False for v in seen)

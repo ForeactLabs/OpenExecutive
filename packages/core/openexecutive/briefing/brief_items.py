@@ -124,7 +124,7 @@ _SHORT_STOP = frozenset({
 _MENTION_STOP = frozenset({"with", "from", "that", "this", "your", "their", "about", "into", "over"})
 
 
-def _mentioned(text: object, said: str | None) -> bool:
+def mentioned(text: object, said: str | None) -> bool:
     """Whether the delivered brief ``said`` mentions ``text``: one of its
     first content words (two when it has two or more), since the brief
     words an item in its own way. Without ``said``, everything counts."""
@@ -173,7 +173,7 @@ def item_states(
     def keep(key: str, state: str, label: object) -> bool:
         if (told_items or {}).get(key) == state:
             return True
-        return _named(label, rendered) and _mentioned(label, said)
+        return _named(label, rendered) and mentioned(label, said)
 
     out: dict[str, str] = {}
     for p in today_data.get("proposals") or []:
@@ -392,6 +392,7 @@ __all__ = [
     "goal_key",
     "goal_state",
     "item_states",
+    "mentioned",
     "person_key",
     "person_state",
     "record",

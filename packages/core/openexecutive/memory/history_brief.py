@@ -30,6 +30,8 @@ TODAY_KINDS: tuple[str, ...] = ("promised", "agreed", "asked", "declined")
 # How far back an overdue note still shows, and how far ahead "due soon" looks.
 OVERDUE_DAYS = 7
 AHEAD_DAYS = 7
+# A note this many days past its date is asked about ("did it happen?").
+ASK_AFTER_DAYS = 1
 MAX_LINES = 8
 
 _KIND_LABEL = {
@@ -123,7 +125,16 @@ def due_soon_block(person_id: int, today: date) -> NotesBlock:
         due = str(note.due_date)
         state = _due_state(due, today)
         lead = {"overdue": f"overdue since {due}: ", "today": "due today: "}.get(state, f"due {due}: ")
-        lines.append(note_line(note, lead=lead))
+        if state == "overdue" and due < (today - timedelta(days=ASK_AFTER_DAYS)).isoformat():
+            # Days past its date, it may well be done: asked once, not a
+            # to-do tied to today ("walk through the costs on our daily
+            # tomorrow", five days on, became today's Daily).
+            lead = f"overdue since {due}, ask if it happened: "
+        line = note_line(note, lead=lead)
+        if not _clean(note.counterpart, 120):
+            # "with him": nobody is named, and the brief guessed who.
+            line += " (names nobody: never say who it is with)"
+        lines.append(line)
         keys.append((note.id, state))
     return NotesBlock("\n".join(lines), sorted(keys))
 
