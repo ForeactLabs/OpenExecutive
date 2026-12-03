@@ -458,18 +458,31 @@ class CardOwners:
         return note if note else card_link(p)
 
 
-# The alert review's next move for a card (``agents.alert_review.MOVES``), in
-# the briefs' words: it is what the Executive plans, never the reader's job
-# (the brief turned "route" into "Route the third-party claim"). "escalate"
-# is the reader's decision, so the brief says that instead.
+# The alert review's move for a card (``agents.alert_review.MOVES``), in the
+# briefs' words. It is what the Executive did or found, never the reader's
+# job (the brief turned "route" into "Route the third-party claim"). The
+# review stores the move whether or not it ran, so only a card's verdict
+# ("routed", "drafted") says it is done; the rest are worded so they are
+# true either way. "escalate" is the reader's decision, so the brief says
+# that instead.
 MOVE_WORDS: dict[str, str] = {
-    "route": "I plan to pass it to whoever should handle it",
-    "nudge": "I plan to remind whoever it waits on",
-    "draft": "I plan to draft the reply",
-    "suggest_workflow": "I plan to suggest a workflow for it",
-    "merge": "I plan to merge it with the card it repeats",
-    "close": "I plan to close it, as it looks no longer needed",
+    "route": "it belongs with whoever should handle it",
+    "nudge": "it waits on someone else",
+    "draft": "it needs a reply",
+    "suggest_workflow": "a workflow could handle it",
+    "merge": "it repeats another card",
+    "close": "it looks no longer needed",
 }
+_DONE_WORDS: dict[tuple[str, str], str] = {
+    ("route", "routed"): "I passed it to whoever should handle it",
+    ("draft", "drafted"): "I drafted a reply, waiting for an OK",
+}
+
+
+def move_words(p: dict[str, Any]) -> str:
+    """What the review did or found about card ``p``, or "" for none."""
+    move = str(p.get("recommended_move") or "")
+    return _DONE_WORDS.get((move, str(p.get("review_verdict") or ""))) or MOVE_WORDS.get(move, "")
 
 
 def carried_lines(
@@ -815,6 +828,7 @@ __all__ = [
     "split_proposals",
     "CardOwners",
     "MOVE_WORDS",
+    "move_words",
     "principal_person_id",
     "suppress_unchanged_enabled",
     "suppressed_line",

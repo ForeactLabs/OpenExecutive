@@ -163,8 +163,8 @@ CARD_OWNER_RULE = (
     "A card marked [on <name>'s list, not the reader's] is that person's to "
     "do: never put it in **Do today** or **Needs you** and never tell the "
     "reader to act on it; at most a few words that they have it (e.g. 'Sam "
-    "has the vendor check'). '(my next step: …)' is what you plan to do "
-    "about a card, never the reader's job."
+    "has the vendor check'). '(my review: …)' is what you did or found "
+    "about a card, never the reader's job and never a promise of more."
 )
 
 # Shared by the standalone briefs and the end-of-day digest: notes are the
@@ -735,9 +735,9 @@ def render_briefing_context(
             parts.append("")
     else:
         from openexecutive.briefing.brief_state import (
-            MOVE_WORDS,
             CardOwners,
             carried_lines,
+            move_words,
             principal_person_id,
             rewritten_lines,
             rewritten_since,
@@ -769,13 +769,13 @@ def render_briefing_context(
                 if p.get("why_now"):
                     line += f" (why now: {str(p['why_now'])[:80]})"
                 move_key = str(p.get("recommended_move") or "")
-                move = MOVE_WORDS.get(move_key)
+                move = move_words(p)
                 if move_key == "escalate":
                     # The one move that is the reader's: an ask, not a plan.
                     # On someone else's list it is theirs to decide.
                     line += " (needs a decision)" if owners.note(p) else " (needs the reader's decision)"
                 elif move:
-                    line += f" (my next step: {move})"
+                    line += f" (my review: {move})"
                 parts.append(line + owners.with_link(p))
             parts.append("")
         # A rewritten one is named once, under REWRITTEN below.

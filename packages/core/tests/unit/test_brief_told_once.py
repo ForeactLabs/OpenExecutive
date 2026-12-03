@@ -185,7 +185,10 @@ def test_the_brief_context_marks_a_teammates_card_and_words_the_next_step(
         lambda pid, db_path=None: SimpleNamespace(full_name="Sam Rivera") if pid == 12 else None,
     )
     monkeypatch.setattr(brief_state, "principal_person_id", lambda: 1)
-    card = {**_card(875, 12), "created_at": datetime.now(UTC).isoformat(), "recommended_move": "route"}
+    card = {
+        **_card(875, 12), "created_at": datetime.now(UTC).isoformat(),
+        "recommended_move": "route", "review_verdict": "routed",
+    }
     text = render_briefing_context(
         period_label="2026-12-03",
         today_data={"departments": [], "people": [], "proposals": [card]},
@@ -193,7 +196,9 @@ def test_the_brief_context_marks_a_teammates_card_and_words_the_next_step(
     )
     assert "[on Sam Rivera's list, not the reader's]" in text
     assert "next move: route" not in text
-    assert "(my next step: I plan to pass it to whoever should handle it)" in text
+    # The review already routed it: the brief says so, not that it will.
+    assert "(my review: I passed it to whoever should handle it)" in text
+    assert "I plan to" not in text and "my next step" not in text
 
     escalated = {**card, "recommended_move": "escalate"}
     text = render_briefing_context(
