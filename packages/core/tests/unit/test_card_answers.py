@@ -90,6 +90,7 @@ def test_the_cards_own_button_words_typed_alone_are_a_yes(text: str, button: str
 
 @pytest.mark.parametrize(("text", "button"), [
     ("Call", "Send"), ("Open", "Send"), ("Send", ""), ("send me the report", "Send"), ("Send?", "Send"),
+    ("Call, and from now on text her instead", "Call"),
 ])
 def test_another_buttons_words_are_not_a_yes(text: str, button: str) -> None:
     assert not said_yes(text, buttons=(button,) if button else ())

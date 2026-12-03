@@ -200,6 +200,15 @@ def said_next_time(message: str, *, buttons: tuple[str, ...] = ()) -> bool:
     return said_yes(message, buttons=buttons) and bool(_NEXT_TIME.search(text)) and not _STILL_ASKS.search(text)
 
 
+# All that may follow a button's word in a typed yes: "and next time too",
+# and nothing else ("Call, and from now on text her instead" is a new ask).
+_ONLY_NEXT_TIME = re.compile(
+    r"[, ]+(?:and |also )*(?:next time (?:too|as well)|(?:do (?:it|this) )?on (?:its|your) own next time(?: too)?|"
+    r"from now on|going forward)[.! ]*",
+    re.IGNORECASE,
+)
+
+
 def _buttons(alert_id: int | None) -> tuple[str, ...]:
     """The words that card's own yes button may show: a held step's verb
     ("Send", "Send all 3": what the web card and the chat apps show), its
@@ -244,7 +253,7 @@ def said_yes(message: str, *, buttons: tuple[str, ...] = ()) -> bool:
         # Alone, or with only "and next time too" after it (the chat apps'
         # own option: "Send, and do this on its own next time").
         rest = said[len(word):]
-        if not rest or (rest[0] in ", " and _NEXT_TIME.search(rest) and not _NO.search(rest)):
+        if not rest or _ONLY_NEXT_TIME.fullmatch(rest):
             return True
     return bool(_YES.search(text)) and not _NO.search(text)
 
