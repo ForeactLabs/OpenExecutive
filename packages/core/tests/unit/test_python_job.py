@@ -957,7 +957,7 @@ def sites_runner(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize(("given", "site"), [
     ("api.shopify.com", "api.shopify.com"), (" API.Example.COM. ", "api.example.com"),
-    ("*.example.co.uk", "*.example.co.uk"),
+    ("*.example.co.uk", None), ("*.shopify.com", None), ("7f000001.08080808.rbndr.us", None), ("app.flycast", None),
     ("*", None), ("example", None), ("1.2.3.4", None), ("localhost", None), ("printer.local", None),
     ("db.internal", None), ("https://example.com", None), ("example.com/x", None), ("*.*.example.com", None),
     (5, None), ("x.internal\n.", None), ("a b.com", None), ("1.2.3.4.nip.io", None), ("*.co.uk", None),
@@ -1082,3 +1082,16 @@ def test_an_approved_job_runs_in_its_chat_as_the_asker(
     sessions.clear()
     out = _run({"code": "3", "sites": ["api.example.com"], "_chat": "chat-9"})
     assert out["result"] == "3" and len(started) == 1
+    # Tapped with no asker to post for (a sender not on People): it runs
+    # here, read as from outside and never kept.
+    seen: list[dict[str, Any]] = []
+    real = python_job._run_and_reply
+
+    async def spy(*args: Any, **kwargs: Any) -> str:
+        seen.append({"save_as": args[5], **kwargs})
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(python_job, "_run_and_reply", spy)
+    out = json.loads(asyncio.run(tapped(held, None)))
+    assert out["result"] == "2+2" and "saved" not in out and len(started) == 1
+    assert seen[-1]["save_as"] is None and seen[-1]["read_outside"] and seen[-1]["from_mail"]

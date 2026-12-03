@@ -8151,8 +8151,8 @@ workflows:
     still exist and clears the table.
     Sites in jobs: with PYTHON_JOB_RUNNER_SITES the offered tool gains
     sites (max 10 hosts; site_name: ASCII host names, no addresses or
-    address-spelling names like nip.io, no local names, no *. over shared
-    platforms or second-level public names). Why it is a reason and not a
+    address-spelling names like nip.io, no local names, and no *. at all,
+    since a wildcard over a shared platform opens strangers' sites). Why it is a reason and not a
     check: reaching a site is reaching outside, so the dispatch guard notices
     levels.JOB_SITES (not in BALANCED_WAITS) and the level decides; Careful
     cards it. Why it is carriable although run_python_job is TURN_OWN: the

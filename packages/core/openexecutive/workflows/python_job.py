@@ -108,24 +108,20 @@ _SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,120}$")
 _JOB_ID = re.compile(r"^[0-9a-f]{32}$")
 
 _MAX_INPUTS_CHARS = 20_000
-# Sites one job may name: a host ("api.shopify.com") or every host under a
-# name ("*.shopify.com"); never an address, a single word or everything.
+# Sites one job may name: each one host ("api.shopify.com"), never every
+# host under a name (``*.``: on a platform strangers share, that is all of
+# them), an address, a single word or everything.
 MAX_SITES = 10
-_SITE = re.compile(r"^(\*\.)?(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$")
-_LOCAL_NAMES = ("localhost", "local", "internal", "localdomain", "home.arpa")
-# Names that resolve to whatever address they spell (1.2.3.4.nip.io).
-_ADDRESS_NAMES = ("nip.io", "sslip.io", "xip.io", "traefik.me", "localtest.me", "lvh.me", "nip.direct")
-# Hosts many strangers' sites share: one of them by name is fine, all of them
-# at once (``*.``) is not; nor is every name under a second-level public one
-# (``*.co.uk``).
-_SHARED_BASES = (
-    "amazonaws.com", "cloudfront.net", "workers.dev", "pages.dev", "r2.dev", "github.io",
-    "githubusercontent.com", "googleusercontent.com", "appspot.com", "web.app", "firebaseapp.com",
-    "herokuapp.com", "vercel.app", "netlify.app", "fly.dev", "azurewebsites.net", "blob.core.windows.net",
-    "cloudapp.net", "ngrok.io", "ngrok-free.app", "trycloudflare.com", "onrender.com", "glitch.me",
-    "repl.co", "replit.dev", "pythonanywhere.com", "surge.sh", "webhook.site", "pipedream.net",
+_SITE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$")
+_LOCAL_NAMES = (
+    "localhost", "local", "internal", "localdomain", "home.arpa", "flycast", "lan", "home", "corp", "intranet", "svc",
 )
-_PUBLIC_SECOND = frozenset({"co", "com", "org", "net", "gov", "ac", "edu", "ltd", "plc", "or", "ne", "go"})
+# Names that resolve to whatever address they spell (1.2.3.4.nip.io,
+# 7f000001.08080808.rbndr.us).
+_ADDRESS_NAMES = (
+    "nip.io", "sslip.io", "xip.io", "traefik.me", "localtest.me", "lvh.me", "nip.direct", "rbndr.us", "1u.ms",
+    "localhost.direct", "local.gd", "vcap.me", "localho.st",
+)
 _ALL_DIGITS = re.compile(r"^[0-9]+$")
 # The chat a job held on a card was asked in, set by the dispatch guard when
 # it holds it (never the model's) and read only while the tap carries it out.
@@ -416,6 +412,10 @@ async def _run_remote(
         "memory_mb": memory_mb,
     }
     if sites:
+        # The runner's side of it: open only these names, for this job only,
+        # and never a loopback, link-local, private or metadata address one
+        # resolves to. The names here are what a person approves, not that
+        # boundary.
         job["sites"] = list(sites)
     usage: dict[str, int | None] = {"peak_mb": None, "cpu_ms": None}
     staged: Path | None = None
@@ -835,8 +835,7 @@ async def _gather_files(tool_input: dict[str, Any]) -> tuple[dict[str, bytes], l
 def site_name(value: Any) -> str | None:
     """``value`` as a site a job may name (lower case, no trailing dot), or
     None when it isn't one: an address or a name that spells one, a single
-    word, everything, a link rather than a host, a local name, or every
-    host of a platform strangers share (``*.amazonaws.com``, ``*.co.uk``)."""
+    word, a wildcard, a link rather than a host, or a local name."""
     if not isinstance(value, str):
         return None
     site = value.strip().lower()
@@ -845,14 +844,10 @@ def site_name(value: Any) -> str | None:
     site = site.rstrip(".")
     if not _SITE.fullmatch(site):
         return None
-    host = site.removeprefix("*.")
-    labels = host.split(".")
-    if any(host == n or host.endswith("." + n) for n in (*_LOCAL_NAMES, *_ADDRESS_NAMES)):
+    if any(site == n or site.endswith("." + n) for n in (*_LOCAL_NAMES, *_ADDRESS_NAMES)):
         return None
-    if sum(1 for label in labels if _ALL_DIGITS.match(label)) >= 4:
+    if sum(1 for label in site.split(".") if _ALL_DIGITS.match(label)) >= 4:
         return None  # an address spelled out under a name
-    if site.startswith("*.") and (host in _SHARED_BASES or (len(labels) == 2 and labels[0] in _PUBLIC_SECOND)):
-        return None
     return site
 
 
@@ -888,7 +883,7 @@ def _sites(tool_input: dict[str, Any]) -> list[str] | str:
     bad = [str(g)[:80] for g, n in zip(given, named, strict=True) if n is None]
     if bad:  # input-safety
         return _err(
-            "each site is a host name like api.example.com or *.example.com, not a link or an "
+            "each site is one host name like api.example.com, not a wildcard, a link or an "
             f"address: {', '.join(bad[:3])}"
         )
     return sorted({n for n in named if n})
@@ -911,6 +906,12 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
         # Held on a card, now approved: run it in the chat it was asked in,
         # as the person who asked, and post its result there.
         return await _run_approved(tool_input, sites, held_chat, asker)
+    # Approved on a card with no chat or asker to post to (a turn with no
+    # session, a sender who isn't on People): it runs here, read the way the
+    # tap path reads it, as from outside and never kept.
+    carried = bool(sites) and take_the_lead.carrying_out()
+    if carried:
+        tool_input = {k: v for k, v in tool_input.items() if k not in ("save_as", "description", HELD_CHAT_KEY)}
     code = tool_input.get("code")
     tool_name = tool_input.get("tool")
     save_as = tool_input.get("save_as")
@@ -961,8 +962,8 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
     # The asking turn's record, kept: once that turn ends, ``current()`` no
     # longer finds it, and a long job ends after it.
     turn_outside = outside_content.current()
-    read_outside = save_as is not None and _read_outside_this_turn(turn_outside)
-    from_mail = _used_mail()
+    read_outside = carried or (save_as is not None and _read_outside_this_turn(turn_outside))
+    from_mail = carried or _used_mail()
     if not python_job_later.claim():
         return await _run_and_reply(
             code, files, attached, inputs, saved, save_as, tool_input,
@@ -1350,7 +1351,7 @@ def offered_definition() -> dict[str, Any]:
         return {**TOOL_DEFINITION, "description": description}
     description += (
         " When the job needs the internet (an API, web pages to read or capture, files to download), "
-        "list in sites every host it reaches, like api.example.com or *.example.com: only those open, "
+        "list in sites every host it reaches, like api.example.com: only those open, "
         "for this job only, and nothing else does. Reaching a site goes through their Approvals like "
         "any step that reaches outside. Never put keys or passwords in the code."
     )
@@ -1366,7 +1367,7 @@ def offered_definition() -> dict[str, Any]:
                     "type": "array",
                     "items": {"type": "string"},
                     "maxItems": MAX_SITES,
-                    "description": "Hosts the job reaches (api.example.com, *.example.com); none by default.",
+                    "description": "Hosts the job reaches, each by its full name (api.example.com); none by default.",
                 },
             },
         },

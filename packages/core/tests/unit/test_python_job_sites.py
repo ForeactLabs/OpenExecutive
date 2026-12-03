@@ -87,6 +87,6 @@ def test_the_card_says_which_sites() -> None:
     from openexecutive.orchestrator import take_the_lead
 
     title = take_the_lead.summarize(
-        python_job.TOOL_NAME, {"code": "1", "sites": ["API.example.com", "*.shop.com"]}, mcp=False,
+        python_job.TOOL_NAME, {"code": "1", "sites": ["API.example.com", "www.shop.com"]}, mcp=False,
     )
-    assert title == "Run a job that reaches api.example.com, *.shop.com"
+    assert title == "Run a job that reaches api.example.com, www.shop.com"
