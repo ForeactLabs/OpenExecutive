@@ -419,7 +419,11 @@ def _plain(job: _Job, reply: str) -> str:
     if not isinstance(body, dict):
         body = {}
     if body.get("error") or body.get("files_error"):
-        return f"Making {job.label} didn't work: {str(body.get('error') or body.get('files_error'))[:500]}"
+        from openexecutive.workflows.python_job import _why
+
+        # The kind of failure only: the message can quote the data the job
+        # read, and this line is saved as the Executive's own words.
+        return f"Making {job.label} didn't work ({_why(body)}). Ask me and I'll look into it."
     lines = [f"Your {job.label} is ready."]
     lines += [str(f.get("show")) for f in body.get("files") or [] if isinstance(f, dict) and f.get("show")]
     return "\n\n".join(lines)
