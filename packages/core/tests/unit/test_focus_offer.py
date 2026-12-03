@@ -289,3 +289,23 @@ def test_an_offer_never_shown_goes_once_the_topic_is_quiet(db: Path, people: dic
     assert focus_offer.offer_for("c3", alex, reply, now=NOW, db_path=db) is not None
     later = NOW + timedelta(days=60)
     assert focus_offer.offer_for("c3", alex, reply, now=later, db_path=db) is None
+
+
+def test_the_yes_turn_block_is_in_the_owners_own_chat_only(
+    db: Path, people: dict[str, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.orchestrator import executive as exec_mod
+    from openexecutive.orchestrator.session import Session
+
+    alex = people["alex"]
+    session = Session(session_id="c9", caller_person_id=alex)
+    session.focus_offer_context = "The person said yes to Cruise booking"
+
+    def texts(own: int | None) -> list[str]:
+        monkeypatch.setattr(exec_mod, "own_chat_person", lambda _s: own)
+        messages = exec_mod.Executive.__new__(exec_mod.Executive)._build_messages(session, "Yes", person_id=alex)
+        return [p["text"] for p in messages[-1]["content"] if p.get("type") == "text"]
+
+    assert any(t.startswith("<focus_offer>") and "Cruise booking" in t for t in texts(alex))
+    # A chat others read (shared, a channel): no block.
+    assert not any(t.startswith("<focus_offer>") for t in texts(None))
