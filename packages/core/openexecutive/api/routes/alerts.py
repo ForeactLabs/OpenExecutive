@@ -1278,6 +1278,15 @@ async def say_on_card(alert_id: int, body: SayBody, request: Request) -> SayResp
     if len(line) > SAY_MAX_CHARS:
         raise HTTPException(status_code=422, detail=f"Keep it under {SAY_MAX_CHARS} characters.")
     existing = _visible_alert(alert_id, request)
+    # A card only to know leaves Needs you the moment it is opened
+    # (``card_seen``), while its reply box is still on screen: words on it
+    # ("try again") put it back and are taken like on any open card.
+    if (
+        existing.status == "resolved"
+        and existing.tidied_reason == READ_REASON
+        and store.unclear_read(alert_id, READ_REASON)
+    ):
+        existing = store.get_alert(alert_id) or existing
     kind = card_talk.kind_of(existing)
     if kind == "none":
         raise HTTPException(status_code=409, detail="Use this card's own buttons.")
