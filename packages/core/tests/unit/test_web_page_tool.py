@@ -217,6 +217,13 @@ def test_a_unicode_domain_in_the_lists_matches_its_punycode_host(monkeypatch: py
         ("\ufeff<p>Tee €20</p>".encode("utf-16"), "€20"),
         ("<meta charset=utf-8><p>Plain £5</p>".encode(), "£5"),
         ("<meta charset=nonsense-codec><p>Plain £5</p>".encode(), "£5"),
+        # Not text encodings: read as if the page named none.
+        ("<meta charset=zlib><p>Plain £5</p>".encode(), "£5"),
+        ("<meta charset=idna><p>Plain £5</p>".encode(), "£5"),
+        ("<meta charset=base64><p>Plain £5</p>".encode(), "£5"),
+        ("<meta charset=rot13><p>Plain £5</p>".encode(), "£5"),
+        # Named only in the server's header: not UTF-8, so windows-1252.
+        ("<p>Wool scarf £49 – 2 left</p>".encode("cp1252"), "£49 – 2 left"),
     ],
 )
 async def test_a_page_in_its_own_charset_reads_its_prices_right(

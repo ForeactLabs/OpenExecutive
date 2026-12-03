@@ -169,10 +169,22 @@ def _address(raw: Any) -> str | None:
     return value
 
 
+def _utf8_or_windows_1252(body: bytes) -> bytes:
+    """``body`` as it is when it is UTF-8, else read as windows-1252, the
+    charset most pages that don't say theirs are in (a server that names it
+    only in its header): "£49" reads right instead of "\ufffd49"."""
+    try:
+        body.decode("utf-8")
+        return body
+    except UnicodeDecodeError:
+        return body.decode("cp1252", errors="replace").encode("utf-8")
+
+
 def as_utf8(body: bytes) -> bytes:
     """``body`` re-encoded as UTF-8 from the charset the page names (a BOM,
     or its own meta charset), so a windows-1252 "£49" or a Shift_JIS price
-    reads right; as it is when it names none or one Python doesn't know."""
+    reads right. A page that names none, or names something that isn't a
+    text encoding, is read as UTF-8, else windows-1252."""
     if body.startswith(b"\xef\xbb\xbf"):
         return body[3:]
     for bom, codec in ((b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be")):
@@ -180,15 +192,23 @@ def as_utf8(body: bytes) -> bytes:
             return body[2:].decode(codec, errors="replace").encode("utf-8")
     match = _META_CHARSET_RE.search(body[:_CHARSET_SCAN_BYTES])
     if not match:
-        return body
+        return _utf8_or_windows_1252(body)
     try:
-        codec = codecs.lookup(match.group(1).decode("ascii")).name
+        info = codecs.lookup(match.group(1).decode("ascii"))
     except (LookupError, UnicodeDecodeError):
-        return body
-    # A page that claims UTF-16 in its markup is ASCII-compatible bytes by now.
-    if codec in ("utf-8", "utf-16", "utf-16-le", "utf-16-be"):
-        return body
-    return body.decode(codec, errors="replace").encode("utf-8")
+        return _utf8_or_windows_1252(body)
+    # zlib, base64, rot13 and the like are codecs but not text encodings;
+    # idna and punycode name hosts, not pages. A page that claims UTF-16 in
+    # its markup is ASCII-compatible bytes by now.
+    if (
+        not getattr(info, "_is_text_encoding", True)
+        or info.name in ("idna", "punycode", "utf-8", "utf-16", "utf-16-le", "utf-16-be")
+    ):
+        return _utf8_or_windows_1252(body)
+    try:
+        return body.decode(info.name, errors="replace").encode("utf-8")
+    except (LookupError, UnicodeError, ValueError):
+        return _utf8_or_windows_1252(body)
 
 
 def _title(body: bytes) -> str:
