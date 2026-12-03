@@ -320,3 +320,56 @@ def test_a_teammates_follow_up_runs_for_them(db: Path, monkeypatch: pytest.Monke
     session = seen["session"]
     assert session.run_for_person_id == sara and session.set_by_person_id == sara
     assert read_only_turn(session)
+
+
+def test_a_long_jobs_files_keep_the_asking_turns_mail_mark(
+    db: Path, runner: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Whether the files came from mail is read while the asking turn is
+    still on: a later message in the chat (which pins its own reading) must
+    not change it."""
+    import base64
+
+    from openexecutive.orchestrator import conversation_files, file_refs
+
+    monkeypatch.setenv("COMPANY_PROFILE_PATH", str(tmp_path / "profile.yaml"))
+    monkeypatch.setattr(python_job, "available", lambda: True)
+    monkeypatch.setattr(python_job_later, "WAIT_IN_TURN_S", 0.05)
+    mail = {"used": True}
+    monkeypatch.setattr(file_refs, "turn_used_mail_files", lambda: mail["used"])
+    marks: list[bool] = []
+
+    def _keep(session_id: Any, files: Any, *, from_mail: bool = False) -> list[str]:
+        marks.append(from_mail)
+        return list(files)
+
+    monkeypatch.setattr(conversation_files, "keep", _keep)
+    done = asyncio.Event
+
+    async def go() -> None:
+        release = done()
+
+        async def slow(code: str, files: dict[str, bytes], **_: Any) -> dict[str, Any]:
+            await release.wait()
+            return {"result": "ok", "files": {"v.txt": base64.b64encode(b"hi").decode()}}
+
+        async def fake_post(job: Any, asker: Any, reply: str) -> str:
+            return "done"
+
+        monkeypatch.setattr(python_job, "run_job", slow)
+        monkeypatch.setattr(python_job_later, "_post", fake_post)
+        token = current_session.set(_web())
+        try:
+            out = json.loads(await python_job.handle_run_python_job({"code": "make()", "label": "v"}))
+        finally:
+            current_session.reset(token)
+        assert out["running"] is True
+        mail["used"] = False  # the next message in the chat read no mail
+        release.set()
+        for _ in range(100):
+            if marks:
+                break
+            await asyncio.sleep(0.01)
+
+    asyncio.run(go())
+    assert marks == [True]

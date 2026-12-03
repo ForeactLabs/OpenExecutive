@@ -850,10 +850,13 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
     # Read now, while this turn is still the one asking: a long job's reply
     # is written after the turn has ended.
     read_outside = save_as is not None and _read_outside_this_turn()
+    from openexecutive.orchestrator.file_refs import turn_used_mail_files
+
+    from_mail = turn_used_mail_files()
     if not python_job_later.can_carry_on():
         return await _run_and_reply(
             code, files, attached, inputs, saved, save_as, tool_input,
-            timeout_s=settings.python_job_timeout_s, read_outside=read_outside,
+            timeout_s=settings.python_job_timeout_s, read_outside=read_outside, from_mail=from_mail,
         )
     # A web chat with a job runner: a long job keeps going on its own after
     # a minute, and its result is posted in the chat when it ends.
@@ -861,7 +864,7 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
     return await python_job_later.wait_or_carry_on(
         _run_and_reply(
             code, files, attached, inputs, saved, save_as, tool_input,
-            timeout_s=timeout_s, read_outside=read_outside,
+            timeout_s=timeout_s, read_outside=read_outside, from_mail=from_mail,
         ),
         label=python_job_later.label_of(tool_input.get("label")),
     )
@@ -870,6 +873,7 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
 async def _run_and_reply(
     code: str, files: dict[str, bytes], attached: list[str], inputs: dict[str, Any], saved: Any,
     save_as: Any, tool_input: dict[str, Any], *, timeout_s: float, read_outside: bool,
+    from_mail: bool,
 ) -> str:
     """Run the job and write the tool's reply: its result, kept files and
     links, and the saved tool. Never raises (cancellation aside)."""
@@ -913,9 +917,9 @@ async def _run_and_reply(
             # Files sent after the result, with any that came inside it, are
             # kept together under one job.
             kept_bytes += sum([(await asyncio.to_thread(path.stat)).st_size for path in out_paths.values()])
-            reply.update(await _keep(decoded, out_paths))
+            reply.update(await _keep(decoded, out_paths, from_mail=from_mail))
         elif decoded:
-            reply.update(await _keep(decoded))
+            reply.update(await _keep(decoded, from_mail=from_mail))
     finally:
         await _drop(staged)
     # After keeping, so the new files count toward the total.
@@ -1048,13 +1052,16 @@ def _meter(details: dict[str, Any]) -> None:
 _IMAGE_NAME = re.compile(r"\.(png|jpe?g|gif|webp)$", re.I)
 
 
-async def _keep(files: dict[str, bytes], paths: dict[str, Path] | None = None) -> dict[str, Any]:
+async def _keep(
+    files: dict[str, bytes], paths: dict[str, Path] | None = None, *, from_mail: bool,
+) -> dict[str, Any]:
     """Store a job's result files and return their links for the reply. They
     are kept for the conversation too, so its later file tools find them by
     handle (``conversation_files``), when small enough for it. ``paths``
     are files already on disk (streamed from the runner): moved in, and
     read only for the conversation's copy, at most ``_MAX_OUTPUT_BYTES`` in
-    all."""
+    all. ``from_mail``: whether the asking turn used mail files, read
+    before the job ran (a long job's turn has ended by now)."""
     from openexecutive.orchestrator import conversation_files
     from openexecutive.orchestrator.schedule_tools import current_session
 
@@ -1081,13 +1088,12 @@ async def _keep(files: dict[str, bytes], paths: dict[str, Path] | None = None) -
     session_id = getattr(current_session.get(), "session_id", None)
     # A file too big to read here still replaces an older one of its name.
     await asyncio.to_thread(conversation_files.drop, str(session_id) if session_id else None, unread)
-    from openexecutive.orchestrator.file_refs import turn_used_mail_files
     from openexecutive.workflows.turn_files import safe_name
 
     kept = set(await asyncio.to_thread(
         functools.partial(
             conversation_files.keep, str(session_id) if session_id else None, small,
-            from_mail=turn_used_mail_files(),
+            from_mail=from_mail,
         )
     ))
     def _entry(n: str, size: int) -> dict[str, Any]:
