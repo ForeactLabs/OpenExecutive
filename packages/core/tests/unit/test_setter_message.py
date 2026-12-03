@@ -277,3 +277,12 @@ def test_a_mail_with_a_file_goes_on(roster: SimpleNamespace) -> None:
     }}}}))
     assert call_tool.call_count == 2
     assert session.messages_for_person == []
+
+
+def test_a_name_in_place_of_an_id_goes_to_the_tool(roster: SimpleNamespace) -> None:
+    session = _session(roster.morgan.id)
+    inner = _inner()
+    handlers = setter_message.handlers_for({"message_person": inner}, session)
+    asyncio.run(handlers["message_person"]({"person_id": "sam", "text": "Thanks Sam!"}))
+    inner.assert_called_once()
+    assert session.messages_for_person == []

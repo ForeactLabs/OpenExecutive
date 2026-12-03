@@ -65,7 +65,9 @@ def _names_them(tool: str, tool_input: dict[str, Any], person: Any) -> bool:
         try:
             person_id = int(tool_input.get("person_id"))  # type: ignore[arg-type]
         except (TypeError, ValueError):
-            return True
+            # Not an id at all ("sam"): the tool's own error lets it look
+            # the person up.
+            return False
         if person_id == person.id:
             return True
         from openexecutive.people.store import get_person
