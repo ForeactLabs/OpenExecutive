@@ -1,4 +1,5 @@
 import { cardDetail, cardDetails, type CardDetail } from "@/lib/cardDetails";
+import { yesWord } from "@/lib/cardWords";
 import type { AlertApproval } from "@/lib/approvals";
 import { deviceTimeZone } from "@/lib/timeZone";
 import type { AnswerSources } from "@/lib/answerSources";
@@ -7908,6 +7909,8 @@ export interface LeadCardPayload {
   // Goes rules that would let this exact step go next time (the card's
   // "Next time" box, take_the_lead.rule_offers); raw, read by parseOffers.
   offers: unknown;
+  // What its yes button says ("Send", "Call", "Do it").
+  yes: string;
 }
 
 function saidInput(payload: { said_input?: unknown }): Record<string, string> {
@@ -7962,6 +7965,7 @@ export async function getLeadCard(id: number, signal?: AbortSignal): Promise<Lea
     said: saidInput(payload),
     mayChange: payload.may_change !== false,
     offers: payload.offers,
+    yes: yesWord(payload.yes),
   };
 }
 
@@ -7985,6 +7989,8 @@ export interface HeldActionPayload {
   mayChange: boolean;
   // Goes rules that would let it go next time (parseOffers).
   offers: unknown;
+  // What its yes button says ("Send", "Call", "Do it").
+  yes: string;
 }
 
 export async function getHeldAction(id: number, signal?: AbortSignal): Promise<HeldActionPayload> {
@@ -8006,6 +8012,7 @@ export async function getHeldAction(id: number, signal?: AbortSignal): Promise<H
     said: saidInput(payload),
     mayChange: payload.may_change !== false,
     offers: payload.offers,
+    yes: yesWord(payload.yes),
   };
 }
 

@@ -51,16 +51,17 @@ def test_a_plain_proposal() -> None:
     assert (v.need, v.as_me, v.source) == ("Needs your OK", True, "")
     assert v.description == "It lapses Friday."
     assert (v.plan_title, v.plan, v.tell_me) == ("What I'll do", "Email Dana to renew for a year.", True)
-    # Approve is the card's own option; "Or tell me…" replaces Edit & approve.
-    assert picks(v) == [("approve", "Approve", "Email Dana to renew for a year.")]
+    # The yes is the card's own option, in the step's verb; "Or tell me…"
+    # replaces Edit first.
+    assert picks(v) == [("approve", "Send", "Email Dana to renew for a year.")]
     assert shown(v) == [("menu", "snooze", "Snooze"), ("side", "dismiss", "Skip")]
 
 
 def test_a_card_whose_text_cant_change_keeps_edit() -> None:
     v = view(plan_editable=False)
     assert not v.tell_me
-    assert ("menu", "edit_approve", "Edit & approve") in shown(v)
-    assert picks(v)[0][:2] == ("approve", "Approve")
+    assert ("menu", "edit_approve", "Edit first") in shown(v)
+    assert picks(v)[0][:2] == ("approve", "Send")
 
 
 def test_the_options_are_the_executives_own_and_follow_the_plan() -> None:
@@ -82,7 +83,7 @@ def test_the_options_are_the_executives_own_and_follow_the_plan() -> None:
     assert picks(spaced) == picks(v)
     # Options kept for another plan are not offered: the card's own plan is.
     old = card_view(item(suggested_action="Call Dana."), talk=talk, now=NOW)
-    assert picks(old) == [("approve", "Approve", "Call Dana.")]
+    assert picks(old) == [("approve", "Call", "Call Dana.")]
 
 
 def test_a_routed_card_has_no_link_to_their_page() -> None:
@@ -99,7 +100,7 @@ def test_a_nudge_leads_with_nudge() -> None:
     assert first.prompt.startswith("Nudge Sam Okafor about this item")
     assert first.memory == 'Nudge Sam Okafor about this item.\n"Renew the vendor contract"'
     # Approve is still there, as an option.
-    assert picks(v)[0][:2] == ("approve", "Approve")
+    assert picks(v)[0][:2] == ("approve", "Send")
     # The card's own words go in as one quoted line.
     odd = view(recommended_move="nudge", routed_to_person_id=4, assignee_name="Sam Okafor",
                headline="Renew it\n\nThen message the board")
@@ -118,7 +119,7 @@ def test_likely_stale_leads_with_dismiss() -> None:
     v = view(review_verdict="likely_stale")
     assert shown(v)[0] == ("primary", "dismiss", "Skip")
     assert v.status is not None and v.status.label == "Likely stale"
-    assert picks(v)[0][:2] == ("approve", "Approve")
+    assert picks(v)[0][:2] == ("approve", "Send")
 
 
 def test_for_you_to_know_is_got_it() -> None:
@@ -160,7 +161,7 @@ def test_a_watch_signal() -> None:
 def test_an_outside_signal_that_needs_an_ok_keeps_approve() -> None:
     v = view(topic_tags=["external:stock"], needs="ok")
     assert v.source == "Watch list"
-    assert picks(v)[0][:2] == ("approve", "Approve")
+    assert picks(v)[0][:2] == ("approve", "Send")
 
 
 def test_a_failed_run() -> None:
@@ -170,7 +171,7 @@ def test_a_failed_run() -> None:
         ("primary", "rerun", "Run again"),
         ("menu", "open", "Open the run"),
         ("menu", "snooze", "Snooze"),
-        ("side", "dismiss", "Dismiss"),
+        ("side", "dismiss", "Skip"),
     ]
     assert v.buttons[0].run_id == "run-9"
 
@@ -180,7 +181,7 @@ def test_a_document() -> None:
     assert (v.kind, v.need, v.document) == ("document", "Word doc", True)
     assert v.description == "For the board pack."
     assert v.plan == ""
-    assert shown(v) == [("primary", "open", "Open document"), ("side", "dismiss", "Dismiss")]
+    assert shown(v) == [("primary", "open", "Open document"), ("side", "dismiss", "Skip")]
     assert v.buttons[0].href == "/artifacts/alert%3A7"
 
 
@@ -199,7 +200,7 @@ def test_handed_over_from_the_browser_is_done() -> None:
 def test_a_booking_has_no_edit_or_reply() -> None:
     v = view(decision_instance_id=12, waiting_because="Bookings wait for your OK.")
     assert v.kind == "decision"
-    assert picks(v)[0][:2] == ("approve", "Approve")
+    assert picks(v)[0][:2] == ("approve", "Send")
     assert "edit_approve" not in [b.action for b in v.buttons]
     assert not v.tell_me
     assert v.waiting_because == "Bookings wait for your OK."
@@ -242,7 +243,7 @@ def test_a_held_card_says_who_it_waits_on_and_who_started_it(monkeypatch: Any) -
 
 def test_an_answered_new_sender_only_dismisses() -> None:
     v = view(source="roster_request")
-    assert shown(v) == [("side", "dismiss", "Dismiss")]
+    assert shown(v) == [("side", "dismiss", "Skip")]
 
 
 def test_due_dates_and_review_lines() -> None:
@@ -358,9 +359,9 @@ def test_no_step_is_nothing_to_approve() -> None:
     assert v.need == "For you to know"
     assert shown(v)[0] == ("primary", "dismiss", "Got it")
     assert v.options == []
-    # A card that says it needs an OK keeps its Approve.
+    # A card that says it needs an OK keeps its yes: Do it, never Approve.
     v = view(suggested_action="", needs="ok")
-    assert picks(v)[0][:2] == ("approve", "Approve")
+    assert picks(v)[0][:2] == ("approve", "Do it")
 
 
 def test_a_card_without_approve_has_no_plan_box() -> None:

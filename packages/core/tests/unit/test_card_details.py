@@ -623,3 +623,25 @@ def test_the_asker_and_the_approver_read_who_a_step_goes_to(monkeypatch) -> None
     assert card_details.top(several, approver_id=5, viewer_id=3)["title"] == (
         "Message Dana Price and 2 more like it"
     )
+
+
+def test_the_yes_button_says_the_steps_own_verb() -> None:
+    """Yes is the step's verb where it has a plain one, else Do it; a card
+    of several steps says how many. No is always Skip."""
+    assert card_details.yes_word("Email Leo Park") == "Send"
+    assert card_details.yes_word("Text Dana Ruiz (4075550100)") == "Send"
+    assert card_details.yes_word("Send a message to the sales team") == "Send"
+    assert card_details.yes_word("Call Dana Ruiz") == "Call"
+    assert card_details.yes_word("Open the pricing page on acme.example") == "Open it"
+    assert card_details.yes_word("Rename 3 files in Drive") == "Do it"
+    assert card_details.yes_word("Emails are paused") == "Do it"
+    assert card_details.yes_word("") == "Do it"
+    assert card_details.yes_word("Email Leo Park", steps=3) == "Send all 3"
+    assert card_details.yes_word("Rename a file", steps=2) == "Do all 2"
+    assert (card_details.YES, card_details.NO) == ("Do it", "Skip")
+    # The served step carries it, from its own title.
+    shown = card_details.served({
+        "held": True, "tool": "message_person", "mcp": False, "headline": "Message Sam Okafor",
+        "summary": "Message Sam Okafor: “Running late”", "input": {"person_id": 1, "text": "Running late"},
+    })
+    assert shown["yes"] == "Send"

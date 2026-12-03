@@ -606,7 +606,7 @@ def _propose_via_decision_alert(
 # it should point there, not send them to the briefing.
 _CARD_HERE = (
     "The approval card is shown right here in the chat, under your reply, and "
-    "also on the briefing. The booking happens when they tap Approve on it; "
+    "also on the briefing. The booking happens when they tap Book it on it; "
     "nothing in the chat books it."
 )
 

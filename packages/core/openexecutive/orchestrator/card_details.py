@@ -24,6 +24,16 @@ SERVED_MAX = 20_000
 # The detail that quotes the other side on a reply's card: their words, so a
 # page that prints details as lines sets them apart (``channel_cards``).
 THEY_WROTE = "They wrote"
+# A card's yes button says the step's own verb where it has a plain one, else
+# "Do it"; its no is always "Skip" (``yes_word``).
+YES = "Do it"
+NO = "Skip"
+# How a step's line opens (``take_the_lead.summarize``: "Email Leo Park",
+# "Call Dana Ruiz") and the word its button says.
+_YES_BY_ORDER: tuple[tuple[str, str], ...] = (
+    ("Send", "Send"), ("Email", "Send"), ("Text", "Send"), ("Message", "Send"), ("Reply", "Send"),
+    ("Forward", "Send"), ("Post", "Send"), ("Call", "Call"), ("Open", "Open it"),
+)
 
 # Who a Google Workspace call runs as: always the Executive's own account,
 # which the gateway checks (``_check_acting_account``). For any other app it
@@ -649,6 +659,17 @@ def _why(payload: dict[str, Any], steps: list[dict[str, Any]]) -> list[dict[str,
     return [{"field": "The amount it saw", "value": f"“{quote}”"}] if quote else []
 
 
+def yes_word(line: str, *, steps: int = 1) -> str:
+    """What the yes button says on the card of a step whose line is ``line``:
+    the step's own verb ("Send" for "Email Leo Park", "Call", "Open it"),
+    else "Do it". A card of several steps says how many ("Send all 3")."""
+    first = (line or "").strip().split(None, 1)[0].rstrip(":") if (line or "").strip() else ""
+    word = next((yes for order, yes in _YES_BY_ORDER if first == order), YES)
+    if steps > 1:
+        return f"{'Do' if word in (YES, 'Open it') else word} all {steps}"
+    return word
+
+
 def served(payload: dict[str, Any], *, reader_id: int | None = None) -> dict[str, Any]:
     """A held step's payload as a page reads it: its details in plain words
     (cards held before this read raw), its title naming the file it works
@@ -682,6 +703,8 @@ def served(payload: dict[str, Any], *, reader_id: int | None = None) -> dict[str
         out["details"] = [{"field": THEY_WROTE, "value": they_wrote.strip()}, *out["details"]]
     with contextlib.suppress(Exception):
         out.update(_named(payload, tool_input))
+    # What its yes button says, from the step's own line.
+    out["yes"] = yes_word(str(payload.get("headline") or payload.get("summary") or ""), steps=len(steps))
 
     def short(step: dict[str, Any]) -> dict[str, Any]:
         return {k: ("" if isinstance(v, str) and len(v) > SERVED_MAX else v) for k, v in step.items()}

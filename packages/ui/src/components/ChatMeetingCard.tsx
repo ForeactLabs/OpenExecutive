@@ -195,7 +195,7 @@ export default function ChatMeetingCard({ id }: { id: number }) {
       ) : (
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <Button variant="primary" onClick={() => void approve()} disabled={busy !== null}>
-            {busy ?? "Approve"}
+            {busy ?? "Book it"}
           </Button>
           {editing ? (
             <Button variant="secondary" onClick={() => setEditing(false)} disabled={busy !== null}>
@@ -207,7 +207,7 @@ export default function ChatMeetingCard({ id }: { id: number }) {
             </Button>
           )}
           <Button variant="ghost" className="ml-auto" onClick={() => void dismiss()} disabled={busy !== null}>
-            Dismiss
+            Skip
           </Button>
         </div>
       )}

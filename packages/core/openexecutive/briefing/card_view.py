@@ -42,6 +42,8 @@ from urllib.parse import quote, urlsplit
 
 from pydantic import BaseModel, Field
 
+from openexecutive.orchestrator.card_details import yes_word
+
 Action = Literal[
     "edit_approve", "dismiss", "snooze", "rerun", "open", "open_url", "chat", "call",
 ]
@@ -410,7 +412,7 @@ def card_view(
         # A new sender's card whose request was already answered: only
         # Dismiss. What a stranger wrote never seeds a chat through Approve.
         return CardView(kind="new_sender", need="Who is this?", buttons=[
-            CardButton(action="dismiss", label="Dismiss", place="side"),
+            CardButton(action="dismiss", label="Skip", place="side"),
         ])
     # A held step's card (Take the lead, a teammate's held send) carries out
     # one exact step: its panel shows the step, its options and "Or tell
@@ -485,7 +487,7 @@ def card_view(
     # step to approve.
     label = (getattr(item, "action_label", "") or "").strip()
     approve = (
-        ("Done" if handed_over else label or "Approve")
+        ("Done" if handed_over else label or yes_word(item.suggested_action or ""))
         if not no_approve and not artifact and not failed_run
         else None
     )
@@ -496,12 +498,12 @@ def card_view(
         or (bool(item.plan_editable) and not failed_run and not artifact)
     )
     edit_approve = (
-        button("edit_approve", "Edit & approve")
+        button("edit_approve", "Edit first")
         if not handed_over and not no_approve and not monitoring and not artifact
         and not decision and not failed_run and not tell_me
         else None
     )
-    dismiss = button("dismiss", "Got it" if got_it else "Skip" if tell_me or approve is not None else "Dismiss")
+    dismiss = button("dismiss", "Got it" if got_it else "Skip")
     open_doc = (
         button("open", "Open document", href="/artifacts/" + quote(f"alert:{item.alert_id}", safe=""))
         if artifact

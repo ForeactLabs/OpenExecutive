@@ -197,7 +197,7 @@ ANSWER_CARD_TOOL: dict[str, Any] = {
     "name": "answer_card",
     "description": (
         "Do what a Needs you card's own button does, when the person tells you "
-        "their answer in this conversation: 'approve' (Approve, Send, Book: it "
+        "their answer in this conversation: 'approve' (Do it, Send, Book: it "
         "carries the card out, including an action the card held back), "
         "'answer' (for a card that asks a question or offers choices: closes it "
         "with their answer, then carry on with the work yourself in this turn), "
@@ -445,12 +445,12 @@ async def handle_answer_card(tool_input: dict[str, Any]) -> str:
         allow = reply == APPROVE and tool_input.get("allow") is True
         if allow and not said_next_time(message):
             return _error(
-                "Their message doesn't say to do it on its own next time. Approve it once, or ask "
+                "Their message doesn't say to do it on its own next time. Do it once, or ask "
                 "whether to let it do this on its own from now on."
             )
         if allow and not _signed_here():
             return _error(
-                "Doing it on its own next time needs signed sign-ins on this server. Approve it "
+                "Doing it on its own next time needs signed sign-ins on this server. Do it "
                 "once, and say they can tick the card's box in the app."
             )
         if reply == APPROVE:
