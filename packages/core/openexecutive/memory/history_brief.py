@@ -134,7 +134,9 @@ def due_soon_block(person_id: int, today: date) -> NotesBlock:
             # tomorrow", five days on, became today's meeting).
             lead = f"overdue since {due}, ask if it happened: "
         line = note_line(note, lead=lead)
-        if not _clean(note.counterpart, 120) and _BARE_PRONOUN.search(f"{note.quote} {note.summary}"):
+        # The text the line shows: a correction replaces the quote.
+        shown = note.corrected if note.correction else f"{note.quote} {note.summary}"
+        if not _clean(note.counterpart, 120) and _BARE_PRONOUN.search(shown or ""):
             # "with him": nobody is named, and the brief guessed who.
             line += " (don't guess who 'him', 'her' or 'them' is)"
         lines.append(line)

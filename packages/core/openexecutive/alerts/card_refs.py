@@ -218,10 +218,16 @@ def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
     if not cards or "card=" not in (text or ""):
         return text
     out: list[str] = []
-    for line in text.splitlines():
+    above = ""
+    for line in text.split("\n"):
         # A link's own text counts: ``name_cards_for`` names a card by its
         # headline as the link ("[“Vendor invoice”](…)").
         prose = _CARD_MD_LINK.sub(lambda m: " " + m.group(1), line)
+        if line.strip() and not _CARD_MD_LINK.sub("", line).strip():
+            # A line that is only a link belongs to the bullet above it.
+            prose = f"{above} {prose}"
+        elif line.strip():
+            above = prose
 
         def keep(m: re.Match[str], prose: str = prose) -> str:
             words = cards.get(int(m.group(3)))

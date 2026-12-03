@@ -181,6 +181,14 @@ def test_a_dropped_link_inside_a_sentence_keeps_its_words() -> None:
     assert card_refs.drop_misplaced_card_links(text, cards) == "Please check the site sign-in before 10am."
 
 
+def test_a_link_on_its_own_line_under_its_card_keeps_it() -> None:
+    cards = {5: ["Vendor invoice from Acme", "Approve the payment"]}
+    text = "- **Vendor invoice from Acme** is overdue\n  [Review](https://a.x/?card=5)\n"
+    assert card_refs.drop_misplaced_card_links(text, cards) == text
+    other = "- Site sign-in needs you\n  [Review](https://a.x/?card=5)\n"
+    assert "card=5" not in card_refs.drop_misplaced_card_links(other, cards)
+
+
 def test_text_without_card_links_comes_back_unchanged() -> None:
     assert card_refs.drop_misplaced_card_links("Quiet day.", {1: ["x"]}) == "Quiet day."
 
@@ -215,6 +223,14 @@ def test_a_note_days_past_its_date_is_asked_about_and_names_nobody(monkeypatch: 
                                "summary": "Said they will send Dana the price list."})
     monkeypatch.setattr(history, "due_notes", lambda *_a, **_k: [named])
     assert "don't guess who" not in history_brief.due_soon_block(1, date(2026, 12, 3)).text
+
+    # A correction is what the line shows, so it is what is checked.
+    corrected = SimpleNamespace(**{**note.__dict__, "correction": "x", "corrected": "Walk through the costs with Dana"})
+    monkeypatch.setattr(history, "due_notes", lambda *_a, **_k: [corrected])
+    assert "don't guess who" not in history_brief.due_soon_block(1, date(2026, 12, 3)).text
+    corrected_pronoun = SimpleNamespace(**{**named.__dict__, "correction": "x", "corrected": "Send the price list to her"})
+    monkeypatch.setattr(history, "due_notes", lambda *_a, **_k: [corrected_pronoun])
+    assert "don't guess who" in history_brief.due_soon_block(1, date(2026, 12, 3)).text
 
 
 # --------------------------------------------------------------------------- #
