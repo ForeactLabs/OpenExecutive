@@ -101,21 +101,30 @@ def test_the_buttons_word_with_next_time_is_a_yes_for_next_time_too() -> None:
     assert not said_next_time("Call, and next time too", buttons=("Send",))
 
 
-def test_a_held_cards_typed_yes_is_the_verb_its_button_shows(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_held_cards_typed_yes_is_the_verb_its_button_shows(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A held step's alert keeps its line as its label ("Email Leo Park"),
-    while the card's button shows the verb ("Send"): typing either is a yes."""
-    from types import SimpleNamespace as NS
+    while the card's button shows the verb ("Send"): typing either is a yes.
+    A real held card: the alert carries its decision as a tag."""
+    from openexecutive.memory import decision_ledger as ledger
+    from openexecutive.memory import episodic
+    from openexecutive.orchestrator import card_answers
 
-    from openexecutive.alerts import store as alert_store
-    from openexecutive.orchestrator import card_answers, card_details
-
-    held = NS(action_label="Email Leo Park", decision_instance_id=41)
-    monkeypatch.setattr(alert_store, "get_alert", lambda alert_id, **kw: held)
-    monkeypatch.setattr(card_details, "held_top", lambda decision_id, viewer_id: {"yes": "Send"})
-    buttons = card_answers._buttons(7)
+    monkeypatch.setattr(episodic, "DB_PATH", db)
+    episodic.initialize_db(db)
+    decision_id = ledger.create_decision_instance(
+        decision_class="take_the_lead_action", department="executive", originating_session_id=None,
+        proposed_payload={"tool": "google_workspace__send_gmail_message", "input": {}, "headline": "Email Leo Park"},
+        idempotency_key=None, gate_mode="propose", approver_person_id=None, confidence=None,
+    )
+    alert_id = _alert(
+        source=ledger.DECISION_ALERT_SOURCE, external_id=ledger.decision_alert_external_id(decision_id),
+        topic_tags=[ledger.decision_instance_tag(decision_id)], action_label="Email Leo Park",
+    )
+    buttons = card_answers._buttons(alert_id)
     assert set(buttons) == {"Email Leo Park", "Do it", "Send"}
     assert said_yes("Send", buttons=buttons)
     assert said_yes("email leo park", buttons=buttons)
+    assert said_next_time("Send, and do this on its own next time", buttons=buttons)
     assert not said_yes("Call", buttons=buttons)
 
 

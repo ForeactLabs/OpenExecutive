@@ -219,7 +219,9 @@ def _buttons(alert_id: int | None) -> tuple[str, ...]:
         # triage card's label is the model's, from mail it read, so typing
         # it is not a yes.
         words = [card_details.YES]
-        decision = getattr(alert, "decision_instance_id", None)
+        from openexecutive.memory.decision_ledger import instance_id_of
+
+        decision = instance_id_of(alert)
         if decision is not None:
             words.append(" ".join(str(getattr(alert, "action_label", "") or "").split()))
             words.append((card_details.held_top(int(decision), None) or {}).get("yes", ""))
