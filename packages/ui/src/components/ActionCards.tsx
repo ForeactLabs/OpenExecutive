@@ -28,14 +28,22 @@ import { formatRelativeTime } from "@/lib/relativeTime";
 // (a second card held while the turn still runs) loads the cards again.
 export function useActionCards(watch = "") {
   const [cards, setCards] = useState<ActionCard[] | null>(null);
+  // The ``watch`` the last finished load was for: an id that came after it
+  // isn't known to be another kind of card until its own load is back.
+  const [loadedFor, setLoadedFor] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
     getActionCards(controller.signal)
-      .then(setCards)
+      .then((found) => {
+        setCards(found);
+        setLoadedFor(watch);
+      })
       .catch(() => {
         // A request a newer one replaced says nothing about the cards.
-        if (!controller.signal.aborted) setCards((prev) => prev ?? []); // no card is better than a broken one
+        if (controller.signal.aborted) return;
+        setCards((prev) => prev ?? []); // no card is better than a broken one
+        setLoadedFor(watch);
       });
     return () => controller.abort();
   }, [watch]);
@@ -44,7 +52,7 @@ export function useActionCards(watch = "") {
     setCards((prev) => (prev ?? []).filter((c) => c.decision_id !== decisionId));
   }, []);
 
-  return { cards: cards ?? [], loaded: cards !== null, gone };
+  return { cards: cards ?? [], loaded: cards !== null, loadedFor, gone };
 }
 
 // What the action cards are, for the Needs you header's tip.
@@ -245,12 +253,15 @@ export function ChatActionCards({
   // The turn that held these is still running (ChatHeldActionCard).
   lockApprove?: boolean;
 }) {
-  const { cards, loaded, gone } = useActionCards(ids.join(","));
+  const { cards, loaded, loadedFor, gone } = useActionCards(ids.join(","));
+  const settled = new Set(loadedFor.split(","));
   const shown = cards.filter((c) => ids.includes(c.decision_id));
   // Any other id is an approval of another kind (a meeting, something asked
   // for in chat), shown by its own card once the action cards are known not to
   // hold it. Each card shows only its own kind.
-  const others = loaded ? ids.filter((id) => !cards.some((c) => c.decision_id === id)) : [];
+  const others = loaded
+    ? ids.filter((id) => settled.has(String(id)) && !cards.some((c) => c.decision_id === id))
+    : [];
   if (shown.length === 0 && others.length === 0) return null;
   return (
     <div className="mt-3 space-y-3">
