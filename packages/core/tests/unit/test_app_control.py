@@ -592,6 +592,11 @@ def test_a_topic_made_by_mistake_becomes_a_focus_area(roster: dict[str, Any]) ->
     out = _run(app_control.handle_do_in_app, {"action": "add_focus_area_notes", "id": tid, "value": "more"}, session)
     assert out.get("status") != "done", out
     assert (chat_topics.focus_area(owner.id, int(tid)) or {})["notes"] == full
+    out = _run(app_control.handle_do_in_app,
+               {"action": "replace_focus_area_notes", "id": tid, "value": "y" * (chat_topics.MAX_NOTES_CHARS + 1)},
+               session)
+    assert out.get("status") != "done", out
+    assert (chat_topics.focus_area(owner.id, int(tid)) or {})["notes"] == full
     # A refused input, or taking something off, leaves a plain topic plain.
     _run(app_control.handle_do_in_app, {"action": "make_focus_area_a_topic", "id": tid}, session)
     for action, value in (("add_person_to_focus_area", "Nobody"), ("add_document_to_focus_area", "nope.pdf"),

@@ -489,7 +489,12 @@ async def handle_do_in_app(tool_input: dict[str, Any]) -> str:
     if item_id == THIS and action.kind == "chat":
         item_id = str(getattr(session, "session_id", "") or "")
     if action.long_value:
-        value = str(tool_input.get("value") or "").strip()[:action.long_value]
+        value = str(tool_input.get("value") or "").strip()
+        if len(value) > action.long_value:
+            return _error(
+                f"That value is {len(value)} characters; {action.name} keeps up to {action.long_value}. "
+                "Shorten it and try again."
+            )
     else:
         value = _clean_value(tool_input.get("value"))
     if action.value and not value:
