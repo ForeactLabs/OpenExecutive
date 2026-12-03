@@ -79,9 +79,27 @@ def test_a_plain_yes_is_a_yes(text: str) -> None:
     assert said_yes(text)
 
 
-@pytest.mark.parametrize("text", ["Send", "call", "Open it", "Send all 3", "Do all 2.", "Book it"])
-def test_the_buttons_own_words_typed_alone_are_a_yes(text: str) -> None:
-    assert said_yes(text)
+@pytest.mark.parametrize(("text", "button"), [
+    ("Send", "Send"), ("send.", "Send"), ("Open it", "Open it"), ("Send all 3", "Send all 3"),
+    ("email dana", "Email Dana"),
+])
+def test_the_cards_own_button_words_typed_alone_are_a_yes(text: str, button: str) -> None:
+    assert said_yes(text, button=button)
+
+
+@pytest.mark.parametrize(("text", "button"), [
+    ("Call", "Send"), ("Open", "Send"), ("Send", ""), ("send me the report", "Send"), ("Send?", "Send"),
+])
+def test_another_buttons_words_are_not_a_yes(text: str, button: str) -> None:
+    assert not said_yes(text, button=button)
+
+
+def test_typing_the_cards_button_approves_it_and_anothers_does_not(people: SimpleNamespace) -> None:
+    alert_id = _alert(action_label="Email Dana")
+    with _turn(people.principal, "Call"):
+        assert "error" in _call(alert_id=alert_id, reply="approve")
+    with _turn(people.principal, "Email Dana"):
+        assert "error" not in _call(alert_id=alert_id, reply="approve")
 
 
 @pytest.mark.parametrize("text", [

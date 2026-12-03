@@ -195,21 +195,36 @@ def said_next_time(message: str) -> bool:
     return said_yes(message) and bool(_NEXT_TIME.search(text)) and not _STILL_ASKS.search(text)
 
 
-# The words on a card's yes button, typed alone: "Send", "Call", "Open it",
-# "Send all 3" (``card_details.yes_word``). Only as the whole message, so
-# "send me the report" is an ask, not a yes.
-_BUTTON = re.compile(
-    r"(?:send|call|open|book|do)(?: (?:it|them|all(?: \d+)?|all (?:of )?(?:them|these)))?[.!]*", re.IGNORECASE,
-)
+def _button(alert_id: int | None) -> str:
+    """The words on that card's own yes button ("Send", "Call", "Send all
+    3", or its own label), "" when it can't be read."""
+    if alert_id is None:
+        return ""
+    try:
+        from openexecutive.alerts import store as alert_store
+        from openexecutive.orchestrator import card_details
+
+        alert = alert_store.get_alert(alert_id)
+        if alert is None:
+            return ""
+        label = " ".join(str(getattr(alert, "action_label", "") or "").split())
+        decision = getattr(alert, "decision_instance_id", None)
+        if not label and decision is not None:
+            label = (card_details.held_top(int(decision), None) or {}).get("yes", "")
+        return label or card_details.YES
+    except Exception:
+        return ""
 
 
-def said_yes(message: str) -> bool:
-    """Whether ``message`` says yes to something, plainly: a yes word (or
-    the card's own button words, alone), no no word, and not a question."""
+def said_yes(message: str, *, button: str = "") -> bool:
+    """Whether ``message`` says yes to something, plainly: a yes word, no
+    no word, and not a question. The words on the card's own yes button
+    (``button``: "Send", "Call"), typed alone, are a yes too; another
+    card's are not, so a bare "Call" never sends an email."""
     text = _NO_WORRIES.sub(" ", unicodedata.normalize("NFKC", message or "").replace("’", "'")).strip()
     if not text or text.endswith("?"):
         return False
-    if _BUTTON.fullmatch(text):
+    if button and text.rstrip(".! ").casefold() == button.strip().casefold():
         return True
     return bool(_YES.search(text)) and not _NO.search(text)
 
@@ -317,7 +332,7 @@ def refusal(session: Any, alert_id: int | None, reply: str, user_message: str | 
             "This turn read something from outside the company, so it can't answer cards. Ask the "
             "person to say their answer again in a new message, or to use the card."
         )
-    if reply == APPROVE and not said_yes(user_message or ""):
+    if reply == APPROVE and not said_yes(user_message or "", button=_button(alert_id)):
         return (
             "Their message this turn doesn't say yes to it, so it wasn't approved. Ask them plainly "
             "whether to go ahead."
