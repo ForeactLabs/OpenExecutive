@@ -249,3 +249,14 @@ def test_a_held_page_read_names_the_page_on_its_card() -> None:
     assert take_the_lead.summarize("read_web_page", go) == "Read attacker.example/collect"
     assert take_the_lead.summarize("read_web_page", go, quote=False) == "Read attacker.example"
     assert take_the_lead.summarize("read_web_page", {"url": "javascript:alert(1)"}) == "Read a web page"
+
+
+@pytest.mark.parametrize("meta", [b"", b'<meta charset="utf-8">'])
+async def test_a_utf8_page_cut_inside_a_character_stays_utf8(monkeypatch: pytest.MonkeyPatch, meta: bytes) -> None:
+    _settings(monkeypatch)
+    page = meta + ("<p>Price £49 東京 " * 40 + "</p>").encode()
+    cut = page[:-6]  # inside a multi-byte character
+    _fetch(monkeypatch, (cut, "https://shop.example/x"))
+    out = await _call("https://shop.example/x")
+    assert "Price £49 東京" in out["page"]
+    assert "Â£" not in out["page"]

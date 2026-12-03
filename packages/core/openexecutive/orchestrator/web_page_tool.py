@@ -174,7 +174,9 @@ def _utf8_or_windows_1252(body: bytes) -> bytes:
     charset most pages that don't say theirs are in (a server that names it
     only in its header): "£49" reads right instead of "\ufffd49"."""
     try:
-        body.decode("utf-8")
+        # Not final: a page cut at MAX_PAGE_BYTES may end inside a character,
+        # which is still UTF-8 (html_to_text replaces the stub).
+        codecs.getincrementaldecoder("utf-8")().decode(body, final=False)
         return body
     except UnicodeDecodeError:
         return body.decode("cp1252", errors="replace").encode("utf-8")
@@ -198,12 +200,12 @@ def as_utf8(body: bytes) -> bytes:
     except (LookupError, UnicodeDecodeError):
         return _utf8_or_windows_1252(body)
     # zlib, base64, rot13 and the like are codecs but not text encodings;
-    # idna and punycode name hosts, not pages. A page that claims UTF-16 in
-    # its markup is ASCII-compatible bytes by now.
-    if (
-        not getattr(info, "_is_text_encoding", True)
-        or info.name in ("idna", "punycode", "utf-8", "utf-16", "utf-16-le", "utf-16-be")
-    ):
+    # idna and punycode name hosts, not pages.
+    # A page that says it is UTF-8 is read as UTF-8, a broken byte replaced.
+    # One that claims UTF-16 in its markup is ASCII-compatible bytes by now.
+    if info.name in ("utf-8", "utf-16", "utf-16-le", "utf-16-be"):
+        return body
+    if not getattr(info, "_is_text_encoding", True) or info.name in ("idna", "punycode"):
         return _utf8_or_windows_1252(body)
     try:
         return body.decode(info.name, errors="replace").encode("utf-8")
