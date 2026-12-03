@@ -198,6 +198,8 @@ def test_a_link_on_its_own_line_under_its_card_keeps_it() -> None:
     cards = {5: ["Vendor invoice from Acme", "Approve the payment"]}
     text = "- **Vendor invoice from Acme** is overdue\n  [Review](https://a.x/?card=5)\n"
     assert card_refs.drop_misplaced_card_links(text, cards) == text
+    nested = "- **Vendor invoice from Acme** is overdue\n  - [Review](https://a.x/?card=5)"
+    assert card_refs.drop_misplaced_card_links(nested, cards) == nested
     other = "- Site sign-in needs you\n  [Review](https://a.x/?card=5)\n"
     assert "card=5" not in card_refs.drop_misplaced_card_links(other, cards)
 
