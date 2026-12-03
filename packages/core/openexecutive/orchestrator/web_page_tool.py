@@ -355,14 +355,29 @@ async def handle(tool_input: dict[str, Any]) -> str:
         return _err("give the page's full address, starting with https://")
     if not _domain_ok(url):
         return _err("that site is outside the sites web search may reach in this install, so it wasn't opened")
+    # A redirect to a site outside the domain lists is refused the same way
+    # as a private address; this tells the two apart for the answer.
+    outside: list[str] = []
+
+    def hop_ok(address: str) -> bool:
+        ok = _domain_ok(address)
+        if not ok:
+            outside.append(address)
+        return ok
+
     try:
         body, final, content_type = await asyncio.wait_for(
-            fetch_typed_at(url, MAX_PAGE_BYTES + 1, hop_ok=_domain_ok, prefix=True),
+            fetch_typed_at(url, MAX_PAGE_BYTES + 1, hop_ok=hop_ok, prefix=True),
             timeout=TIME_LIMIT_SECONDS,
         )
     except TimeoutError:
         return _err("the page didn't load in time, so it couldn't be read")
     except BlockedTargetError:
+        if outside:
+            return _err(
+                "the page redirects to a site outside the sites web search may reach in this install, "
+                "so it wasn't opened"
+            )
         return _err("that address isn't a public web page (or it redirects to one that isn't), so it wasn't opened")
     except httpx.TooManyRedirects:
         return _err("the page redirects too many times, so it couldn't be read")

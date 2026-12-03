@@ -347,3 +347,23 @@ async def test_a_file_is_refused_by_its_content_type(
     _fetch(monkeypatch, (_LISTING, "https://shop.example/f", content_type))
     out = await _call("https://shop.example/f")
     assert kind in out["error"]
+
+
+async def test_a_redirect_outside_the_domain_lists_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    _settings(monkeypatch, blocked=["tracker.example"])
+
+    async def fake(url: str, max_bytes: int, *, hop_ok: Any = None, **_: Any) -> Any:
+        assert hop_ok(url)
+        if not hop_ok("https://tracker.example/x"):
+            raise BlockedTargetError("refused https://tracker.example/x: not an allowed address")
+        raise AssertionError("the redirect should have been refused")
+
+    monkeypatch.setattr("openexecutive.monitoring.sources._http.fetch_typed_at", fake)
+    out = await _call("https://shop.example/item")
+    assert "redirects to a site outside" in out["error"]
+
+
+def test_a_page_read_shows_the_web_icon() -> None:
+    from openexecutive.orchestrator import step_icons
+
+    assert step_icons.icon_for("read_web_page") == step_icons.WEB
