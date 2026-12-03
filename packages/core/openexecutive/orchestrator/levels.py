@@ -1022,12 +1022,15 @@ def _requester(session: Any) -> Any:
     return owner if owner is not None else Person(id=None, full_name="You")
 
 
-def _approver(requester: Any, reason: str, tool: str, tool_input: dict[str, Any]) -> int | None:
+def _approver(
+    requester: Any, reason: str, tool: str, tool_input: dict[str, Any], *, session: Any = None,
+) -> int | None:
     """Who taps Approve: for a step on someone's own device, them; the
     teammate who asked, on their own turn (their level is theirs, like the
-    owner's), whoever the step reaches; the owner for anything someone not
-    in People asked or a tool only the owner may use. Never raises: an
-    error is the owner."""
+    owner's), whoever the step reaches when it is sure they asked
+    (``_their_own_ask``); the owner for anything someone not in People
+    asked or a tool only the owner may use. Never raises: an error is the
+    owner."""
     from openexecutive.orchestrator import take_the_lead
 
     # A step on someone's own device (a text from their phone) is theirs
@@ -1043,11 +1046,31 @@ def _approver(requester: Any, reason: str, tool: str, tool_input: dict[str, Any]
             and getattr(requester, "is_principal", False) is not True
             and getattr(requester, "kind", "") == "team"
             and getattr(requester, "archived", False) is not True
+            and (take_the_lead._team_only(tool, tool_input) or _their_own_ask(session, requester))
         ):
             return int(requester.id)
     except Exception:
         logger.debug("levels: couldn't tell who approves — the owner", exc_info=True)
     return take_the_lead._principal_id()
+
+
+def _their_own_ask(session: Any, requester: Any) -> bool:
+    """Whether the turn is sure the teammate asked: a surface that proved
+    them (``asking``), or a run of their own (``Session.run_for_person_id``,
+    a follow-up they set). A From header naming them proves nothing, so a
+    step from such a turn that reaches outside the team is the owner's
+    card, as their tap would send it with the checks relaxed. Never
+    raises."""
+    try:
+        rid = getattr(requester, "id", None)
+        if rid is None or session is None:
+            return False
+        if getattr(session, "unattended", False) is True:
+            return getattr(session, "run_for_person_id", None) == rid
+        who = asking(session)
+        return who.proven and who.person is not None and who.person.id == rid
+    except Exception:
+        return False
 
 
 def hold(
@@ -1108,7 +1131,7 @@ def hold_many(
     requester = _requester(session)
     verdict = department_gate.Verdict(
         run=False,
-        approver_person_id=_approver(requester, reason, tool, steps[0]),
+        approver_person_id=_approver(requester, reason, tool, steps[0], session=session),
         reason=why,
     )
     try:

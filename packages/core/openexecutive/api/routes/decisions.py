@@ -748,9 +748,7 @@ async def _carry_out_lead(
 def _own_card(instance: DecisionInstance, resolver: int | None, *, by_principal: bool) -> bool:
     """Whether the person who asked is approving a step held on their own
     card. Checked the same way for both card kinds; ``take_the_lead.carry_out``
-    decides which tools it covers (an extension's ``card`` tool, which only
-    ever runs on their own device), and for any other tool it changes
-    nothing."""
+    takes their tap as the OK for that step, as the owner's is."""
     payload = _parse_payload(instance)
     return (
         not by_principal

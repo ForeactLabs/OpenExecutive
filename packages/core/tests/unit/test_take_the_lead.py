@@ -3156,3 +3156,26 @@ def test_a_held_follow_up_says_what_and_when(monkeypatch: pytest.MonkeyPatch) ->
     # The plain line on shared lists keeps the words out.
     assert ttl.summarize("schedule_followup", step, quote=False) == "Set a follow-up"
 
+
+
+def test_a_teammates_tap_on_their_own_card_runs_it_as_approved(owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rufus (2026-12-03): a teammate's step that reaches outside the team
+    waits on their own card, so their tap is the OK for it, contacts
+    included, as the owner's is. Someone else's tap is not."""
+    from openexecutive.orchestrator import executive, levels
+    from openexecutive.orchestrator.people_tools import contacts_reachable_now
+
+    sam = people_store.upsert_person(full_name="Sam Sales", email="sam@co.example")
+    seen: list[tuple[bool, bool]] = []
+
+    async def email(tool_input: dict[str, Any]) -> str:
+        seen.append((levels.is_approved(), contacts_reachable_now()))
+        return "{}"
+
+    monkeypatch.setitem(executive._ALL_SKILL_HANDLERS, "email_person", email)
+    payload = {"held": True, "tool": "email_person", "input": {"to": "dana@else.example"},
+               "requested_by_person_id": sam}
+    asyncio.run(ttl.carry_out({**payload, "tapped_by": sam}, by_principal=False, own_card=True))
+    asyncio.run(ttl.carry_out({**payload, "tapped_by": sam}, by_principal=False, own_card=False))
+    assert seen[0] == (True, True)
+    assert seen[1][0] is False

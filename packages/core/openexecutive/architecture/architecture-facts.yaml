@@ -4355,7 +4355,10 @@ departments:
     Approvals level (orchestrator.levels: the level belongs to whoever asks,
     a teammate's capped by the owner's), and a step it holds goes on the
     teammate's own Approve card (levels._approver), whoever it reaches
-    (Rufus, 2026-12-03: never the owner's because a teammate asked), unless
+    (Rufus, 2026-12-03: never the owner's because a teammate asked; for a
+    step reaching outside the team, when the turn is sure they asked:
+    a proven surface or their own run, levels._their_own_ask, since their
+    own-card tap runs it approved, take_the_lead.carry_out own_step), unless
     it changes how the Executive is set up (NOT_OWNER, READ_ONLY) or someone
     not in People asked (STRANGER), which go to the owner. orchestrator.department_gate keeps only DECISION_CLASS, Verdict,
     speaker and hold, which levels.hold uses to write the card. Why: the
