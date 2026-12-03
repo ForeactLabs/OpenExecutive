@@ -34,9 +34,9 @@ def _fetch(monkeypatch: pytest.MonkeyPatch, result: Any, seen: list[Any] | None 
             seen.append((url, max_bytes, hop_ok, prefix))
         if isinstance(result, BaseException):
             raise result
-        return result
+        return result if len(result) == 3 else (*result, "text/html")
 
-    monkeypatch.setattr("openexecutive.monitoring.sources._http.fetch_bounded_at", fake)
+    monkeypatch.setattr("openexecutive.monitoring.sources._http.fetch_typed_at", fake)
 
 
 async def _call(url: Any) -> dict[str, Any]:
@@ -316,3 +316,34 @@ def test_a_domain_list_entry_written_as_an_address_or_wildcard_still_matches(
     assert web_page_tool._domain_ok("https://competitor.example/pricing") is False
     assert web_page_tool._domain_ok("https://www.competitor.example/pricing") is False
     assert web_page_tool._domain_ok("https://shop.example/") is True
+
+
+async def test_a_charset_named_only_in_the_header_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    _settings(monkeypatch)
+    text = "<html><head><title>手袋</title></head><body>" + "<p>革の手袋 4,980円 送料無料。</p>" * 20 + "</body></html>"
+    body = text.encode("shift_jis")
+    _fetch(monkeypatch, (body, "https://shop.example/x", "text/html; charset=Shift_JIS"))
+    out = await _call("https://shop.example/x")
+    assert "4,980円" in out["page"]
+    assert "Title: 手袋" in out["page"]
+
+
+def test_the_header_charset_wins_over_the_meta_one_and_a_bad_one_falls_back() -> None:
+    body = '<meta charset="utf-8"><p>£49</p>'.encode("cp1252")
+    assert "£49" in web_page_tool.as_utf8(body, "text/html; charset=windows-1252").decode()
+    meta_only = '<meta charset="windows-1252"><p>£49</p>'.encode("cp1252")
+    assert "£49" in web_page_tool.as_utf8(meta_only, "text/html; charset=zlib").decode()
+    assert web_page_tool.as_utf8(b"plain", "text/html; charset=base64") == b"plain"
+
+
+@pytest.mark.parametrize(
+    ("content_type", "kind"),
+    [("application/pdf", "a PDF file"), ("image/webp; q=1", "an image"), ("video/mp4", "a media file")],
+)
+async def test_a_file_is_refused_by_its_content_type(
+    monkeypatch: pytest.MonkeyPatch, content_type: str, kind: str
+) -> None:
+    _settings(monkeypatch)
+    _fetch(monkeypatch, (_LISTING, "https://shop.example/f", content_type))
+    out = await _call("https://shop.example/f")
+    assert kind in out["error"]

@@ -8,7 +8,7 @@ runs (Claude, OpenRouter, a self-hosted backend) and needs no browser.
 What it does, and nothing more:
 
 - **One public page.** Every fetch goes through
-  ``monitoring.sources._http.fetch_bounded_at``: http(s) only, every hop
+  ``monitoring.sources._http.fetch_typed_at``: http(s) only, every hop
   (redirects included) resolved and refused if it points at a private,
   loopback or link-local address, at most three redirects, a per-read
   timeout, and only the first ``MAX_PAGE_BYTES`` kept. The whole read has
@@ -71,6 +71,7 @@ _WS_RE = re.compile(r"\s+")
 # A page's own <meta charset="..."> or http-equiv content-type, near its top.
 _META_CHARSET_RE = re.compile(rb"<meta[^>]{0,200}?charset\s*=\s*[\"']?\s*([a-z0-9_.:-]{1,40})", re.IGNORECASE)
 _CHARSET_SCAN_BYTES = 4096
+_HEADER_CHARSET_RE = re.compile(r"charset\s*=\s*[\"']?\s*([a-z0-9_.:-]{1,40})", re.IGNORECASE)
 
 DEFINITION: dict[str, Any] = {
     "name": TOOL_NAME,
@@ -212,35 +213,57 @@ def _utf8_or_windows_1252(body: bytes) -> bytes:
         return body.decode("cp1252", errors="replace").encode("utf-8")
 
 
-def as_utf8(body: bytes) -> bytes:
+def _named_as_utf8(body: bytes, name: str) -> bytes | None:
+    """``body`` re-encoded as UTF-8 from the charset ``name``, or None when
+    ``name`` isn't a text encoding this can use."""
+    try:
+        info = codecs.lookup(name)
+    except LookupError:
+        return None
+    # A page that says it is UTF-8 is read as UTF-8, a broken byte replaced.
+    # One that claims UTF-16 in its markup is ASCII-compatible bytes by now.
+    if info.name in ("utf-8", "utf-16", "utf-16-le", "utf-16-be"):
+        return body
+    # zlib, base64, rot13 and the like are codecs but not text encodings;
+    # idna and punycode name hosts, not pages.
+    if not getattr(info, "_is_text_encoding", True) or info.name in ("idna", "punycode"):
+        return None
+    try:
+        return body.decode(info.name, errors="replace").encode("utf-8")
+    except (LookupError, UnicodeError, ValueError):
+        return None
+
+
+def _header_charset(content_type: str) -> str | None:
+    """The ``charset=`` of a ``Content-Type`` header, if it names one."""
+    match = _HEADER_CHARSET_RE.search(content_type or "")
+    return match.group(1) if match else None
+
+
+def as_utf8(body: bytes, content_type: str = "") -> bytes:
     """``body`` re-encoded as UTF-8 from the charset the page names (a BOM,
-    or its own meta charset), so a windows-1252 "£49" or a Shift_JIS price
-    reads right. A page that names none, or names something that isn't a
-    text encoding, is read as UTF-8, else windows-1252."""
+    the server's ``Content-Type`` header, or its own meta charset, in that
+    order), so a windows-1252 "£49" or a Shift_JIS price reads right. A page
+    that names none, or names something that isn't a text encoding, is read
+    as UTF-8, else windows-1252."""
     if body.startswith(b"\xef\xbb\xbf"):
         return body[3:]
     for bom, codec in ((b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be")):
         if body.startswith(bom):
             return body[2:].decode(codec, errors="replace").encode("utf-8")
+    names: list[str] = []
+    header = _header_charset(content_type)
+    if header:
+        names.append(header)
     match = _META_CHARSET_RE.search(body[:_CHARSET_SCAN_BYTES])
-    if not match:
-        return _utf8_or_windows_1252(body)
-    try:
-        info = codecs.lookup(match.group(1).decode("ascii"))
-    except (LookupError, UnicodeDecodeError):
-        return _utf8_or_windows_1252(body)
-    # zlib, base64, rot13 and the like are codecs but not text encodings;
-    # idna and punycode name hosts, not pages.
-    # A page that says it is UTF-8 is read as UTF-8, a broken byte replaced.
-    # One that claims UTF-16 in its markup is ASCII-compatible bytes by now.
-    if info.name in ("utf-8", "utf-16", "utf-16-le", "utf-16-be"):
-        return body
-    if not getattr(info, "_is_text_encoding", True) or info.name in ("idna", "punycode"):
-        return _utf8_or_windows_1252(body)
-    try:
-        return body.decode(info.name, errors="replace").encode("utf-8")
-    except (LookupError, UnicodeError, ValueError):
-        return _utf8_or_windows_1252(body)
+    if match:
+        # The pattern only matches ASCII letters, digits and _.:-
+        names.append(match.group(1).decode("ascii"))
+    for name in names:
+        out = _named_as_utf8(body, name)
+        if out is not None:
+            return out
+    return _utf8_or_windows_1252(body)
 
 
 def _title(body: bytes) -> str:
@@ -263,8 +286,14 @@ def _title(body: bytes) -> str:
     return _WS_RE.sub(" ", html.unescape(text)).strip()[:_TITLE_CHARS]
 
 
-def _not_a_page(body: bytes) -> str | None:
-    """What the body is when it isn't a web page's text, else None."""
+def _not_a_page(body: bytes, content_type: str = "") -> str | None:
+    """What the body is when it isn't a web page's text, else None: by the
+    server's ``Content-Type``, then by the body's first bytes."""
+    kind = (content_type or "").split(";", 1)[0].strip().lower()
+    if kind == "application/pdf":
+        return "a PDF file"
+    if kind.startswith(("image/", "video/", "audio/")):
+        return "an image" if kind.startswith("image/") else "a media file"
     start = body[:16].lstrip()
     if start.startswith(b"%PDF"):
         return "a PDF file"
@@ -277,16 +306,17 @@ def _not_a_page(body: bytes) -> str | None:
     return None
 
 
-def page_result(body: bytes, url: str, *, cut: bool) -> dict[str, Any]:
+def page_result(body: bytes, url: str, *, cut: bool, content_type: str = "") -> dict[str, Any]:
     """The tool's answer for a fetched body from ``url`` (the address after
-    redirects); ``cut`` when only the first ``MAX_PAGE_BYTES`` were read."""
+    redirects), sent with ``content_type``; ``cut`` when only the first
+    ``MAX_PAGE_BYTES`` were read."""
     from openexecutive.monitoring.sources.page_watch import extract_headline_links, html_to_text
     from openexecutive.orchestrator.content_trust import wrap_untrusted
 
-    kind = _not_a_page(body)
+    kind = _not_a_page(body, content_type)
     if kind is not None:
         return {"error": f"that address is {kind}, not a web page, so it couldn't be read here"}
-    body = as_utf8(body)
+    body = as_utf8(body, content_type)
     text = html_to_text(body)
     if len(text) < MIN_TEXT_CHARS:
         return {
@@ -317,7 +347,7 @@ async def handle(tool_input: dict[str, Any]) -> str:
     from openexecutive.monitoring.sources._http import (
         BlockedTargetError,
         FetchOverflowError,
-        fetch_bounded_at,
+        fetch_typed_at,
     )
 
     url = _address(tool_input.get("url"))
@@ -326,8 +356,8 @@ async def handle(tool_input: dict[str, Any]) -> str:
     if not _domain_ok(url):
         return _err("that site is outside the sites web search may reach in this install, so it wasn't opened")
     try:
-        body, final = await asyncio.wait_for(
-            fetch_bounded_at(url, MAX_PAGE_BYTES + 1, hop_ok=_domain_ok, prefix=True),
+        body, final, content_type = await asyncio.wait_for(
+            fetch_typed_at(url, MAX_PAGE_BYTES + 1, hop_ok=_domain_ok, prefix=True),
             timeout=TIME_LIMIT_SECONDS,
         )
     except TimeoutError:
@@ -349,7 +379,10 @@ async def handle(tool_input: dict[str, Any]) -> str:
     cut = len(body) > MAX_PAGE_BYTES
     # Parsing a page is CPU work: off the event loop, so a heavy page slows
     # this call and no one else's.
-    return json.dumps(await asyncio.to_thread(page_result, body[:MAX_PAGE_BYTES], final, cut=cut))
+    result = await asyncio.to_thread(
+        page_result, body[:MAX_PAGE_BYTES], final, cut=cut, content_type=content_type
+    )
+    return json.dumps(result)
 
 
 def describe(tool_input: dict[str, Any]) -> str | None:
