@@ -122,6 +122,11 @@ async def _file_chat(request: Any, session_id: str, value: str) -> str:
 
 async def _unfile_chat(request: Any, session_id: str, value: str) -> str:
     from openexecutive.api.routes import sessions
+    from openexecutive.memory.session_store import get_session_metadata
+
+    meta = await asyncio.to_thread(get_session_metadata, session_id)
+    if meta is not None and meta.get("topic_id") is None:
+        raise Refused(f"{_q(str(meta.get('title') or ''))} isn't under a topic or focus area.")
 
     summary = await _call(
         sessions.update_session, session_id, sessions.SessionUpdate(topic_id=None), request,
@@ -366,7 +371,6 @@ async def _add_focus_person(request: Any, topic_id: str, value: str) -> str:
 
 
 async def _add_focus_person_locked(request: Any, topic_id: str, value: str) -> str:
-
     area = await _focus_area(request, topic_id)
     person = await asyncio.to_thread(_focus_person, request, value)
     ids = [p.id for p in area.people]
@@ -381,7 +385,6 @@ async def _remove_focus_person(request: Any, topic_id: str, value: str) -> str:
 
 
 async def _remove_focus_person_locked(request: Any, topic_id: str, value: str) -> str:
-
     area = await _focus_area(request, topic_id)
     wanted = " ".join(value.lower().split())
     gone = [p for p in area.people if p.name.lower() == wanted] or [p for p in area.people if wanted in p.name.lower()]
@@ -398,10 +401,22 @@ async def _add_focus_file(request: Any, topic_id: str, value: str) -> str:
         return await _add_focus_file_locked(request, topic_id, value)
 
 
+def _same_name(a: str) -> str:
+    return " ".join(a.lower().split())
+
+
+def _stored_name(value: str, names: Any) -> str:
+    """The stored file name ``value`` means, matched as the model writes it
+    (case and spacing aside); ``value`` itself when none matches."""
+    return next((n for n in names if _same_name(n) == _same_name(value)), value)
+
+
 async def _add_focus_file_locked(request: Any, topic_id: str, value: str) -> str:
+    from openexecutive.api.routes import sessions
 
     area = await _focus_area(request, topic_id)
     files = [f.filename for f in area.files]
+    value = _stored_name(value, [*files, *await asyncio.to_thread(sessions._company_doc_names)])
     if value not in files or not area.focus:
         # The route checks it is one of the company's documents before it
         # writes anything.
@@ -415,9 +430,9 @@ async def _remove_focus_file(request: Any, topic_id: str, value: str) -> str:
 
 
 async def _remove_focus_file_locked(request: Any, topic_id: str, value: str) -> str:
-
     area = await _focus_area(request, topic_id)
     files = [f.filename for f in area.files]
+    value = _stored_name(value, files)
     if value not in files:
         raise Refused(f"{_q(area.name)} has no document called {_q(value)}. It has {', '.join(files) or 'none'}.")
     await _update_focus_area(request, area, files=[f for f in files if f != value])

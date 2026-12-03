@@ -628,15 +628,19 @@ def test_focus_area_documents_and_a_long_name(roster: dict[str, Any], monkeypatc
         return chat_topics.focus_area(owner.id, int(tid)) or {}
 
     # A document on a plain topic makes it a focus area, keeping what's there.
-    for name in ("lease.pdf", "photos.pdf", "lease.pdf"):
+    for name in ("lease.pdf", "Photos.pdf", "lease.pdf"):
         out = _run(app_control.handle_do_in_app,
                    {"action": "add_document_to_focus_area", "id": tid, "value": name}, session)
-        assert out == {"status": "done", "did": f"Added “{name}” to “House”"}, out
+        assert out == {"status": "done", "did": f"Added “{name.lower()}” to “House”"}, out
     assert area()["focus"] and sorted(area()["files"]) == ["lease.pdf", "photos.pdf"]
     out = _run(app_control.handle_do_in_app,
-               {"action": "remove_document_from_focus_area", "id": tid, "value": "lease.pdf"}, session)
+               {"action": "remove_document_from_focus_area", "id": tid, "value": "Lease.PDF"}, session)
     assert out == {"status": "done", "did": "Took “lease.pdf” off “House”"}, out
     assert area()["files"] == ["photos.pdf"] and area()["focus"]
+    out = _run(app_control.handle_do_in_app, {"action": "remove_chat_from_topic", "id": "this"}, session)
+    assert out["status"] == "done", out
+    out = _run(app_control.handle_do_in_app, {"action": "remove_chat_from_topic", "id": "this"}, session)
+    assert out.get("status") != "done", out
 
 
 def test_adds_run_together_keep_both(roster: dict[str, Any]) -> None:
