@@ -432,3 +432,23 @@ def test_a_label_is_plain_words_and_sits_inside_the_outside_block() -> None:
     prompt = python_job_later._prompt(job, "{}", 2)
     block = prompt.index('<untrusted_content source="python_job"')
     assert prompt.index("label: ") > block
+
+
+def test_the_turn_after_leaves_the_persons_held_steps_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An unattended turn in the person's chat (a long job's result) neither
+    takes their held steps (so their Approve still runs them) nor replaces
+    them with its own."""
+    from openexecutive.orchestrator import outside_content
+
+    monkeypatch.setattr(outside_content, "_HELD", {})
+    asking = Session(session_id="chat-1", from_web_chat=True, caller_person_id=7)
+    state = outside_content.begin_turn(asking, user_message="read that page")
+    state.held.append("send_email")
+    outside_content.end_turn(state)
+    assert outside_content.pending_held(asking)
+
+    carried = Session(session_id="chat-1", unattended=True, caller_person_id=7)
+    after = outside_content.begin_turn(carried, user_message="[PYTHON JOB FINISHED]")
+    after.held.append("create_event")
+    outside_content.end_turn(after)
+    assert outside_content.pending_held_tools(asking) == ("send_email",)
