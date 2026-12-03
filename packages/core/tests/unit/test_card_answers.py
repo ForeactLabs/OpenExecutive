@@ -112,11 +112,15 @@ def test_a_held_cards_typed_yes_is_the_verb_its_button_shows(monkeypatch: pytest
     assert not said_yes("Call", buttons=buttons)
 
 
-def test_typing_the_cards_button_approves_it_and_anothers_does_not(people: SimpleNamespace) -> None:
-    alert_id = _alert(action_label="Email Dana")
+def test_a_label_the_model_wrote_is_not_a_typed_yes(people: SimpleNamespace) -> None:
+    """A triage card's label comes from mail the model read: typing it back
+    is an ordinary reply, not that card's yes."""
+    alert_id = _alert(action_label="Sounds great thanks")
+    with _turn(people.principal, "Sounds great thanks"):
+        assert "error" in _call(alert_id=alert_id, reply="approve")
     with _turn(people.principal, "Call"):
         assert "error" in _call(alert_id=alert_id, reply="approve")
-    with _turn(people.principal, "Email Dana"):
+    with _turn(people.principal, "Do it"):
         assert "error" not in _call(alert_id=alert_id, reply="approve")
 
 

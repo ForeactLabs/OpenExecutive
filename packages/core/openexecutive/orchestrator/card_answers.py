@@ -199,7 +199,7 @@ def said_next_time(message: str) -> bool:
 def _buttons(alert_id: int | None) -> tuple[str, ...]:
     """The words that card's own yes button may show: a held step's verb
     ("Send", "Send all 3": what the web card and the chat apps show), its
-    own label ("Email Leo Park") and Do it. Empty when it can't be read."""
+    own line ("Email Leo Park") and Do it. Empty when it can't be read."""
     if alert_id is None:
         return ()
     try:
@@ -209,9 +209,13 @@ def _buttons(alert_id: int | None) -> tuple[str, ...]:
         alert = alert_store.get_alert(alert_id)
         if alert is None:
             return ()
-        words = [" ".join(str(getattr(alert, "action_label", "") or "").split()), card_details.YES]
+        # Only words the server wrote: a held step's own line and verb. A
+        # triage card's label is the model's, from mail it read, so typing
+        # it is not a yes.
+        words = [card_details.YES]
         decision = getattr(alert, "decision_instance_id", None)
         if decision is not None:
+            words.append(" ".join(str(getattr(alert, "action_label", "") or "").split()))
             words.append((card_details.held_top(int(decision), None) or {}).get("yes", ""))
         return tuple(word for word in words if word)
     except Exception:
