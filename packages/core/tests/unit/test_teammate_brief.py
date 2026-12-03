@@ -9,11 +9,18 @@ from typing import Any
 
 import pytest
 
-from openexecutive.briefing import brief_items, brief_state, narrative_cache, teammate_brief
+from openexecutive.briefing import (
+    brief_items,
+    brief_requests,
+    brief_state,
+    narrative_cache,
+    teammate_brief,
+)
 from openexecutive.people.models import Person
 from openexecutive.scheduler import runner
 
 NOW = datetime.now(UTC)
+_REAL_RENDER_PARTS = brief_requests.render_parts
 
 
 def _person(pid: int, **kw: Any) -> Person:
@@ -351,3 +358,25 @@ def test_a_brief_that_could_not_be_kept_counts_as_told_now(
     monkeypatch.setattr(teammate_brief, "_write_kept", _fail)
     teammate_brief.record_kept(5, brief, 1)
     assert brief_items.told(teammate_brief.KIND, 5) == brief.items
+
+
+def test_a_raised_line_the_brief_told_is_not_raised_again(
+    board: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "requests.db"
+    monkeypatch.setattr(brief_requests, "_db", lambda path=None: path or db)
+    monkeypatch.setattr(brief_requests, "render_parts", _REAL_RENDER_PARTS)
+    line = "You said the Lakeside invoice went out Friday. Want me to mark it sent?"
+    row, _ = brief_requests.place(brief_requests.KIND_RAISE, line, source_quote="q", person_id=5)
+    assert row is not None
+    board["texts"] = [
+        "**Do today**\n1. Approve the Lakeside PO.\n\n"
+        "You said the Lakeside invoice went out Friday, want me to mark it sent?"
+    ]
+    first = asyncio.run(teammate_brief.write(_person(5), NOW))
+    assert first is not None and line in board["contexts"][-1]
+    assert first.items.get(brief_requests.ask_key(row.id)) == "told"
+    teammate_brief.record_delivered(5, first)
+    board["data"]["proposals"].append(_card(302, "Sign the Catoosa lease"))
+    assert asyncio.run(teammate_brief.write(_person(5), NOW + timedelta(days=1))) is not None
+    assert line not in board["contexts"][-1]
