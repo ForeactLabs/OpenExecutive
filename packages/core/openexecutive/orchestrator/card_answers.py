@@ -213,6 +213,9 @@ _ONLY_NEXT_TIME = re.compile(
 )
 
 
+_ONE_STEP = {"Send": "Send", "Call": "Call", "Book": "Book it"}
+
+
 def _buttons(alert_id: int | None) -> tuple[str, ...]:
     """The words that card's own yes button may show: a held step's verb
     ("Send", "Send all 3": what the web card and the chat apps show), its
@@ -236,8 +239,9 @@ def _buttons(alert_id: int | None) -> tuple[str, ...]:
         if decision is not None:
             words.append(" ".join(str(getattr(alert, "action_label", "") or "").split()))
             verb = (card_details.held_top(int(decision), None) or {}).get("yes", "")
-            # "Send all 3" is also a yes as its bare verb, "Send".
-            words += [verb, verb.split(" all ", 1)[0]]
+            # "Send all 3" is also a yes as the word one such step's button
+            # says ("Send", "Book it"); a lone "Do" or "Book" is not.
+            words += [verb, _ONE_STEP.get(verb.split(" all ", 1)[0], "")]
         return tuple(dict.fromkeys(word for word in words if word))
     except Exception:
         return ()

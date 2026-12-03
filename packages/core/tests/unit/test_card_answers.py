@@ -133,6 +133,14 @@ def test_a_held_cards_typed_yes_is_the_verb_its_button_shows(db: Path, monkeypat
     )
     several = card_answers._buttons(alert_id)
     assert said_yes("Send all 3", buttons=several) and said_yes("send", buttons=several)
+    # A lone "Do" or "Book" is not a yes.
+    for yes, fragment, whole in (("Do all 3", "Do", "Do it"), ("Book all 2", "Book", "Book it")):
+        monkeypatch.setattr(
+            "openexecutive.orchestrator.card_details.held_top", lambda decision_id, viewer_id, yes=yes: {"yes": yes},
+        )
+        several = card_answers._buttons(alert_id)
+        assert not said_yes(fragment, buttons=several)
+        assert said_yes(yes, buttons=several) and said_yes(whole, buttons=several)
 
 
 def test_a_label_the_model_wrote_is_not_a_typed_yes(people: SimpleNamespace) -> None:
