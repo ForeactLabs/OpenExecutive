@@ -182,16 +182,19 @@ def place(
     conn = _connect(db_path)
     try:
         live = conn.execute(
-            f"SELECT id, kind, text, source_quote FROM {TABLE} "  # noqa: S608
+            f"SELECT id, kind, text, source_quote, session_id FROM {TABLE} "  # noqa: S608
             "WHERE removed_at IS NULL AND expires_at > ? AND person_id IS ?",
             (current.isoformat(), person_id),
         ).fetchall()
         quote = clean_text(source_quote)
         same = [r for r in live if r["kind"] == kind and r["text"].casefold() == body.casefold()]
-        if same and (kind == KIND_LEAVE_OUT or any((r["source_quote"] or "") == quote for r in same)):
+        if same and (kind == KIND_LEAVE_OUT or any(
+            (r["source_quote"] or "") == quote or (session_id and r["session_id"] == session_id) for r in same
+        )):
+            # The same chat reviewed again, even with another excerpt.
             return None, ALREADY
         if same:
-            # The person brought it up again in new words: a brief may have
+            # The person brought it up again in another chat: a brief may have
             # told the old line already, so it goes in again as a new one
             # (a new id is untold) in place of the old.
             conn.executemany(

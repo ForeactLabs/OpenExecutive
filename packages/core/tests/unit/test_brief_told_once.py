@@ -93,15 +93,22 @@ def test_a_card_on_the_same_subject_doesnt_tell_the_line(tmp_path: Path) -> None
 def test_a_line_brought_up_again_in_new_words_is_raised_again(tmp_path: Path) -> None:
     db = tmp_path / "br.db"
     line = "You said the vendor invoice was handled. Want me to close it?"
-    rid = _raise(db, line)
+    row, _ = brief_requests.place(
+        brief_requests.KIND_RAISE, line, source_quote="q", person_id=1, session_id="s1", db_path=db
+    )
+    assert row is not None
+    rid = row.id
     told = {brief_requests.ask_key(rid): "told"}
     assert brief_requests.render_parts(1, told=told, db_path=db)[0] == ""
     # The same chat reviewed again: the same words, still told.
-    again, why = brief_requests.place(brief_requests.KIND_RAISE, line, source_quote="q", person_id=1, db_path=db)
-    assert again is None and why == brief_requests.ALREADY
-    # The person raised it again later: it goes in as a new, untold line.
+    for quote in ("q", "another excerpt"):
+        again, why = brief_requests.place(
+            brief_requests.KIND_RAISE, line, source_quote=quote, person_id=1, session_id="s1", db_path=db
+        )
+        assert again is None and why == brief_requests.ALREADY
+    # The person raised it again in another chat: a new, untold line.
     new, why = brief_requests.place(
-        brief_requests.KIND_RAISE, line, source_quote="the invoice is done", person_id=1, db_path=db
+        brief_requests.KIND_RAISE, line, source_quote="the invoice is done", person_id=1, session_id="s2", db_path=db
     )
     assert new is not None and why == "" and new.id != rid
     assert line in brief_requests.render_parts(1, told=told, db_path=db)[0]
