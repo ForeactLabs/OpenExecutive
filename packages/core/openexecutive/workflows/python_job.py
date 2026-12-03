@@ -272,12 +272,15 @@ async def run_job(
     timeout_s: float,
     memory_mb: int = 1536,
     inputs: dict[str, Any] | None = None,
+    local_timeout_s: float | None = None,
 ) -> dict[str, Any]:
     """Run one job in a fresh sandbox process, which exits when the job ends.
     Never raises (cancellation aside, which kills the process). The reply
     carries ``_usage`` ({peak_mb, cpu_ms}, either None when unknown), read
     from the process itself rather than from anything the job printed.
-    With ``PYTHON_JOB_RUNNER_URL`` set the job runs there instead."""
+    With ``PYTHON_JOB_RUNNER_URL`` set the job runs there instead.
+    ``local_timeout_s`` (default ``timeout_s``) bounds a job run here: a long
+    timeout meant for the runner never holds the one local slot that long."""
     from openexecutive.config import get_settings
 
     settings = get_settings()
@@ -309,7 +312,9 @@ async def run_job(
         # volume, gone when the job ends (--no-code-cache keeps it small).
         deno_dir = await asyncio.to_thread(tempfile.mkdtemp, prefix="pyjob-")
         try:
-            return await _run_in(base, job, deno_dir, timeout_s=timeout_s, memory_mb=memory_mb)
+            return await _run_in(
+                base, job, deno_dir, timeout_s=min(timeout_s, local_timeout_s or timeout_s), memory_mb=memory_mb,
+            )
         finally:
             await asyncio.to_thread(shutil.rmtree, deno_dir, True)
 
@@ -876,6 +881,8 @@ async def _run_and_reply(
     body = await run_job(
         code, files, timeout_s=timeout_s,
         memory_mb=settings.python_job_memory_mb, inputs=inputs,
+        # A long job's time is the runner's: here, the usual limit.
+        local_timeout_s=settings.python_job_timeout_s,
     )
     usage = body.pop("_usage", None) or {}
     reported_rss = body.pop("rss_mb", None)
