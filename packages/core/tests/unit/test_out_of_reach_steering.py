@@ -111,3 +111,22 @@ def test_a_big_photo_points_to_a_screenshot_not_the_same_file() -> None:
     assert "The same file" in small
     assert "The same file" not in big
     assert "A screenshot of it, or a smaller copy" in big
+
+
+def test_persona_keeps_to_everyday_words_not_the_systems() -> None:
+    from openexecutive.prompts.executive_persona import (
+        EXECUTIVE_PERSONA_PROMPT,
+        EXECUTIVE_PERSONA_SOLO_PROMPT,
+    )
+
+    for persona in (EXECUTIVE_PERSONA_PROMPT, EXECUTIVE_PERSONA_SOLO_PROMPT):
+        assert "Everyday words, never the system's" in persona
+        assert "sandbox" in persona and "API" in persona
+
+
+def test_a_job_with_too_much_says_the_limits_in_words_for_the_person() -> None:
+    from openexecutive.workflows import python_job
+
+    assert "10 files and 25 MB" in python_job._TOO_MUCH
+    assert "too big to open here" in python_job._TOO_MUCH
+    assert "sandbox" not in python_job.TOOL_DEFINITION["description"].lower()
