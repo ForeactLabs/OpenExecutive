@@ -853,7 +853,7 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
     from openexecutive.orchestrator.file_refs import turn_used_mail_files
 
     from_mail = turn_used_mail_files()
-    if not python_job_later.can_carry_on():
+    if not python_job_later.claim():
         return await _run_and_reply(
             code, files, attached, inputs, saved, save_as, tool_input,
             timeout_s=settings.python_job_timeout_s, read_outside=read_outside, from_mail=from_mail,

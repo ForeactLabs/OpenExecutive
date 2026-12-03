@@ -105,6 +105,19 @@ def can_carry_on() -> bool:
     )
 
 
+def claim() -> bool:
+    """Claim this turn's chat for a job that may carry on, when it can
+    (``can_carry_on``): a second job in the chat, even one started in the
+    same round, then runs in its turn. ``wait_or_carry_on`` lets the claim
+    go when the job ends in the turn, and ``_after`` when it ends on its own."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    if not can_carry_on():
+        return False
+    _carrying.add(str(current_session.get().session_id))
+    return True
+
+
 def label_of(value: Any) -> str:
     """The few words naming what a job makes ("promo video"): letters,
     digits, spaces and a little punctuation, since the model wrote it on a
@@ -122,15 +135,18 @@ async def wait_or_carry_on(work: Coroutine[Any, Any, str], *, label: str) -> str
 
     # When the job began, not when it was handed off a minute later.
     began, began_at = time.monotonic(), datetime.now(UTC).isoformat()
+    session = current_session.get()
+    chat = str(session.session_id)
     task: asyncio.Task[str] = asyncio.create_task(work)
     try:
         done, _ = await asyncio.wait({task}, timeout=WAIT_IN_TURN_S)
     except asyncio.CancelledError:
         task.cancel()
+        _carrying.discard(chat)
         raise
     if task in done:
+        _carrying.discard(chat)
         return task.result()
-    session = current_session.get()
     job = _Job(
         job_id=uuid.uuid4().hex, session_id=str(session.session_id),
         person_id=getattr(session, "caller_person_id", None), label=label, started=began,
@@ -146,10 +162,10 @@ async def wait_or_carry_on(work: Coroutine[Any, Any, str], *, label: str) -> str
         # Stopped just as the minute ran out: the job stops too, and its row
         # goes once it is written.
         task.cancel()
+        _carrying.discard(chat)
         recorded.add_done_callback(lambda _: _start(asyncio.to_thread(_forget, job.job_id)))
         raise
     _tasks.add(task)
-    _carrying.add(job.session_id)
     task.add_done_callback(lambda t: _start(_after(t, job, asker)))
     return json.dumps({
         "running": True,
