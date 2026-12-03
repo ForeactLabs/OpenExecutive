@@ -1057,7 +1057,11 @@ routing:
     level, In training (a card once per action; the owner approving it allows the action),
     what the turn noticed (an outside or mail read, via levels.decide), then on Balanced the
     action's topic (a delete or a share) unless a Goes rule lets it go. A chat others read
-    stops nothing. A change that holds more (a lower level, a Waits rule, removing a Goes
+    stops nothing. Adding a Waits rule (Action.holds_more) skips Your rules, the level and
+    In training in the gate, since it lets nothing go, so "check with me before emailing anyone
+    at that domain" in chat adds the rule there and then; only what the turn noticed still
+    makes it a card. WHY: Test lab, In training made it a confirm card. A card never shows the
+    model's "(use id ...)" hint. A change that holds more (a lower level, a Waits rule, removing a Goes
     rule, In training on) is done in the turn; one that lets more go (a higher level, a Goes
     rule, removing a Waits rule, leaving training) goes to a route that wants the person's
     own signed request, so raising the level from a chat turn is always a card (a turn that
@@ -8082,6 +8086,21 @@ workflows:
     files must be str -> valid base64 (b64decode validate=True) or the job
     errors, so a bad runner reply can't raise in the handler. The runner is
     trusted to isolate jobs.
+    Streamed result files: the job sends stream_files: true and
+    stream_max_bytes _MAX_STREAMED_BYTES (200 MB), keeping max_* at the old
+    25 MB so a runner that ignores them works as before; the reply is the
+    result JSON, a
+    newline, then each file in file_sizes ([name, size] pairs) back to back.
+    _listed_sizes rejects the whole reply on any bad entry or a total over the
+    cap (every byte after the result belongs to some file); _receive writes
+    each file to python_jobs/.incoming/<uuid>/ as it arrives (a name failing
+    _SAFE_NAME is read past, not kept), raising _CutOff on a short reply, and
+    the handler moves them into the job folder (_keep paths); only files up
+    to conversation_files.MAX_FILE_BYTES (and within its total) get a
+    handle; files inside and after the result are kept under one job. Only
+    a result listing file_sizes is read as streamed; a result followed by
+    whitespace alone is the old format (files inside the result). _prune drops .incoming
+    folders older than a day; _KEEP_TOTAL_BYTES is 500 MB.
     A non-200 reply whose JSON body has run_locally: true (and an optional
     reason, at most 300 chars; body read up to 4 KiB, _turned_away) makes
     run_job run the job in the local sandbox when _local_sandbox_ready(),
@@ -13128,7 +13147,13 @@ delegation:
     sender picked, so a teammate's number earns nothing). send_text is an
     acting tool: the one gate decides; its card records own_device_for
     (acting_for, to_words) so a tap carries it out as that person
-    (take_the_lead._asker). A held text is always on its phone owner's own
+    (take_the_lead._asker). A reply's card, only when it is its phone owner's own and holds
+    one reply, also keeps replying_to (text_tools.replying_to: the ids of
+    their texts since the person's last one, the latest three; never the
+    words). card_details.served reads the words as kept now
+    (text_tools.they_wrote) and shows them first as "They wrote", only to
+    that person (served's reader_id equal to acting_for; /decisions passes
+    the caller), so they go when the texts do (off, 30 days, tidy). A held text is always on its phone owner's own
     card, whatever held it (In training, Careful, a Waits rule, someone
     outside the team; a hold for the asker's role, NOT_OWNER or READ_ONLY,
     stays with the owner): take_the_lead.card_of and levels._approver both
