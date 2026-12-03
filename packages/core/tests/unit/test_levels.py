@@ -270,13 +270,14 @@ def test_a_step_from_a_strangers_message_says_it_came_from_it(monkeypatch: pytes
             result = json.loads(levels.hold("schedule_followup", {"title": "Pay the bill"}, mcp=False,
                                             reason=levels.STRANGER))
             not_run = json.loads(levels.not_carriable_error("run_script", levels.STRANGER))["error"]
+        # Someone not in People on the turn itself did ask.
+        signed_in_stranger = Session(from_web_chat=True, web_caller_signed_in=True)
+        assert levels.why(levels.STRANGER, signed_in_stranger) == levels._WHY[levels.STRANGER]
     finally:
         outside_content.end_turn(state)
     assert seen["why"] == "it came from a message sent by someone outside your team"
     assert "outside your team asked" not in json.dumps(result)
     assert "came from a message sent by someone outside your team" in not_run
-    # Someone not in People on the turn itself did ask.
-    assert levels.why(levels.STRANGER, Session(from_web_chat=True)) == levels._WHY[levels.STRANGER]
 
 
 def test_hold_that_fails_tells_the_model(monkeypatch: pytest.MonkeyPatch) -> None:
