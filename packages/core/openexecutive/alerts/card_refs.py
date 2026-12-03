@@ -325,6 +325,9 @@ def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
                 prose = clause + _label_words(m)
             if _about_card(words, prose) is not False:
                 return m.group(0)
+            # A paraphrase names none of the card's words too: logged, so a
+            # link dropped from the line it belonged on shows up.
+            logger.info("card_refs: dropped card %s's link from a line not about it", m.group(3))
             # A button ("[Review](…)", "[Read it](…)"), or a link set apart
             # at the end of the line ("… vendor. [Pay now](…)"), goes with
             # its link wherever it sits; in a sentence ("Please [check the
