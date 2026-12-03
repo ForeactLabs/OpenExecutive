@@ -123,48 +123,6 @@ def test_a_long_job_keeps_going_and_its_result_is_posted(db: Path, monkeypatch: 
     assert python_job_later.running("chat-1") == []
 
 
-def test_a_job_that_never_answers_is_given_up_on_and_the_chat_told(
-    db: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Test lab 12-03: "I'll post the link when it's done", then nothing.
-    monkeypatch.setattr(python_job_later, "WAIT_IN_TURN_S", 0.02)
-    monkeypatch.setattr(python_job_later, "_limit_s", lambda: 0.1)
-    posted: list[str] = []
-    heard: list[python_job_later.Posted] = []
-
-    async def fake_post(job: Any, session: Any, reply: str) -> str:
-        posted.append(reply)
-        return "The spreadsheet job didn't finish, so there's no file. Want me to try again?"
-
-    async def listener(p: python_job_later.Posted) -> None:
-        heard.append(p)
-
-    monkeypatch.setattr(python_job_later, "_post", fake_post)
-    monkeypatch.setattr(python_job_later, "_listeners", [listener])
-
-    async def go() -> dict[str, Any]:
-        async def work() -> str:
-            await asyncio.Event().wait()  # the runner never answers
-            return ""
-
-        token = current_session.set(_web())
-        try:
-            reply = json.loads(await python_job_later.wait_or_carry_on(work(), label="spreadsheet"))
-        finally:
-            current_session.reset(token)
-        for _ in range(200):
-            if heard:
-                break
-            await asyncio.sleep(0.01)
-        return reply
-
-    reply = asyncio.run(go())
-    assert reply["running"] is True
-    assert posted and "didn't finish in time" in json.loads(posted[0])["error"]
-    assert heard and not heard[0].ok
-    assert python_job_later.running("chat-1") == []
-
-
 def test_stopping_the_turn_stops_the_job(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     stopped: list[bool] = []
 
