@@ -62,12 +62,24 @@ def test_same_title_in_two_private_chats_stays_apart(db: Path) -> None:
 
 def test_team_initiative_stays_the_teams_when_updated_from_a_private_chat(db: Path) -> None:
     episodic.store_initiative("Team launch", "active", "the launch", db_path=db)
-    episodic.store_initiative("Team launch", "paused", "on hold", db_path=db, private_to_person_id=7)
+    episodic.store_initiative("Team launch", "paused", "don't tell sales yet", db_path=db, private_to_person_id=7)
 
     rows = episodic.list_initiatives(db_path=db, everyone=True)
     assert len(rows) == 1
     assert rows[0].private_to_person_id is None
-    assert rows[0].status == "paused"
+    # The status moves; what was said in the private chat is not written in.
+    assert (rows[0].status, rows[0].summary) == ("paused", "the launch")
+
+
+def test_own_row_wins_over_a_team_row_of_the_same_title(db: Path) -> None:
+    episodic.store_initiative("Acme renewal", "active", "mine", db_path=db, private_to_person_id=7)
+    episodic.store_initiative("Acme renewal", "active", "the team's", db_path=db)
+    episodic.store_initiative("Acme renewal", "paused", "letting it lapse", db_path=db, private_to_person_id=7)
+
+    [team] = episodic.list_initiatives(db_path=db)
+    assert (team.status, team.summary) == ("active", "the team's")
+    [mine] = [i for i in episodic.list_initiatives(db_path=db, reader=7) if i.private_to_person_id == 7]
+    assert (mine.status, mine.summary) == ("paused", "letting it lapse")
 
 
 def test_share_and_take_back(db: Path) -> None:

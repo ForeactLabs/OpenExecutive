@@ -950,9 +950,11 @@ def store_initiative(
 
     ``private_to_person_id`` is whose own chat it came up in: a new one is
     theirs alone until they share it. The title is matched among the rows
-    that person reads (the team's first, then their own), so one person's
-    private project is never updated, or revealed, by another's turn, and a
-    team project stays the team's whoever mentions it."""
+    that person reads (their own first, then the team's), so one person's
+    private project is never updated, or revealed, by another's turn. A team
+    project stays the team's whoever mentions it, and a turn in someone's
+    own chat moves only its status: what they said there about it is not
+    written into the summary everyone reads."""
     resolved = _resolve_db_path(db_path)
     now = datetime.now(UTC).isoformat()
     is_insert = False
@@ -962,9 +964,14 @@ def store_initiative(
         existing = conn.execute(
             "SELECT id, status, summary, private_to_person_id FROM initiatives WHERE title = ? "
             "AND (private_to_person_id IS NULL OR private_to_person_id = ?) "
-            "ORDER BY private_to_person_id IS NOT NULL LIMIT 1",
+            "ORDER BY private_to_person_id IS NOT NULL DESC LIMIT 1",
             (title, private_to_person_id),
         ).fetchone()
+        if (
+            existing is not None and private_to_person_id is not None
+            and existing["private_to_person_id"] is None
+        ):
+            summary = existing["summary"] or ""
         if existing:
             is_status_change = existing["status"] != status
             is_real_update = is_status_change or (
