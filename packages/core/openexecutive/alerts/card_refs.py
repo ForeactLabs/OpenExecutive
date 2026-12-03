@@ -229,13 +229,23 @@ def _label_words(m: re.Match[str]) -> str:
     return " " if m.group(1).strip().casefold() in _BUTTON_LABELS else " " + m.group(1)
 
 
-def _card_tokens(words: str) -> tuple[set[str], bool]:
+# The verbs a card's suggested action opens with ("Review and approve the
+# draft"): any card might ask them, so they don't say which card a line is on.
+# The headline's own words still count ("Expense approval" for "Approve").
+_ACTION_VERBS = frozenset({
+    "review", "approve", "reply", "respond", "send", "schedule", "confirm", "follow",
+    "decide", "answer", "call", "read", "open", "sign", "check", "update", "share",
+})
+
+
+def _card_tokens(words: str, *, action: bool = False) -> tuple[set[str], bool]:
     """A card's distinctive words, and whether they must stand whole: words
     of four letters or more (and the stem of a long one, "approv" for
     "approval"), tokens with a digit ("v2.3", "123"), else, for a short
     headline ("CRM bug in API", "NDA for Kim"), its short words."""
     label = words.lower()
-    tokens = {w for w in re.findall(r"[a-z][a-z'-]{3,}", label) if w not in _NOT_A_CARD_WORD}
+    skip = _NOT_A_CARD_WORD | _ACTION_VERBS if action else _NOT_A_CARD_WORD
+    tokens = {w for w in re.findall(r"[a-z][a-z'-]{3,}", label) if w not in skip}
     tokens |= {w[:6] for w in tokens if len(w) >= 7}
     digits = {t.strip(".-") for t in re.findall(r"[a-z]*\d[a-z0-9.-]*", label) if len(t.strip(".-")) > 1}
     if tokens or digits:
@@ -253,8 +263,9 @@ def _about_card(words: list[str], prose: str) -> bool | None:
     by: then the link stays."""
     lowered = prose.lower()
     judged = False
-    for text in words:
-        tokens, whole = _card_tokens(text or "")
+    for i, text in enumerate(words):
+        # The first of a card's words is its headline, the rest what it needs.
+        tokens, whole = _card_tokens(text or "", action=i > 0)
         judged = judged or bool(tokens)
         for t in tokens:
             # A long word may take an ending ("invoice" in "invoices"); a

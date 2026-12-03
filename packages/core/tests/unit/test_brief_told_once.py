@@ -371,6 +371,11 @@ def test_a_short_line_about_its_own_card_keeps_the_link() -> None:
     assert drop("- Sign in to the rental site [Approve](https://a.x/?card=824)", expense) == (
         "- Sign in to the rental site"
     )
+    # The verb a card's action opens with names no card.
+    notes = {5: ["Release notes for v2.4", "Review and approve the draft"]}
+    assert "card=5" not in drop("1. Review the site sign-in issue [Review](https://a.x/?card=5)", notes)
+    assert "card=5" not in drop("1. Approve the sign-in fix [Open](https://a.x/?card=5)", notes)
+    assert "card=5" in drop("1. Approve the v2.4 draft [Open](https://a.x/?card=5)", notes)
     # A short headline goes by its short words, whole; a card with no word
     # to judge by keeps its link.
     crm = {5: ["CRM bug in API", "Fix it"], 6: ["", ""]}
