@@ -1024,6 +1024,7 @@ def _requester(session: Any) -> Any:
 
 def _approver(
     requester: Any, reason: str, tool: str, tool_input: dict[str, Any], *, session: Any = None,
+    steps: list[dict[str, Any]] | None = None,
 ) -> int | None:
     """Who taps Approve: for a step on someone's own device, them; the
     teammate who asked, on their own turn (their level is theirs, like the
@@ -1046,7 +1047,11 @@ def _approver(
             and getattr(requester, "is_principal", False) is not True
             and getattr(requester, "kind", "") == "team"
             and getattr(requester, "archived", False) is not True
-            and (take_the_lead._team_only(tool, tool_input) or _their_own_ask(session, requester))
+            # Every call on the card: one tap carries them all out.
+            and (
+                all(take_the_lead._team_only(tool, step) for step in (steps or [tool_input]))
+                or _their_own_ask(session, requester)
+            )
         ):
             return int(requester.id)
     except Exception:
@@ -1131,7 +1136,7 @@ def hold_many(
     requester = _requester(session)
     verdict = department_gate.Verdict(
         run=False,
-        approver_person_id=_approver(requester, reason, tool, steps[0], session=session),
+        approver_person_id=_approver(requester, reason, tool, steps[0], session=session, steps=steps),
         reason=why,
     )
     try:

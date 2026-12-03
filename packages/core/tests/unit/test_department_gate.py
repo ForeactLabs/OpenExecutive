@@ -1055,3 +1055,18 @@ def test_an_outside_step_is_their_card_only_when_sure_they_asked(
     instance = ledger.get_decision_instance(json.loads(held)["decision_instance_id"])
     assert instance is not None
     assert instance.approver_person_id == (team["sam"].id if theirs else team["owner"].id)
+
+
+def test_every_call_on_one_card_counts_for_whose_card_it_is(team: dict[str, Person]) -> None:
+    """A card holding several calls: one reaching outside the team, on a
+    turn not sure Sam asked, is the owner's card, even when the first call
+    stays inside."""
+    steps = [
+        {"to": "ria@co.example", "subject": "Hi", "body": "Hi"},
+        {"to": "dana@else.example", "subject": "Hi", "body": "Hi"},
+    ]
+    unproven = Session(session_id="e", origin_channel="email", caller_person_id=team["sam"].id)
+    held = levels.hold_many("google_workspace__send_gmail_message", steps, mcp=True, reason=levels.OWN_MAIL,
+                            session=unproven)
+    instance = ledger.get_decision_instance(json.loads(held)["decision_instance_id"])
+    assert instance is not None and instance.approver_person_id == team["owner"].id
