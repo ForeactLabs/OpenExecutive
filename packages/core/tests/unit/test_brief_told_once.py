@@ -222,6 +222,15 @@ def test_a_link_on_its_own_line_under_its_card_keeps_it() -> None:
     assert "card=5" not in card_refs.drop_misplaced_card_links(other, cards)
 
 
+def test_a_button_at_the_end_goes_and_a_word_in_a_sentence_stays() -> None:
+    cards = {7: ["Release notes for 2.0", "Publish the notes"]}
+    drop = card_refs.drop_misplaced_card_links
+    assert drop("- The site sign-in works again. [Read it](https://a.x/?card=7)", cards) == (
+        "- The site sign-in works again."
+    )
+    assert drop("you can [approve](https://a.x/?card=7) it today.", cards) == "you can approve it today."
+
+
 def test_text_without_card_links_comes_back_unchanged() -> None:
     assert card_refs.drop_misplaced_card_links("Quiet day.", {1: ["x"]}) == "Quiet day."
 

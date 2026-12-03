@@ -230,15 +230,16 @@ def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
         elif line.strip():
             above = prose
 
-        def keep(m: re.Match[str], prose: str = prose) -> str:
+        def keep(m: re.Match[str], prose: str = prose, line: str = line) -> str:
             words = cards.get(int(m.group(3)))
             if words is None or any(mentioned(w, prose) for w in words if w):
                 return m.group(0)
-            # The words stay when they are part of the sentence ("Please
-            # [check the sign-in](…) first"); a one-word button
-            # ("[Review](…)") goes with its link.
-            label = m.group(1)
-            return m.group(0)[: len(m.group(0)) - len(m.group(0).lstrip())] + label if len(label.split()) > 1 else ""
+            # A button at the end of the line ("[Review](…)", "[Read it](…)")
+            # goes with its link; inside a sentence ("Please [check the
+            # sign-in](…) first", "you can [approve](…) it") the words stay.
+            if not re.sub(r"[\W_]+", "", _CARD_MD_LINK.sub("", line[m.end():])):
+                return ""
+            return m.group(0)[: len(m.group(0)) - len(m.group(0).lstrip())] + m.group(1)
 
         out.append(_CARD_MD_LINK.sub(keep, line))
     return "\n".join(out)
