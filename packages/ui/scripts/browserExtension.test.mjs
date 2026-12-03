@@ -575,6 +575,40 @@ test("every step answers in time, even one stuck in Chrome, so the tab goes on a
   assert.ok(snap.includes("setTimeout(answer, 300)"));
 });
 
+test("an update or install reloads only the open Open Executive tabs, so their relay asks for steps again", async () => {
+  const bg = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
+  const start = bg.indexOf("chrome.runtime.onInstalled.addListener");
+  const block = bg.slice(start, bg.indexOf('const KEEP_ALARM = "oe-keep-connected"'));
+  assert.ok(start > 0);
+  const run = async (reason) => {
+    const reloaded = [];
+    let listener;
+    const box = {
+      OE,
+      connectedOrigins: async () => ["https://app.example.com"],
+      chrome: {
+        runtime: { onInstalled: { addListener: (fn) => { listener = fn; } } },
+        tabs: {
+          query: async () => [
+            { id: 1, url: "https://app.example.com/chat" },
+            { id: 2, url: "https://www.vrbo.com/trips" },
+            { id: 3, url: "https://app.example.com/" },
+          ],
+          reload: async (id) => { reloaded.push(id); },
+        },
+      },
+    };
+    box.globalThis = box;
+    vm.runInNewContext(block, box);
+    listener({ reason });
+    await new Promise((done) => setTimeout(done, 10));
+    return reloaded;
+  };
+  assert.deepEqual(await run("update"), [1, 3]);
+  assert.deepEqual(await run("install"), [1, 3]);
+  assert.deepEqual(await run("chrome_update"), []);
+});
+
 // ---- Texts: the script on Google Messages (packages/extension/texts.js) ----
 
 function textsHelpers() {

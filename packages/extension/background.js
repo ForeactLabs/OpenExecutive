@@ -293,6 +293,23 @@ async function keepConnected() {
   if (first) await chrome.tabs.update(first.id, { pinned: true });
 }
 
+// An update or a fresh install leaves the tabs already open without a live
+// page script: an Open Executive tab's relay stops asking for steps (or never
+// started), and keepConnected sees the tab and opens no other, so no step is
+// ever taken. Reload those tabs so they relay again.
+chrome.runtime.onInstalled.addListener(({ reason }) => {
+  if (reason !== "update" && reason !== "install") return;
+  void (async () => {
+    const origins = await connectedOrigins();
+    if (!origins.length) return;
+    for (const tab of await chrome.tabs.query({})) {
+      if (typeof tab.id === "number" && OE.onConnected(tab.url, origins)) {
+        await chrome.tabs.reload(tab.id).catch(() => undefined);
+      }
+    }
+  })().catch(() => undefined);
+});
+
 const KEEP_ALARM = "oe-keep-connected";
 chrome.alarms.create(KEEP_ALARM, { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((alarm) => {
