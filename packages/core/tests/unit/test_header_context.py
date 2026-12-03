@@ -630,3 +630,23 @@ def test_a_from_inside_a_subject_names_nobody() -> None:
     )
     draft = "- **Board prep** — the review is at 2. [M6]\n"
     assert drop_misnamed_points(draft, context) == draft.rstrip("\n")
+
+
+def test_one_word_of_a_senders_name_is_not_a_name() -> None:
+    """Surnames and senders are often ordinary words: a mail from Sarah
+    Price or Google Calendar must not make "Price" or "Calendar" a person."""
+    context = (
+        "MOVED TODAY (what happened or came due today):\n"
+        "[M1] Mail or chat in: [04:57] email from Sarah Price: Order status\n"
+        "[M2] Outside signal today (watchlist): Vendor raises rates 8% next week\n"
+        "[M5] Mail or chat in: [09:02] email from Google Calendar: Updated invitation\n"
+        "[M6] Meeting: Sync with Pat at 3 PM.\n"
+    )
+    draft = (
+        "- **Price increase** — the vendor's new rates land soon. [M2]\n"
+        "- **Calendar today** — sync at 3. [M6]\n"
+    )
+    assert drop_misnamed_points(draft, context) == draft.rstrip("\n")
+    # The whole name, or a first name as a possessive, still counts.
+    assert drop_misnamed_points("- **Sarah Price's rates** — new rates. [M2]\n", context) == ""
+    assert drop_misnamed_points("- **Sarah's rates** — new rates. [M2]\n", context) == ""

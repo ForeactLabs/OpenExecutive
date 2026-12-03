@@ -485,21 +485,34 @@ _FROM_LINES = (
 )
 
 
-def _names(text: str) -> set[str]:
-    """The words of the person a line says it is from, less months, days and
-    time words: the first ``_SENDER_RE`` match of a line in ``_FROM_LINES``,
-    the slot the renderer writes. Never a match further on, inside the
-    quoted subject or preview ("Notes from Board Meeting: agenda"), which an
-    outside sender writes; and never a title-cased subject or meeting title
-    ("Q4 Budget Review"), which is a thing, not a person."""
-    names: set[str] = set()
+def _sender(text: str) -> tuple[str, ...]:
+    """The words of the person a line says it is from, in order and less
+    months, days and time words: the first ``_SENDER_RE`` match of a line in
+    ``_FROM_LINES``, the slot the renderer writes. Never a match further on,
+    inside the quoted subject or preview ("Notes from Board Meeting:
+    agenda"), which an outside sender writes; and never a title-cased
+    subject or meeting title ("Q4 Budget Review"), which is a thing, not a
+    person."""
     m = _SENDER_RE.search(text) if text.startswith(_FROM_LINES) else None
-    if m is not None:
-        for w in _WORD_RE.finditer(m.group(1)):
-            word = _bare(w.group(0))
-            if w.group(0)[0].isupper() and word not in _NOT_NAMES:
-                names.add(word)
-    return names
+    if m is None:
+        return ()
+    return tuple(
+        _bare(w.group(0)) for w in _WORD_RE.finditer(m.group(1))
+        if w.group(0)[0].isupper() and _bare(w.group(0)) not in _NOT_NAMES
+    )
+
+
+def _named(subject: str, sender: tuple[str, ...]) -> bool:
+    """Whether ``subject`` names ``sender``: its whole name, capitalised and
+    in order ("Pat Kim", "Pat Kim's"), or its first name as a possessive
+    ("Pat's"). One word of a name alone is not enough, since surnames and
+    senders are often ordinary words ("Sarah Price", "Google Calendar")."""
+    words = [w.group(0) for w in _WORD_RE.finditer(subject)]
+    caps = [_bare(w) if w[0].isupper() else "" for w in words]
+    n = len(sender)
+    if any(tuple(caps[i:i + n]) == sender for i in range(len(caps) - n + 1)):
+        return True
+    return any(c == sender[0] and _POSSESSIVE_RE.search(w) for w, c in zip(words, caps, strict=True))
 
 
 def drop_misnamed_points(text: str, context: str) -> str:
@@ -508,16 +521,16 @@ def drop_misnamed_points(text: str, context: str) -> str:
 
     Two lines about different people were made one bullet under the wrong
     name ("**Pat Kim's text** — a text from Parker Ellis is in"), so the
-    reader saw one person's message under another's. A subject word counts
-    only when it names who some tagged line is from (``_names``), so a plain
-    subject ("Office lease", "Q4 budget") is never judged, and the bullet goes only when none of its names
-    is on the lines it cites, so "Pat Kim" over a line that says "Pat"
-    stays. A bullet citing no known tag is left for ``keep_cited_points``."""
+    reader saw one person's message under another's. A subject is judged
+    only when it names, whole or as "Pat's", who some tagged line is from
+    (``_sender``, ``_named``), so a plain subject ("Office lease", "Price
+    increase" beside a mail from Sarah Price) is never judged, and the
+    bullet goes only when none of its names is on the lines it cites, so
+    "Pat Kim" over a line that says "Pat" stays. A bullet citing no known tag is left for ``keep_cited_points``."""
     lines = _tagged_lines(context)
     if not lines:
         return text
-    named = {tag: _names(line) for tag, line in lines.items()}
-    every_name = set().union(*named.values())
+    senders = {s for s in (_sender(line) for line in lines.values()) if s}
     out: list[str] = []
     for is_bullet, block in _blocks(text):
         if is_bullet:
@@ -525,15 +538,14 @@ def drop_misnamed_points(text: str, context: str) -> str:
             subject = _SUBJECT_RE.match(_BULLET_RE.sub("", block[0], count=1).strip())
             if cited and subject:
                 said = {_bare(w.group(0)) for t in cited for w in _WORD_RE.finditer(lines[t])}
-                names = [
-                    w.group(0) for w in _WORD_RE.finditer(subject.group(1))
-                    if w.group(0)[0].isupper() and _bare(w.group(0)) in every_name
-                ]
+                names = [s for s in senders if _named(subject.group(1), s)]
                 # Wrong only when none of them is on its lines: a calendar
                 # line may name "Pat" where the mail said "Pat Kim".
-                wrong = names if names and not any(_bare(n) in said for n in names) else []
-                if wrong:
-                    logger.info("header: dropped a point naming %s, who its lines don't name", ", ".join(wrong))
+                if names and not any(w in said for s in names for w in s):
+                    logger.info(
+                        "header: dropped a point naming %s, who its lines don't name",
+                        ", ".join(" ".join(s) for s in names),
+                    )
                     continue
         out.extend(block)
     return "\n".join(out)
