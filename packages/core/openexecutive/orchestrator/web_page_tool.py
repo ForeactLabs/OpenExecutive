@@ -113,29 +113,42 @@ def _host(url: str) -> str:
         return ""
 
 
-def _domain_name(domain: Any) -> str:
-    """A domain-list entry in the form ``_host`` gives (IDNA, so "bücher.de"
-    is "xn--bcher-kva.de"), or "" when it isn't a host name."""
-    d = str(domain or "").strip().lstrip(".").rstrip(".")
+def _domain_entry(domain: Any) -> tuple[str, str]:
+    """A domain-list entry as ``(host, path)``: the host in the form
+    ``_host`` gives (IDNA, so "bücher.de" is "xn--bcher-kva.de") and any path
+    it names ("example.com/blog" is ``("example.com", "/blog")``), or
+    ``("", "")`` when it isn't a host name."""
+    d = str(domain or "").strip().lstrip(".")
     if not d:
-        return ""
+        return "", ""
     try:
-        return httpx.URL(f"https://{d}/").raw_host.decode("ascii").lower().rstrip(".")
+        url = httpx.URL(f"https://{d}")
+        host = url.raw_host.decode("ascii").lower().rstrip(".")
     except (httpx.InvalidURL, UnicodeDecodeError, ValueError):
-        return ""
+        return "", ""
+    return host, url.path.rstrip("/")
 
 
-def _in_domains(host: str, domains: list[str]) -> bool:
+def _in_domains(url: str, host: str, domains: list[str]) -> bool:
+    """Whether ``url`` (its ``host`` and path) is under one of ``domains``,
+    an entry with a path only covering that path and what is below it."""
+    try:
+        path = httpx.URL(url).path
+    except (httpx.InvalidURL, ValueError):
+        path = ""
     for domain in domains:
-        d = _domain_name(domain)
-        if d and (host == d or host.endswith("." + d)):
+        d, prefix = _domain_entry(domain)
+        if not d or not (host == d or host.endswith("." + d)):
+            continue
+        if not prefix or path == prefix or path.startswith(prefix + "/"):
             return True
     return False
 
 
 def _domain_ok(url: str) -> bool:
-    """Whether ``url``'s host is one the install's web search may reach
-    (``WEB_SEARCH_ALLOWED_DOMAINS`` / ``WEB_SEARCH_BLOCKED_DOMAINS``)."""
+    """Whether ``url`` is one the install's web search may reach
+    (``WEB_SEARCH_ALLOWED_DOMAINS`` / ``WEB_SEARCH_BLOCKED_DOMAINS``, each
+    entry a host, optionally with a path)."""
     from openexecutive.config import get_settings
 
     settings = get_settings()
@@ -143,9 +156,9 @@ def _domain_ok(url: str) -> bool:
     if not host:
         return False
     allowed = list(settings.web_search_allowed_domains or [])
-    if allowed and not _in_domains(host, allowed):
+    if allowed and not _in_domains(url, host, allowed):
         return False
-    return not _in_domains(host, list(settings.web_search_blocked_domains or []))
+    return not _in_domains(url, host, list(settings.web_search_blocked_domains or []))
 
 
 def _address(raw: Any) -> str | None:

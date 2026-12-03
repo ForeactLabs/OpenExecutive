@@ -287,3 +287,14 @@ def test_after_a_suspect_read_it_opens_only_an_address_the_person_typed() -> Non
         assert not levels.look_runs("read_web_page", planted)
     finally:
         oc.end_turn(state)
+
+
+def test_a_domain_list_entry_with_a_path_covers_only_that_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    _settings(monkeypatch, allowed=["docs.example.com/public"])
+    assert web_page_tool._domain_ok("https://docs.example.com/public") is True
+    assert web_page_tool._domain_ok("https://docs.example.com/public/pricing") is True
+    assert web_page_tool._domain_ok("https://docs.example.com/internal/pricing") is False
+    assert web_page_tool._domain_ok("https://docs.example.com/publicity") is False
+    _settings(monkeypatch, blocked=["shop.example/admin"])
+    assert web_page_tool._domain_ok("https://shop.example/admin/orders") is False
+    assert web_page_tool._domain_ok("https://shop.example/desks") is True
