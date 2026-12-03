@@ -190,6 +190,8 @@ ACTING_TOOLS: frozenset[str] = frozenset({
 # from their own phone. Approved on their own card, the tap is their OK for
 # that call (``carry_out``), as for an extension's ``card`` tool.
 _OWN_DEVICE_TOOLS = frozenset({"send_text"})
+# Public, for the Executive: steps it never joins on one card.
+OWN_DEVICE_TOOLS = _OWN_DEVICE_TOOLS
 
 
 def on_own_device(tool: str) -> bool:
@@ -3111,6 +3113,10 @@ def hold(
 
     tool_input = as_held(tool, tool_input)
     more = [as_held(tool, step) for step in more] if more else []
+    if more and tool in _OWN_DEVICE_TOOLS:
+        # A text from someone's phone names who it reaches from its own
+        # conversation (``own_device_for``): each has its own card.
+        raise ValueError(f"{tool} steps are held one to a card")
     from openexecutive.alerts.store import insert_alert
     from openexecutive.memory.decision_ledger import (
         DECISION_ALERT_SOURCE,
@@ -3146,6 +3152,11 @@ def hold(
     training = hit.kind == TRAINING
     grant = allowance(tool, tool_input, mcp=mcp) if training else None
     approver = card_of(tool, tool_input, hit, source=source)
+    if more and any(card_of(tool, step, hit, source=source) != approver for step in more):
+        # One tap carries out every step on the card: steps that would go
+        # to different people's lists go on the owner's, never on whoever
+        # the first step's would be.
+        approver = _principal_id()
     # A teammate's own ask: the card says they asked (web and phone show
     # "<name> asked"), not that the Executive wants to.
     asker = _teammate_asking() if source == "chat" else None

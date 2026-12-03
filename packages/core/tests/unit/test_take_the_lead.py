@@ -3268,3 +3268,23 @@ def test_asked_wait_is_the_check_a_turn_asks_before_a_round_runs(
     assert ttl.asked_wait("google_workspace__search_gmail_messages", {"q": "x"}, mcp=True) is None
     assert ttl.asked_wait("lookup_person", {"name": "Dana"}, mcp=False) is None
     assert ttl.asked_wait("", {}, mcp=True) is None
+
+
+def test_a_card_for_several_steps_is_the_owners_unless_each_would_be_the_same_persons(
+    owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One tap carries out every step on a card: steps whose cards would be
+    different people's go on the owner's, never on the first step's
+    approver's. A text from someone's phone is never joined."""
+    sam = _teammate()
+    monkeypatch.setattr(ttl, "card_of", lambda tool, step, hit, *, source: sam if step["text"] == "team" else owner.id)
+    hit = ttl.Hit("rule", "a rule of yours says to wait")
+    same = ttl.hold("message_person", {"person_id": 1, "text": "team"}, hit, source="chat", mcp=False,
+                    more=[{"person_id": 2, "text": "team"}])
+    assert ledger.get_decision_instance(same).approver_person_id == sam  # type: ignore[union-attr]
+    mixed = ttl.hold("message_person", {"person_id": 1, "text": "team"}, hit, source="chat", mcp=False,
+                     more=[{"person_id": 3, "text": "outside"}])
+    assert ledger.get_decision_instance(mixed).approver_person_id == owner.id  # type: ignore[union-attr]
+    with pytest.raises(ValueError):
+        ttl.hold("send_text", {"conversation_id": "a", "text": "Hi"}, hit, source="chat", mcp=False,
+                 more=[{"conversation_id": "b", "text": "Hi"}])

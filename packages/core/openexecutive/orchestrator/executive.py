@@ -3594,10 +3594,17 @@ class Executive:
                     yield held_chip
             # Steps Your rules, Careful or In training held: one card for each
             # tool and reason, its steps in the order asked.
-            lead_cards: dict[tuple[str, bool, str, int | None, str], list[tuple[dict[str, Any], dict[str, Any]]]] = {}
-            lead_hits: dict[tuple[str, bool, str, int | None, str], take_the_lead.Hit] = {}
+            lead_cards: dict[tuple[Any, ...], list[tuple[dict[str, Any], dict[str, Any]]]] = {}
+            lead_hits: dict[tuple[Any, ...], take_the_lead.Hit] = {}
             for tu, hit, step_tool, step_input, step_mcp in lead_held:
-                key = (step_tool, step_mcp, hit.kind, hit.rule_id, hit.reason)
+                # Joined only where one tap is right for each: steps whose
+                # card would be the same person's, and never texts from
+                # someone's phone, whose card names one conversation.
+                key = (
+                    step_tool, step_mcp, hit.kind, hit.rule_id, hit.reason,
+                    take_the_lead.card_of(step_tool, step_input, hit, source="chat"),
+                    tu["id"] if not step_mcp and step_tool in take_the_lead.OWN_DEVICE_TOOLS else "",
+                )
                 lead_cards.setdefault(key, []).append((tu, step_input))
                 lead_hits[key] = hit
             for key, lead_group in lead_cards.items():
