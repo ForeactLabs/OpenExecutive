@@ -528,7 +528,9 @@ def _on_line(line: str, sender: tuple[str, ...]) -> bool:
         # Read the way ``_sender`` reads a name: capitalised words only, so
         # "Anna van Dijk" is ("anna", "dijk") on its own line too.
         return own == sender or _whole([w for w in caps if w], sender)
-    return any(w in caps for w in sender)
+    # A line naming someone only by address ("to pat@acme.com", "from
+    # pat@acme.com:") can't be told apart, so it is never held against them.
+    return "@" in line or any(w in caps for w in sender)
 
 
 def _named(subject: str, sender: tuple[str, ...]) -> bool:

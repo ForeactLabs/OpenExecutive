@@ -710,3 +710,15 @@ def test_a_name_with_a_lowercase_particle_is_on_its_own_line() -> None:
     for draft in ("- **Anna's lease terms** — revised terms are in. [M1]\n",
                   "- **Anna van Dijk's terms** — revised. [M1]\n"):
         assert drop_misnamed_points(draft, context) == draft.rstrip("\n")
+
+
+def test_a_line_naming_someone_by_address_is_not_judged() -> None:
+    context = (
+        "MOVED TODAY (since 9):\n"
+        "[M1] Reply overdue from Pat Kim (2 awaited)\n"
+        "[M2] My follow-up, due 15:00: send the signed contract (to pat@acme.com)\n"
+        "[M3] Email to the reader's own inbox: [09:02] from pat@acme.com: \"Contract\"\n"
+    )
+    for draft in ("- **Pat Kim's contract** — my follow-up goes out at 3. [M2]\n",
+                  "- **Pat's contract** — her mail is in. [M3]\n"):
+        assert drop_misnamed_points(draft, context) == draft.rstrip("\n")
