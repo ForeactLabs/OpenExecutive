@@ -490,8 +490,9 @@ async def memory_decisions() -> str:
 async def memory_initiatives() -> str:
     from openexecutive.memory.episodic import list_initiatives
 
-    await _require_person()
-    rows = await asyncio.to_thread(list_initiatives)
+    caller = await _require_person()
+    # The team's, and the caller's own private ones.
+    rows = await asyncio.to_thread(lambda: list_initiatives(reader=caller.person_id))
     return _json([r.model_dump(mode="json") for r in rows])
 
 

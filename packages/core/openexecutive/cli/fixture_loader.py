@@ -1470,7 +1470,10 @@ def _dump_episodic_memory(memory_path: Path) -> dict[str, int]:
     )
 
     decisions = [d.model_dump(exclude={"id"}) for d in list_decisions()]
-    initiatives = [i.model_dump(exclude={"id"}) for i in list_initiatives()]
+    initiatives = [
+        i.model_dump(exclude={"id", "private_to_person_id", "shared_by_person_id"})
+        for i in list_initiatives()  # the team's: nobody's private ones go in a snapshot
+    ]
     advice = [a.model_dump(exclude={"id"}) for a in list_advice()]
 
     payload = {

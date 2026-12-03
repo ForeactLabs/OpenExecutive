@@ -19,6 +19,7 @@ from openexecutive.memory.episodic import (
     get_initiative,
     list_advice,
     list_initiatives,
+    share_initiative,
     update_advice,
     update_decision,
     update_initiative,
@@ -87,6 +88,16 @@ class DecisionOut(Decision):
 
 class DecisionShare(BaseModel):
     shared: bool
+
+
+class InitiativeOut(Initiative):
+    # Only the caller reads it: it came up in their own chat and they have
+    # not shared it with the team.
+    private: bool = False
+    # The caller may share it with the team (their own private initiative).
+    can_share: bool = False
+    # The caller may make it private again (one they shared).
+    can_make_private: bool = False
 
 
 def _decision_reader(request: Request) -> tuple[int | None, bool]:
@@ -189,30 +200,76 @@ def share_decision_route(decision_id: int, body: DecisionShare, request: Request
 # --- Initiatives ---
 
 
-@router.get("/memories/initiatives", response_model=list[Initiative])
-def get_initiatives() -> list[Initiative]:
-    return list_initiatives()
+def _initiative_out(initiative: Initiative, reader: int | None) -> InitiativeOut:
+    private = initiative.private_to_person_id is not None
+    return InitiativeOut(
+        **initiative.model_dump(),
+        private=private,
+        can_share=private and reader is not None and initiative.private_to_person_id == reader,
+        can_make_private=not private and reader is not None and initiative.shared_by_person_id == reader,
+    )
 
 
-@router.patch("/memories/initiatives/{initiative_id}", response_model=Initiative)
-def patch_initiative(initiative_id: int, body: InitiativeUpdate, request: Request) -> Initiative:
-    # Initiatives are the company's memory, read on everyone's turns: changed
-    # as the team's decisions are (``patch_decision``).
-    _require_principal(request, "change an initiative")
-    if not update_initiative(initiative_id, **body.model_dump(exclude_unset=True)):
+def _own_private_initiative(initiative_id: int, reader: int | None) -> bool:
+    mine = get_initiative(initiative_id, reader=reader)
+    return mine is not None and mine.private_to_person_id is not None
+
+
+@router.get("/memories/initiatives", response_model=list[InitiativeOut])
+def get_initiatives(request: Request) -> list[InitiativeOut]:
+    """The team's initiatives, and the caller's own private ones (a project
+    that came up in someone's own chat is theirs alone until they share it)."""
+    reader, _principal = _decision_reader(request)
+    return [_initiative_out(i, reader) for i in list_initiatives(reader=reader)]
+
+
+@router.patch("/memories/initiatives/{initiative_id}", response_model=InitiativeOut)
+def patch_initiative(initiative_id: int, body: InitiativeUpdate, request: Request) -> InitiativeOut:
+    # The team's initiatives are the company's memory, read on everyone's
+    # turns: changed as the team's decisions are (``patch_decision``). A
+    # private one is its person's own to change.
+    reader, _principal = _decision_reader(request)
+    if not _own_private_initiative(initiative_id, reader):
+        _require_principal(request, "change an initiative")
+    if get_initiative(initiative_id, reader=reader) is None or not update_initiative(
+        initiative_id, **body.model_dump(exclude_unset=True)
+    ):
         raise HTTPException(status_code=404, detail="Initiative not found")
-    updated = get_initiative(initiative_id)
+    updated = get_initiative(initiative_id, reader=reader)
     if updated is None:
         raise HTTPException(status_code=404, detail="Initiative not found")
-    return updated
+    return _initiative_out(updated, reader)
 
 
 @router.delete("/memories/initiatives/{initiative_id}", status_code=status.HTTP_204_NO_CONTENT)
 def remove_initiative(initiative_id: int, request: Request) -> Response:
-    _require_principal(request, "remove an initiative")
-    if not delete_initiative(initiative_id):
+    reader, _principal = _decision_reader(request)
+    if not _own_private_initiative(initiative_id, reader):
+        _require_principal(request, "remove an initiative")
+    if get_initiative(initiative_id, reader=reader) is None or not delete_initiative(initiative_id):
         raise HTTPException(status_code=404, detail="Initiative not found")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/memories/initiatives/{initiative_id}/share", response_model=InitiativeOut)
+def share_initiative_route(initiative_id: int, body: DecisionShare, request: Request) -> InitiativeOut:
+    """Share the caller's own private initiative with the team
+    (``shared: true``), or make one they shared private to them again
+    (``shared: false``)."""
+    reader, principal = _decision_reader(request)
+    moved = (
+        share_initiative(initiative_id, shared=body.shared, person_id=reader)
+        if reader is not None else None
+    )
+    if moved is None:
+        raise HTTPException(status_code=404, detail="Initiative not found")
+    _audit_fact(
+        "initiative_shared" if body.shared else "initiative_made_private",
+        f"Initiative {moved.id} {'shared with the team' if body.shared else 'made private'}",
+        {"initiative_id": moved.id, "caller_person_id": reader},
+        actor="principal" if principal else "teammate",
+    )
+    return _initiative_out(moved, reader)
 
 
 # --- Advice ---
