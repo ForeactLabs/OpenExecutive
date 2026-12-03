@@ -772,7 +772,8 @@ def render_briefing_context(
                 move = MOVE_WORDS.get(move_key)
                 if move_key == "escalate":
                     # The one move that is the reader's: an ask, not a plan.
-                    line += " (needs the reader's decision)"
+                    # On someone else's list it is theirs to decide.
+                    line += " (needs a decision)" if owners.note(p) else " (needs the reader's decision)"
                 elif move:
                     line += f" (my next step: {move})"
                 parts.append(line + owners.with_link(p))

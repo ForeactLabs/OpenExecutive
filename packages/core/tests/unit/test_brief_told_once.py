@@ -195,6 +195,15 @@ def test_the_brief_context_marks_a_teammates_card_and_words_the_next_step(
     assert "next move: route" not in text
     assert "(my next step: I plan to pass it to whoever should handle it)" in text
 
+    escalated = {**card, "recommended_move": "escalate"}
+    text = render_briefing_context(
+        period_label="2026-12-03",
+        today_data={"departments": [], "people": [], "proposals": [escalated]},
+        activity=[], since=datetime.now(UTC) - timedelta(hours=1),
+    )
+    assert "(needs a decision) [on Sam Rivera's list, not the reader's]" in text
+    assert "reader's decision" not in text
+
 
 # --------------------------------------------------------------------------- #
 # Card links only on their own line
