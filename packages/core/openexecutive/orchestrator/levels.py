@@ -352,13 +352,17 @@ def stronger(current: str | None, new: str) -> str:
     levels: one that cards everywhere (``STRANGER``, ``NOT_OWNER``,
     ``READ_ONLY``), then ``BALANCED_WAITS``, then the rest. A step with a
     reason that waits on Balanced never runs there for another reason it
-    also has. On a tie the first stays."""
+    also has. On a tie the first stays, but never ``JOB_SITES``: what the
+    turn read (the owner's mail, outside text) is the reason a job that
+    reaches sites waits for, and the card says so (``_carried_job``)."""
     def rank(reason: str) -> int:
         if reason in (STRANGER, NOT_OWNER, READ_ONLY):
             return 2
         return 1 if reason in BALANCED_WAITS else 0
 
     if current is None or rank(new) > rank(current):
+        return new
+    if current == JOB_SITES and rank(new) == rank(current):
         return new
     return current
 
