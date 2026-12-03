@@ -3301,3 +3301,51 @@ def test_a_card_for_several_steps_is_the_owners_unless_each_would_be_the_same_pe
     with pytest.raises(ValueError):
         ttl.hold("send_text", {"conversation_id": "a", "text": "Hi"}, hit, source="chat", mcp=False,
                  more=[{"conversation_id": "b", "text": "Hi"}])
+
+
+def test_undo_puts_a_cards_words_back(client: TestClient, owner: Any) -> None:
+    """Undo of a change said on a card (PUT /decisions/{id}/said) keeps the
+    fields as given, under the same rules as a change said there."""
+    decision_id = _held(owner)
+
+    def said() -> Any:
+        instance = ledger.get_decision_instance(decision_id)
+        assert instance is not None
+        return json.loads(instance.proposed_payload_json).get("said_input")
+
+    response = client.put(f"/decisions/{decision_id}/said", json={"said": {"text": "Pay it Friday"}})
+    assert response.status_code == 200, response.text
+    assert said() == {"text": "Pay it Friday"}
+    assert [f["value"] for f in response.json()["fields"]] == ["Pay it Friday"]
+    # Back as filed: words equal to the step's own are no change.
+    assert client.put(f"/decisions/{decision_id}/said", json={"said": {"text": "Pay the invoice"}}).status_code == 200
+    assert said() == {}
+    # Only the card's own fields, as its Approve edits take them.
+    assert client.put(f"/decisions/{decision_id}/said", json={"said": {"person_id": "9"}}).status_code == 422
+    assert said() == {}
+
+
+def test_only_who_may_change_a_card_undoes_on_it(
+    client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    decision_id = _held(owner)
+    monkeypatch.setattr(decisions_route, "_approver_is_principal", lambda request: False)
+    monkeypatch.setattr(decisions_route, "_resolver", lambda instance, request: owner.id)
+    response = client.put(f"/decisions/{decision_id}/said", json={"said": {"text": "Pay it elsewhere"}})
+    assert response.status_code == 409
+
+
+def test_a_text_written_twice_to_one_person_is_one_card_of_its_last_version() -> None:
+    first = {"conversation_id": "c1", "text": "No fix until next summer."}
+    rewrite = {"conversation_id": "c1", "text": "Ford doesn't expect a fix until Aug 2027."}
+    slot = ttl.own_device_slot("send_text", first, mcp=False, step_id="a")
+    assert slot == ttl.own_device_slot("send_text", rewrite, mcp=False, step_id="b") == "conversation:c1"
+    # Someone else, or a number, is a card of its own.
+    assert ttl.own_device_slot("send_text", {"conversation_id": "c2", "text": "x"}, mcp=False, step_id="c") != slot
+    assert ttl.own_device_slot("send_text", {"to": "+1 (555) 010-0100"}, mcp=False, step_id="d") == (
+        ttl.own_device_slot("send_text", {"to": "5550100100"}, mcp=False, step_id="e"))
+    assert ttl.own_device_slot("send_text", {"text": "x"}, mcp=False, step_id="f") == "step:f"
+    # Only the last one goes on the card; any other tool keeps every step.
+    assert ttl.latest_text_only("send_text", [first, rewrite], mcp=False) == [rewrite]
+    assert ttl.latest_text_only("rename_file", [first, rewrite], mcp=False) == [first, rewrite]
+    assert ttl.own_device_slot("rename_file", first, mcp=False, step_id="a") == ""

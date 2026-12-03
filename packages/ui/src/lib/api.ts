@@ -7987,6 +7987,8 @@ export interface LeadCardPayload {
   offers: unknown;
   // What its yes button says ("Send", "Call", "Do it").
   yes: string;
+  // The step it holds ("send_text": a text card reads like a draft).
+  tool: string;
 }
 
 function saidInput(payload: { said_input?: unknown }): Record<string, string> {
@@ -8042,6 +8044,7 @@ export async function getLeadCard(id: number, signal?: AbortSignal): Promise<Lea
     mayChange: payload.may_change !== false,
     offers: payload.offers,
     yes: yesWord(payload.yes),
+    tool: String(payload.tool ?? ""),
   };
 }
 
@@ -8067,6 +8070,8 @@ export interface HeldActionPayload {
   offers: unknown;
   // What its yes button says ("Send", "Call", "Do it").
   yes: string;
+  // The step it holds ("send_text": a text card reads like a draft).
+  tool: string;
 }
 
 export async function getHeldAction(id: number, signal?: AbortSignal): Promise<HeldActionPayload> {
@@ -8089,6 +8094,7 @@ export async function getHeldAction(id: number, signal?: AbortSignal): Promise<H
     mayChange: payload.may_change !== false,
     offers: payload.offers,
     yes: yesWord(payload.yes),
+    tool: String(payload.tool ?? ""),
   };
 }
 
@@ -8108,6 +8114,18 @@ export async function sayOnStep(id: number, text: string, seen: Record<string, s
     body: JSON.stringify({ text, seen }),
   });
   if (!res.ok) throw await leadError(res, "Couldn't send that. Try again.");
+  return res.json();
+}
+
+// Put a held step's fields back as they read before the last change said on
+// its card (Undo): ``said`` by field, a field left out as it was filed.
+export async function putStepSaid(id: number, said: Record<string, string>): Promise<StepSayResult> {
+  const res = await fetch(`${API_BASE}/decisions/${id}/said`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ said }),
+  });
+  if (!res.ok) throw await leadError(res, "Couldn't undo that. Try again.");
   return res.json();
 }
 

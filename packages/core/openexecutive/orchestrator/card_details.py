@@ -732,7 +732,8 @@ def served(payload: dict[str, Any], *, reader_id: int | None = None, waiting: bo
     if isinstance(to_words, str) and to_words.strip():
         # Who it reaches, named on the turn that held it (a text).
         out["details"] = [
-            {**d, "value": to_words.strip()} if isinstance(d, dict) and d.get("field") == "To" else d
+            {**d, "value": to_words.strip()}
+            if isinstance(d, dict) and re.fullmatch(r"(\d+\. )?To", str(d.get("field") or "")) else d
             for d in out["details"]
         ]
     if since.strip():

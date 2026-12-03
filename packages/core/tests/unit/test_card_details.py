@@ -673,3 +673,14 @@ def test_a_line_that_is_only_a_connected_tools_name_says_do_it():
     # A step with a plain line keeps its verb.
     assert card_details.yes_word("Email Leo Park", tool="send_email") == "Send"
     assert card_details.yes_word("Call Dana Ruiz", tool="call_person") == "Call"
+
+
+def test_a_card_of_several_texts_names_who_each_goes_to() -> None:
+    payload = {
+        "tool": "send_text", "to_words": "Curt Floener", "summary": "Text Curt Floener",
+        "input": {"conversation_id": "c1", "text": "One"},
+        "steps": [{"conversation_id": "c1", "text": "One"}, {"conversation_id": "c1", "text": "Two"}],
+    }
+    shown = card_details.served(payload)
+    to = [d["value"] for d in shown["details"] if d["field"].endswith("To")]
+    assert to == ["Curt Floener", "Curt Floener"]

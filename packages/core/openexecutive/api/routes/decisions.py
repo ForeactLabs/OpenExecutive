@@ -1419,6 +1419,43 @@ async def say_on_step(instance_id: int, body: StepSayBody, request: Request) -> 
     )
 
 
+class StepSaidBody(BaseModel):
+    """A held step's fields put back as they read before a change on its
+    card (Undo), or as typed there: ``said`` by field. A field left out
+    goes back to how the step was filed."""
+
+    said: dict[str, str] = {}
+
+
+@router.put("/decisions/{instance_id}/said", response_model=StepSayResponse)
+async def put_said(instance_id: int, body: StepSaidBody, request: Request) -> StepSayResponse:
+    """Set what was said on a held step's card to ``said``: Undo of a change
+    asked for on the card ("Shorter", "Tell me what to change…") puts the
+    fields back as they read before it. The same rules as a change said
+    there: whoever may change it with Approve's own edits, and only what
+    those edits take. Nothing is carried out."""
+    from openexecutive.memory.decision_ledger import update_open_payload
+
+    instance = _visible_instance(instance_id, request)
+    if instance.decision_class not in _HELD_CLASSES:
+        raise HTTPException(status_code=409, detail="Use this card's own buttons.")
+    if instance.status != STATUS_PROPOSED:
+        raise HTTPException(status_code=409, detail="This card was already answered.")
+    resolver = _resolver(instance, request)
+    payload = _parse_payload(instance)
+    fields = said_fields(payload) if _may_change(instance, request, resolver) else []
+    if not fields:
+        raise HTTPException(status_code=409, detail="This one can't be changed from its card.")
+    original = {f.field: f.value for f in said_fields({**payload, SAID_INPUT: {}})}
+    said = {k: v for k, v in body.said.items() if v != original.get(k)}
+    # The step's own rules for a change, as for one said or typed (422).
+    _with_edits(payload, said)
+    changed = {**payload, SAID_INPUT: said}
+    if not update_open_payload(instance_id, changed, expected_json=instance.proposed_payload_json):
+        raise HTTPException(status_code=409, detail="This card changed meanwhile. Look again.")
+    return StepSayResponse(reply="", fields=said_fields(changed))
+
+
 async def say_on_held(
     instance: DecisionInstance,
     text: str,

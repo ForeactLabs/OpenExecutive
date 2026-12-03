@@ -36,6 +36,9 @@ export default function StepTalk({
   onResolved,
   onSkip,
   onBusy,
+  suggestions = [],
+  placeholder,
+  undo = null,
 }: {
   decisionId: number;
   options: StepOption[];
@@ -51,6 +54,11 @@ export default function StepTalk({
   // Something on the card is running or was said, so the card's swipe stays
   // off until it's over.
   onBusy?: (busy: boolean) => void;
+  // Things to say, one tap each, above "Or tell me…" (a text's tones).
+  suggestions?: string[];
+  placeholder?: string;
+  // Puts the fields back as they read before the last change said here.
+  undo?: (() => Promise<unknown>) | null;
 }) {
   const [turns, setTurns] = useState(saved);
   const [sending, setSending] = useState<string | null>(null);
@@ -132,6 +140,19 @@ export default function StepTalk({
   return (
     <div>
       <Turns turns={turns} sending={sending} />
+      {undo && !off && (
+        <button
+          type="button"
+          onClick={() =>
+            void undo()
+              .then(() => setTurns((t) => [...t, { who: "me", text: "Put it back the way it was." }]))
+              .catch((err) => setError(err instanceof Error ? err.message : "Couldn't undo that."))
+          }
+          className="mt-1 text-sm text-accent hover:underline"
+        >
+          Undo
+        </button>
+      )}
       {options.length > 0 && (
         <div className="mt-3 flex flex-col gap-2" role="group" aria-label="Options">
           {/* Skip sits beside the first option, as big as a button, so a
@@ -156,6 +177,8 @@ export default function StepTalk({
           disabled={off}
           onSending={setSending}
           onFailed={() => setSending(null)}
+          suggestions={suggestions}
+          {...(placeholder ? { placeholder } : {})}
           say={async (text) => {
             const r: StepSayResult = await sayOnStep(decisionId, text, seen);
             setTurns((t) => [...t, { who: "you", text }, { who: "me", text: r.reply }]);

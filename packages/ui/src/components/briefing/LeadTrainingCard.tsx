@@ -14,6 +14,7 @@ import { useEffect, useState } from "react";
 import GoOnItsOwnOffer from "@/components/briefing/GoOnItsOwnOffer";
 import Button from "@/components/ui/Button";
 import { YES } from "@/lib/cardWords";
+import { TEXT_TONES, TEXT_TOOL, textParts } from "@/lib/textDraft";
 import {
   approveLeadCard,
   getLeadCard,
@@ -27,6 +28,7 @@ import HeldCardTop from "./HeldCardTop";
 import { parseOffers, useNextTimeRule } from "./NextTimeRule";
 import StepTalk from "./StepTalk";
 import SwipeToSkip from "./SwipeToSkip";
+import TextDraft, { useTextChanges } from "./TextDraft";
 
 // The tag a training card carries (orchestrator.take_the_lead.TRAINING_TAG).
 export const LEAD_TRAINING_TAG = "take_the_lead:training";
@@ -51,6 +53,24 @@ export default function LeadTrainingCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const nextTime = useNextTimeRule(parseOffers(card?.offers), onResolved, editing || Object.keys(card?.said ?? {}).length > 0);
+
+  const reload = () =>
+    decisionId == null
+      ? Promise.resolve()
+      : getLeadCard(decisionId)
+          .then((next) => {
+            setCard(next);
+            setValues({ ...Object.fromEntries(next.fields.map((f) => [f.field, f.value])), ...next.said });
+          })
+          .catch(() => setError("Couldn't load the details of this card."));
+  // A text reads like a draft: what a change said here wrote, and Undo.
+  const isText = card?.tool === TEXT_TOOL;
+  const textChanges = useTextChanges(
+    decisionId,
+    textParts(card ? (card.saidDetails.length > 0 ? card.saidDetails : card.details) : []).message,
+    card?.said ?? {},
+    reload,
+  );
 
   useEffect(() => {
     if (decisionId == null) return;
@@ -133,7 +153,16 @@ export default function LeadTrainingCard({
         }
       />
       {card?.where && <p className="mt-1 text-sm leading-snug text-fg-muted">{card.where}</p>}
-      {!editing && shownFields.length > 0 && (
+      {!editing && isText && (
+        <TextDraft
+          details={details}
+          changed={textChanges.changed}
+          canEdit={fields.length > 0 && Boolean(card?.mayChange)}
+          disabled={busy}
+          onEdit={() => setEditing(true)}
+        />
+      )}
+      {!editing && !isText && shownFields.length > 0 && (
         <div className="mt-3">
           <div className="mb-0.5 text-xs font-semibold uppercase tracking-wide text-fg-subtle">What I&apos;ll do</div>
           <div className="flex flex-col gap-2">
@@ -256,13 +285,12 @@ export default function LeadTrainingCard({
                 : []),
             ]}
             onSaid={() => {
-              void getLeadCard(decisionId)
-                .then((next) => {
-                  setCard(next);
-                  setValues({ ...Object.fromEntries(next.fields.map((f) => [f.field, f.value])), ...next.said });
-                })
-                .catch(() => setError("Couldn't load the details of this card."));
+              if (isText) textChanges.before();
+              void reload();
             }}
+            suggestions={isText ? TEXT_TONES : []}
+            placeholder={isText ? "Tell me what to change…" : undefined}
+            undo={isText ? textChanges.undo : null}
             onResolved={nextTime.resolved}
             onSkip={() => rejectDecision(decisionId)}
             onBusy={setStepBusy}

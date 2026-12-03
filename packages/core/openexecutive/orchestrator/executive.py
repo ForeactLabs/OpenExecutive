@@ -3540,7 +3540,7 @@ class Executive:
 
             event_cursor = len(debug_collector._events) if debug_collector else 0
             session_id = getattr(current_session.get(), "session_id", None)
-            to_card: dict[tuple[str, bool, str], list[tuple[dict[str, Any], str, dict[str, Any]]]] = {}
+            to_card: dict[tuple[str, bool, str, str], list[tuple[dict[str, Any], str, dict[str, Any]]]] = {}
             for tu, reason in held_uses:
                 # Never dropped: the exact step goes on an Approve card for
                 # the owner, or the model is told why it didn't run.
@@ -3596,10 +3596,14 @@ class Executive:
                 if not can_card:
                     results_by_id[tu["id"]] = levels.not_carriable_error(label, reason)
                     continue
-                to_card.setdefault((held_tool, held_mcp, reason), []).append((tu, label, held_input))
+                slot = take_the_lead.own_device_slot(held_tool, held_input, mcp=held_mcp, step_id=tu["id"])
+                to_card.setdefault((held_tool, held_mcp, reason, slot), []).append((tu, label, held_input))
             # Steps of one kind held together (fourteen renames in a round)
-            # go on one card, so one Approve does them all.
-            for (held_tool, held_mcp, reason), group in to_card.items():
+            # go on one card, so one Approve does them all. A text never
+            # joins one to someone else, and one written twice to the same
+            # person is one card for its last version.
+            for (held_tool, held_mcp, reason, _slot), all_of in to_card.items():
+                group = take_the_lead.latest_text_only(held_tool, all_of, mcp=held_mcp)
                 held_result = await asyncio.to_thread(
                     levels.hold, held_tool, group[0][2],
                     mcp=held_mcp, reason=reason, session=current_session.get(),
@@ -3607,7 +3611,7 @@ class Executive:
                     levels.hold_many, held_tool, [held_input for _, _, held_input in group],
                     mcp=held_mcp, reason=reason, session=current_session.get(),
                 )
-                for tu, _, _ in group:
+                for tu, _, _ in all_of:
                     results_by_id[tu["id"]] = held_result
                 # The card shows under this reply (the web chat) and goes to
                 # the chat app the turn came from (Executive.chat's cards).
@@ -3631,13 +3635,14 @@ class Executive:
                 key = (
                     step_tool, step_mcp, hit.kind, hit.rule_id, hit.reason,
                     take_the_lead.card_of(step_tool, step_input, hit, source="chat"),
-                    tu["id"] if not step_mcp and step_tool in take_the_lead.OWN_DEVICE_TOOLS else "",
+                    take_the_lead.own_device_slot(step_tool, step_input, mcp=step_mcp, step_id=tu["id"]),
                     grant[0] if grant else "",
                 )
                 lead_cards.setdefault(key, []).append((tu, step_input))
                 lead_hits[key] = hit
-            for key, lead_group in lead_cards.items():
+            for key, lead_all in lead_cards.items():
                 step_tool, step_mcp = key[0], key[1]
+                lead_group = take_the_lead.latest_text_only(step_tool, lead_all, mcp=step_mcp)
                 hit = lead_hits[key]
                 audit_log(
                     "tool_invocation",
@@ -3668,7 +3673,7 @@ class Executive:
                     lead_result = json.dumps({
                         "error": f"{step_tool} was not done and couldn't be put on a card for their OK. Do not retry.",
                     })
-                for tu, _ in lead_group:
+                for tu, _ in lead_all:
                     results_by_id[tu["id"]] = lead_result
                 held_chip = levels.waiting_chip(lead_result, label=step_tool, iteration=iteration)
                 if held_chip is not None:

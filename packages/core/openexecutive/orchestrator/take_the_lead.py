@@ -194,6 +194,33 @@ _OWN_DEVICE_TOOLS = frozenset({"send_text"})
 OWN_DEVICE_TOOLS = _OWN_DEVICE_TOOLS
 
 
+def own_device_slot(tool: str, tool_input: dict[str, Any], *, mcp: bool, step_id: str) -> str:
+    """Which card a held step of one round goes on, beyond its tool and why
+    it waits: for a step on the person's own device (a text from their
+    phone), the conversation it reaches, so a text is never joined with one
+    to someone else and its card names one person; ``step_id`` when it names
+    none. "" for any other step. Texts of one round to the same conversation
+    share a slot: the later one is a rewrite of the same text
+    (``latest_text_only``)."""
+    if mcp or tool not in _OWN_DEVICE_TOOLS:
+        return ""
+    conversation_id = str(tool_input.get("conversation_id") or "").strip()
+    if conversation_id:
+        return f"conversation:{conversation_id}"
+    to = re.sub(r"\D", "", str(tool_input.get("to") or ""))[-10:]
+    return f"to:{to}" if to else f"step:{step_id}"
+
+
+def latest_text_only(tool: str, steps: list[Any], *, mcp: bool) -> list[Any]:
+    """The steps one card holds: for texts from the person's own phone, only
+    the last one asked (texts written twice in one round to one conversation
+    are a draft and its rewrite, and the card is for one text, which they
+    can edit and steer); every step for any other tool."""
+    if mcp or tool not in _OWN_DEVICE_TOOLS or len(steps) < 2:
+        return steps
+    return steps[-1:]
+
+
 def on_own_device(tool: str) -> bool:
     """Whether ``tool`` runs on the person's own device, as them (a text
     from their phone), so what it did went out in their name."""
