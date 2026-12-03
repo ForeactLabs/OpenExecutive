@@ -3363,4 +3363,6 @@ def test_a_text_written_twice_to_one_person_is_one_card_of_its_last_version() ->
 def test_a_replaced_text_says_it_did_not_go_and_names_the_card() -> None:
     result = json.loads(ttl.replaced_text_result(json.dumps({"decision_instance_id": 42, "status": "waiting"})))
     assert result["status"] == "replaced" and "card 42" in result["note"] and "did not go" in result["note"]
-    assert json.loads(ttl.replaced_text_result("not json"))["status"] == "replaced"
+    for failed in ("not json", json.dumps({"error": "send_text was not done"})):
+        result = json.loads(ttl.replaced_text_result(failed))
+        assert result["status"] == "replaced" and "on the card" not in result["note"]

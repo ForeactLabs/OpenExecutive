@@ -260,7 +260,13 @@ def replaced_text_result(card_result: str) -> str:
         card = json.loads(card_result)
     except (TypeError, ValueError):
         card = {}
-    where = f" (card {card['decision_instance_id']})" if isinstance(card, dict) and card.get("decision_instance_id") else ""
+    if not isinstance(card, dict) or not card.get("decision_instance_id"):
+        return json.dumps({
+            "status": "replaced",
+            "note": "This text did not go: you wrote another text to the same conversation right after it, and "
+            "that later version didn't go or wait on a card either (see its own result).",
+        })
+    where = f" (card {card['decision_instance_id']})"
     return json.dumps({
         "status": "replaced",
         "note": "This text did not go: you wrote another text to the same conversation right after it, and only "

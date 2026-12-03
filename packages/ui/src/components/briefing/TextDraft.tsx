@@ -62,7 +62,7 @@ export default function TextDraft({
   disabled?: boolean;
   onEdit: () => void;
 }) {
-  const { quotes, to, message } = textParts(details);
+  const { quotes, to, message, rest } = textParts(details);
   const pieces = changed.length > 0 ? highlightPieces(message, [...changed]) : [{ text: message, changed: false }];
   return (
     <div className="mt-3">
@@ -78,6 +78,11 @@ export default function TextDraft({
       <p className="text-sm text-fg-muted break-words">
         To <span className="font-semibold text-fg">{to || "this conversation"}</span> · from your phone
       </p>
+      {rest.map((d) => (
+        <p key={d.field} className="text-sm text-fg-muted break-words">
+          {d.field}: <span className="text-fg">{d.value}</span>
+        </p>
+      ))}
       <div className="mt-2 flex justify-end">
         <p className="max-w-[88%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-accent-strong px-3.5 py-2.5 text-[15px] leading-snug text-white">
           {pieces.map((p, i) =>

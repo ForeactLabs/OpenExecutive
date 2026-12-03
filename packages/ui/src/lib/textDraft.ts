@@ -23,14 +23,19 @@ export interface TextParts {
   to: string;
   // The words that go.
   message: string;
+  // Anything else the step says (when it goes, why it waited), shown as is.
+  rest: CardDetail[];
 }
 
 /** A text card's details split the way it shows them. */
 export function textParts(details: readonly CardDetail[]): TextParts {
+  const isTo = (d: CardDetail) => /^(\d+\. )?To$/.test(d.field);
+  const isMessage = (d: CardDetail) => /^(\d+\. )?Message$/.test(d.field);
   const quotes = details.filter((d) => QUOTED.has(d.field));
-  const to = details.find((d) => /^(\d+\. )?To$/.test(d.field))?.value ?? "";
-  const message = details.find((d) => /^(\d+\. )?Message$/.test(d.field))?.value ?? "";
-  return { quotes, to, message };
+  const to = details.find(isTo)?.value ?? "";
+  const message = details.find(isMessage)?.value ?? "";
+  const rest = details.filter((d) => !QUOTED.has(d.field) && !isTo(d) && !isMessage(d));
+  return { quotes, to, message, rest };
 }
 
 /** Whether a card's details are one text's (a card of several shows each
