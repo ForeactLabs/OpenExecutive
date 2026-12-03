@@ -1065,10 +1065,12 @@ def _focus_offer_yes(session_id: str, owner: int, topic_id: int) -> str:
     this turn reads about it, or "" when the chat or the topic isn't theirs
     or they had no offer on it. A failure never blocks the turn."""
     from openexecutive.memory import focus_offer
-    from openexecutive.memory.session_store import get_session_owner
+    from openexecutive.memory.session_store import get_session_owner, shared_with
 
     try:
-        if get_session_owner(session_id) != (True, owner):
+        # Their own chat, and one nobody else is in (the turn reads their
+        # other chats, and the Executive reads it only there).
+        if get_session_owner(session_id) != (True, owner) or shared_with(session_id):
             return ""
         context = focus_offer.yes_context(owner, topic_id)
         if context:

@@ -251,3 +251,14 @@ def test_yes_from_the_chat_reads_the_topic_for_that_turn_only(
     assert "Cruise booking" in seen[-1] and "Answer in c1" in seen[-1]
     assert client.post("/chat", json={"message": "Thanks", "session_id": "c3"}, headers=ALEX).status_code == 200
     assert seen[-1] == ""
+
+
+def test_a_shared_chat_gets_no_offer_and_no_yes(db: Path, people: dict[str, int]) -> None:
+    alex = people["alex"]
+    reply = _busy(db, alex)
+    offer = focus_offer.offer_for("c3", alex, reply, now=NOW, db_path=db)
+    assert offer is not None
+    session_store.set_shares("c3", [people["sabin"]], alex, db_path=db)
+    assert focus_offer.offer_for("c3", alex, reply, now=NOW, db_path=db) is None
+    assert chat_route._focus_offer_yes("c3", alex, offer["topic_id"]) == ""
+    assert focus_offer.answer(alex, offer["topic_id"], False)  # still open

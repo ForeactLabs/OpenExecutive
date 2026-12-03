@@ -122,6 +122,10 @@ def offer_for(
         ).fetchone()
         if row is None or row["topic_id"] is None:
             return None
+        # Only a chat nobody else is in: the offer names the owner's own
+        # topic, and the yes turn reads their other chats.
+        if conn.execute("SELECT 1 FROM session_shares WHERE session_id = ?", (session_id,)).fetchone():
+            return None
         topic = conn.execute(
             "SELECT id, name, kept, focus FROM chat_topics WHERE id = ? AND owner_person_id = ?",
             (row["topic_id"], owner),
