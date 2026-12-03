@@ -37,13 +37,19 @@ export function RunningJobs({
   const jobs = found && found.sessionId === sessionId ? found.jobs : [];
   const [now, setNow] = useState(() => Date.now());
   const hadJobs = useRef(false);
+  // The chat ``hadJobs`` is about.
+  const jobsChat = useRef<string | null>(null);
   const finished = useRef(onFinished);
   useEffect(() => {
     finished.current = onFinished;
   }, [onFinished]);
 
   useEffect(() => {
-    hadJobs.current = false;
+    // A new chat starts afresh; a check for the same chat (a turn ended)
+    // keeps knowing it had jobs, so a result posted just before still
+    // reloads the chat when the list empties.
+    if (jobsChat.current !== sessionId) hadJobs.current = false;
+    jobsChat.current = sessionId;
     if (!sessionId) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;

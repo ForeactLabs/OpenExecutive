@@ -46,7 +46,7 @@ WAIT_IN_TURN_S = 60.0
 # What open pages hear when the result is posted: they read the chat again.
 POSTED_EVENT = {"type": "turn_ended", "turn_key": "python_job"}
 CUT_OFF_REPLY = (
-    "The job making {label} here was cut off when I restarted, so its result never came. "
+    "The job making the {label} here was cut off when I restarted, so its result never came. "
     "Ask me again and I'll run it again."
 )
 _LABEL_CHARS = 60
@@ -136,7 +136,8 @@ def label_of(value: Any) -> str:
     turn that may have read someone else's words."""
     kept = _LABEL_OUT.sub(" ", str(value or ""))
     text = " ".join(kept.split())[:_LABEL_CHARS].strip()
-    return text or "your file"
+    # Reads well in each line it goes in: "Your file is ready", "Making the file".
+    return text or "file"
 
 
 async def wait_or_carry_on(work: Coroutine[Any, Any, str], *, label: str) -> str:
@@ -478,7 +479,7 @@ def _plain(job: _Job, reply: str) -> str:
 
         # The kind of failure only: the message can quote the data the job
         # read, and this line is saved as the Executive's own words.
-        return f"Making {job.label} didn't work ({_why(body)}). Ask me and I'll look into it."
+        return f"Making the {job.label} didn't work ({_why(body)}). Ask me and I'll look into it."
     lines = [f"Your {job.label} is ready."]
     lines += [str(f.get("show")) for f in body.get("files") or [] if isinstance(f, dict) and f.get("show")]
     return "\n\n".join(lines)
