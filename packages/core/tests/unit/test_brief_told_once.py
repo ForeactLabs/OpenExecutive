@@ -212,6 +212,18 @@ def test_the_brief_context_marks_a_teammates_card_and_words_the_next_step(
     assert "(my review: I passed it to whoever should handle it)" in text
     assert "I plan to" not in text and "my next step" not in text
 
+    # Told before and unchanged, or rewritten overnight: still Sam's, still
+    # no link.
+    from openexecutive.briefing.narrative import _already_told_lines
+
+    owners = brief_state.CardOwners(1)
+    told_line = _already_told_lines([card], datetime.now(UTC), owners)[0]
+    assert "[on Sam Rivera's list, not the reader's]" in told_line and "card=" not in told_line
+    rewritten = {**card, "review_verdict": "changed", "reviewed_at": datetime.now(UTC).isoformat(),
+                 "review_note": "Now about the March claim"}
+    lines = brief_state.rewritten_lines([rewritten], datetime.now(UTC) - timedelta(hours=1), owners=owners)
+    assert lines and "Sam Rivera's list" in lines[0] and "card=" not in lines[0]
+
     escalated = {**card, "recommended_move": "escalate"}
     text = render_briefing_context(
         period_label="2026-12-03",

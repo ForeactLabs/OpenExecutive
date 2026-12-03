@@ -363,14 +363,16 @@ def rewritten_since(
 
 
 def rewritten_lines(
-    proposals: list[dict[str, Any]], since: datetime | None, limit: int = 10
+    proposals: list[dict[str, Any]], since: datetime | None, limit: int = 10,
+    *, owners: CardOwners | None = None,
 ) -> list[str]:
     """Bullet lines for the briefs' REWRITTEN block (one per rewritten open
     proposal): ``- <headline> — <review note>``. Shared by the morning brief
-    and the end-of-day digest so the two never drift."""
+    and the end-of-day digest so the two never drift. With ``owners``, a
+    card on someone else's list says whose it is in place of its link."""
     return [
         f"- {quoted(p.get('headline'), 160)} — {quoted(p.get('review_note'), 120)}"
-        + card_link(p)
+        + (owners.with_link(p) if owners else card_link(p))
         for p in rewritten_since(proposals, since)[:limit]
     ]
 

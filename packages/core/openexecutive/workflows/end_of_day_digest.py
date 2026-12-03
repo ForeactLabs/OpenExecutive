@@ -300,7 +300,7 @@ def _render_eod_context(
             )
             parts.extend(carried_lines(still_open, datetime.now(UTC), owners=owners))
             parts.append("")
-        rewritten = rewritten_lines(carried, since)
+        rewritten = rewritten_lines(carried, since, owners=owners)
         if rewritten:
             parts.append(
                 "REWRITTEN BY THE EXECUTIVE TODAY (still open — mention under "
