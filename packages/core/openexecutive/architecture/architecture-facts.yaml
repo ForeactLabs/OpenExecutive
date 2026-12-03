@@ -4496,10 +4496,10 @@ departments:
     Message, Reply, Send give Send; Call gives Call; Open gives Open it;
     several steps say how many), else Do it; card_details.served puts it
     on a held step's payload as yes, and the web cards (lib/cardWords.ts),
-    the chat-app cards (channel_cards.card_options) and a Home booking
-    card use it; a Home card with a plan in the Executive's own words and
-    no action_label says Do it (the yes starts a turn, not one exact
-    step), as does one another card joined; a meeting's card says Book it. No is
+    the chat-app cards (channel_cards.card_options) use it; a Home card
+    with a plan in the Executive's own words and no action_label says Do
+    it (the yes starts a turn, not one exact step), as does one another
+    card joined; a meeting's card says Book it everywhere. No is
     always Skip; Got it is only on a to-know card; Snooze is the only one
     that comes back. No card says Approve, Not now or Dismiss, and
     levels.waiting_result tells the model so. The web ProposalCard

@@ -42,7 +42,11 @@ from urllib.parse import quote, urlsplit
 
 from pydantic import BaseModel, Field
 
-from openexecutive.orchestrator.card_details import YES, yes_word
+from openexecutive.orchestrator.card_details import YES
+
+# A meeting the Executive set up for an OK: its card's yes says so.
+BOOKING_TAG = "decision_class:meeting_scheduling"
+BOOK = "Book it"
 
 Action = Literal[
     "edit_approve", "dismiss", "snooze", "rerun", "open", "open_url", "chat", "call",
@@ -484,14 +488,14 @@ def card_view(
     )
     # The card's own option names the step ("Reply to Dana") when the card
     # has its words (``action_label``), else Do it; None when it has no step
-    # to approve. Only a card that carries out one exact step (a booking)
-    # takes that step's verb ("Book it"): a plan in the Executive's own
+    # to approve. Only a meeting to book says its verb ("Book it", as its
+    # card does in chat and in the chat apps): a plan in the Executive's own
     # words starts a turn, so a "Send" there would promise a send the tap
     # itself does not make. A card another has joined (``one_card._join``)
     # holds more than its own step, so it says Do it too.
     label = (getattr(item, "action_label", "") or "").strip()
     joined = int(getattr(item, "occurrence_count", 1) or 1) > 1
-    plain = yes_word(item.suggested_action or "") if decision and not joined else YES
+    plain = BOOK if decision and BOOKING_TAG in tags and not joined else YES
     approve = (
         ("Done" if handed_over else label or plain)
         if not no_approve and not artifact and not failed_run

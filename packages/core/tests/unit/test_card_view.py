@@ -64,13 +64,16 @@ def test_a_plan_in_its_own_words_says_do_it() -> None:
                  "Post the role on LinkedIn", "Call the vendor about the renewal"):
         assert picks(view(suggested_action=plan))[0][:2] == ("approve", "Do it")
     # A booking is one exact step, so it keeps its verb.
-    booking = view(decision_instance_id=12, suggested_action="Book the 3pm with Dana")
+    booking = view(decision_instance_id=12, topic_tags=["decision_class:meeting_scheduling"])
     assert picks(booking)[0][:2] == ("approve", "Book it")
+    # Any other decision's card says Do it, as it does in the chat apps.
+    other = view(decision_instance_id=12, suggested_action="Open the garage door")
+    assert picks(other)[0][:2] == ("approve", "Do it")
 
 
 def test_a_card_another_joined_says_do_it() -> None:
     """It holds more than its own step, so its button names no single one."""
-    assert picks(view(occurrence_count=2, decision_instance_id=12, suggested_action="Book the 3pm"))[0][:2] == (
+    assert picks(view(occurrence_count=2, decision_instance_id=12, topic_tags=["decision_class:meeting_scheduling"]))[0][:2] == (
         "approve", "Do it",
     )
     assert picks(view(occurrence_count=2, action_label="Email Dana"))[0][:2] == ("approve", "Email Dana")
@@ -217,9 +220,12 @@ def test_handed_over_from_the_browser_is_done() -> None:
 
 
 def test_a_booking_has_no_edit_or_reply() -> None:
-    v = view(decision_instance_id=12, waiting_because="Bookings wait for your OK.")
+    v = view(
+        decision_instance_id=12, waiting_because="Bookings wait for your OK.",
+        topic_tags=["decision_class:meeting_scheduling"],
+    )
     assert v.kind == "decision"
-    assert picks(v)[0][:2] == ("approve", "Send")
+    assert picks(v)[0][:2] == ("approve", "Book it")
     assert "edit_approve" not in [b.action for b in v.buttons]
     assert not v.tell_me
     assert v.waiting_because == "Bookings wait for your OK."
