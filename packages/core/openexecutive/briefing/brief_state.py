@@ -460,11 +460,11 @@ class CardOwners:
 
 # The alert review's next move for a card (``agents.alert_review.MOVES``), in
 # the briefs' words: it is what the Executive plans, never the reader's job
-# (the brief turned "route" into "Route the third-party claim").
+# (the brief turned "route" into "Route the third-party claim"). "escalate"
+# is the reader's decision, so the brief says that instead.
 MOVE_WORDS: dict[str, str] = {
     "route": "I plan to pass it to whoever should handle it",
     "nudge": "I plan to remind whoever it waits on",
-    "escalate": "I think it needs the reader's decision",
     "draft": "I plan to draft the reply",
     "suggest_workflow": "I plan to suggest a workflow for it",
     "merge": "it repeats another card",

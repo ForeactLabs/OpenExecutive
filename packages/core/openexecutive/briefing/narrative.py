@@ -767,8 +767,12 @@ def render_briefing_context(
                     line += f" ({_age_label(p.get('created_at'), now)})"
                 if p.get("why_now"):
                     line += f" (why now: {str(p['why_now'])[:80]})"
-                move = MOVE_WORDS.get(str(p.get("recommended_move") or ""))
-                if move:
+                move_key = str(p.get("recommended_move") or "")
+                move = MOVE_WORDS.get(move_key)
+                if move_key == "escalate":
+                    # The one move that is the reader's: an ask, not a plan.
+                    line += " (needs the reader's decision)"
+                elif move:
                     line += f" (my next step: {move})"
                 parts.append(line + owners.with_link(p))
             parts.append("")

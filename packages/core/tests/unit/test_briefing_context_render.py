@@ -392,3 +392,12 @@ def test_an_app_link_cannot_show_another_address_as_its_text(monkeypatch) -> Non
     assert card_refs.keep_app_links(text) == (
         "[(link removed)](https://app.example.com/?card=4) and [Open](https://app.example.com/?card=5)"
     )
+
+
+def test_an_escalated_card_is_the_readers_decision_not_my_next_step() -> None:
+    since = datetime.now(UTC) - timedelta(hours=24)
+    today = _today()
+    today["proposals"] = [_proposal(1, hours_ago=2, recommended_move="escalate")]
+    text = render_briefing_context(period_label="2026-09-11", today_data=today, activity=[], since=since)
+    assert "- item 1 (needs the reader's decision)" in text
+    assert "my next step" not in text
