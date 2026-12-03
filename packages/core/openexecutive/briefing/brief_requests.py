@@ -290,15 +290,20 @@ _ASK_BOILERPLATE = frozenset({
 _WORD = re.compile(r"[a-z][a-z'-]{3,}")
 
 
-def _told_in(text: str, said: str | None) -> bool:
+def _told_in(text: str, said: str | None, context: str | None = None) -> bool:
     """Whether the brief as ``said`` told this line: most of its own words
     (the ones its kind of line doesn't share), at least two. A loose match
     let an unrelated "Sam said … Want me to …" mark a line told, and it was
-    then never raised."""
+    then never raised. With ``context`` (what the brief was written from), a
+    word the rest of the context also has doesn't count: a card on the same
+    subject says "vendor invoice" whether or not the line was raised."""
     if not said:
         return False
     lowered = said.lower()
     words = {w for w in _WORD.findall(text.lower()) if w not in _ASK_BOILERPLATE}
+    if context:
+        rest = context.replace(text, " ").lower()
+        words = {w for w in words if not re.search(rf"(?<![a-z]){re.escape(w)}", rest)}
     if not words:
         # Nothing but the shared wording: told only when said as it is.
         return " ".join(text.lower().split()) in " ".join(lowered.split())
@@ -333,7 +338,7 @@ def told_states(
             continue
         key = ask_key(r.id)
         shown = rendered is None or r.text in rendered
-        if key in (told or {}) or (shown and _told_in(r.text, said)):
+        if key in (told or {}) or (shown and _told_in(r.text, said, rendered)):
             out[key] = "told"
     return out
 

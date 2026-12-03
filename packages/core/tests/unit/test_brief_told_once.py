@@ -77,6 +77,19 @@ def test_a_line_the_context_never_showed_stays_untold(tmp_path: Path) -> None:
     assert brief_requests.told_states(1, {}, said, rendered="NEEDS YOU: Acme invoice", db_path=db) == {}
 
 
+def test_a_card_on_the_same_subject_doesnt_tell_the_line(tmp_path: Path) -> None:
+    db = tmp_path / "br.db"
+    line = "You said the vendor invoice was handled. Want me to close it?"
+    rid = _raise(db, line)
+    rendered = f"NEEDS YOU:\n- Vendor invoice from Acme is overdue (close it once paid)\n\nRAISE:\n- {line}"
+    card_only = "**Needs you**\n1. Vendor invoice from Acme is overdue: close it once the payment clears."
+    assert brief_requests.told_states(1, {}, card_only, rendered=rendered, db_path=db) == {}
+    raised = card_only + "\n\nYou said the vendor invoice was handled. Should I close it?"
+    assert brief_requests.told_states(1, {}, raised, rendered=rendered, db_path=db) == {
+        brief_requests.ask_key(rid): "told"
+    }
+
+
 def test_a_leave_out_line_is_never_told_away(tmp_path: Path) -> None:
     db = tmp_path / "br.db"
     rid = _raise(db, "the Halcyon renewal", kind=brief_requests.KIND_LEAVE_OUT)
