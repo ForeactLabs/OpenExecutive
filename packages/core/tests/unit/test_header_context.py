@@ -553,6 +553,7 @@ _TWO_PEOPLE = (
     "[M2] Mail or chat in: Parker Ellis (text, 2:10 AM): still wants the call Fri Dec 4 at 10:30am.\n"
     "[M3] Stuck: the Office lease renewal waits on legal.\n"
     "[M4] Meeting: Sync with Pat at 3 PM.\n"
+    "[M5] Mail or chat in: Dana Lee (email): sent the Q4 deck to the Board.\n"
     "\n"
     "STILL OPEN (background):\n"
     "- Sam Rivera's expense report\n"
@@ -596,4 +597,15 @@ def test_months_and_days_are_not_names() -> None:
 def test_a_fuller_form_of_the_lines_own_name_stays() -> None:
     """Calendar lines often carry a first name where mail has the full one."""
     draft = "- **Pat Kim sync** — the call is at 3. [M4]\n"
+    assert drop_misnamed_points(draft, _TWO_PEOPLE) == draft.rstrip("\n")
+
+
+def test_a_lone_capitalised_word_is_not_a_name() -> None:
+    """"Office", "Q4" and "Board" are capitalised in other lines, but a
+    plain subject citing a different line stays."""
+    draft = (
+        "- **Office lease** — Pat asks about it. [M1]\n"
+        "- **Q4 order status** — Pat asks. [M1]\n"
+        "- **Board deck** — Parker mentioned it. [M2]\n"
+    )
     assert drop_misnamed_points(draft, _TWO_PEOPLE) == draft.rstrip("\n")
