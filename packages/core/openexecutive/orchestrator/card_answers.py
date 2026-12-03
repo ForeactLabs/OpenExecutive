@@ -83,25 +83,26 @@ _NO = re.compile(
 
 
 _DROP = re.compile(
-    r"\b(?:no|nope|nah|don't|dont|do not|never|cancel|stop|skip|dismiss|decline|drop|remove|clear|"
+    r"\b(?:no|nope|nah|don't|dont|do not|never|cancel|stop|dismiss|decline|drop|remove|clear|"
     r"ignore|not interested|not needed)\b",
     re.IGNORECASE,
 )
 # "No problem", "no worries": a yes, not a no.
 _NO_WORRIES = re.compile(r"\bno (?:problem|worries|prob)\b", re.IGNORECASE)
 # "Skip it for now", "later", "not now", "wait", "hold it": the card stays.
-# A plain "skip" is the card's own Skip button, so it drops it (``_DROP``).
 _KEEP = re.compile(r"\b(?:later|wait|hold|not now|for now|not yet|leave it|park it)\b", re.IGNORECASE)
-# So does a skip that says when or that they'll come back ("skip it until
-# Monday", "Skip it. I'll look tomorrow."). Only after a skip, and never a
-# bare day: a no often names one ("No, don't book the Friday call", "skip
-# the call tomorrow").
-_SKIP_UNTIL = re.compile(
-    r"\bskip\b.*\b(?:until|till|remind me|for (?:today|tonight|the moment)|next (?:week|month)|in a (?:bit|while|minute|moment)|"
-    r"(?:i'll|i will|we'll|we will|let me|i'm going to|i am going to) "
-    r"(?:look|check|get to|come back|revisit|think|decide))\b",
-    re.IGNORECASE | re.DOTALL,
+# A typed skip is the card's own Skip button only when it is said plainly:
+# alone, or with what it skips ("Skip", "no, skip it", "skip the Friday
+# call"). With anything more ("skip it until Monday", "Skip it. I'll look
+# tomorrow.", "skip it, ask me again") it means later in more ways than a
+# list can hold, so the card stays, as any skip did before.
+_SKIP = re.compile(r"\bskip\b", re.IGNORECASE)
+_SKIP_PLAIN = re.compile(
+    r"(?:(?:no|nope|nah|just|please)[,.]? )?skip"
+    r"(?: (?:it|this|that|them|these|those|(?:this|that) one|(?:the|that|this) [\w' -]{1,40}))?[.! ]*",
+    re.IGNORECASE,
 )
+_SKIP_WHEN = re.compile(r"\b(?:until|till|today|tonight|again)\b", re.IGNORECASE)
 # Words too common to tie a yes to one card.
 _COMMON = frozenset(
     ["about", "after", "again", "also", "back", "been", "card", "from", "have", "into", "just", "like", "make", "more", "need", "needs", "over", "send", "sent", "some", "that", "their", "them", "then", "there", "they", "this", "today", "tomorrow", "want", "week", "what", "when", "will", "with", "your", "yours"]
@@ -167,10 +168,15 @@ def _about_card(session: Any, alert: Any, user_message: str, full_message: str =
 
 
 def said_no(message: str) -> bool:
-    """Whether ``message`` says to drop something: a no or drop word, and
-    nothing that means keep it for later ("skip it for now", "not now")."""
+    """Whether ``message`` says to drop something: a no or drop word, or a
+    plain skip (the card's own Skip button), and nothing that means keep it
+    for later ("skip it for now", "not now", "skip it until Monday")."""
     text = _NO_WORRIES.sub(" ", unicodedata.normalize("NFKC", message or "").replace("’", "'"))
-    return bool(_DROP.search(text)) and not (_KEEP.search(text) or _SKIP_UNTIL.search(text)) and not _YES.search(text)
+    if _KEEP.search(text) or _YES.search(text):
+        return False
+    if _SKIP.search(text):
+        return bool(_SKIP_PLAIN.fullmatch(text.strip())) and not _SKIP_WHEN.search(text)
+    return bool(_DROP.search(text))
 
 
 # "Yes, and next time too", "from now on", "always": the person also lets it

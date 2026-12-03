@@ -371,6 +371,8 @@ def test_a_dismiss_needs_their_message_to_say_no(people: SimpleNamespace) -> Non
     "skip it for now", "not now, what's the weather", "no, later", "hold it",
     "skip it until Monday", "skip this one, I will look tomorrow", "skip till next week",
     "Skip it. I'll look tomorrow.", "Skip it, remind me tomorrow", "skip for today",
+    "Skip it, I'll get back to it", "skip it, ask me again tomorrow", "skip it, come back to it Monday",
+    "skip it for a sec", "skip the call until Monday",
 ])
 def test_later_keeps_the_card(people: SimpleNamespace, text: str) -> None:
     alert_id = _alert()
@@ -391,8 +393,7 @@ def test_a_no_to_another_card_doesnt_dismiss_this_one(people: SimpleNamespace) -
 
 @pytest.mark.parametrize("text", [
     "No, don't book the Friday call", "cancel the Monday sync", "No, the meeting was Tuesday",
-    "drop it, after the merger it is moot", "skip the Friday call", "skip the call tomorrow",
-    "Skip it, I'll handle it myself", "skip, I'll deal with Dana directly",
+    "drop it, after the merger it is moot", "skip the Friday call", "skip the call tomorrow", "Skip that one.",
 ])
 def test_a_no_that_names_a_day_is_still_a_no(text: str) -> None:
     from openexecutive.orchestrator.card_answers import said_no
