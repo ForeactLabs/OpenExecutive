@@ -196,36 +196,37 @@ def said_next_time(message: str) -> bool:
     return said_yes(message) and bool(_NEXT_TIME.search(text)) and not _STILL_ASKS.search(text)
 
 
-def _button(alert_id: int | None) -> str:
-    """The words on that card's own yes button ("Send", "Call", "Send all
-    3", or its own label), "" when it can't be read."""
+def _buttons(alert_id: int | None) -> tuple[str, ...]:
+    """The words that card's own yes button may show: a held step's verb
+    ("Send", "Send all 3": what the web card and the chat apps show), its
+    own label ("Email Leo Park") and Do it. Empty when it can't be read."""
     if alert_id is None:
-        return ""
+        return ()
     try:
         from openexecutive.alerts import store as alert_store
         from openexecutive.orchestrator import card_details
 
         alert = alert_store.get_alert(alert_id)
         if alert is None:
-            return ""
-        label = " ".join(str(getattr(alert, "action_label", "") or "").split())
+            return ()
+        words = [" ".join(str(getattr(alert, "action_label", "") or "").split()), card_details.YES]
         decision = getattr(alert, "decision_instance_id", None)
-        if not label and decision is not None:
-            label = (card_details.held_top(int(decision), None) or {}).get("yes", "")
-        return label or card_details.YES
+        if decision is not None:
+            words.append((card_details.held_top(int(decision), None) or {}).get("yes", ""))
+        return tuple(word for word in words if word)
     except Exception:
-        return ""
+        return ()
 
 
-def said_yes(message: str, *, button: str = "") -> bool:
+def said_yes(message: str, *, buttons: tuple[str, ...] = ()) -> bool:
     """Whether ``message`` says yes to something, plainly: a yes word, no
     no word, and not a question. The words on the card's own yes button
-    (``button``: "Send", "Call"), typed alone, are a yes too; another
+    (``buttons``: "Send", "Call"), typed alone, are a yes too; another
     card's are not, so a bare "Call" never sends an email."""
     text = _NO_WORRIES.sub(" ", unicodedata.normalize("NFKC", message or "").replace("’", "'")).strip()
     if not text or text.endswith("?"):
         return False
-    if button and text.rstrip(".! ").casefold() == button.strip().casefold():
+    if text.rstrip(".! ").casefold() in {word.strip().casefold() for word in buttons}:
         return True
     return bool(_YES.search(text)) and not _NO.search(text)
 
@@ -333,7 +334,7 @@ def refusal(session: Any, alert_id: int | None, reply: str, user_message: str | 
             "This turn read something from outside the company, so it can't answer cards. Ask the "
             "person to say their answer again in a new message, or to use the card."
         )
-    if reply == APPROVE and not said_yes(user_message or "", button=_button(alert_id)):
+    if reply == APPROVE and not said_yes(user_message or "", buttons=_buttons(alert_id)):
         return (
             "Their message this turn doesn't say yes to it, so it wasn't approved. Ask them plainly "
             "whether to go ahead."

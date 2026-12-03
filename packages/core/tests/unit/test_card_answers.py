@@ -84,14 +84,32 @@ def test_a_plain_yes_is_a_yes(text: str) -> None:
     ("email dana", "Email Dana"),
 ])
 def test_the_cards_own_button_words_typed_alone_are_a_yes(text: str, button: str) -> None:
-    assert said_yes(text, button=button)
+    assert said_yes(text, buttons=(button,))
 
 
 @pytest.mark.parametrize(("text", "button"), [
     ("Call", "Send"), ("Open", "Send"), ("Send", ""), ("send me the report", "Send"), ("Send?", "Send"),
 ])
 def test_another_buttons_words_are_not_a_yes(text: str, button: str) -> None:
-    assert not said_yes(text, button=button)
+    assert not said_yes(text, buttons=(button,) if button else ())
+
+
+def test_a_held_cards_typed_yes_is_the_verb_its_button_shows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A held step's alert keeps its line as its label ("Email Leo Park"),
+    while the card's button shows the verb ("Send"): typing either is a yes."""
+    from types import SimpleNamespace as NS
+
+    from openexecutive.alerts import store as alert_store
+    from openexecutive.orchestrator import card_answers, card_details
+
+    held = NS(action_label="Email Leo Park", decision_instance_id=41)
+    monkeypatch.setattr(alert_store, "get_alert", lambda alert_id, **kw: held)
+    monkeypatch.setattr(card_details, "held_top", lambda decision_id, viewer_id: {"yes": "Send"})
+    buttons = card_answers._buttons(7)
+    assert set(buttons) == {"Email Leo Park", "Do it", "Send"}
+    assert said_yes("Send", buttons=buttons)
+    assert said_yes("email leo park", buttons=buttons)
+    assert not said_yes("Call", buttons=buttons)
 
 
 def test_typing_the_cards_button_approves_it_and_anothers_does_not(people: SimpleNamespace) -> None:
