@@ -127,6 +127,12 @@ def test_a_held_cards_typed_yes_is_the_verb_its_button_shows(db: Path, monkeypat
     assert said_yes("email leo park", buttons=buttons)
     assert said_next_time("Send, and do this on its own next time", buttons=buttons)
     assert not said_yes("Call", buttons=buttons)
+    # A card of several steps: its whole button text or its bare verb.
+    monkeypatch.setattr(
+        "openexecutive.orchestrator.card_details.held_top", lambda decision_id, viewer_id: {"yes": "Send all 3"},
+    )
+    several = card_answers._buttons(alert_id)
+    assert said_yes("Send all 3", buttons=several) and said_yes("send", buttons=several)
 
 
 def test_a_label_the_model_wrote_is_not_a_typed_yes(people: SimpleNamespace) -> None:

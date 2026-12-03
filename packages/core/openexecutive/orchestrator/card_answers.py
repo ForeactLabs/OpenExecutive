@@ -231,8 +231,10 @@ def _buttons(alert_id: int | None) -> tuple[str, ...]:
         decision = instance_id_of(alert)
         if decision is not None:
             words.append(" ".join(str(getattr(alert, "action_label", "") or "").split()))
-            words.append((card_details.held_top(int(decision), None) or {}).get("yes", ""))
-        return tuple(word for word in words if word)
+            verb = (card_details.held_top(int(decision), None) or {}).get("yes", "")
+            # "Send all 3" is also a yes as its bare verb, "Send".
+            words += [verb, verb.split(" all ", 1)[0]]
+        return tuple(dict.fromkeys(word for word in words if word))
     except Exception:
         return ()
 
