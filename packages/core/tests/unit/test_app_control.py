@@ -618,11 +618,18 @@ def test_focus_area_documents_and_a_long_name(roster: dict[str, Any], monkeypatc
     assert out.get("status") != "done" and "shorter" in json.dumps(out), out
     _run(app_control.handle_do_in_app, {"action": "make_focus_area", "id": "new", "value": "Empty"}, session)
     empty = _run(app_control.handle_find_in_app, {"kind": "topic"}, session)["items"][0]["id"]
+    # Made plain, an empty focus area would go with its notes: that's a delete.
     out = _run(app_control.handle_do_in_app, {"action": "make_focus_area_a_topic", "id": empty}, session)
-    assert out["status"] == "done" and "gone" in out["did"], out
-    assert _run(app_control.handle_find_in_app, {"kind": "topic"}, session)["items"] == []
+    assert out.get("status") != "done" and "delete_focus_area" in json.dumps(out), out
+    out = _run(app_control.handle_do_in_app, {"action": "remove_topic", "id": empty}, session)
+    assert out.get("status") != "done" and "delete_focus_area" in json.dumps(out), out
+    # A delete waits under Balanced, by the one gate, like delete_chat.
+    out = _run(app_control.handle_do_in_app, {"action": "delete_focus_area", "id": empty}, session)
+    assert out.get("status") != "done" and out.get("card") == "Delete the focus area “Empty” and its notes", out
+    assert (chat_topics.focus_area(owner.id, int(empty)) or {})["focus"]
     _run(app_control.handle_do_in_app, {"action": "move_chat_to_topic", "id": "this", "value": "House"}, session)
-    tid = _run(app_control.handle_find_in_app, {"kind": "topic"}, session)["items"][0]["id"]
+    tid = next(t["id"] for t in _run(app_control.handle_find_in_app, {"kind": "topic"}, session)["items"]
+               if t["title"] == "House")
 
     def area() -> dict[str, Any]:
         return chat_topics.focus_area(owner.id, int(tid)) or {}

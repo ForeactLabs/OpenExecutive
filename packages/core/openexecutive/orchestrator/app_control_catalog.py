@@ -282,10 +282,6 @@ async def _set_focus(request: Any, topic_id: str, focus: bool) -> str:
     area = await _call(sessions.update_focus_area, tid, sessions.FocusAreaUpdate(focus=focus), request)
     if focus:
         return f"Made {_q(area.name)} a focus area"
-    if area.chat_count == 0:
-        # A plain topic with no chat isn't kept (chat_topics.list_topics), so
-        # say what that means rather than "its chats stay".
-        return f"{_q(area.name)} had no chats, so as a plain topic it's gone, with its notes, documents and people"
     return f"Made {_q(area.name)} a plain topic again"
 
 
@@ -451,6 +447,36 @@ async def _remove_focus_file_locked(request: Any, topic_id: str, value: str) -> 
         raise Refused(f"{_q(area.name)} has no document called {_q(value)}. It has {', '.join(files) or 'none'}.")
     await _update_focus_area(request, area, files=[f for f in files if f != value])
     return f"Took {_q(value)} off {_q(area.name)}"
+
+
+async def _not_a_focus_area(request: Any, topic_id: str, value: str) -> str:
+    """Before any card: a focus area goes with its notes, documents and
+    people, which is a delete (``delete_focus_area``), so the one gate weighs
+    it as one."""
+    area = await _focus_area(request, topic_id)
+    if area.focus:
+        raise Refused(f"{_q(area.name)} is a focus area. Use delete_focus_area: it removes its notes too.")
+    return value
+
+
+async def _plain_keeps_it(request: Any, topic_id: str, value: str) -> str:
+    """Before any card: a focus area with no chat, made plain, is dropped with
+    its notes the next time topics are listed, so that is delete_focus_area."""
+    area = await _focus_area(request, topic_id)
+    if area.focus and area.chat_count == 0:
+        raise Refused(
+            f"{_q(area.name)} has no chats, so as a plain topic it would go with its notes. "
+            "Use delete_focus_area for that."
+        )
+    return value
+
+
+async def _delete_focus_area(request: Any, topic_id: str, value: str) -> str:
+    from openexecutive.api.routes import sessions
+
+    area = await _focus_area(request, topic_id)
+    await _call(sessions.ungroup_topic, area.id, request)
+    return f"Deleted the focus area {_q(area.name)}. Its chats are still there"
 
 
 async def _find_areas(request: Any) -> list[Item]:
@@ -1263,16 +1289,18 @@ _ACTIONS = (
     Action("unpin_topic", "topic", "Unpin a chat topic", _fixed(_pin_topic, False)),
     Action("merge_topic", "topic", "Move every chat in a topic into another topic", _merge_topic,
            value="the other topic's name"),
-    Action("remove_topic", "topic", "Remove a topic; its chats stay, under no topic", _remove_topic),
+    Action("remove_topic", "topic", "Remove a topic (not a focus area); its chats stay, under no topic",
+           _remove_topic, prepare=_not_a_focus_area),
     # Focus areas (a topic the person made one; rename, pin and merge are the topic's)
     Action("make_focus_area", "new_focus_area",
            "Make a focus area: chats in it keep its notes, documents and people in mind. A topic of the "
            "same name becomes one, chats and all (use id \"new\")",
            _make_focus_area, value="the focus area's name"),
     Action("make_topic_a_focus_area", "topic", "Make a topic a focus area, chats and all", _fixed(_set_focus, True)),
-    Action("make_focus_area_a_topic", "topic",
-           "Make a focus area a plain topic again; its chats stay (one with no chats goes, with its notes)",
-           _fixed(_set_focus, False)),
+    Action("make_focus_area_a_topic", "topic", "Make a focus area with chats a plain topic again; its chats stay",
+           _fixed(_set_focus, False), prepare=_plain_keeps_it),
+    Action("delete_focus_area", "topic", "Delete a focus area with its notes, documents and people; its chats stay",
+           _delete_focus_area, topic="delete", card="Delete the focus area {title} and its notes"),
     Action("add_focus_area_notes", "topic",
            "Add to a focus area's notes, what its chats keep in mind (a plain topic becomes a focus area)",
            _add_focus_notes, value="the notes to add", long_value=_NOTES_MAX),
