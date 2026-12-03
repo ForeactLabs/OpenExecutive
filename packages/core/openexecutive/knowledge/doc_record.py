@@ -258,8 +258,9 @@ def prune_quietly(docs_dir: Path) -> None:
 
 
 def remove_leftovers(docs_dir: Path, now: datetime | None = None) -> None:
-    """Remove half-placed files older than ``LEFTOVER_AGE``. A change still
-    under way is far younger than that, so its file is left alone."""
+    """Remove half-placed files older than ``LEFTOVER_AGE`` (a change still
+    under way is far younger than that, so its file is left alone), and
+    earlier copies no record entry points at, past ``KEEP_DAYS``."""
     cutoff = ((now or datetime.now(UTC)) - LEFTOVER_AGE).timestamp()
     if not docs_dir.is_dir():
         return
@@ -267,6 +268,30 @@ def remove_leftovers(docs_dir: Path, now: datetime | None = None) -> None:
         for path in docs_dir.glob(pattern):
             try:
                 if path.is_file() and not path.is_symlink() and path.stat().st_mtime < cutoff:
+                    path.unlink(missing_ok=True)
+            except FileNotFoundError:
+                continue
+    # Earlier copies no entry points at (their record was unreadable and
+    # moved aside) can't be listed, put back or pruned: removed once they
+    # are as old as a listed copy would be kept.
+    earlier = docs_dir / EARLIER_DIR
+    if not earlier.is_dir():
+        return
+    copy_cutoff = ((now or datetime.now(UTC)) - timedelta(days=KEEP_DAYS)).timestamp()
+    with _LOCK:
+        listed = {
+            _copy_name(str(e.get("id") or ""), str(e.get("filename") or ""))
+            for e in _read(docs_dir)["earlier"]
+            if isinstance(e, dict)
+        }
+        for path in earlier.iterdir():
+            try:
+                if (
+                    path.name not in listed
+                    and path.is_file()
+                    and not path.is_symlink()
+                    and path.stat().st_mtime < copy_cutoff
+                ):
                     path.unlink(missing_ok=True)
             except FileNotFoundError:
                 continue

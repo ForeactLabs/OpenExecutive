@@ -798,3 +798,28 @@ async def test_a_rollback_runs_to_its_end_when_cancelled_again(
     release.set()
     await task  # the caller re-raises its own error once the rollback ends
     assert undone == ["k1"]
+
+
+def test_earlier_copies_no_entry_points_at_are_removed_once_old(tmp_path: Path) -> None:
+    import os
+    import time
+
+    (tmp_path / "plan.md").write_text("v1")
+    listed = doc_record.keep_earlier(tmp_path, "plan.md", "removed", Who())
+    assert listed is not None
+    earlier = tmp_path / doc_record.EARLIER_DIR
+    old_orphan = earlier / "deadbeef.md"
+    new_orphan = earlier / "cafef00d.md"
+    old_orphan.write_text("lost")
+    new_orphan.write_text("lost")
+    long_ago = time.time() - (doc_record.KEEP_DAYS + 1) * 86400
+    os.utime(old_orphan, (long_ago, long_ago))
+    listed_path = doc_record.earlier_path(tmp_path, listed)
+    assert listed_path is not None
+    os.utime(listed_path, (long_ago, long_ago))  # its age is the record's to judge
+
+    doc_record.remove_leftovers(tmp_path)
+
+    assert not old_orphan.exists()
+    assert new_orphan.exists()
+    assert listed_path.exists()
