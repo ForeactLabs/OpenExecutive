@@ -1024,11 +1024,10 @@ def _requester(session: Any) -> Any:
 
 def _approver(requester: Any, reason: str, tool: str, tool_input: dict[str, Any]) -> int | None:
     """Who taps Approve: for a step on someone's own device, them; the
-    teammate who asked, on their own turn, for a
-    step that stays inside the team (their level is theirs, like the
-    owner's); the owner for anything someone not in People asked, a tool
-    only the owner may use, or a step that reaches outside the team. Never
-    raises: an error is the owner."""
+    teammate who asked, on their own turn (their level is theirs, like the
+    owner's), whoever the step reaches; the owner for anything someone not
+    in People asked or a tool only the owner may use. Never raises: an
+    error is the owner."""
     from openexecutive.orchestrator import take_the_lead
 
     # A step on someone's own device (a text from their phone) is theirs
@@ -1044,7 +1043,6 @@ def _approver(requester: Any, reason: str, tool: str, tool_input: dict[str, Any]
             and getattr(requester, "is_principal", False) is not True
             and getattr(requester, "kind", "") == "team"
             and getattr(requester, "archived", False) is not True
-            and take_the_lead._team_only(tool, tool_input)
         ):
             return int(requester.id)
     except Exception:

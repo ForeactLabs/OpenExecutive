@@ -201,13 +201,15 @@ def test_what_only_the_owner_may_allow_goes_to_the_owner(team: dict[str, Person]
     assert instance is not None and instance.approver_person_id == team["owner"].id
 
 
-def test_a_step_reaching_outside_the_team_goes_to_the_owner(team: dict[str, Person]) -> None:
+def test_a_step_reaching_outside_the_team_is_still_their_own_card(team: dict[str, Person]) -> None:
+    """Rufus (2026-12-03): a waiting step goes to the person who asked,
+    whoever it reaches, never to the owner because a teammate asked."""
     held = levels.hold(
         "google_workspace__send_gmail_message", {"to": "dana@else.example", "subject": "Hi", "body": "Hi"},
         mcp=True, reason=levels.OWN_MAIL, session=_ask_as(team["sam"]),
     )
     instance = ledger.get_decision_instance(json.loads(held)["decision_instance_id"])
-    assert instance is not None and instance.approver_person_id == team["owner"].id
+    assert instance is not None and instance.approver_person_id == team["sam"].id
 
 
 # ── approving it ──────────────────────────────────────────────────────────────
@@ -1009,3 +1011,22 @@ def test_a_teammates_card_keeps_who_its_result_is_private_to(
     instance = ledger.get_decision_instance(held["decision_instance_id"])
     assert instance is not None and instance.decision_class == gate.DECISION_CLASS
     assert json.loads(instance.proposed_payload_json)["private_to"] == team["sam"].id
+
+
+def test_a_teammate_approves_their_own_email_to_a_contact(
+    client: TestClient, team: dict[str, Person], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    done: list[dict[str, Any]] = []
+
+    async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bool = False) -> str:
+        done.append(payload)
+        return json.dumps({"status": "sent"})
+
+    monkeypatch.setattr(ttl, "carry_out", carry_out)
+    mail = {"to": "dana@else.example", "subject": "Hi", "body": "Hi"}
+    held = levels.hold("google_workspace__send_gmail_message", mail, mcp=True, reason=levels.OWN_MAIL,
+                       session=_ask_as(team["sam"]))
+    decision_id = json.loads(held)["decision_instance_id"]
+    response = client.post(f"/decisions/{decision_id}/approve", json={}, headers={"x-caller-email": SAM})
+    assert response.status_code == 200, response.text
+    assert [p["input"] for p in done] == [mail]
