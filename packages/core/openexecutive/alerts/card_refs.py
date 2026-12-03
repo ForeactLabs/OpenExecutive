@@ -260,13 +260,16 @@ def drop_misplaced_card_links(text: str, cards: dict[int, list[str]]) -> str:
                 prose = line[links[i - 1].end() if i else 0: m.start()] + " " + m.group(1)
             if any(mentioned(w, prose) for w in words if w):
                 return m.group(0)
-            # A button ("[Review](…)", "[Read it](…)"), or a link at the end
-            # of the line, goes with its link wherever it sits; inside a
-            # sentence ("Please [check the sign-in](…) first", "you can
-            # [approve](…) it") the words stay.
+            # A button ("[Review](…)", "[Read it](…)"), or a link set apart
+            # at the end of the line ("… vendor. [Pay now](…)"), goes with
+            # its link wherever it sits; in a sentence ("Please [check the
+            # sign-in](…) first", "notes are [in the doc](…).") the words
+            # stay.
             label = m.group(1).strip()
             at_end = not re.sub(r"[\W_]+", "", _CARD_MD_LINK.sub("", line[m.end():]))
-            if at_end or (label[:1].isupper() and label.casefold() in _BUTTON_LABELS):
+            before = line[: m.start()].rstrip()
+            apart = not before or before[-1] in ".!?:;—–-(" or bool(_ITEM_START.fullmatch(before.lstrip() + " "))
+            if (at_end and apart) or (label[:1].isupper() and label.casefold() in _BUTTON_LABELS):
                 return ""
             return m.group(0)[: len(m.group(0)) - len(m.group(0).lstrip())] + m.group(1)
 

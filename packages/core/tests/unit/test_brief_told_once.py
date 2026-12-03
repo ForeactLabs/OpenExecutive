@@ -312,6 +312,11 @@ def test_a_dropped_button_takes_what_wrapped_it() -> None:
     assert drop("- Pay the vendor ([Review](https://a.x/?card=9)).", cards) == "- Pay the vendor."
     assert drop("- Pay the vendor — [Review](https://a.x/?card=9)", cards) == "- Pay the vendor"
     assert drop("- Pay the vendor: [Review](https://a.x/?card=9)", cards) == "- Pay the vendor"
+    assert drop("- Pay the vendor. [Pay now](https://a.x/?card=9)", cards) == "- Pay the vendor."
+    # A link that ends a sentence keeps its words.
+    assert drop("- Your call with Sam moved, notes are [in the doc](https://a.x/?card=9).", cards) == (
+        "- Your call with Sam moved, notes are in the doc."
+    )
 
 
 def test_each_link_on_a_line_goes_with_its_own_words() -> None:
