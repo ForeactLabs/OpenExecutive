@@ -811,8 +811,13 @@ def test_a_long_chat_app_card_still_says_something_came_after_it(monkeypatch: py
     after = channel_cards.card_text(5, instance)
     assert before is not None and after is not None
     assert "note note" not in after and "Message: Yes" in after
-    assert "Since then:\n> (more in the app)" in after
+    assert "Since then:\n> later later" in after and "(more in the app)" in after
     assert channel_cards.version(5, before, instance) != channel_cards.version(5, after, instance)
+    # Cut both times, a newer text still changes the card.
+    since["value"] += "\nActually cancel"
+    newer = channel_cards.card_text(5, instance)
+    assert newer is not None and "> Actually cancel (more in the app)" in newer
+    assert channel_cards.version(5, after, instance) != channel_cards.version(5, newer, instance)
 
 
 def test_a_steps_own_since_then_field_is_one_of_its_lines_not_a_quote(monkeypatch: pytest.MonkeyPatch) -> None:

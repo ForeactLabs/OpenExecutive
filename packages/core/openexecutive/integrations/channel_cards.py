@@ -164,10 +164,6 @@ def card_here(session: Any) -> bool:
 _SHOWN_IN_PART = ("draft_to", "draft_spec", "attendee_emails")
 
 
-# What a long card's Since then says in place of the texts.
-_MORE_IN_APP = "> (more in the app)"
-
-
 def version(decision_id: int, text: str, instance: Any = None) -> str:
     """What card ``decision_id`` says as ``text``, in short, with everyone
     it goes to: a tap carries the version of the card it was on, so it does
@@ -361,7 +357,8 @@ def card_text(decision_id: int, instance: Any = None) -> str | None:
     # The step itself comes first: the quoted texts are cut, in the order
     # served puts them (They wrote first), before the card is too long to
     # show here at all. Only their own lines go. Since then keeps its head
-    # and a pointer to the app: that something came is part of the card.
+    # and its newest text, cut short, with a pointer to the app: what came
+    # last is still part of the card, so a newer text still changes it.
     cut: dict[int, list[str]] = {}
     for start, count, since in quoted:
         if len(text) <= CARD_MAX:
@@ -369,7 +366,8 @@ def card_text(decision_id: int, instance: Any = None) -> str | None:
         for i in range(start, start + count):
             cut[i] = []
         if since:
-            cut[start] = [lines[start], _MORE_IN_APP]
+            newest = lines[start + count - 1].removeprefix("> ")
+            cut[start] = [lines[start], f"> {newest[:80]}{'…' if len(newest) > 80 else ''} (more in the app)"]
         text = "\n".join(kept for i, line in enumerate(lines) for kept in cut.get(i, [line]))
     if instance.decision_class in _WHOLE_CLASSES and len(text) > CARD_MAX:
         # Too long to show whole: it waits in the app instead.

@@ -13205,7 +13205,7 @@ delegation:
     past unseen; display only, nothing waits on it. Both details carry
     quote: true (a step's own fields never do); a chat-app card quotes only
     those and, when it is long, cuts They wrote first and Since then to its
-    head and "(more in the app)". They wrote is left out of the card's
+    head and its newest text, short, with "(more in the app)". They wrote is left out of the card's
     version (channel_cards._without_quote); Since then is in it, so a tap
     on a card drawn before a new text came shows the card again with it. A held text is always on its phone owner's own
     card, whatever held it (In training, Careful, a Waits rule, someone
