@@ -773,7 +773,7 @@
       const answer = () => {
         if (answered) return;
         answered = true;
-        reply({ ok: true, view: viewNow(), masks: msg.hide ? masks() : [] });
+        reply({ ok: true, view: viewNow(), masks: msg.masks ? masks() : [] });
       };
       requestAnimationFrame(() => setTimeout(answer, 30));
       setTimeout(answer, 300);

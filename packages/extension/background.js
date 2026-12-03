@@ -851,8 +851,6 @@ function base64(buffer) {
   return btoa(out);
 }
 
-// What is on screen in `tab` (the active tab of its window), shrunk to at
-// most SHOT_WIDTH CSS pixels wide, as JPEG.
 // Whether `tab` is still the one on screen in its window, at the same address.
 async function stillShown(tab) {
   const now = await chrome.tabs.get(tab.id).catch(() => null);
@@ -886,26 +884,20 @@ async function ownScreenshot(tab, view) {
   }
 }
 
+// What is on screen in `tab` (the active tab of its window), shrunk to at
+// most SHOT_WIDTH CSS pixels wide, as JPEG.
 async function screenshot(tab, view) {
-  const snap = await sendToPage(tab.id, { type: "snap", hide: true }).catch(() => null);
+  const snap = await sendToPage(tab.id, { type: "snap", masks: true }).catch(() => null);
   // No word from the page means no masks for its password, card and code
   // fields: no picture then.
-  if (!snap || !Array.isArray(snap.masks)) {
-    void sendToPage(tab.id, { type: "snap", hide: false }).catch(() => null);
-    return null;
-  }
+  if (!snap || !Array.isArray(snap.masks)) return null;
   // Where the page was when it was taken, so a click on it can tell the page moved.
   const at = snap && typeof snap.view === "object" ? snap.view : view;
-  let url;
-  try {
-    // The capture takes whatever tab is on screen: only this one, never
-    // another the person switched to meanwhile.
-    if (!(await stillShown(tab))) return null;
-    url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 80 });
-    if (!(await stillShown(tab))) return null;
-  } finally {
-    void sendToPage(tab.id, { type: "snap", hide: false }).catch(() => null);
-  }
+  // The capture takes whatever tab is on screen: only this one, never
+  // another the person switched to meanwhile.
+  if (!(await stillShown(tab))) return null;
+  const url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 80 });
+  if (!(await stillShown(tab))) return null;
   const bitmap = await createImageBitmap(await (await fetch(url)).blob());
   const cssWidth = Math.max(1, Math.round(Number(view?.width) || bitmap.width));
   const cssHeight = Math.max(1, Math.round(Number(view?.height) || bitmap.height));
