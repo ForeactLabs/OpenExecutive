@@ -430,22 +430,16 @@
     el.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
-  // The form a box sends, also when the box sits inside a component in it.
-  function formOf(el) {
-    if (el.form) return el.form;
-    for (let up = OE.composedParent(el); up; up = OE.composedParent(up)) {
-      if (up.tagName === "FORM") return up;
-    }
-    return null;
-  }
-
   function pressEnter(el) {
     const opts = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true };
     const go = el.dispatchEvent(new KeyboardEvent("keydown", opts));
     el.dispatchEvent(new KeyboardEvent("keypress", opts));
     el.dispatchEvent(new KeyboardEvent("keyup", opts));
-    const form = el.tagName === "INPUT" ? formOf(el) : null;
-    if (go && form) form.requestSubmit();
+    // Only a box the form owns is sent here, as the browser does for a key a
+    // person presses. A box inside a component has no form of its own: the
+    // component hears Enter (composed) and sends the form itself, so sending
+    // it here too would send it twice.
+    if (go && el.form && el.tagName === "INPUT") el.form.requestSubmit();
   }
 
   function click(el) {

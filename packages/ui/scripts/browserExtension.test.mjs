@@ -190,7 +190,8 @@ test("a page's sign-in fields are listed by number, label and kind, never by wha
   assert.ok(!content.includes("document.activeElement"), "every key goes to the box the keyboard is in, inside components too");
   const keys = content.slice(content.indexOf("function setValue"), content.indexOf("function click("));
   assert.equal((keys.match(/composed: true/g) || []).length, 2, "typing and Enter are heard outside the component the box is in");
-  assert.ok(keys.includes("OE.composedParent(") && keys.includes("form.requestSubmit()"), "Enter sends the form around the component");
+  assert.ok(keys.includes('if (go && el.form && el.tagName === "INPUT") el.form.requestSubmit();'), "Enter sends only a form the box belongs to");
+  assert.ok(!keys.includes("OE.composedParent("), "never a form around a component, which sends it itself: once, not twice");
   assert.ok(content.includes("{ key: args.key, code: args.key, bubbles: true, cancelable: true, composed: true }"), "other keys too");
   const masking = content.slice(content.indexOf("function masks()"), content.indexOf("let handBar"));
   assert.ok(!masking.includes("document.querySelectorAll(\"input"), "masks and the sign-in check look inside components too");
