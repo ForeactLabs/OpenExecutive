@@ -339,6 +339,37 @@
     return (marked.length ? marked : steps).slice(0, 1);
   }
 
+  // Whether a page's URL is on the site the person's sign-in form showed
+  // (www. or not). A URL that can't be read, or no site, is never the same.
+  function sameSite(url, site) {
+    let host = "";
+    try {
+      host = new URL(String(url || "")).hostname.toLowerCase().replace(/^www\./, "");
+    } catch {
+      return false;
+    }
+    const want = String(site || "").toLowerCase().replace(/^www\./, "");
+    return Boolean(want) && host === want;
+  }
+
+  // The person's answers matched to the page's sign-in boxes now: each by
+  // kind and label (its number first if that still fits), each box at most
+  // once, so a page that changed gets nothing. [{ ref, value }]
+  function matchSignInFields(given, now, max) {
+    const used = new Set();
+    const out = [];
+    for (const g of (given || []).slice(0, max)) {
+      const value = g && typeof g.value === "string" ? g.value : "";
+      if (!value || value.length > 300) continue;
+      const same = (now || []).filter((f) => f.kind === g.kind && f.label === g.label && !used.has(f.ref));
+      const field = same.find((f) => f.ref === g.ref) || same[0];
+      if (!field) continue;
+      used.add(field.ref);
+      out.push({ ref: field.ref, value });
+    }
+    return out;
+  }
+
   function signInStep(field) {
     return Boolean(field) && (field.kind === "email" || field.kind === "phone" || field.user === true);
   }
@@ -380,5 +411,5 @@
     }
   }
 
-  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, composedParent, composedContains, shadowOf, deepFind, deepActive, signInStep, signInAnchor, pickSignInFields, pastSignIn, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, PROTOCOL };
+  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, composedParent, composedContains, shadowOf, deepFind, deepActive, sameSite, matchSignInFields, signInStep, signInAnchor, pickSignInFields, pastSignIn, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, PROTOCOL };
 })(globalThis);

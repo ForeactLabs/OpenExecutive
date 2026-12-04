@@ -433,23 +433,14 @@
   // sends this, never the Executive's steps; what is typed isn't answered back.
   function fillSignIn(args) {
     // Checked again here: the tab may have moved to another site since.
-    const here = location.hostname.toLowerCase().replace(/^www\./, "");
-    if (!args.site || here !== String(args.site).toLowerCase().replace(/^www\./, "")) {
+    if (!OE.sameSite(location.href, args.site)) {
       return { now: { ok: false, error: "The page moved to another site. Look at it again." } };
     }
-    const given = Array.isArray(args.fields) ? args.fields.slice(0, MAX_FIELDS) : [];
-    const now = signInFields().fields;
-    const used = new Set();
     let last = null;
     let filled = 0;
-    for (const g of given) {
-      const value = g && typeof g.value === "string" ? g.value : "";
-      if (!value || value.length > 300) continue;
-      const same = now.filter((f) => f.kind === g.kind && f.label === g.label && !used.has(f.ref));
-      const field = same.find((f) => f.ref === g.ref) || same[0];
-      const el = field ? element(field.ref) : null;
+    for (const { ref, value } of OE.matchSignInFields(args.fields, signInFields().fields, MAX_FIELDS)) {
+      const el = element(ref);
       if (!el) continue;
-      used.add(field.ref);
       el.focus();
       setValue(el, value);
       last = el;

@@ -224,6 +224,40 @@ test("a sign-in that asks for the email first is asked for its email, then its p
   assert.ok(content.includes("OE.signInAnchor(inputs)"), "the page picks its box that way");
 });
 
+test("the chat's sign-in form types only on the site it showed, into the boxes it showed", () => {
+  assert.equal(OE.sameSite("https://www.vrbo.com/login", "vrbo.com"), true);
+  assert.equal(OE.sameSite("https://vrbo.com/login", "www.VRBO.com"), true);
+  // The hand-over tab moved on (a redirect): nothing is typed there.
+  assert.equal(OE.sameSite("https://evil.example/login", "vrbo.com"), false);
+  assert.equal(OE.sameSite("https://vrbo.com.evil.example/", "vrbo.com"), false);
+  assert.equal(OE.sameSite("https://vrbo.com/", ""), false);
+  assert.equal(OE.sameSite("not a url", "vrbo.com"), false);
+  const now = [{ ref: 4, kind: "email", label: "Email" }, { ref: 5, kind: "password", label: "Password" }];
+  const match = (given) => Array.from(OE.matchSignInFields(given, now, 6), (m) => `${m.ref}:${m.value}`);
+  assert.deepEqual(match([{ ref: 4, kind: "email", label: "Email", value: "a@b.c" }, { ref: 5, kind: "password", label: "Password", value: "pw" }]), ["4:a@b.c", "5:pw"]);
+  // A box whose kind or label changed gets nothing; neither does an empty or overlong answer.
+  assert.deepEqual(match([{ ref: 5, kind: "password", label: "New password", value: "pw" }]), []);
+  assert.deepEqual(match([{ ref: 4, kind: "text", label: "Email", value: "a@b.c" }]), []);
+  assert.deepEqual(match([{ ref: 4, kind: "email", label: "Email", value: "" }]), []);
+  assert.deepEqual(match([{ ref: 4, kind: "email", label: "Email", value: "x".repeat(301) }]), []);
+  // Each box at most once.
+  assert.deepEqual(match([{ ref: 4, kind: "email", label: "Email", value: "a" }, { ref: 4, kind: "email", label: "Email", value: "b" }]), ["4:a"]);
+
+  const background = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
+  const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
+  const form = background.slice(background.indexOf("async function handoverForm"), background.indexOf("async function finishHandover"));
+  assert.ok(/if \(!OE\.sameSite\(tab\.url, site\)\) return/.test(form), "the background checks the tab's site");
+  assert.ok(form.indexOf("OE.sameSite") < form.indexOf('action: "fill"'), "before it sends the fill");
+  const fill = content.slice(content.indexOf("function fillSignIn"), content.indexOf("function setValue"));
+  assert.ok(fill.indexOf("OE.sameSite(location.href, args.site)") >= 0, "the page checks its own site again");
+  assert.ok(fill.indexOf("OE.sameSite") < fill.indexOf("setValue("), "before it types");
+  assert.ok(fill.includes("OE.matchSignInFields("), "and types only into boxes that still match");
+  // A plain step (the Executive's) can never ask the page to fill.
+  const run = background.slice(background.indexOf("async function run("));
+  const guard = run.indexOf('if (action === "fill") return { ok: false');
+  assert.ok(guard > 0 && guard < run.indexOf('sendToPage(tab.id, { type: "act", action, args })'), "fill is refused before any step reaches the page");
+});
+
 test("a page's sign-in fields are listed by number, label and kind, never by what is in them", () => {
   const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
   const listing = content.slice(content.indexOf("function refOf"), content.indexOf("// What a step acts on"));

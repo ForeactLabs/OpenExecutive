@@ -1068,14 +1068,8 @@ async function handoverForm(action, args, origins) {
     const out = await sendToPage(tab.id, { type: "act", action: "fields", args: {} }).catch(() => null);
     return out && typeof out === "object" ? out : { ok: false, error: "The page didn't answer." };
   }
-  let host = "";
-  try {
-    host = new URL(tab.url).hostname.toLowerCase().replace(/^www\./, "");
-  } catch {
-    host = "";
-  }
   const site = String(args.site || "").toLowerCase().replace(/^www\./, "");
-  if (!site || host !== site) return { ok: false, error: "The page moved to another site. Look at it again." };
+  if (!OE.sameSite(tab.url, site)) return { ok: false, error: "The page moved to another site. Look at it again." };
   forgetShot(tab.id);
   // Typed by the person, so not held as the Executive's typing on a mail site.
   const fill = { fields: Array.isArray(args.fields) ? args.fields : [], site, submit: args.submit === true, send_ok: true };
