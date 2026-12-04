@@ -204,7 +204,12 @@ def _make_tables(conn: sqlite3.Connection) -> None:
     for column, kind in (("fine_after", "INTEGER NOT NULL DEFAULT 0"), ("miss_after", "INTEGER NOT NULL DEFAULT 0"),
                          ("retired_at", "TEXT")):
         if column not in have:
-            conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN {column} {kind}")
+            try:
+                conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN {column} {kind}")
+            except sqlite3.OperationalError:
+                # Another connection added it between the read and here.
+                if column not in {str(r[1]) for r in conn.execute(f"PRAGMA table_info({TABLE})")}:
+                    raise
     conn.execute(
         f"CREATE TABLE IF NOT EXISTS {CHANGES} ("
         "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
