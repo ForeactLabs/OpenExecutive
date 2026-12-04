@@ -288,6 +288,8 @@ def _open_hand_over(handover_id: str, person_id: int) -> None:
 async def _form_step(person_id: int, action: str, args: dict[str, Any]) -> dict[str, Any]:
     try:
         result = await browser_relay.run(person_id, action, args, timeout=FORM_TIMEOUT_S)
+    except browser_relay.Busy:
+        return {"ok": False, "error": "Your browser is still busy with an earlier step. Try again in a moment."}
     except browser_relay.NotConnected:
         return {"ok": False, "error": "Your browser isn't connected right now."}
     return result if isinstance(result, dict) else {"ok": False, "error": "The page didn't answer."}
