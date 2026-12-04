@@ -1204,7 +1204,12 @@ async def _run_and_reply(
     settings = get_settings()
     # Whose folder the job keeps files in: read now, while this is still the
     # turn (or the workflow step) that asked.
-    here = work_folder.here()
+    try:
+        here = work_folder.here()
+    except Exception:
+        # People unreadable: no folder, and the job's files are the owner's.
+        logger.warning("python job: couldn't tell whose work folder this is", exc_info=True)
+        here = work_folder.Here(None, (), "", "")
     where = here if tool_input.get("keep_in_work_folder") else None
     viewer = _viewer_key()
     started = time.monotonic()
