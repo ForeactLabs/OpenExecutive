@@ -527,8 +527,9 @@ class MorningBriefWorkflow(Workflow):
                 "brief_items": {
                     **brief_items.item_states(today_data, rendered, told, artifact_text),
                     **asks,
-                    # Past-due notes asked about: not asked again.
-                    **owner_notes.asked,
+                    # Past-due notes this brief asked about (or asked
+                    # before): not asked again.
+                    **history_brief.asked_told(owner_notes, told, artifact_text),
                 },
             },
         )

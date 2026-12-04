@@ -60,6 +60,23 @@ class NotesBlock:
     # are still in its window: kept with what the brief told
     # (``briefing.brief_items``) once it is delivered.
     asked: dict[str, str] = field(default_factory=dict)
+    # The words of each note this block asks about for the first time, by
+    # its key: :func:`asked_told` keeps it as asked only when the delivered
+    # brief mentions them.
+    asking: dict[str, str] = field(default_factory=dict)
+
+
+def asked_told(block: NotesBlock, told: dict[str, str] | None, said: str | None) -> dict[str, str]:
+    """The asked keys a delivered brief that ``said`` this leaves behind:
+    those asked before, and the new ones it did ask. A note the brief left
+    out (its word limit, a dropped line) stays to be asked."""
+    from openexecutive.briefing.brief_items import mentioned
+
+    before = told or {}
+    return {
+        key: state for key, state in block.asked.items()
+        if key in before or mentioned(block.asking.get(key, ""), said)
+    }
 
 
 def asked_key(note_id: int) -> str:
@@ -151,6 +168,7 @@ def due_soon_block(person_id: int, today: date, told: dict[str, str] | None = No
     ]
     keys: list[Any] = []
     asked: dict[str, str] = {}
+    asking: dict[str, str] = {}
     for note in notes:
         due = str(note.due_date)
         state = _due_state(due, today)
@@ -164,13 +182,14 @@ def due_soon_block(person_id: int, today: date, told: dict[str, str] | None = No
             asked[key] = "asked"
             if key in told:
                 continue
+            asking[key] = note.corrected if note.correction else note.quote
             state = "ask"
             lead = f"past its date ({due}), ask the reader if they did it: "
         lines.append(_marked_line(note, lead))
         keys.append((note.id, state))
     if not keys:
         return NotesBlock(asked=asked)
-    return NotesBlock("\n".join(lines), sorted(keys), asked)
+    return NotesBlock("\n".join(lines), sorted(keys), asked, asking)
 
 
 def noted_today_block(person_id: int, since: datetime, today: date) -> NotesBlock:

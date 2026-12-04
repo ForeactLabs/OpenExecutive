@@ -118,6 +118,17 @@ def test_a_past_due_note_is_asked_about_once(roster: SimpleNamespace) -> None:
     assert [state for _id, state in later.keys] == ["today"]
 
 
+def test_a_past_due_note_counts_as_asked_only_when_the_brief_asked_it(roster: SimpleNamespace) -> None:
+    _note(roster.owner, "I'll walk through the costs with Alex on our daily", due=TODAY - timedelta(days=3))
+    block = hb.due_soon_block(roster.owner, TODAY)
+    asked = hb.asked_told(block, {}, "**Do today** 1. Did you walk Alex through the costs? It was due 1 Dec.")
+    assert asked == block.asked and asked
+    # A busy brief that left it out: still to be asked.
+    assert hb.asked_told(block, {}, "**Do today** 1. Sign the lease.") == {}
+    # One asked before stays asked whatever today's brief says.
+    assert hb.asked_told(block, dict(block.asked), "**Do today** 1. Sign the lease.") == block.asked
+
+
 def test_an_asked_note_alone_makes_no_block_and_stays_asked(roster: SimpleNamespace) -> None:
     _note(roster.owner, "the deck goes over Monday", due=TODAY - timedelta(days=3))
     first = hb.due_soon_block(roster.owner, TODAY)
