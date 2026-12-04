@@ -1947,8 +1947,8 @@ knowledge:
     workflow keeps following the company's version and falls back to the
     shipped guide once that document is deleted. DELETE /documents/{filename}
     moves the entry to removed (forget_document), so a later upload with that
-    name is never followed; putting the earlier copy back restores it
-    (remember_document).
+    name is never followed; putting back the copy kept at that
+    removal (by its earlier-copy id) restores it (remember_document).
   collections:
     - name: BUILTIN
       what: |

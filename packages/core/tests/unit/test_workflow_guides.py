@@ -461,13 +461,16 @@ def test_a_removed_document_is_no_longer_followed(tmp_path: Path) -> None:
     _write(company / "skills" / "general" / "our-own.md", "---\nname: our-own\ndescription: d\n---\n\n# Own\n")
     rp.move_company_playbooks(company)
     docs = company / "docs"
-    rp.forget_document(docs, "weekly-review.md")
+    rp.forget_document(docs, "weekly-review.md", "e1")
     assert rp.read_record(docs)["followed"] == {"our-own": "our-own.md"}
     # Nothing recorded under that name: nothing to write.
-    rp.forget_document(docs, "never-followed.md")
+    rp.forget_document(docs, "never-followed.md", "e2")
+    assert rp.read_record(docs)["removed"] == {"e1": {"weekly-review": "weekly-review.md"}}
+    # Putting back some other copy of that name follows nothing.
+    rp.remember_document(docs, "e9")
     assert rp.read_record(docs)["followed"] == {"our-own": "our-own.md"}
-    # Putting the document back follows it again.
-    rp.remember_document(docs, "weekly-review.md")
+    # Putting back the copy kept at removal follows it again.
+    rp.remember_document(docs, "e1")
     assert rp.read_record(docs)["followed"] == {
         "our-own": "our-own.md", "weekly-review": "weekly-review.md"
     }

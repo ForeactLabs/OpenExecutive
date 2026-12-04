@@ -636,7 +636,7 @@ async def put_back_earlier_document(
         from openexecutive.knowledge.retired_playbooks import remember_document
 
         try:
-            await asyncio.to_thread(remember_document, docs_dir, filename)
+            await asyncio.to_thread(remember_document, docs_dir, entry_id)
         except Exception:
             logger.exception("documents: couldn't follow %r as a guide again", filename)
     await asyncio.to_thread(doc_record.prune_quietly, docs_dir)
@@ -961,7 +961,9 @@ async def delete_document(
         from openexecutive.knowledge.retired_playbooks import forget_document
 
         try:
-            await asyncio.to_thread(forget_document, docs_dir, safe)
+            await asyncio.to_thread(
+                forget_document, docs_dir, safe, kept["id"] if kept else None
+            )
         except Exception:
             logger.exception("documents: couldn't stop following %r as a guide", safe)
         _log_change("removed", safe, who, set_aside_id=kept["id"] if kept else None)

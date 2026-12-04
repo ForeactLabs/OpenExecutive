@@ -44,21 +44,29 @@ _LOCK = threading.RLock()
 
 
 def read_record(docs_dir: Path) -> dict[str, Any]:
-    """``{"followed": {name: document}, "removed": {name: document}}``;
-    empty when none. ``removed`` holds what was followed until its document
-    was removed, so putting that document back follows it again."""
+    """``{"followed": {name: document}, "removed": {earlier_id: {name:
+    document}}}``; empty when none. ``removed`` holds what was followed until
+    its document was removed, under the id of the copy kept then, so putting
+    that very copy back follows it again."""
     try:
         data = json.loads((docs_dir / RECORD_NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         data = {}
+    if not isinstance(data, dict):
+        data = {}
 
-    def _names(key: str) -> dict[str, str]:
-        found = data.get(key) if isinstance(data, dict) else None
+    def _names(found: Any) -> dict[str, str]:
         if not isinstance(found, dict):
             return {}
         return {str(k): v for k, v in found.items() if isinstance(v, str)}
 
-    return {"followed": _names("followed"), "removed": _names("removed")}
+    removed = data.get("removed")
+    return {
+        "followed": _names(data.get("followed")),
+        "removed": {
+            str(k): _names(v) for k, v in (removed.items() if isinstance(removed, dict) else ())
+        },
+    }
 
 
 def _write_record(docs_dir: Path, record: dict[str, Any]) -> None:
@@ -68,26 +76,32 @@ def _write_record(docs_dir: Path, record: dict[str, Any]) -> None:
     os.replace(tmp, docs_dir / RECORD_NAME)
 
 
-def _move_entries(docs_dir: Path, filename: str, *, source: str, dest: str) -> None:
+def forget_document(docs_dir: Path, filename: str, earlier_id: str | None) -> None:
+    """Stop following `filename` once it is removed from the documents, so a
+    later upload that happens to share its name never becomes a guide.
+    `earlier_id` is the copy kept at removal; putting exactly that copy back
+    follows it again (`remember_document`)."""
     with _LOCK:
         record = read_record(docs_dir)
-        moving = {k: v for k, v in record[source].items() if v == filename}
+        moving = {k: v for k, v in record["followed"].items() if v == filename}
         if not moving:
             return
-        record[source] = {k: v for k, v in record[source].items() if v != filename}
-        record[dest].update(moving)
+        record["followed"] = {k: v for k, v in record["followed"].items() if v != filename}
+        if earlier_id:
+            record["removed"][earlier_id] = moving
         _write_record(docs_dir, record)
 
 
-def forget_document(docs_dir: Path, filename: str) -> None:
-    """Stop following `filename` once it is removed from the documents, so a
-    later upload that happens to share its name never becomes a guide."""
-    _move_entries(docs_dir, filename, source="followed", dest="removed")
-
-
-def remember_document(docs_dir: Path, filename: str) -> None:
-    """Follow `filename` again when its earlier copy is put back."""
-    _move_entries(docs_dir, filename, source="removed", dest="followed")
+def remember_document(docs_dir: Path, earlier_id: str) -> None:
+    """Follow a removed guide document again when the copy kept at its
+    removal is the one put back."""
+    with _LOCK:
+        record = read_record(docs_dir)
+        moving = record["removed"].pop(earlier_id, None)
+        if not moving:
+            return
+        record["followed"].update(moving)
+        _write_record(docs_dir, record)
 
 
 _FRONTMATTER = re.compile(r"\A---\r?\n(.*?)\r?\n---\r?\n+", re.S)
