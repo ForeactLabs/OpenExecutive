@@ -156,6 +156,16 @@ def _connect(db_path: Path | None) -> sqlite3.Connection:
 
     conn = sqlite3.connect(str(_resolve_db_path(db_path)))
     conn.row_factory = sqlite3.Row
+    # Made once: after that a connection only reads here, so read paths
+    # never wait on the write lock.
+    made = conn.execute(f"SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '{META}'").fetchone()
+    if made is None or conn.execute(  # noqa: S608
+            f"SELECT 1 FROM {META} WHERE key = 'outside_marked_since'").fetchone() is None:
+        _make_tables(conn)
+    return conn
+
+
+def _make_tables(conn: sqlite3.Connection) -> None:
     conn.execute(
         f"CREATE TABLE IF NOT EXISTS {TABLE} ("
         "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -198,7 +208,6 @@ def _connect(db_path: Path | None) -> sqlite3.Connection:
     conn.execute(f"INSERT OR IGNORE INTO {META} (key, value) VALUES ('outside_marked_since', ?)",  # noqa: S608
                  (_now().isoformat(),))
     conn.commit()
-    return conn
 
 
 # --------------------------------------------------------------------------- #
