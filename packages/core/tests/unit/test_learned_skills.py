@@ -439,6 +439,21 @@ def test_each_person_sees_edits_and_removes_only_their_own(client: TestClient, i
     assert len(client.get("/memories/skills", headers=TEAMMATE).json()["skills"]) == 1
 
 
+def test_the_memory_page_undo_names_the_change_it_showed(client: TestClient, ids: dict[str, int]) -> None:
+    me = ids["principal"]
+    sid = _save(me)
+    shown = ls.changes_for(sid, person_id=me)[0]["id"]
+    # A newer change lands (another tab, the Executive) after the page was drawn.
+    ls.edit_skill(sid, person_id=me, changes={"check": "Nothing is due"})
+    res = client.post(f"/memories/skills/{sid}/undo?expected={shown}", headers=OWNER)
+    assert res.status_code == 409 and res.json()["detail"]["message"].startswith("It has changed since")
+    kept = ls.get_skill(sid, person_id=me)
+    assert kept is not None and kept["check"] == "Nothing is due"
+    newest = ls.changes_for(sid, person_id=me)[0]["id"]
+    res = client.post(f"/memories/skills/{sid}/undo?expected={newest}", headers=OWNER)
+    assert res.status_code == 200 and res.json()["skill"]["check"].startswith("Billing shows")
+
+
 def test_a_request_without_a_sign_in_is_refused(client: TestClient, ids: dict[str, int]) -> None:
     assert client.get("/memories/skills").status_code == 403
 

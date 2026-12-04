@@ -121,18 +121,21 @@ async def edit_learned_skill(request: Request, skill_id: int, body: SkillEdit) -
 
 
 @router.post("/memories/skills/{skill_id}/undo", response_model=UndoOut)
-async def undo_learned_skill(request: Request, skill_id: int, change_id: int | None = None) -> UndoOut:
-    """Undo the latest change, or, with ``change_id`` (the chat's chip), what
-    that chat did from that change on, while it is still the newest."""
+async def undo_learned_skill(request: Request, skill_id: int, change_id: int | None = None,
+                             expected: int | None = None) -> UndoOut:
+    """Undo the latest change (``expected``: the change the screen showed as
+    latest, 409 when a newer one came in), or, with ``change_id`` (the chat's
+    chip), what that chat did from that change on, while it is still the
+    newest."""
     person = _caller(request)
     assert person.id is not None
-    if change_id is None:
-        row = learned_skills.undo_last_change(skill_id, person_id=person.id)
-    else:
-        try:
+    try:
+        if change_id is None:
+            row = learned_skills.undo_last_change(skill_id, person_id=person.id, expected=expected)
+        else:
             row = learned_skills.undo_chat_changes(skill_id, person_id=person.id, back_to=change_id)
-        except learned_skills.ChangedSince:
-            raise _refuse(409, "changed_since", "It has changed since. Undo it from How I do things in Memory.") from None
+    except learned_skills.ChangedSince:
+        raise _refuse(409, "changed_since", "It has changed since. Undo it from How I do things in Memory.") from None
     if row is None:
         raise _refuse(404, "not_found", "There's nothing to undo on that skill.")
     _audit("learned_skill_undone", f"Person {person.id} undid a change to one of their skills",

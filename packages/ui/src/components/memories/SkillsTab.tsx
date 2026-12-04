@@ -123,11 +123,17 @@ function SkillRow({
     onChanged(next);
   };
 
-  const undo = () =>
+  const undo = (expected: number) =>
     run(async () => {
-      const { removed, skill: next } = await undoLearnedSkill(skill.id);
-      if (removed || !next) onRemoved();
-      else changed(next);
+      try {
+        const { removed, skill: next } = await undoLearnedSkill(skill.id, { expected });
+        if (removed || !next) onRemoved();
+        else changed(next);
+      } catch (err) {
+        // A newer change came in: show it, so they see what Undo would take back.
+        setFull(await getLearnedSkill(skill.id).catch(() => full));
+        throw err;
+      }
     }, "Couldn't undo it.");
 
   const remove = () =>
@@ -210,7 +216,7 @@ function SkillRow({
                         type="button"
                         className="shrink-0 text-sm text-fg-muted underline underline-offset-2 min-h-10 disabled:opacity-50"
                         disabled={busy}
-                        onClick={() => void undo()}
+                        onClick={() => void undo(c.id)}
                       >
                         Undo
                       </button>

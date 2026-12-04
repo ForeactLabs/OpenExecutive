@@ -8417,9 +8417,11 @@ export async function editLearnedSkill(id: number, patch: LearnedSkillEdit): Pro
  *  chat did from that change on, refused when it has changed since. */
 export async function undoLearnedSkill(
   id: number,
-  changeId?: number,
+  which: { changeId?: number; expected?: number } = {},
 ): Promise<{ removed: boolean; skill: LearnedSkill | null }> {
-  const query = changeId === undefined ? "" : `?change_id=${changeId}`;
+  // expected: the change shown as latest, so a newer one is never undone unseen.
+  const query =
+    which.changeId !== undefined ? `?change_id=${which.changeId}` : which.expected !== undefined ? `?expected=${which.expected}` : "";
   const res = await fetch(`${API_BASE}/memories/skills/${id}/undo${query}`, { method: "POST" });
   if (!res.ok) throw await learnedSkillError(res, "Couldn't undo it.");
   return res.json();
@@ -8472,7 +8474,7 @@ export async function undoMemoryChange(change: MemoryChange): Promise<void> {
     case "note":
       return forgetHistoryNote(change.id);
     case "skill":
-      await undoLearnedSkill(change.id, change.change_id ?? undefined);
+      await undoLearnedSkill(change.id, { changeId: change.change_id ?? undefined });
       return;
   }
 }
