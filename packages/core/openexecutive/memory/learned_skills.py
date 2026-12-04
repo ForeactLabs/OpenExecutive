@@ -1035,8 +1035,14 @@ def keep_from_look_back(raw: Any, *, raw_calls: Any, session: Any, person_id: in
         from openexecutive.memory.worked_out import same_subject
 
         steps_run = sum(1 for c in _recorded_calls(raw_calls) if c.get("tool") not in _OWN_TOOLS)
-        if steps_run < MIN_STEPS and not any(same_subject(_key(draft.name), _key(n)) for n in opened_in(raw_calls)):
-            return None, "not kept: that turn didn't do a job of several steps or follow this one"
+        if steps_run < MIN_STEPS:
+            if not any(same_subject(_key(draft.name), _key(n)) for n in opened_in(raw_calls)):
+                return None, "not kept: that turn didn't do a job of several steps or follow this one"
+            # Only following that skill made the turn count: fix it only while
+            # it is still kept, never bring back one they removed since.
+            if not any(same_subject(_key(draft.name), _key(str(k["name"])))
+                       for k in list_skills(person_id, db_path=db_path)):
+                return None, "not kept: that skill is no longer kept"
         opened = opened_in(raw_calls)
         if any(_hidden_from(s, private, opened) and same_subject(_key(draft.name), _key(str(s["name"])))
                for s in list_skills(person_id, db_path=db_path)):

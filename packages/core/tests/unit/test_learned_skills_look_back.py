@@ -354,3 +354,14 @@ def test_the_chats_own_undo_never_takes_back_the_look_backs_fix(db: Path, owner:
     _review(db)
     assert _results(provider)[0]["status"] == "kept"
     assert not ls.chat_can_undo(skill_id, person_id=owner.id, back_to=chip, db_path=db)
+
+
+def test_a_skill_removed_before_the_look_back_stays_removed(db: Path, owner: Any, provider: _Provider) -> None:
+    skill_id = _kept(db, owner, "Pay the power bill")
+    _record(owner, [("open_skill", _opened_result(db, owner, skill_id))])
+    assert ls.forget_skill(skill_id, person_id=owner.id, db_path=db)
+    provider.keep_how = True
+    provider.script = [[("keep_skill", {"turn": 1, **SKILL, "steps": ["Use the app"]})]]
+    _review(db)
+    assert _results(provider)[0] == {"status": "not_kept", "detail": "not kept: that skill is no longer kept"}
+    assert ls.list_skills(owner.id, db_path=db) == []
