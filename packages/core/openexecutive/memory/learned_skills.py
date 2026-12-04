@@ -383,6 +383,11 @@ def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any],
               "watch_out": current["watch_out"], "check": current["check"]}
     merged.update({k: v for k, v in changes.items() if k in merged and v is not None})
     merged["change"] = "You edited it."
+    for key, limit, what in (("steps", MAX_STEPS, "steps"), ("watch_out", MAX_WATCH, "things to watch out for")):
+        if isinstance(merged[key], list) and len(merged[key]) > limit:
+            # The model's notes are cut to the limit; a person's edit is never
+            # cut without saying so.
+            raise ValueError(f"Keep it to {limit} {what} or fewer.")
     draft = check_skill(merged)
     if draft is None:
         raise ValueError("Write each part in plain words, without links, addresses, codes or passwords, "

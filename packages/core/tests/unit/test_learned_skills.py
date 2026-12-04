@@ -507,3 +507,12 @@ def test_a_chats_undo_happens_wholly_or_not_at_all(monkeypatch: pytest.MonkeyPat
     kept = ls.get_skill(sid, person_id=1)
     assert kept is not None and kept["steps"] == ["Go to Billing then Pay now"]
     assert len(ls.changes_for(sid, person_id=1)) == 2
+
+
+def test_an_edit_with_too_many_steps_says_so_rather_than_cutting_them() -> None:
+    sid = _save()
+    with pytest.raises(ValueError, match="12 steps or fewer"):
+        ls.edit_skill(sid, person_id=1, changes={"steps": [f"Step number {n}" for n in range(13)]})
+    with pytest.raises(ValueError, match="6 things to watch out for"):
+        ls.edit_skill(sid, person_id=1, changes={"watch_out": [f"Watch item {n}" for n in range(7)]})
+    assert len(ls.get_skill(sid, person_id=1)["steps"]) == 4  # type: ignore[index]
