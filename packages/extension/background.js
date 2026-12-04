@@ -1372,11 +1372,78 @@ async function ownScreenshot(tab, view, cut = { on: false }) {
 
 // What is on screen in `tab` (the active tab of its window), shrunk to at
 // most SHOT_WIDTH CSS pixels wide, as JPEG.
+/** The boxes each of a page's frames typed into: every rendered input's
+ * attributes, read in the frame itself (its own page is out of the top
+ * page's reach). Null when the frames didn't answer in time. */
+async function frameFields(tabId) {
+  const got = await within(
+    chrome.scripting
+      .executeScript({
+        target: { tabId, allFrames: true },
+        injectImmediately: true,
+        func: () => {
+          if (window.top === window) return null;
+          const fields = [];
+          let more = false;
+          const walk = (root) => {
+            for (const el of root.querySelectorAll("*")) {
+              if (fields.length >= 300) {
+                more = true;
+                return;
+              }
+              if (el.shadowRoot) walk(el.shadowRoot);
+              if (el.tagName !== "INPUT" && el.tagName !== "TEXTAREA") continue;
+              const r = el.getBoundingClientRect();
+              if (r.width < 1 || r.height < 1) continue;
+              fields.push({
+                type: el.getAttribute("type"),
+                autocomplete: el.getAttribute("autocomplete"),
+                name: el.getAttribute("name"),
+                id: el.id,
+                ariaLabel: el.getAttribute("aria-label"),
+                placeholder: el.getAttribute("placeholder"),
+                label: el.labels ? Array.from(el.labels).map((l) => l.innerText).join(" ") : "",
+              });
+            }
+          };
+          walk(document);
+          return { url: location.href, fields, more };
+        },
+      })
+      .catch(() => null),
+    FRAME_MS,
+  );
+  return Array.isArray(got) ? got : null;
+}
+
+/** Which of the page's frames to black out: those whose page shows a
+ * password, card or code box (or has too many boxes to tell), matched to
+ * the frame on screen by site; every frame when one of them can't be
+ * matched (a frame inside a frame, a page with no address of its own). */
+function frameMasks(frames, boxes) {
+  const secret = new Set();
+  for (const r of frames) {
+    const v = r && r.result;
+    if (!v || r.frameId === 0) continue;
+    if (v.more || v.fields.some((f) => OE.sensitiveField(f))) secret.add(siteOf(hostOf(v.url)) || "*");
+  }
+  if (!secret.size) return [];
+  const sites = boxes.map((b) => siteOf(hostOf(b.src)));
+  const all = secret.has("*") || [...secret].some((site) => !sites.includes(site));
+  return boxes.filter((_, i) => all || !sites[i] || secret.has(sites[i])).map(({ x, y, w, h }) => ({ x, y, w, h }));
+}
+
 async function screenshot(tab, view, cut = { on: false }) {
   const snap = await sendToPage(tab.id, { type: "snap", masks: true }).catch(() => null);
   // No word from the page means no masks for its password, card and code
   // fields: no picture then.
   if (!snap || !Array.isArray(snap.masks)) return null;
+  // The same for a box inside one of its frames (a sign-in another of the
+  // site's own sites shows, where the chat's form types a code).
+  const boxes = Array.isArray(snap.frames) ? snap.frames : [];
+  const frames = boxes.length ? await frameFields(tab.id) : [];
+  if (!frames) return null;
+  const masks = [...frameMasks(frames, boxes), ...snap.masks];
   // Where the page was when it was taken, so a click on it can tell the page moved.
   const at = snap && typeof snap.view === "object" ? snap.view : view;
   // The capture takes whatever tab is on screen: only this one, never
@@ -1396,7 +1463,7 @@ async function screenshot(tab, view, cut = { on: false }) {
   // Password, card and code fields are blacked out: what they typed there
   // never reaches the Executive.
   ctx.fillStyle = "#000";
-  for (const box of OE.scaledMasks(snap.masks, width / cssWidth)) ctx.fillRect(box.x, box.y, box.w, box.h);
+  for (const box of OE.scaledMasks(masks, width / cssWidth)) ctx.fillRect(box.x, box.y, box.w, box.h);
   let data = "";
   for (const quality of [0.6, 0.4, 0.25]) {
     data = base64(await (await canvas.convertToBlob({ type: "image/jpeg", quality })).arrayBuffer());

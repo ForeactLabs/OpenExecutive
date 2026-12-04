@@ -757,6 +757,20 @@
     return out.slice(0, 200);
   }
 
+  /** The page's frames on screen, in CSS pixels, with the address each was
+   * given: the background blacks out one whose page shows a password, card
+   * or code box. */
+  function frameBoxes() {
+    const out = [];
+    for (const el of OE.deepFind(document.documentElement, (x) => x.tagName === "IFRAME" || x.tagName === "FRAME", Infinity)) {
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1 || r.bottom < 0 || r.right < 0) continue;
+      if (r.top > innerHeight || r.left > innerWidth) continue;
+      out.push({ x: r.left - 2, y: r.top - 2, w: r.width + 4, h: r.height + 4, src: String(el.src || "") });
+    }
+    return out.slice(0, 200);
+  }
+
   // ---- Waiting on you: a step handed over to the person ----
 
   /** Whether a sign-in form is on the page now (a password, a code, an
@@ -928,7 +942,7 @@
       const answer = () => {
         if (answered) return;
         answered = true;
-        reply({ ok: true, view: viewNow(), masks: msg.masks ? masks() : [] });
+        reply({ ok: true, view: viewNow(), masks: msg.masks ? masks() : [], frames: msg.masks ? frameBoxes() : [] });
       };
       requestAnimationFrame(() => setTimeout(answer, 30));
       setTimeout(answer, 300);

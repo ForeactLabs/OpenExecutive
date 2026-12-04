@@ -284,7 +284,7 @@ test("a page's sign-in fields are listed by number, label and kind, never by wha
   assert.ok(content.includes("OE.deepFind(document.documentElement, (x) => x.matches(INTERACTIVE) && visible(x), Infinity)"), "Tab goes on to the next box inside components too");
   const masking = content.slice(content.indexOf("function masks()"), content.indexOf("let handBar"));
   assert.ok(!masking.includes("document.querySelectorAll(\"input"), "masks and the sign-in check look inside components too");
-  assert.equal((masking.match(/OE\.deepFind\(document\.documentElement[^\n]*, Infinity\)\)/g) || []).length, 3, "with no cap on a mask");
+  assert.equal((masking.match(/OE\.deepFind\(document\.documentElement[^\n]*, Infinity\)\)/g) || []).length, 4, "with no cap on a mask or a frame");
   assert.ok(!masking.includes('document.querySelectorAll("iframe")'), "card frames inside components are masked too");
   assert.ok(content.includes("el.getRootNode()?.getElementById?.(id) || document.getElementById(id)"), "a label inside the component names its box");
   const naming = content.slice(content.indexOf("function labelOf"), content.indexOf("function nameOf"));
@@ -1538,4 +1538,42 @@ test("a frame inside the page is read and acted on through its own numbers, neve
   assert.equal(siteOf("login.shop.localhost"), "shop.localhost");
   // Injected now, not once a page that keeps loading is idle.
   assert.ok(!/executeScript\(\{ target: \{ tabId \}, files: PAGE_FILES \}\)/.test(background));
+});
+
+test("a screenshot blacks out a frame whose page shows a password, card or code box", () => {
+  const background = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
+  const psl = readFileSync(new URL("../../extension/psl.js", import.meta.url), "utf8");
+  const box = { URL };
+  box.globalThis = box;
+  vm.createContext(box);
+  vm.runInContext(rules, box);
+  vm.runInContext(src, box);
+  vm.runInContext(psl, box);
+  vm.runInContext("const OE = globalThis.OE;", box);
+  vm.runInContext(`${background.slice(background.indexOf("function hostOf("), background.indexOf("/** Whether a frame is"))}; globalThis.siteOf = siteOf;`, box);
+  vm.runInContext(`${background.slice(background.indexOf("function frameMasks("), background.indexOf("async function screenshot("))}; globalThis.frameMasks = frameMasks;`, box);
+  const plain = (masks) => JSON.parse(JSON.stringify(masks));
+  const login = { x: 10, y: 10, w: 300, h: 200, src: "https://login.shop.example/sign-in" };
+  const ad = { x: 400, y: 10, w: 300, h: 250, src: "https://ads.other.example/banner" };
+  const code = { type: "text", autocomplete: "one-time-code", name: "code", id: "", ariaLabel: "", placeholder: "", label: "" };
+  const email = { type: "email", autocomplete: "username", name: "email", id: "", ariaLabel: "", placeholder: "", label: "" };
+  const frame = (url, fields, more = false) => ({ frameId: 3, result: { url, fields, more } });
+  // The code box's frame goes black, the advert beside it doesn't.
+  assert.deepEqual(plain(box.frameMasks([frame("https://login.shop.example/sign-in?step=2", [code])], [login, ad])), [
+    { x: 10, y: 10, w: 300, h: 200 },
+  ]);
+  // Nothing secret on screen in any frame: nothing extra blacked out.
+  assert.deepEqual(plain(box.frameMasks([frame("https://login.shop.example/sign-in", [email])], [login, ad])), []);
+  // A secret box in a frame no frame on screen is matched to (a frame
+  // inside a frame), or with no address: every frame goes black.
+  const all = plain(box.frameMasks([frame("https://inner.third.example/x", [code])], [login, ad]));
+  assert.equal(all.length, 2);
+  assert.equal(plain(box.frameMasks([frame("about:blank", [code])], [login, ad])).length, 2);
+  // Too many boxes to tell: treated as secret.
+  assert.equal(plain(box.frameMasks([frame("https://login.shop.example/a", [], true)], [login, ad])).length, 1);
+  // The screenshot waits for the frames' word, and none means no picture.
+  const shot = background.slice(background.indexOf("async function screenshot("), background.indexOf("async function screenshot(") + 2000);
+  assert.ok(shot.includes("if (!frames) return null;"));
+  assert.ok(shot.indexOf("if (!frames) return null;") < shot.indexOf("captureVisibleTab"));
+  assert.ok(shot.includes("OE.scaledMasks(masks,"));
 });
