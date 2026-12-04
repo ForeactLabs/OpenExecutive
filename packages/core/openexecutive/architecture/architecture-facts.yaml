@@ -1946,8 +1946,9 @@ knowledge:
     on), so they are followed again. load_guide reads the record first, so a
     workflow keeps following the company's version and falls back to the
     shipped guide once that document is deleted. DELETE /documents/{filename}
-    drops the entry (forget_document), so a later upload with that name is
-    never followed.
+    moves the entry to removed (forget_document), so a later upload with that
+    name is never followed; putting the earlier copy back restores it
+    (remember_document).
   collections:
     - name: BUILTIN
       what: |

@@ -632,6 +632,13 @@ async def put_back_earlier_document(
             await _through(doc_record.record_put_back, docs_dir, entry, who)
         except Exception:
             logger.exception("documents: couldn't record putting back %r", filename)
+        # A company's own guide that was removed is followed again once back.
+        from openexecutive.knowledge.retired_playbooks import remember_document
+
+        try:
+            await asyncio.to_thread(remember_document, docs_dir, filename)
+        except Exception:
+            logger.exception("documents: couldn't follow %r as a guide again", filename)
     await asyncio.to_thread(doc_record.prune_quietly, docs_dir)
     return DocumentUploadResponse(
         filename=filename, chunks_indexed=chunks_indexed, domain=str(domain), status="indexed"

@@ -466,6 +466,12 @@ def test_a_removed_document_is_no_longer_followed(tmp_path: Path) -> None:
     # Nothing recorded under that name: nothing to write.
     rp.forget_document(docs, "never-followed.md")
     assert rp.read_record(docs)["followed"] == {"our-own": "our-own.md"}
+    # Putting the document back follows it again.
+    rp.remember_document(docs, "weekly-review.md")
+    assert rp.read_record(docs)["followed"] == {
+        "our-own": "our-own.md", "weekly-review": "weekly-review.md"
+    }
+    assert rp.read_record(docs)["removed"] == {}
 
 
 def test_an_added_doc_never_stands_in_for_a_shipped_guide(tmp_path: Path) -> None:

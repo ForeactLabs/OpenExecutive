@@ -39,17 +39,21 @@ RECORD_NAME = ".retired-playbooks.json"
 
 
 def read_record(docs_dir: Path) -> dict[str, Any]:
-    """``{"followed": {name: document}}``; empty when none."""
+    """``{"followed": {name: document}, "removed": {name: document}}``;
+    empty when none. ``removed`` holds what was followed until its document
+    was removed, so putting that document back follows it again."""
     try:
         data = json.loads((docs_dir / RECORD_NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {"followed": {}}
-    followed = data.get("followed") if isinstance(data, dict) else None
-    return {
-        "followed": {
-            str(k): str(v) for k, v in (followed or {}).items() if isinstance(v, str)
-        },
-    }
+        data = {}
+
+    def _names(key: str) -> dict[str, str]:
+        found = data.get(key) if isinstance(data, dict) else None
+        if not isinstance(found, dict):
+            return {}
+        return {str(k): v for k, v in found.items() if isinstance(v, str)}
+
+    return {"followed": _names("followed"), "removed": _names("removed")}
 
 
 def _write_record(docs_dir: Path, record: dict[str, Any]) -> None:
@@ -59,13 +63,25 @@ def _write_record(docs_dir: Path, record: dict[str, Any]) -> None:
     os.replace(tmp, docs_dir / RECORD_NAME)
 
 
+def _move_entries(docs_dir: Path, filename: str, *, source: str, dest: str) -> None:
+    record = read_record(docs_dir)
+    moving = {k: v for k, v in record[source].items() if v == filename}
+    if not moving:
+        return
+    record[source] = {k: v for k, v in record[source].items() if v != filename}
+    record[dest].update(moving)
+    _write_record(docs_dir, record)
+
+
 def forget_document(docs_dir: Path, filename: str) -> None:
     """Stop following `filename` once it is removed from the documents, so a
     later upload that happens to share its name never becomes a guide."""
-    record = read_record(docs_dir)
-    kept = {k: v for k, v in record["followed"].items() if v != filename}
-    if kept != record["followed"]:
-        _write_record(docs_dir, {"followed": kept})
+    _move_entries(docs_dir, filename, source="followed", dest="removed")
+
+
+def remember_document(docs_dir: Path, filename: str) -> None:
+    """Follow `filename` again when its earlier copy is put back."""
+    _move_entries(docs_dir, filename, source="removed", dest="followed")
 
 
 _FRONTMATTER = re.compile(r"\A---\r?\n(.*?)\r?\n---\r?\n+", re.S)
