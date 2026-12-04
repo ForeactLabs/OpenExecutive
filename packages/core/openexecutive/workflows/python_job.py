@@ -1512,13 +1512,23 @@ def _keep_in_work_folder(
         return {"work_folder_error": "keep_in_work_folder must be a list of result file names"}
     if where.own is None:
         return {"work_folder_error": "there is no work folder on this turn, so nothing was kept there"}
+    from openexecutive.orchestrator.schedule_tools import current_session
+
     made = {p.name: p for p in job_folder.iterdir()} if job_folder is not None and job_folder.is_dir() else {}
+    # Made from someone's mail, or on a turn private to the principal: the
+    # whole team sees the company folder, so it goes in their own instead.
+    private = from_mail or getattr(current_session.get(), "private_to_principal", False) is True
+    moved: list[str] = []
     by_owner: dict[str, dict[str, Path]] = {}
     for raw in asked:
         name = str(raw)
         owner = where.own
         if name.startswith(work_folder.COMPANY_PREFIX):
-            owner, name = work_folder.COMPANY, name[len(work_folder.COMPANY_PREFIX):]
+            name = name[len(work_folder.COMPANY_PREFIX):]
+            if private:
+                moved.append(name)
+            else:
+                owner = work_folder.COMPANY
         if name not in made:
             return {"work_folder_error": f"no result file named {name[:80]!r}; nothing was kept in the work folder"}
         by_owner.setdefault(owner, {})[name] = made[name]
@@ -1530,8 +1540,13 @@ def _keep_in_work_folder(
         if isinstance(kept, str):
             return {"work_folder_error": kept, "kept_in_work_folder": kept_all}
         kept_all += [f"{work_folder.COMPANY_PREFIX}{n}" if owner == work_folder.COMPANY else n for n in kept]
-    note = ", ".join(kept_all)
-    return {"kept_in_work_folder": kept_all, "work_folder_note": f"Kept in the work folder: {note}."}
+    note = f"Kept in the work folder: {', '.join(kept_all)}."
+    if moved:
+        note += (
+            f" {', '.join(moved)} went in their own work folder, not the company's: it was made from "
+            "their mail or a private conversation, which only they see."
+        )
+    return {"kept_in_work_folder": kept_all, "work_folder_note": note}
 
 
 def _viewer_key() -> str | None:

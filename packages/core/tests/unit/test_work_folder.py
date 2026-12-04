@@ -331,3 +331,16 @@ def test_a_job_and_a_person_can_keep_files_for_the_whole_company(monkeypatch: py
     client = _client(monkeypatch, {"owner": "p1"})
     assert client.post("/work-folder/company", files={"files": ("plan.md", b"x")}).json()["kept"] == ["plan.md"]
     assert {r["name"] for r in client.get("/work-folder").json()["company"]} == {"chart.png", "plan.md"}
+    # Added by hand: checked like a chat attachment when a job takes it.
+    assert next(e for e in work_folder.list_files("company") if e.name == "plan.md").from_outside
+
+
+def test_a_file_made_from_mail_stays_out_of_the_company_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    _fake_runner(monkeypatch)
+    monkeypatch.setattr(python_job, "_used_mail", lambda: True)
+    with chat_tools.in_workflow("Board digest", 2):
+        out = _run({"code": "1", "keep_in_work_folder": ["company/clean.csv"]})
+    assert out["kept_in_work_folder"] == ["clean.csv"]
+    assert "their own work folder" in out["work_folder_note"]
+    assert work_folder.list_files("company") == []
+    assert [e.name for e in work_folder.list_files("p2")] == ["clean.csv"]

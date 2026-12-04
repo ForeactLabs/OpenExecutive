@@ -136,7 +136,8 @@ async def add_work_files(
     # Two files of the same name in one go are both kept, the second as "name (2)".
     kept = await asyncio.to_thread(
         work_folder.keep, owner, _plain_names(collect(uploads)),
-        made_by="you", made_in="added by hand",
+        # Checked like a file attached in chat when a job takes it.
+        made_by="you", made_in="added by hand", from_outside=True,
     )
     if isinstance(kept, str):  # input-safety
         raise HTTPException(status_code=507 if "too full" in kept else 400, detail=kept)
