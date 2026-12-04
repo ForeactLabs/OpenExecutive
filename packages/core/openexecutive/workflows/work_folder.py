@@ -14,8 +14,8 @@ run or in background work.
   (``chat_tools.running``; the owner's for one saved before makers were
   recorded), whoever starts it: a workflow runs as its maker, as its other
   tools do (``workflows/chat_tools.py``);
-* background work that is nobody's (department work, the Executive's own
-  passes) uses the company folder.
+* background work uses the folder of the person it is for (or who set it
+  up); the Executive's own passes, which are nobody's, use the owner's.
 
 A person's folder is theirs alone: privacy hides it from everyone else, and
 the file list and downloads (``api/routes/work_folder.py``) show it only to
@@ -274,11 +274,25 @@ def here() -> Here:
     session = current_session.get()
     title = str(getattr(session, "title", "") or "")
     if session is None or getattr(session, "unattended", False) is True:
-        who = levels.turn_for(session)
-        if who.who in (levels.OWNER, levels.TEAMMATE) and who.person is not None:
-            own = owner_key(who.person.id)
-            return Here(own, (own, COMPANY), "background work", title)
-        return Here(COMPANY, (COMPANY,), "background work", title or "the company's background work")
+        # Who the run is for: the person a scheduled run is for, else who set
+        # it up, else whose turn it carries on. A run with none of these (the
+        # Executive's own passes) is the owner's, as its files were before:
+        # never the company's, which the whole team sees.
+        for field in ("run_for_person_id", "set_by_person_id", "caller_person_id"):
+            pid = getattr(session, field, None) if session is not None else None
+            if isinstance(pid, int) and not isinstance(pid, bool):
+                who = levels.turn_for(SimpleNamespace(caller_person_id=pid))
+                if who.who in (levels.OWNER, levels.TEAMMATE) and who.person is not None:
+                    own = owner_key(who.person.id)
+                    return Here(own, (own, COMPANY), "background work", title)
+                return Here(None, (), "background work", title)
+        from openexecutive.people.store import find_principal_person
+
+        principal = find_principal_person()
+        if principal is None:
+            return Here(None, (), "background work", title)
+        own = owner_key(principal.id)
+        return Here(own, (own, COMPANY), "background work", title or "the Executive's own work")
     who = levels.asking(session)
     if who.who == levels.NOBODY:
         # A turn private to the owner is still theirs.

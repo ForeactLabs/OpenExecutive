@@ -8120,8 +8120,8 @@ workflows:
     job keeps (keep_in_work_folder) for a later job (work_files) in any chat,
     workflow step or background work. One private folder per person on the
     team plus the company's (company/<name>); a chat turn uses the speaker's,
-    a workflow step its maker's, background work its person's or else the
-    company's; nobody on the team, no folder. No timed clearing (people remove
+    a workflow step its maker's, background work its person's (run_for,
+    set_by, caller) or else the owner's; nobody on the team, no folder. No timed clearing (people remove
     their own files); a save that leaves under 256 MB free keeps nothing.
     Why: the owner wanted the workbench usable everywhere with files that
     last; run_python_job became a USE tool in workflows and is offered to

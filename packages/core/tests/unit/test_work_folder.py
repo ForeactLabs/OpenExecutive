@@ -115,9 +115,19 @@ def test_whose_folder_a_job_uses(people: dict[int, Any]) -> None:
         assert work_folder.here().own == "p2"
     finally:
         current_session.reset(token)
-    token = _in_session(SimpleNamespace(caller_person_id=None, unattended=True, title="Sales work"))
+    # The scheduler's runs name the person in other fields.
+    for shape in ({"run_for_person_id": 2}, {"set_by_person_id": 2}):
+        token = _in_session(SimpleNamespace(unattended=True, title="Monday chart", **shape))
+        try:
+            assert work_folder.here().own == "p2"
+        finally:
+            current_session.reset(token)
+    # The Executive's own passes: the owner's, never the company's.
+    token = _in_session(SimpleNamespace(caller_person_id=None, unattended=True, title="Look back"))
     try:
-        assert (work_folder.here().own, work_folder.here().readable) == ("company", ("company",))
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr("openexecutive.people.store.find_principal_person", lambda: people[1])
+            assert (work_folder.here().own, work_folder.here().readable) == ("p1", ("p1", "company"))
     finally:
         current_session.reset(token)
     # A contact on the turn: no folder.
