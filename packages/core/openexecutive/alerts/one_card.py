@@ -532,6 +532,8 @@ def _join(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
         and bool(card.run) and bool(into.run) and card.run != into.run
         and _same_subject(card, into)
         and not (into.needs in asks and card.needs not in asks)
+        # Only what its reader has seen is written over.
+        and into.status == "read"
     ):
         # Only a later run on the same matter restates, whatever matched the
         # two cards: two messages from one turn are two things to say, and a question still waiting is never written over
@@ -583,26 +585,22 @@ def _join(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
 
 
 def _restate(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
-    """A workflow's newer run on the same matter says how things stand now:
-    its words take the place of the open card's, rather than adding a
-    "Then:" for every run (an hourly check blocked all night stays one short
-    card). The graver severity stays, and so does what joined the open card
-    below "Then:". The card shows as new again on Home, and the person is
-    told again only when the run is grave (``alerts.pipeline``,
-    :func:`restated`)."""
+    """A workflow's newer run on the same matter, on a card its reader has
+    already opened, says how things stand now: its words take the place of
+    the card's, everything on it included, rather than adding a "Then:" for
+    every run (an hourly check blocked all night stays one short card).
+    Only what they have seen is written over; on a card they haven't opened
+    the run joins as "Then:" (``_join``). The graver severity stays. The
+    card shows as new again on Home without telling them again
+    (``alerts.pipeline``, :func:`quiet`)."""
     from openexecutive.alerts.models import SEVERITY_RANK
 
     newer = conn.execute(
         "SELECT headline, body, severity, needs, question, choices, suggested_action FROM alerts WHERE id = ?",
         (card.id,),
     ).fetchone()
-    older = conn.execute("SELECT severity, body FROM alerts WHERE id = ?", (into.id,)).fetchone()
-    # What had joined the open card below "Then:" (a second message from
-    # that turn, a correction) stays under the newer words.
+    older = conn.execute("SELECT severity FROM alerts WHERE id = ?", (into.id,)).fetchone()
     body = str(newer["body"] or "")
-    for follow_up in str(older["body"] or "").split(_THEN)[1:]:
-        if follow_up not in body.split(_THEN)[1:]:
-            body = _with_then(body, follow_up)
     # The graver of the two stays, as when any card joins another.
     severity = max(
         (str(older["severity"]), str(newer["severity"])), key=lambda sev: SEVERITY_RANK.get(sev, 0),
@@ -622,24 +620,37 @@ def _restate(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
     _close(conn, card.id, into.id)
 
 
-def restated(joined: Any, survivor: Any, *, db_path: Path | None = None) -> bool:
-    """Whether ``joined`` (a card that joined ``survivor``) took its place as a
-    workflow's later run on the same matter (:func:`_restate`), rather than
-    being added below it. Never raises."""
+def quiet(joined: Any, survivor: Any, *, db_path: Path | None = None) -> bool:
+    """Whether ``joined`` is a workflow's later run that restated the card an
+    earlier run made (``survivor``, already seen: :func:`_restate`): it shows
+    there as new without telling the person again. A run added below as
+    "Then:" (its card not yet seen), or one that asks something, is told.
+    Never raises."""
     from openexecutive.alerts import store
 
+    if str(getattr(joined, "needs", "") or "") in ("answer", "choice"):
+        return False
     try:
         with contextlib.closing(_conn(store._resolve_db_path(db_path))) as conn:
-            row = conn.execute("SELECT thread FROM card_topics WHERE alert_id = ?", (joined.id,)).fetchone()
+            rows = {
+                int(r["alert_id"]): r for r in conn.execute(
+                    "SELECT alert_id, thread, run FROM card_topics WHERE alert_id IN (?, ?)",
+                    (joined.id, survivor.id),
+                ).fetchall()
+            }
     except Exception:  # noqa: BLE001
         return False
-    thread = str(row["thread"]) if row is not None else ""
+    mine, theirs = rows.get(int(joined.id)), rows.get(int(survivor.id))
+    if mine is None or theirs is None:
+        return False
+    thread, run, earlier = str(mine["thread"]), str(mine["run"] or ""), str(theirs["run"] or "")
     return (
-        # A run that asks something is told: a question waits on them.
-        str(getattr(joined, "needs", "") or "") not in ("answer", "choice")
-        and thread.startswith((_MESSAGE + _WORKFLOW, _OWN_MESSAGE + _WORKFLOW))
+        thread.startswith((_MESSAGE + _WORKFLOW, _OWN_MESSAGE + _WORKFLOW))
+        and thread == str(theirs["thread"])
+        and bool(run) and bool(earlier) and run != earlier
+        # Restated: the card now says what this run said.
         and str(survivor.headline or "") == str(joined.headline or "")
-        and str(survivor.body or "").split(_THEN)[0] == str(joined.body or "").split(_THEN)[0]
+        and str(survivor.body or "") == str(joined.body or "")
     )
 
 

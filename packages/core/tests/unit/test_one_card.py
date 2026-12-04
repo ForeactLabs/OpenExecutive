@@ -627,19 +627,30 @@ def _run(
     return alert_id
 
 
+def _seen(alert_id: int) -> None:
+    """Its reader opened the card."""
+    import sqlite3
+
+    with sqlite3.connect(alerts_store.DB_PATH) as conn:
+        conn.execute("UPDATE alerts SET status = 'read' WHERE id = ?", (alert_id,))
+
+
 def test_a_workflows_runs_are_one_card_saying_where_it_stands_now() -> None:
     """Each run of a workflow is a new session. An hourly check that keeps
-    passing on "couldn't check" is one card, with the latest run's words,
-    not a card (or a "Then:") for every run. Another workflow's stays apart."""
+    passing on "couldn't check" is one card; once its reader has seen it, a
+    later run's words take its place rather than a "Then:" for every run.
+    Another workflow's stays apart."""
     first = _run("Vrbo check", "Vrbo showed a bot check at 1 AM")
+    _seen(first)
     second = _run("Vrbo check", "Vrbo showed a bot check at 5 AM")
     other = _run("Lease watch", "The lease came back signed")
     assert _get(second).status == "dismissed" and _get(second).superseded_by_alert_id == first
     card = _get(first)
     assert card.headline == "Vrbo showed a bot check at 5 AM" and card.body == "Vrbo showed a bot check at 5 AM body"
     assert "Then: " not in card.body
+    assert card.status == "unread"
     # Restated, so the pipeline doesn't tell them again for this run.
-    assert one_card.restated(_get(second), card)
+    assert one_card.quiet(_get(second), card)
     assert _get(other).status == "unread" and _get(other).superseded_by_alert_id is None
 
 
@@ -659,11 +670,12 @@ def test_a_later_run_never_writes_over_a_waiting_question() -> None:
     card = _get(asked)
     assert card.needs == "choice" and card.question == "Renew it?"
     assert "Then: " in card.body
-    assert not one_card.restated(_get(blocked_again), card)
+    assert not one_card.quiet(_get(blocked_again), card)
 
 
 def test_a_later_run_keeps_the_graver_severity() -> None:
     first = _run("Vrbo check", "Kissimmee house Vrbo check blocked by a bot page", severity="high")
+    _seen(first)
     _run("Vrbo check", "Kissimmee house Vrbo check blocked again this hour", severity="low")
     card = _get(first)
     assert card.headline == "Kissimmee house Vrbo check blocked again this hour"
@@ -691,6 +703,7 @@ def test_a_later_run_takes_its_own_plan() -> None:
     first = _run(
         "Vrbo check", "Kissimmee house Vrbo check: renewal is due", suggested_action="Renew it on Vrbo",
     )
+    _seen(first)
     _run("Vrbo check", "Kissimmee house Vrbo check blocked by a bot page")
     assert not _get(first).suggested_action
 
@@ -703,17 +716,22 @@ def test_a_card_named_as_the_same_matter_is_added_not_written_over() -> None:
     assert card.headline == "Kissimmee house: lease signed" and "Then: " in card.body
 
 
-def test_a_later_run_keeps_what_joined_the_card_below_then() -> None:
-    with set_turn(session_id="s", turn_id="t1"):
-        first = _run("Vrbo check", "Kissimmee house Vrbo check: booking confirmed by Lechel")
-        _run("Vrbo check", "Kissimmee house Vrbo check: Lechel asks about parking")
-    with set_turn(session_id="s2", turn_id="t2"):
-        later = _run("Vrbo check", "Kissimmee house Vrbo check blocked again")
-    card = _get(first)
-    assert card.headline == "Kissimmee house Vrbo check blocked again"
-    assert card.body.startswith("Kissimmee house Vrbo check blocked again body")
-    assert "Then: " in card.body and "parking" in card.body
-    assert one_card.restated(_get(later), card)
+def test_a_later_run_writes_over_only_what_its_reader_has_seen() -> None:
+    """Two matters a guess took for one, from different runs: on a card not
+    yet opened the later run joins below "Then:" and is told; nothing unseen
+    is lost. Once opened, the next run's words take the card's place."""
+    parking = _run("Vrbo check", "Kissimmee house Vrbo booking: guest asks about parking", run="r1")
+    confirmed = _run("Vrbo check", "Kissimmee house Vrbo booking confirmed for Dec 23", run="r2")
+    card = _get(parking)
+    assert card.headline == "Kissimmee house Vrbo booking: guest asks about parking"
+    assert "Then: " in card.body and "confirmed" in card.body
+    assert not one_card.quiet(_get(confirmed), card)
+    _seen(parking)
+    later = _run("Vrbo check", "Kissimmee house Vrbo booking check blocked again", run="r3")
+    card = _get(parking)
+    assert card.headline == "Kissimmee house Vrbo booking check blocked again"
+    assert card.body == "Kissimmee house Vrbo booking check blocked again body"
+    assert one_card.quiet(_get(later), card)
 
 
 def test_two_messages_from_one_scheduled_run_both_stay() -> None:
@@ -742,6 +760,7 @@ def test_a_restated_card_drops_the_answers_written_for_the_older_run() -> None:
                  question="Retry now?", choices=["Yes", "No"])
     assert card_talk.keep_options(first, "", "Vrbo showed a bot check.", [card_talk.CardOption(label="Retry now")])
     assert card_talk.read([_get(first)])[first].happened == "Vrbo showed a bot check."
+    _seen(first)
     _run("Vrbo check", "Kissimmee house Vrbo check: which dates to check?", needs="choice",
          question="Which dates?", choices=["Dec 23", "Dec 24"])
     assert _get(first).question == "Which dates?"

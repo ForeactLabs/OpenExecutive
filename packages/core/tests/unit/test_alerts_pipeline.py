@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -1018,9 +1019,16 @@ def test_a_workflows_later_run_restates_its_card_without_telling_them_again(monk
         with one_card.in_run(turn), one_card.delivering_for("Vrbo check"):
             return asyncio.run(pipeline.evaluate_and_dispatch(event, db_path=db))[1]
 
+    def seen(alert_id: int | None) -> None:
+        # Only a card its reader has opened is written over.
+        with sqlite3.connect(db) as conn:
+            conn.execute("UPDATE alerts SET status='read' WHERE id=?", (alert_id,))
+
     first = run("t1", "Kissimmee house Vrbo check blocked by a bot page")
+    seen(first)
     run("t2", "Kissimmee house Vrbo check blocked again this hour")
     assert sent == [first]
+    seen(first)
     run("t3", "Kissimmee house Vrbo check blocked: sign in and retry", needs="choice",
         question="Retry now?", choices=["Yes", "No"])
     assert sent == [first, first]
