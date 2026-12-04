@@ -892,6 +892,9 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
         }
         if (item.type === "chunk" && item.content) {
           if (item.session_id) adoptSessionId(item.session_id);
+          // Only words replace the answer: blank space ahead of them keeps
+          // it, as the server counts that as nothing written.
+          if (rewriting && !item.content.trim()) continue;
           if (rewriting) {
             accumulated = "";
             rewriting = false;

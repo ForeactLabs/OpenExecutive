@@ -162,9 +162,15 @@ def turn_event(session_id: str, turn_key: str, event: dict[str, Any]) -> None:
         return
     kind = event.get("type")
     if kind == "chunk":
-        if turn.pop("rewriting", False):
-            turn["reply"] = ""
-        turn["reply"] += str(event.get("content") or "")
+        text = str(event.get("content") or "")
+        if turn.get("rewriting"):
+            # Only words replace it: leading blank space keeps the old reply,
+            # as the route counts a retry that wrote only that as unwritten.
+            if text.strip():
+                turn["rewriting"] = False
+                turn["reply"] = text
+        else:
+            turn["reply"] += text
     elif kind == "rewrite":
         # The reply is written again whole. What it said stays until the new
         # words start, so a page joining meanwhile still sees an answer, not

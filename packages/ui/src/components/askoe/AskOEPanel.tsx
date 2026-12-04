@@ -176,6 +176,8 @@ export default function AskOEPanel() {
         })) {
           turnClock.markEvent();
           if (item.type === "chunk" && item.content) {
+            // Only words replace the answer, never blank space ahead of them.
+            if (rewriting && !item.content.trim()) continue;
             if (rewriting) {
               content = "";
               rewriting = false;

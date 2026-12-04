@@ -112,6 +112,9 @@ export function applyLiveEvent(
       const turn = state.turn;
       if (!turn || turn.turnKey !== event.turn_key) return step({});
       if (event.type === "chunk") {
+        // Written again: only words replace the reply (blank space ahead of
+        // them keeps it, as the server counts it as nothing written).
+        if (turn.rewriting && !event.content.trim()) return step({});
         const before = turn.rewriting ? "" : turn.reply;
         return step({ state: { ...state, turn: { ...turn, reply: before + event.content, rewriting: false, thinking: false, activity: null } } });
       }

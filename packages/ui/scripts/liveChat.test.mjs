@@ -117,6 +117,8 @@ test("a reply written again replaces what streamed before it", () => {
   assert.equal(step.state.turn?.reply, "Made it green.");
   step = applyLiveEvent(step.state, { type: "activity", turn_key: "t1", label: "Checking" }, opts());
   assert.equal(step.state.turn?.reply, "Made it green.");
+  step = applyLiveEvent(step.state, { type: "chunk", turn_key: "t1", content: "\n\n" }, opts());
+  assert.equal(step.state.turn?.reply, "Made it green.");
   // ...and the new words replace it, not trail it.
   step = applyLiveEvent(step.state, { type: "chunk", turn_key: "t1", content: "It isn't green yet." }, opts());
   assert.equal(step.state.turn?.reply, "It isn't green yet.");
