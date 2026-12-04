@@ -243,6 +243,9 @@ SIGN_IN_LABEL_CHARS = 80
 SIGN_IN_KINDS = frozenset({"email", "phone", "password", "code", "text"})
 MAX_FILL_BODY = 8_000
 FORM_TIMEOUT_S = 15.0
+# A fill waits as long as the extension may take a step, so it never answers
+# "didn't go in" for a fill that then goes in.
+FILL_TIMEOUT_S = 45.0
 
 
 def _form_fields(raw: Any, *, values: bool) -> list[dict[str, Any]]:
@@ -285,9 +288,11 @@ def _open_hand_over(handover_id: str, person_id: int) -> None:
         raise HTTPException(status_code=404, detail="That's already finished.")
 
 
-async def _form_step(person_id: int, action: str, args: dict[str, Any]) -> dict[str, Any]:
+async def _form_step(
+    person_id: int, action: str, args: dict[str, Any], timeout: float = FORM_TIMEOUT_S
+) -> dict[str, Any]:
     try:
-        result = await browser_relay.run(person_id, action, args, timeout=FORM_TIMEOUT_S)
+        result = await browser_relay.run(person_id, action, args, timeout=timeout)
     except browser_relay.Busy:
         return {"ok": False, "error": "Your browser is still busy with an earlier step. Try again in a moment."}
     except browser_relay.NotConnected:
@@ -334,12 +339,16 @@ async def hand_over_fill(handover_id: str, request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Send JSON.") from exc
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="Send a JSON object.")
-    fields = _form_fields(body.get("fields"), values=True)
+    given = body.get("fields")
+    fields = _form_fields(given, values=True)
+    if isinstance(given, list) and len(fields) != min(len(given), SIGN_IN_FIELDS):
+        # A partly filled sign-in is never sent: every box or none.
+        raise HTTPException(status_code=422, detail="Fill in each box (at most 300 characters).")
     site = body.get("site")
     if not fields or not isinstance(site, str) or not site.strip():
         raise HTTPException(status_code=422, detail="Fill in at least one box.")
     args = {"id": handover_id, "fields": fields, "site": site.strip()[:255], "submit": body.get("submit") is not False}
-    result = await _form_step(person.id, "signin_fill", args)
+    result = await _form_step(person.id, "signin_fill", args, FILL_TIMEOUT_S)
     if not result.get("ok"):
         return {"ok": False, "error": str(result.get("error") or "That didn't go in.")[:300]}
     filled = result.get("filled")

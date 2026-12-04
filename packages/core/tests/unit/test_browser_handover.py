@@ -732,6 +732,13 @@ def test_the_chats_sign_in_form_reads_and_fills_only_its_own_open_hand_over(
     assert args["fields"] == [{"ref": 4, "kind": "email", "label": "Email", "value": "dana@example.com"}]
     # What was typed is never in the answer.
     assert "dana@example.com" not in filled.text
+    # A partly filled sign-in is never sent (an empty or overlong answer).
+    sent.clear()
+    partly = client.post(f"/browser/hand-over/{handover.id}/fill", json={"site": "vrbo.com", "fields": [
+        {"ref": 4, "label": "Email", "kind": "email", "value": "dana@example.com"},
+        {"ref": 5, "label": "Password", "kind": "password", "value": "x" * 301},
+    ]})
+    assert partly.status_code == 422 and sent == []
 
 
 def test_a_long_sign_in_label_comes_back_whole_so_the_fill_matches_it(

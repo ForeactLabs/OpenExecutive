@@ -1054,7 +1054,7 @@ async function handOver(args, relayTab, own, side, origins, chat = "") {
 // of the page it was handed over on (by its hand-over's id), and what they
 // typed in that form into them. Only on that tab, while the hand-over is
 // open, and only on the site the form showed.
-async function handoverForm(action, args, origins) {
+async function handoverForm(action, args, origins, late = { on: false }) {
   const id = String(args.id || "").slice(0, 64);
   const all = await handovers();
   const tabId = Number(Object.keys(all).find((t) => all[t] && all[t].id === id));
@@ -1070,7 +1070,10 @@ async function handoverForm(action, args, origins) {
   }
   const site = String(args.site || "").toLowerCase().replace(/^www\./, "");
   if (!OE.sameSite(tab.url, site)) return { ok: false, error: "The page moved to another site. Look at it again." };
+  await shotsRestored;
   forgetShot(tab.id);
+  // Answered "didn't finish" already: the form said so, so nothing is typed late.
+  if (late.on) return { ok: false, error: "Too late." };
   // Typed by the person, so not held as the Executive's typing on a mail site.
   const fill = { fields: Array.isArray(args.fields) ? args.fields : [], site, submit: args.submit === true, send_ok: true };
   const out = await sendToPage(tab.id, { type: "act", action: "fill", args: fill }).catch(() => null);
@@ -1159,7 +1162,7 @@ async function run(step, relayTab, late = { on: false }) {
   const NO_PAGE = "Nothing is open in its own window yet. Open a page first (browser_open_tab).";
   if (action === "hand_over") return await handOver(args, relayTab, own, side, origins, chat);
   if (action === "hand_over_end") return await endHandover(String(args.id || ""));
-  if (action === "signin_fields" || action === "signin_fill") return await handoverForm(action, args, origins);
+  if (action === "signin_fields" || action === "signin_fill") return await handoverForm(action, args, origins, late);
   if (action === "tabs") {
     const tab = await targetTab(own, side, chat);
     // From a chat: every window, so a page it opened (or one they point to)
