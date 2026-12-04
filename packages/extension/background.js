@@ -991,10 +991,42 @@ const SHOT_MS = 12000;
 const FRAME_MS = 5000;
 const MAX_FRAME_TEXT = 6000;
 
-// Per tab: the frames a look numbered, [{ frameId, from, to, url }], and the
+// Each frame read on a page numbers its elements in a block of its own
+// (the first frame from 1001, the next from 2001, ...), past any number the
+// page itself gives, so one number names one element anywhere on the page.
+// Kept per tab in session storage (the worker may stop between steps):
+// { [tabId]: { frames: { [frameId]: { slot, url } }, focus } }, `focus` the
 // frame last clicked or typed in (where a key goes when the cursor is in one).
-const frameRefs = new Map();
-const frameFocus = new Map();
+const FRAME_BLOCK = 1000;
+
+async function frameState(tabId) {
+  const { frames: all } = await chrome.storage.session.get("frames");
+  const one = all && typeof all === "object" ? all[tabId] : null;
+  return one && typeof one === "object" ? { frames: one.frames || {}, focus: one.focus ?? null } : { frames: {}, focus: null };
+}
+
+async function saveFrameState(tabId, state) {
+  const { frames: saved } = await chrome.storage.session.get("frames");
+  const all = saved && typeof saved === "object" ? saved : {};
+  if (state) all[tabId] = state;
+  else delete all[tabId];
+  await chrome.storage.session.set({ frames: all });
+}
+
+/** A frame's block on the page: the one it had, else the next free one. */
+function slotFor(state, frame) {
+  const had = state.frames[frame.frameId];
+  if (had) {
+    // Its page may have moved on inside it: the site checks use where it is now.
+    had.url = frame.url;
+    return had.slot;
+  }
+  const used = new Set(Object.values(state.frames).map((f) => f.slot));
+  let slot = 1;
+  while (used.has(slot)) slot += 1;
+  state.frames[frame.frameId] = { slot, url: frame.url };
+  return slot;
+}
 
 function within(promise, ms) {
   let timer;
@@ -1063,106 +1095,100 @@ function sameOwner(frameUrl, pageUrl) {
   return Boolean(a) && a === siteOf(hostOf(pageUrl));
 }
 
-/** The frame a number belongs to, or null for the page's own. */
-function frameOfRef(tabId, ref) {
+/** The frame a number belongs to ({ frameId, url }), or null for the page's own. */
+async function frameOfRef(tabId, ref) {
   const n = Number(ref);
-  if (!Number.isFinite(n)) return null;
-  return (frameRefs.get(tabId) || []).find((f) => n >= f.from && n <= f.to) || null;
+  if (!Number.isFinite(n) || n <= FRAME_BLOCK) return null;
+  const slot = Math.floor((n - 1) / FRAME_BLOCK);
+  const { frames } = await frameState(tabId);
+  const id = Object.keys(frames).find((k) => frames[k].slot === slot);
+  return id == null ? null : { frameId: Number(id), url: frames[id].url };
 }
 
-function noteFrameRefs(tabId, frame, from, to) {
-  if (!(to >= from)) return;
-  const list = (frameRefs.get(tabId) || []).filter((f) => f.frameId !== frame.frameId);
-  list.push({ frameId: frame.frameId, url: frame.url, from, to });
-  frameRefs.set(tabId, list);
-}
-
-/** A look's frames, read after the page: their text and numbered elements
- * added to `out`, numbered from the page's last. */
+/** A look's frames, read after the page, all at once within one deadline:
+ * their text and numbered elements added to `out`, each in its own block. */
 async function lookInFrames(tabId, out) {
-  frameRefs.delete(tabId);
   if (!out.frames) return;
-  let last = Number(out.last) || 0;
+  const state = await frameState(tabId);
+  const frames = await pageFrames(tabId);
+  const asked = frames.map((frame) => {
+    const base = slotFor(state, frame) * FRAME_BLOCK;
+    return within(sendToFrame(tabId, frame.frameId, { type: "act", action: "look", args: { base } }).catch(() => null), FRAME_MS);
+  });
+  await saveFrameState(tabId, state);
+  const got = await Promise.all(asked);
   let read = 0;
-  for (const frame of await pageFrames(tabId)) {
-    const got = await within(sendToFrame(tabId, frame.frameId, { type: "act", action: "look", args: { base: last } }).catch(() => null), FRAME_MS);
-    if (!got || !got.ok || !(Number(got.last) >= last)) continue;
-    const text = String(got.text || "").trim();
-    const elements = String(got.elements || "").trim();
-    if (!text && !elements) continue;
+  frames.forEach((frame, i) => {
+    const one = got[i];
+    if (!one || !one.ok) return;
+    const text = String(one.text || "").trim();
+    const elements = String(one.elements || "").trim();
+    if (!text && !elements) return;
     const head = `\n\n(A part of the page from ${hostOf(frame.url)}:)\n`;
     if (text) out.text = `${out.text || ""}${head}${OE.squeeze(text, MAX_FRAME_TEXT)}`;
     if (elements) out.elements = `${out.elements || ""}${head}${elements}`;
-    noteFrameRefs(tabId, frame, last + 1, Number(got.last));
-    last = Number(got.last);
     read += 1;
-  }
+  });
   if (out.frames > read) {
     out.unread_parts = `${out.frames - read} embedded part(s) of the page couldn't be read (still loading, or empty).`;
   }
 }
 
-/** The page's sign-in boxes, or else those of a frame in it (a sign-in box
- * another site embeds). */
+/** The page's sign-in boxes, or else those of a frame of the page's own
+ * site in it (a sign-in box another of its sites embeds). */
 async function pageFields(tabId) {
   const top = await sendToPage(tabId, { type: "act", action: "fields", args: {} }).catch(() => null);
   if (!top || !top.ok || (Array.isArray(top.fields) && top.fields.length)) return top;
-  let last = Number(top.last) || 0;
-  for (const f of frameRefs.get(tabId) || []) last = Math.max(last, f.to);
   const tab = await chrome.tabs.get(tabId).catch(() => null);
-  for (const frame of await pageFrames(tabId)) {
-    // The person's password goes only to the page's own site, never to a
-    // widget another site put on the page.
-    if (!tab || !sameOwner(frame.url, tab.url)) continue;
-    const known = (frameRefs.get(tabId) || []).find((f) => f.frameId === frame.frameId);
-    const base = known ? known.from - 1 : last;
-    const got = await within(sendToFrame(tabId, frame.frameId, { type: "act", action: "fields", args: { base } }).catch(() => null), FRAME_MS);
-    if (!got || !got.ok || !Array.isArray(got.fields) || !got.fields.length) continue;
-    noteFrameRefs(tabId, frame, base + 1, Math.max(Number(got.last) || 0, known ? known.to : 0));
-    return { ...got, url: top.url, frame_site: hostOf(frame.url) };
-  }
-  return top;
+  const state = await frameState(tabId);
+  // The person's password goes only to the page's own site, never to a
+  // widget another site put on the page.
+  const frames = (await pageFrames(tabId)).filter((frame) => tab && sameOwner(frame.url, tab.url));
+  const asked = frames.map((frame) => {
+    const base = slotFor(state, frame) * FRAME_BLOCK;
+    return within(sendToFrame(tabId, frame.frameId, { type: "act", action: "fields", args: { base } }).catch(() => null), FRAME_MS);
+  });
+  await saveFrameState(tabId, state);
+  const got = await Promise.all(asked);
+  const i = got.findIndex((one) => one && one.ok && Array.isArray(one.fields) && one.fields.length);
+  if (i < 0) return top;
+  return { ...got[i], url: top.url, frame_site: hostOf(frames[i].url) };
 }
 
 /** A step on the page, or on the frame its number belongs to. A key goes
  * to the frame last clicked or typed in when the cursor is in a frame. */
 async function actOnPage(tabId, action, args) {
-  if (action === "fields") {
-    const out = await pageFields(tabId);
-    return out;
-  }
-  const frame = args && args.ref != null ? frameOfRef(tabId, args.ref) : null;
+  if (action === "fields") return await pageFields(tabId);
+  const frame = args && args.ref != null ? await frameOfRef(tabId, args.ref) : null;
   if (frame) {
     const out = await sendToFrame(tabId, frame.frameId, { type: "act", action, args });
-    if (out && out.ok) frameFocus.set(tabId, frame.frameId);
+    if (out && out.ok) await saveFrameState(tabId, { ...(await frameState(tabId)), focus: frame.frameId });
     return out;
   }
   const out = await sendToPage(tabId, { type: "act", action, args });
   if (action === "key" && out && out.in_frame) {
-    const focus = frameFocus.get(tabId);
+    const { focus } = await frameState(tabId);
     if (focus == null) return { ok: false, error: "The cursor is in an embedded part of the page: click the box first, then press the key." };
     return await sendToFrame(tabId, focus, { type: "act", action, args });
   }
-  if (out && out.ok && (action === "click" || action === "type")) frameFocus.delete(tabId);
+  if (out && out.ok && (action === "click" || action === "type")) {
+    await saveFrameState(tabId, { ...(await frameState(tabId)), focus: null });
+  }
   return out;
 }
 
 async function nameOnPage(tabId, action, args) {
-  const frame = args && args.ref != null ? frameOfRef(tabId, args.ref) : null;
+  const frame = args && args.ref != null ? await frameOfRef(tabId, args.ref) : null;
   if (frame) return await sendToFrame(tabId, frame.frameId, { type: "name", action, args });
   return await sendToPage(tabId, { type: "name", action, args });
 }
 
 // A page that loads anew numbers its frames anew.
 chrome.tabs.onUpdated.addListener((tabId, info) => {
-  if (info.status === "loading") {
-    frameRefs.delete(tabId);
-    frameFocus.delete(tabId);
-  }
+  if (info.status === "loading") void saveFrameState(tabId, null).catch(() => undefined);
 });
 chrome.tabs.onRemoved.addListener((tabId) => {
-  frameRefs.delete(tabId);
-  frameFocus.delete(tabId);
+  void saveFrameState(tabId, null).catch(() => undefined);
 });
 
 /** Whether a sign-in form is on the page, or in a frame in it. */
@@ -1444,7 +1470,7 @@ async function handoverForm(action, args, origins, late = { on: false }) {
   const fill = { fields: Array.isArray(args.fields) ? args.fields : [], site, submit: args.submit === true, send_ok: true };
   // Boxes in a frame (a sign-in another site embeds): typed in that frame,
   // and only while it is still on the site it was when its boxes were read.
-  const inFrame = fill.fields.map((f) => frameOfRef(tab.id, f && f.ref));
+  const inFrame = await Promise.all(fill.fields.map((f) => frameOfRef(tab.id, f && f.ref)));
   const frame = inFrame[0];
   if (inFrame.some((f) => (f && f.frameId) !== (frame && frame.frameId))) {
     return { ok: false, error: "The sign-in boxes on the page changed. Look at it again." };

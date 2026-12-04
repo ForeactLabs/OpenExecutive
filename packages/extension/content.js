@@ -572,7 +572,12 @@
     const { action, args = {} } = msg;
     if (action === "look") return { now: look(args.base) };
     if (action === "fields") {
-      if (!TOP && !refs.size) refBase = Math.max(0, Number(args.base) || 0);
+      // A frame numbers in the block the background gave it.
+      const base = Math.max(0, Number(args.base) || 0);
+      if (!TOP && refBase !== base) {
+        refs = new Map();
+        refBase = base;
+      }
       const found = signInFields();
       let last = refBase;
       for (const n of refs.keys()) last = Math.max(last, n);

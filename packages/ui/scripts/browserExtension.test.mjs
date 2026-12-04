@@ -1448,11 +1448,21 @@ test("a frame inside the page is read and acted on through its own numbers, neve
   assert.ok(frames.includes("r.frameId === 0"), "the page itself isn't one of its frames");
   // Numbers run on from the page's: one number names one element.
   assert.ok(content.includes("let n = refBase;"));
+  assert.ok(content.includes("if (!TOP && refBase !== base) {"), "a frame numbers in the block it was given");
   assert.ok(background.includes('sendToFrame(tab.id, frame.frameId, { type: "act", action: "fill"'));
   // The person's sign-in goes only to the page's own site's frames, never a
   // widget another site put on the page: listed, checked and filled.
   const fieldsFn = background.slice(background.indexOf("async function pageFields"), background.indexOf("async function pageHasSignIn"));
-  assert.ok(fieldsFn.includes("if (!tab || !sameOwner(frame.url, tab.url)) continue;"));
+  assert.ok(fieldsFn.includes(".filter((frame) => tab && sameOwner(frame.url, tab.url))"));
+  // Each frame numbers in its own block, past the page's own numbers, so a
+  // box the page numbers later is never taken for a frame's.
+  assert.ok(background.includes("const base = slotFor(state, frame) * FRAME_BLOCK;"));
+  assert.ok(background.includes("if (!Number.isFinite(n) || n <= FRAME_BLOCK) return null;"));
+  // Kept in session storage: the worker may stop between the form and the fill.
+  assert.ok(background.includes('await chrome.storage.session.set({ frames: all });'));
+  assert.ok(!/const frame(Refs|Focus) = new Map\(\)/.test(background));
+  // Frames are read all at once, within one deadline each, not one after another.
+  assert.ok(background.includes("const got = await Promise.all(asked);"));
   const formFn = background.slice(background.indexOf("async function handoverForm"), background.indexOf("async function finishHandover"));
   assert.ok(formFn.indexOf("!sameOwner(frame.url, tab.url)") > 0 && formFn.indexOf("!sameOwner(frame.url, tab.url)") < formFn.indexOf("sendToFrame("));
   const siteOf = new Function(`${background.slice(background.indexOf("function siteOf"), background.indexOf("/** Whether a frame is"))}; return siteOf;`)();
