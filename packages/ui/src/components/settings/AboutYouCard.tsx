@@ -34,8 +34,11 @@ export default function AboutYouCard({
   title = "Your profile",
   description = "Learned from your chats and replies. Only you see this.",
   footer,
+  bare,
 }: {
   title?: string;
+  /** Inside a FoldCard, which shows the title: no frame and no title here. */
+  bare?: boolean;
   description?: string;
   /** Shown in the same card, under what it learned: the Memory page puts
    * "What you said" there. With a footer the card stays even when there is
@@ -67,7 +70,7 @@ export default function AboutYouCard({
 
   if (data?.status === "disabled") {
     return footer ? (
-      <SettingsCard title={title} description={description}>
+      <SettingsCard title={bare ? undefined : title} description={description} bare={bare}>
         {footer}
       </SettingsCard>
     ) : null;
@@ -78,8 +81,9 @@ export default function AboutYouCard({
 
   return (
     <SettingsCard
-      title={title}
+      title={bare ? undefined : title}
       description={[description, learned].filter(Boolean).join(" ")}
+      bare={bare}
     >
       {loading ? (
         <PageSpinner />
