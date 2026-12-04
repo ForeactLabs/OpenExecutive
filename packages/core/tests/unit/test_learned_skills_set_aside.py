@@ -269,3 +269,13 @@ def test_a_db_made_before_these_columns_gets_them(db: Path) -> None:
     assert old["retired_at"] is None
     _grade(db, 1, ["miss"] * ls.RETIRE_AFTER)
     assert _skill(db, 1, old["id"])["retired_at"] is not None
+
+
+def test_a_turn_from_before_bring_back_does_not_count(db: Path) -> None:
+    skill_id = _kept(db, 1)
+    turn_at = _skill(db, 1, skill_id)["updated_at"]
+    _grade(db, 1, ["miss"] * ls.RETIRE_AFTER)
+    ls.bring_back(skill_id, person_id=1, db_path=db)
+    for _ in range(ls.RETIRE_AFTER):
+        ls.note_outcome(1, [SKILL["name"]], "miss", turn_at=turn_at, db_path=db)
+    assert _skill(db, 1, skill_id)["retired_at"] is None

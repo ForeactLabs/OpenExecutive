@@ -723,8 +723,10 @@ def bring_back(skill_id: int, *, person_id: int, db_path: Path | None = None) ->
     conn = _connect(db_path)
     try:
         cur = conn.execute(
-            f"UPDATE {TABLE} SET retired_at = NULL, fine_after = 0, miss_after = 0 "  # noqa: S608
-            "WHERE id = ? AND person_id = ?", (int(skill_id), int(person_id)),
+            # updated_at moves too, so a turn from before it was brought back
+            # (graded later) doesn't count toward the fresh tally.
+            f"UPDATE {TABLE} SET retired_at = NULL, fine_after = 0, miss_after = 0, updated_at = ? "  # noqa: S608
+            "WHERE id = ? AND person_id = ?", (_now().isoformat(), int(skill_id), int(person_id)),
         )
         conn.commit()
         if not cur.rowcount:
