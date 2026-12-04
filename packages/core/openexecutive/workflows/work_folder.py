@@ -333,14 +333,19 @@ def here() -> Here:
         # it up, else whose turn it carries on. A run with none of these (the
         # Executive's own passes) is the owner's, as its files were before:
         # never the company's, which the whole team sees.
+        # A run for a contact is its team member's who set it up; one with
+        # nobody on the team behind it keeps nothing.
+        named = False
         for field in ("run_for_person_id", "set_by_person_id", "caller_person_id"):
             pid = getattr(session, field, None) if session is not None else None
             if isinstance(pid, int) and not isinstance(pid, bool):
+                named = True
                 who = levels.turn_for(SimpleNamespace(caller_person_id=pid))
                 if who.who in (levels.OWNER, levels.TEAMMATE) and who.person is not None:
                     own = owner_key(who.person.id)
                     return Here(own, (own, COMPANY), "background work", title)
-                return Here(None, (), "background work", title)
+        if named:
+            return Here(None, (), "background work", title)
         from openexecutive.people.store import find_principal_person
 
         principal = find_principal_person()

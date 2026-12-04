@@ -120,6 +120,15 @@ def test_whose_folder_a_job_uses(people: dict[int, Any]) -> None:
     finally:
         current_session.reset(token)
     # The scheduler's runs name the person in other fields.
+    # A run for a contact is the folder of who set it up; a contact's alone, none.
+    for shape, own in (({"run_for_person_id": 9, "set_by_person_id": 2}, "p2"), ({"run_for_person_id": 9}, None)):
+        token = _in_session(SimpleNamespace(unattended=True, title="For a client", **shape))
+        try:
+            with pytest.MonkeyPatch.context() as mp:
+                mp.setattr(levels, "turn_for", lambda s: levels._on_people(s.caller_person_id))
+                assert work_folder.here().own == own
+        finally:
+            current_session.reset(token)
     for shape in ({"run_for_person_id": 2}, {"set_by_person_id": 2}):
         token = _in_session(SimpleNamespace(unattended=True, title="Monday chart", **shape))
         try:
