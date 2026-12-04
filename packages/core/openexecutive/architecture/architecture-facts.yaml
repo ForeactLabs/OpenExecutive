@@ -59,7 +59,8 @@ system:
           by OPENROUTER_CATALOG_TIMEOUT_S) and again every
           OPENROUTER_CATALOG_REFRESH_S in a background task, then filters
           to: vendor prefix in OPENROUTER_CATALOG_PROVIDERS (default
-          openai, google, anthropic, meta-llama, deepseek, x-ai), "tools"
+          openai, google, anthropic, meta-llama, deepseek, x-ai, qwen,
+          moonshotai, z-ai, minimax, mistralai), "tools"
           in supported_parameters, text-only output, no ":variant" suffix
           (:free / :batch / :thinking …), paid pricing, newest
           OPENROUTER_CATALOG_PER_PROVIDER (default 6) per vendor.
