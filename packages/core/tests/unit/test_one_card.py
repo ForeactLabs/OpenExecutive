@@ -602,3 +602,34 @@ def test_an_email_watch_card_joins_the_card_of_its_mail_thread(mail_turn: Sessio
         assert other is not None and _get(other).superseded_by_alert_id is None
     finally:
         current_session.reset(token)
+
+
+def test_a_workflows_runs_are_one_card_saying_where_it_stands_now() -> None:
+    """Each run of a workflow is a new session. An hourly check that keeps
+    passing on "couldn't check" is one card, with the latest run's words,
+    not a card (or a "Then:") for every run. Another workflow's stays apart."""
+    from openexecutive.workflows.chat_tools import in_workflow
+
+    def run(workflow: str, headline: str) -> int:
+        token = current_session.set(Session())
+        try:
+            with in_workflow(workflow, None):
+                thread = one_card.chat_conversation()
+                with one_card.about(thread=thread, raised=True):
+                    alert_id = alerts_store.insert_alert(
+                        source="message", external_id=headline, severity="medium", headline=headline,
+                        body=f"{headline} body", routed_to_person_id=OWNER, topic_tags=[],
+                    )
+        finally:
+            current_session.reset(token)
+        assert alert_id is not None
+        return alert_id
+
+    first = run("Vrbo check", "Vrbo showed a bot check at 1 AM")
+    second = run("Vrbo check", "Vrbo showed a bot check at 5 AM")
+    other = run("Lease watch", "The lease came back signed")
+    assert _get(second).status == "dismissed" and _get(second).superseded_by_alert_id == first
+    card = _get(first)
+    assert card.headline == "Vrbo showed a bot check at 5 AM" and card.body == "Vrbo showed a bot check at 5 AM body"
+    assert "Then: " not in card.body
+    assert _get(other).status == "unread" and _get(other).superseded_by_alert_id is None

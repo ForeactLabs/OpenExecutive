@@ -294,6 +294,22 @@ def _turn_thread(session: Any) -> str:
 # The conversation keys of passed-on messages (:func:`chat_conversation`).
 _MESSAGE = "message:"
 _OWN_MESSAGE = "message:own:"
+_WORKFLOW = "workflow:"
+
+
+def _running_workflow() -> str:
+    """The outermost workflow this task is a step of, "" off a workflow."""
+    try:
+        from openexecutive.workflows.chat_tools import running
+
+        chain, _creator = running()
+    except Exception:  # noqa: BLE001
+        return ""
+    return chain[0] if chain else ""
+
+
+def _from_a_workflow(card: _Card) -> bool:
+    return card.thread.startswith((_MESSAGE + _WORKFLOW, _OWN_MESSAGE + _WORKFLOW))
 
 
 def chat_conversation(session: Any = None, *, own_words: bool = False) -> str:
@@ -307,14 +323,22 @@ def chat_conversation(session: Any = None, *, own_words: bool = False) -> str:
     that wins, and approving it still carries out only its held step.) A
     teammate's own messages
     (``own_words``) have a key apart from the Executive's, so the two never
-    mix even in a chat both wrote in. Empty off a turn."""
+    mix even in a chat both wrote in. A workflow's messages are one
+    conversation across its runs. Empty off a turn."""
+    prefix = _OWN_MESSAGE if own_words else _MESSAGE
+    workflow = _running_workflow()
+    if workflow:
+        # Every run of a workflow is a new session, so its runs are one
+        # conversation by the workflow: an hourly check's message joins the
+        # card its last run left open, instead of a new card each hour.
+        return f"{prefix}{_WORKFLOW}{workflow}"
     session = session if session is not None else _session()
     if session is None:
         return ""
     session_id = str(getattr(session, "session_id", "") or "").strip()
     if not session_id:
         return ""
-    return f"{_OWN_MESSAGE if own_words else _MESSAGE}{session_id}"
+    return f"{prefix}{session_id}"
 
 
 def _turn_id() -> str:
@@ -437,6 +461,9 @@ def _join(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
     closes pointing at it."""
     from openexecutive.alerts.models import SEVERITY_RANK
 
+    if not into.approve and _from_a_workflow(card) and card.thread == into.thread:
+        _restate(conn, card, into)
+        return
     survivor = conn.execute("SELECT body, needs, severity FROM alerts WHERE id = ?", (into.id,)).fetchone()
     joining = conn.execute("SELECT severity FROM alerts WHERE id = ?", (card.id,)).fetchone()
     body = _with_then(str(survivor["body"] or ""), _said(card, str(survivor["body"] or "")))
@@ -478,6 +505,24 @@ def _join(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
             (newer["headline"], newer["suggested_action"], newer["needs"], newer["question"], newer["choices"],
              into.id),
         )
+    _close(conn, card.id, into.id)
+
+
+def _restate(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
+    """A workflow's newer run says how things stand now: its words take the
+    place of the open card's, rather than adding a "Then:" for every run
+    (an hourly check blocked all night stays one short card). The card shows
+    as new again; a card that joined is never sent on its own."""
+    newer = conn.execute(
+        "SELECT headline, body, severity, needs, question, choices FROM alerts WHERE id = ?", (card.id,),
+    ).fetchone()
+    conn.execute(
+        "UPDATE alerts SET headline = ?, body = ?, severity = ?, needs = ?, question = ?, choices = ?, "
+        "action_label = '', occurrence_count = COALESCE(occurrence_count, 1) + 1, last_seen_at = ?, "
+        "status = CASE WHEN status = 'read' THEN 'unread' ELSE status END WHERE id = ?",
+        (newer["headline"], newer["body"], newer["severity"], newer["needs"], newer["question"],
+         newer["choices"], _now(), into.id),
+    )
     _close(conn, card.id, into.id)
 
 
@@ -537,6 +582,9 @@ def _same_topic(card: _Card, other: _Card, joins: int | None) -> bool:
         # The model said this is another matter: the thread doesn't join it.
         return False
     if card.thread and card.thread == other.thread and card.person and card.person == other.person:
+        return True
+    if _from_a_workflow(card) and card.thread == other.thread:
+        # A workflow's runs are no one's turn: its conversation is enough.
         return True
     return joins is not None and joins == other.id
 
