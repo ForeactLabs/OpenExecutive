@@ -304,3 +304,10 @@ def test_a_hidden_mailbox_skill_is_not_overwritten(db: Path, owner: Any, provide
     _review(db)
     assert _results(provider)[0]["status"] == "not_kept"
     assert (ls.get_skill(skill_id, person_id=owner.id, db_path=db) or {})["steps"] == SKILL["steps"]
+
+
+def test_a_pass_only_for_a_skill_offers_only_the_skill(db: Path, owner: Any, provider: _Provider) -> None:
+    _record(owner, JOB_CALLS)
+    provider.keep_how = True
+    _review(db)
+    assert _offered(provider) == {"keep_skill", "list_followups", "list_open_loops"}

@@ -1100,7 +1100,8 @@ async def _review_person(
                         # to call (orchestrator.rounds).
                         await _run_loop(session, person, turns, words, misses=missed, mail=mail,
                                         db_path=db_path, refused=refused, notes=notes, done=done, since=since,
-                                        jobs=jobs if keep_how else None)
+                                        jobs=jobs if keep_how else None,
+                                        skills_only=keep_how and not left_undone and not missed)
                         finished = True
                     finally:
                         _store_lesson_notes(turns, missed, notes, db_path=db_path,
@@ -1904,6 +1905,7 @@ async def _run_loop(
     notes: dict[int, str] | None = None,
     since: str = "",
     jobs: set[int] | None = None,
+    skills_only: bool = False,
 ) -> list[str]:
     """The tool loop; the names of the changes that went through. ``misses``
     are the numbers of the turns graded a miss: learn_lesson is offered for
@@ -1915,7 +1917,9 @@ async def _run_loop(
     them even when the pass fails part way. ``jobs``: the numbers of the
     turns that did a job worth keeping the steps of, when the grade said one
     is worth keeping or fixing; keep_skill is offered for them, and only
-    them."""
+    them. ``skills_only``: that is the only reason the pass runs (the grade
+    found no miss and nothing left undone), so only keep_skill and the read
+    tools are offered."""
     from openexecutive.orchestrator.rounds import run_rounds
     from openexecutive.providers import get_provider
 
@@ -1924,6 +1928,8 @@ async def _run_loop(
     misses = misses or set()
     jobs = jobs or set()
     tools, handlers = _tools_for(person, misses=bool(misses), mail=mail, jobs=bool(jobs))
+    if skills_only and jobs:
+        tools = [t for t in tools if t["name"] == "keep_skill" or t["name"] in _READ_TOOLS]
     offered = {t["name"] for t in tools}
     facts = _standing_facts() if person.is_principal else ""
     intro = (
