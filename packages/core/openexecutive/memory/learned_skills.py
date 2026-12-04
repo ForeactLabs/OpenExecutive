@@ -745,21 +745,31 @@ def noted_skills(calls: list[tuple[str, str]]) -> list[dict[str, Any]]:
     return out
 
 
-def _did_the_job(calls: list[tuple[str, str]]) -> bool:
-    """Whether the turn did enough to learn from: ``MIN_STEPS`` other tools,
-    or it opened one of the person's skills (and so may be updating it). A
-    failed open (no such skill) does not count."""
-    names = [name for name, _ in calls]
-    return (any(name == OPEN_TOOL and _opened(result) for name, result in calls)
-            or sum(1 for n in names if n not in _OWN_TOOLS) >= MIN_STEPS)
+def _did_the_job(calls: list[tuple[str, str]], name: str) -> bool:
+    """Whether the turn did enough to learn the skill ``name`` from:
+    ``MIN_STEPS`` other tools, or it opened that same skill (and so may be
+    updating it). A failed open, or an open of another skill, does not count."""
+    from openexecutive.memory.worked_out import same_subject
+
+    if sum(1 for n, _ in calls if n not in _OWN_TOOLS) >= MIN_STEPS:
+        return True
+    key = _key(name)
+    return any(same_subject(key, _key(opened)) for opened in _opened_names(calls))
 
 
-def _opened(result: str) -> bool:
-    try:
-        data = json.loads(result)
-    except (TypeError, ValueError):
-        return False
-    return isinstance(data, dict) and data.get("status") == "ok"
+def _opened_names(calls: list[tuple[str, str]]) -> list[str]:
+    """The names of the skills this turn opened."""
+    out: list[str] = []
+    for name, result in calls:
+        if name != OPEN_TOOL:
+            continue
+        try:
+            data = json.loads(result)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get("status") == "ok" and isinstance(data.get("name"), str):
+            out.append(data["name"])
+    return out
 
 
 def read_outside(state: Any) -> bool:
@@ -828,8 +838,8 @@ def keep_turn_skills(calls: list[tuple[str, str]] | None, *, session: Any, perso
         if not _enabled() or person_id is None or session is None or _no_speaker(session):
             return []
         calls = list(calls or [])
-        noted = noted_skills(calls)
-        if not noted or not _did_the_job(calls):
+        noted = [raw for raw in noted_skills(calls) if _did_the_job(calls, str(raw.get("name") or ""))]
+        if not noted:
             return []
         if not _their_own_turn(session, person_id):
             return []

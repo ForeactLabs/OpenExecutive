@@ -172,7 +172,7 @@ def _open_skill(tool_input: dict[str, Any]) -> str:
         from openexecutive.orchestrator import outside_content
 
         outside_content.mark_pending(outside_content.QUOTED, text)
-    return json.dumps({"status": "ok", "skill": text})
+    return json.dumps({"status": "ok", "name": skill["name"], "skill": text})
 
 
 async def handle_keep_skill(tool_input: dict[str, Any]) -> str:
