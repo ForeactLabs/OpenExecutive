@@ -322,8 +322,11 @@ _run: ContextVar[str] = ContextVar("one_card_workflow_run", default="")
 
 @contextlib.contextmanager
 def in_run(run_id: str) -> Iterator[None]:
-    """Cards written in the block come from workflow run ``run_id``."""
-    token = _run.set(str(run_id or ""))
+    """Cards written in the block come from workflow run ``run_id``. A run
+    another run started (``run_workflow`` from a step) stays part of the
+    outer run, as its messages share the outer workflow's conversation
+    (:func:`chat_conversation`): two messages of one run never restate."""
+    token = _run.set(_run.get() or str(run_id or ""))
     try:
         yield
     finally:

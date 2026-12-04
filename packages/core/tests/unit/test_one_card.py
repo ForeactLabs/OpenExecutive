@@ -805,6 +805,15 @@ def test_a_later_run_never_writes_over_what_they_worked_on(acted: str) -> None:
         assert card.suggested_action == "Retry with the office login"
 
 
+def test_a_run_started_inside_a_run_is_part_of_it() -> None:
+    with one_card.in_run("outer"):
+        with one_card.in_run("inner"):
+            assert one_card._run.get() == "outer"
+        assert one_card._run.get() == "outer"
+    with one_card.in_run("alone"):
+        assert one_card._run.get() == "alone"
+
+
 def test_a_later_run_takes_its_own_plan() -> None:
     first = _run(
         "Vrbo check", "Kissimmee house Vrbo check blocked by a bot page", suggested_action="Sign in on Vrbo",
