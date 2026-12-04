@@ -1460,6 +1460,12 @@ test("a frame inside the page is read and acted on through its own numbers, neve
   const focusFn = background.slice(background.indexOf("async function focusedFrame"), background.indexOf("async function nameOnPage"));
   // Followed from the page's own cursor down through frames inside frames…
   assert.ok(focusFn.includes("if (a && a.on_frame) {") && focusFn.includes("want = a.frame_src;"));
+  // Two frames at the same address: only the one with focus, else no answer.
+  const one = new Function("asked", `${focusFn.slice(focusFn.indexOf("const one ="), focusFn.indexOf("const bySrc"))}; return one;`);
+  assert.equal(one([{ focused: false }, { focused: true }])([0, 1]), 1);
+  assert.equal(one([{ focused: true }, { focused: true }])([0, 1]), -1);
+  assert.equal(one([{ focused: false }, { focused: false }])([0, 1]), -1);
+  assert.equal(one([])([4]), 4);
   // …else only one frame that has focus with its cursor on a box, never a pick among several.
   assert.ok(focusFn.includes("a && a.focused === true && a.on_frame !== true") && focusFn.includes("focused.length === 1"));
   assert.ok(background.includes("await focusedFrame(tabId, out.frame_src)") && background.includes("await focusedFrame(tabId, top.frame_src)"));

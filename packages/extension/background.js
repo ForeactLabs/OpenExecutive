@@ -1224,11 +1224,17 @@ async function focusedFrame(tabId, src) {
       return "";
     }
   };
+  // Only one frame may fit: two at the same address are told apart by which
+  // has focus, and still two is no answer.
+  const one = (list) => {
+    if (list.length === 1) return list[0];
+    const focused = list.filter((i) => asked[i] && asked[i].focused === true);
+    return focused.length === 1 ? focused[0] : -1;
+  };
   const bySrc = (want) => {
-    const exact = frames.findIndex((f) => f.url === want);
-    if (exact >= 0) return exact;
-    const same = frames.map((f, i) => (origin(f.url) && origin(f.url) === origin(want) ? i : -1)).filter((i) => i >= 0);
-    return same.length === 1 ? same[0] : -1;
+    const exact = frames.map((f, i) => (f.url === want ? i : -1)).filter((i) => i >= 0);
+    if (exact.length) return one(exact);
+    return one(frames.map((f, i) => (origin(f.url) && origin(f.url) === origin(want) ? i : -1)).filter((i) => i >= 0));
   };
   let want = String(src || "");
   for (let depth = 0; want && depth < 4; depth += 1) {
