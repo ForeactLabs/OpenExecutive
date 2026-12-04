@@ -30,6 +30,7 @@ from openexecutive.alerts import store as alert_store
 from openexecutive.alerts.models import PRIVATE_ALERT_TAG
 from openexecutive.alerts.store import initialize_db, insert_alert, set_status
 from openexecutive.briefing.context import render_and_trust
+from openexecutive.orchestrator import schedule_tools
 from openexecutive.orchestrator.schedule_tools import (
     current_session,
     handle_ack_alert,
@@ -110,6 +111,20 @@ def _alert(
 
 def _find(query: str, **kw) -> dict:
     return json.loads(asyncio.run(handle_find_alerts({"query": query, **kw})))
+
+
+def _capture_private_sends(monkeypatch: pytest.MonkeyPatch, status: str | None = "sent") -> list[tuple[int, str]]:
+    """Stand in for ``message_person``: what was sent privately, to whom."""
+    sent: list[tuple[int, str]] = []
+
+    async def fake(tool_input: dict, **_kw) -> str:
+        if status is None:
+            return json.dumps({"error": "no channel"})
+        sent.append((int(tool_input["person_id"]), str(tool_input["text"])))
+        return json.dumps({"status": status})
+
+    monkeypatch.setattr(schedule_tools, "message_person", fake)
+    return sent
 
 
 def _ack(alert_id: int, status: str = "ack") -> dict:
@@ -253,21 +268,48 @@ class TestTheWideningIsNotAHole:
             assert "error" in _ack(aid, "dismissed")
         assert alert_store.get_alert(aid).status == "read"
 
-    def test_the_principal_in_a_shared_thread_finds_but_cannot_clear(self, db, people):
+    def test_the_principal_in_a_shared_thread_gets_it_privately_and_cannot_clear(
+        self, db, people, monkeypatch,
+    ):
         # Slack and Discord verify the speaker, so the principal's turn in a
         # shared thread passes is_principal_on_verified_surface. The look-up
-        # runs (a look-up by someone on the team runs anywhere), but the
-        # adapters render the board only in their DM, and others in the thread
-        # write into what the model reasons over: nothing becomes clearable.
+        # runs (a look-up by someone on the team runs anywhere), but others
+        # read the thread: what it finds goes to the principal alone, and the
+        # adapters render the board only in their DM, so nothing becomes
+        # clearable.
+        sent = _capture_private_sends(monkeypatch)
         aid = _alert(db, "Wire transfer approval")
         set_status(aid, "read", db_path=db)
-        s = Session(origin_channel="slack", caller_person_id=people.principal)
+        private = _alert(db, "Wire transfer from Acme legal", topic_tags=[PRIVATE_ALERT_TAG])
+        s = Session(origin_channel="slack", session_id="slack:C123:1700.1", caller_person_id=people.principal)
         with _bind(s):
             found = _find("wire transfer")
-            assert [m["alert_id"] for m in found["matches"]] == [aid]
-            assert found["matches"][0]["can_ack"] is False
+            assert found["matches"] == []
+            assert (found["count"], found["sent_privately"]) == (2, True)
             assert "error" in _ack(aid, "dismissed")
+            assert "error" in _ack(private, "dismissed")
+        assert [person_id for person_id, _ in sent] == [people.principal]
+        assert "Wire transfer approval" in sent[0][1]
+        assert "Wire transfer from Acme legal" in sent[0][1]
         assert alert_store.get_alert(aid).status == "read"
+
+    def test_when_it_cannot_reach_them_privately_nothing_is_named(self, db, people, monkeypatch):
+        _capture_private_sends(monkeypatch, status=None)
+        _alert(db, "Wire transfer approval")
+        s = Session(from_web_chat=True, shared_chat=True, caller_person_id=people.teammate)
+        with _bind(s):
+            found = _find("wire transfer")
+        assert found["matches"] == []
+        assert found["sent_privately"] is False
+
+    def test_in_their_own_direct_messages_the_answer_comes_back_there(self, db, people, monkeypatch):
+        sent = _capture_private_sends(monkeypatch)
+        aid = _alert(db, "Wire transfer approval")
+        s = Session(origin_channel="slack", session_id="slack:dm:U1", caller_person_id=people.teammate)
+        with _bind(s):
+            found = _find("wire transfer")
+        assert [m["alert_id"] for m in found["matches"]] == [aid]
+        assert sent == []
 
     def test_a_teammate_in_the_web_app_finds_what_they_may_see(self, db, people):
         aid = _alert(db, "Wire transfer approval")
@@ -281,12 +323,13 @@ class TestTheWideningIsNotAHole:
             assert "error" in _ack(aid, "dismissed")
         assert alert_store.get_alert(aid).status == "read"
 
-    @pytest.mark.parametrize("where", ["teammate web", "principal shared thread", "unattended"])
-    def test_a_private_item_shows_only_where_the_principals_board_does(self, db, people, where):
+    @pytest.mark.parametrize("where", ["teammate web", "teammate shared thread", "unattended"])
+    def test_the_principals_private_item_never_reaches_anyone_else(self, db, people, where, monkeypatch):
+        sent = _capture_private_sends(monkeypatch)
         aid = _alert(db, "Wire transfer from Acme legal", topic_tags=[PRIVATE_ALERT_TAG])
         s = {
             "teammate web": Session(from_web_chat=True, caller_person_id=people.teammate),
-            "principal shared thread": Session(origin_channel="slack", caller_person_id=people.principal),
+            "teammate shared thread": Session(origin_channel="slack", caller_person_id=people.teammate),
             "unattended": Session(from_web_chat=True, caller_person_id=people.principal, unattended=True),
         }[where]
         if where == "teammate web":
@@ -294,13 +337,16 @@ class TestTheWideningIsNotAHole:
         with _bind(s):
             assert _find("wire transfer")["matches"] == []
             assert "error" in _ack(aid, "dismissed")
+        assert sent == []
 
     def test_an_unattended_run_with_the_principals_identity_cannot_clear(self, db, people):
         s = Session(from_web_chat=True, caller_person_id=people.principal, unattended=True)
         s.principal_board_shown = True
         aid = _alert(db, "Wire transfer approval")
         with _bind(s):
-            assert all(m["can_ack"] is False for m in _find("wire transfer")["matches"])
+            # Its output may go to someone else: no one is asking, so it
+            # finds nothing.
+            assert _find("wire transfer")["matches"] == []
             assert "error" in _ack(aid, "dismissed")
 
     def test_the_next_turn_starts_without_last_turns_finds(self, db, session):

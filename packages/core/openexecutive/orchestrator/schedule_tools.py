@@ -709,7 +709,9 @@ FIND_ALERTS_TOOL: dict[str, Any] = {
         "the board shows. Searches headline and body across every status and "
         "returns each match's alert_id, headline, status and can_ack.\n"
         "Works wherever someone on the team asks: they see only the items "
-        "that are theirs to see. Items can be cleared (can_ack) only in the "
+        "that are theirs to see, and where others can read the conversation "
+        "what it finds is sent to the person asking privately (the result "
+        "says sent_privately; then say only that). Items can be cleared (can_ack) only in the "
         "principal's own conversation with you (the web app, or their direct "
         "messages).\n"
         "When the principal asks you to approve or dismiss such an item, call this "
@@ -2858,8 +2860,9 @@ async def handle_find_alerts(tool_input: dict[str, Any]) -> str:
 
     - Made ackable only where the principal's own board was shown this turn
       (`_may_search_alerts`). Everywhere else it is a look-up only: someone on
-      the team sees what `visible_alert` shows them, a turn with no one on
-      the team asking sees nothing, and an empty `trusted_alert_ids` is how
+      the team sees what `visible_alert` shows them (sent to them alone
+      where others read the conversation), a turn with no one on the team
+      asking, or an unattended run, sees nothing, and an empty `trusted_alert_ids` is how
       those turns refuse every ack — every `Session` starts with one, so
       "widen if a set exists" would have let any of them find-then-ack
       anything.
@@ -2913,18 +2916,25 @@ async def handle_find_alerts(tool_input: dict[str, Any]) -> str:
     from openexecutive.orchestrator.artifact_records import current_viewer
 
     viewer = current_viewer()
-    if getattr(viewer, "person_id", None) is None and not board:
-        # No one on the team is asking (a shared surface, an outside sender):
-        # there is no one whose items these are, so privacy hides them all.
+    asker = getattr(viewer, "person_id", None)
+    if not board and (asker is None or getattr(session, "unattended", False) is True):
+        # No one on the team is asking (an outside sender, a scheduled or
+        # workflow run whose output may go to someone else): there is no one
+        # whose items these are, so privacy hides them all.
         matches = []
-    if not board:
-        # The principal's private items show only where their own board does
-        # (``render_and_trust``: their own conversation, not a shared one).
+    if not board and not getattr(viewer, "is_principal", False):
+        # The principal's private items are theirs alone.
         from openexecutive.alerts.models import is_private_alert
 
         matches = [a for a in matches if not is_private_alert(a)]
     own = own_chat.readers(matches)  # once for the list, not once per card
     matches = [a for a in matches if visible_alert(a, viewer, own_chat_readers=own)]
+
+    if matches and not board and asker is not None and not _conversation_is_theirs(session):
+        # Others read this conversation (a shared thread or chat, a call, an
+        # email with more people on it): what was found goes to the person
+        # asking alone, and the reply here only says so.
+        return await _send_found_privately(int(asker), query, matches)
 
     found: set[int] = session.found_alert_ids if board else set()
     trusted: set[int] = session.trusted_alert_ids if board else set()
@@ -2962,6 +2972,62 @@ async def handle_find_alerts(tool_input: dict[str, Any]) -> str:
             "their next message, or to use the briefing page."
         )
     return json.dumps(result)
+
+
+def _conversation_is_theirs(session: Any) -> bool:
+    """Whether only the person asking reads this conversation
+    (``delegation.settings.private_conversation``). Fails closed: shared."""
+    try:
+        from openexecutive.delegation.settings import private_conversation
+
+        if session is None:
+            return False
+        return getattr(session, "from_cli", False) is True or private_conversation(session)
+    except Exception:
+        logger.warning("find_alerts: could not tell who reads this conversation", exc_info=True)
+        return False
+
+
+async def _send_found_privately(person_id: int, query: str, matches: list[Any]) -> str:
+    """Send what ``find_alerts`` found to ``person_id`` alone
+    (``message_person``), and tell the model only that it went."""
+    lines = [f"What I found on your briefing list for \"{query}\":"]
+    for a in matches:
+        status = "" if a.status in ("unread", "read") else f" ({a.status})"
+        lines.append(f"- {' '.join(str(a.headline or '').split())}{status}")
+    from openexecutive.memory.episodic import BRIEF_DELIVERY_KIND
+
+    # Like a brief to its reader: the send is no news for the activity feed,
+    # which others read.
+    with recorded_as(BRIEF_DELIVERY_KIND):
+        result = await message_person({"person_id": person_id, "text": "\n".join(lines)})
+    try:
+        sent = json.loads(result).get("status")
+    except (ValueError, TypeError, AttributeError):
+        sent = None
+    if sent in ("sent", "held", "alerted"):
+        return json.dumps({
+            "query": query,
+            "count": len(matches),
+            "matches": [],
+            "sent_privately": True,
+            "note": (
+                "Others can read this conversation, so what was found was sent "
+                "to the person asking privately. Tell them you sent it to them "
+                "privately, and don't name any of it here."
+            ),
+        })
+    return json.dumps({
+        "query": query,
+        "count": len(matches),
+        "matches": [],
+        "sent_privately": False,
+        "note": (
+            "Others can read this conversation, and it could not be sent to the "
+            "person asking privately. Don't name any of it here; tell them "
+            "to ask you in their own chat with you."
+        ),
+    })
 
 
 async def handle_ack_alert(tool_input: dict[str, Any]) -> str:
