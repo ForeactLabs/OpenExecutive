@@ -129,6 +129,16 @@ def test_a_past_due_note_counts_as_asked_only_when_the_brief_asked_it(roster: Si
     assert hb.asked_told(block, dict(block.asked), "**Do today** 1. Sign the lease.") == block.asked
 
 
+def test_asked_notes_do_not_take_the_places_of_ones_to_show(roster: SimpleNamespace) -> None:
+    for i in range(hb.MAX_LINES):
+        _note(roster.owner, f"old thing {i} goes out", due=TODAY - timedelta(days=2 + i % 5))
+    _note(roster.owner, "the price list goes to Dana", due=TODAY)
+    told = dict(hb.due_soon_block(roster.owner, TODAY).asked)
+    assert len(told) == hb.MAX_LINES
+    later = hb.due_soon_block(roster.owner, TODAY, told)
+    assert "price list" in later.text and "old thing" not in later.text
+
+
 def test_an_asked_note_alone_makes_no_block_and_stays_asked(roster: SimpleNamespace) -> None:
     _note(roster.owner, "the deck goes over Monday", due=TODAY - timedelta(days=3))
     first = hb.due_soon_block(roster.owner, TODAY)
@@ -249,6 +259,35 @@ def test_a_note_falling_due_unsuppresses_an_unchanged_brief(
     assert _result(asyncio.run(_brief(delivered=True)))["suppressed"] is True
     _note(roster.owner, "the price list goes to Dana", due=TODAY)
     assert _result(asyncio.run(_brief(delivered=True)))["suppressed"] is False
+
+
+def test_the_delivered_brief_asks_a_past_due_note_once(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.briefing import brief_items
+
+    calls: list[dict[str, object]] = []
+
+    async def _synth(**kw: object) -> str:
+        calls.append(kw)
+        return "**Do today**\n1. Did you walk Alex through the costs? It was due on the 1st."
+
+    monkeypatch.setattr(briefing_narrative, "synthesize_briefing_narrative", _synth)
+    _keep(roster.owner)
+    _note(roster.owner, "I'll walk through the costs with Alex on our daily", due=TODAY - timedelta(days=3))
+
+    first = asyncio.run(_brief(delivered=True, force=True))
+    assert "ask the reader if they did it" in str(calls[-1]["rendered_context"])
+    told = [e.data for e in first if e.type == "result"][-1]["brief_items"]
+    asked = [k for k in told if k.startswith(hb.ASKED_PREFIX)]
+    assert len(asked) == 1
+    # What the scheduler records once the brief is delivered.
+    brief_items.record("principal_brief_morning", told)
+
+    second = asyncio.run(_brief(delivered=True, force=True))
+    assert "walk through the costs" not in str(calls[-1]["rendered_context"])
+    # Still kept as asked, so a third brief leaves it out too.
+    assert asked[0] in [e.data for e in second if e.type == "result"][-1]["brief_items"]
 
 
 def test_both_brief_prompts_say_how_to_use_the_notes() -> None:

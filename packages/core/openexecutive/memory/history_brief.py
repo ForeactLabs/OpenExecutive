@@ -156,7 +156,9 @@ def due_soon_block(person_id: int, today: date, told: dict[str, str] | None = No
 
     notes = due_notes(
         person_id, start=today - timedelta(days=OVERDUE_DAYS), end=today + timedelta(days=AHEAD_DAYS),
-        kinds=DUE_KINDS, limit=MAX_LINES,
+        # Past the block's limit: notes already asked are left out below,
+        # and must not take the places of the ones still to show.
+        kinds=DUE_KINDS, limit=MAX_LINES * 4,
     )
     if not notes:
         return NotesBlock()
@@ -179,12 +181,17 @@ def due_soon_block(person_id: int, today: date, told: dict[str, str] | None = No
             # through the costs on our daily tomorrow", five days on, became
             # today's meeting, then "Ask Rufus whether..." every morning).
             key = asked_key(note.id)
-            asked[key] = "asked"
             if key in told:
+                asked[key] = "asked"
                 continue
+            if len(keys) >= MAX_LINES:
+                continue
+            asked[key] = "asked"
             asking[key] = note.corrected if note.correction else note.quote
             state = "ask"
             lead = f"past its date ({due}), ask the reader if they did it: "
+        if len(keys) >= MAX_LINES:
+            continue
         lines.append(_marked_line(note, lead))
         keys.append((note.id, state))
     if not keys:
