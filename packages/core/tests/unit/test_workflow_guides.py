@@ -319,7 +319,7 @@ def test_a_company_keeps_following_its_own_playbook(
         "customizes_builtin: true\n---\n\n# Our board deck\n\nTen slides.\n",
     )
     _write(company / "skills" / ".hidden.yaml", "hidden: [weekly-review]\n")
-    _write(company / "skills" / "general" / "our-own.md", "# Ours\n")
+    _write(company / "skills" / "general" / "our-own.md", "---\nname: our-own\ndescription: d\n---\n\n# Ours\n")
     rp.move_company_playbooks(company)
 
     assert guides.load_guide("board-prep-deck") == "# Our board deck\n\nTen slides."
@@ -344,7 +344,7 @@ def test_a_playbook_that_cannot_be_removed_is_not_copied_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     company = tmp_path / "company"
-    _write(company / "skills" / "general" / "a.md", "# A\n")
+    _write(company / "skills" / "general" / "a.md", "---\nname: a\ndescription: d\n---\n\n# A\n")
 
     def stuck(self: Path, missing_ok: bool = False) -> None:
         raise PermissionError("read-only")
@@ -378,7 +378,7 @@ async def test_a_saved_step_keeps_following_the_companys_own_playbook(
     monkeypatch.setattr(
         config, "get_settings", lambda: SimpleNamespace(company_profile_path=company / "profile.yaml")
     )
-    _write(company / "skills" / "sales" / "our-own-thing.md", "# Our QBR\n\nPre-read first.\n")
+    _write(company / "skills" / "sales" / "our-own-thing.md", "---\nname: our-own-thing\ndescription: d\n---\n\n# Our QBR\n\nPre-read first.\n")
     rp.move_company_playbooks(company)
     calls, events = await _run_dyn(monkeypatch, "our-own-thing")
     assert calls[0]["query"] == "Analyze pricing.\n\nFollow this guide:\n\n# Our QBR\n\nPre-read first."
@@ -425,7 +425,7 @@ def test_the_record_is_written_before_a_playbook_goes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     company = tmp_path / "company"
-    _write(company / "skills" / "board" / "board-prep-deck.md", "# Our board deck\n")
+    _write(company / "skills" / "board" / "board-prep-deck.md", "---\nname: board-prep-deck\ndescription: d\n---\n\n# Our board deck\n")
     real_unlink = Path.unlink
 
     def stopped(self: Path, missing_ok: bool = False) -> None:
@@ -457,8 +457,8 @@ def test_a_step_with_only_retired_lookups_does_not_save() -> None:
 
 def test_a_removed_document_is_no_longer_followed(tmp_path: Path) -> None:
     company = tmp_path / "company"
-    _write(company / "skills" / "general" / "weekly-review.md", "# Ours\n")
-    _write(company / "skills" / "general" / "our-own.md", "# Own\n")
+    _write(company / "skills" / "general" / "weekly-review.md", "---\nname: weekly-review\ndescription: d\n---\n\n# Ours\n")
+    _write(company / "skills" / "general" / "our-own.md", "---\nname: our-own\ndescription: d\n---\n\n# Own\n")
     rp.move_company_playbooks(company)
     docs = company / "docs"
     rp.forget_document(docs, "weekly-review.md")
@@ -507,3 +507,20 @@ def test_a_guide_in_review_or_rejected_is_not_followed(
         lambda self, ct: {(path.parent.name, path.name)},
     )
     assert guides.load_guide("monthly-business-review") == ""
+
+
+def test_only_a_playbook_that_took_effect_is_followed(tmp_path: Path) -> None:
+    company = tmp_path / "company"
+    # A half-finished edit with a broken header never took effect.
+    _write(company / "skills" / "board" / "board-prep-deck.md", "---\nname: [oops\n---\n\n# Draft\n")
+    # Two of one name: the first in order was the one used.
+    _write(company / "skills" / "finance" / "foo.md", "---\nname: foo\ndescription: d\n---\n\n# First\n")
+    _write(company / "skills" / "strategy" / "foo.md", "---\nname: foo\ndescription: d\n---\n\n# Second\n")
+    rp.move_company_playbooks(company)
+    docs = company / "docs"
+    # Nothing is lost: each is kept as a document.
+    assert sorted(p.name for p in docs.glob("*.md")) == [
+        "board-prep-deck.md", "foo-playbook.md", "foo.md"
+    ]
+    assert rp.read_record(docs)["followed"] == {"foo": "foo.md"}
+    assert (docs / "foo.md").read_text().startswith("# First")

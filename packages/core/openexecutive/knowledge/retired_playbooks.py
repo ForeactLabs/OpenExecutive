@@ -111,6 +111,19 @@ def _as_document(name: str, text: str) -> str:
     return text + "\n"
 
 
+def _took_effect(text: str) -> bool:
+    """True when the playbook's header block parsed, as it had to for the
+    playbook to be used at all."""
+    match = _FRONTMATTER.match(text)
+    if not match:
+        return False
+    try:
+        meta = yaml.safe_load(match.group(1))
+    except yaml.YAMLError:
+        return False
+    return isinstance(meta, dict) and isinstance(meta.get("name"), str)
+
+
 def _target(docs_dir: Path, stem: str, text: str) -> tuple[Path, bool]:
     """Where `stem`'s document goes: `stem`.md, or the first free
     `stem`-playbook[-N].md. True when one of those already holds `text` (an
@@ -151,7 +164,8 @@ def move_company_playbooks(company_dir: Path) -> list[Path]:
         if path.name.startswith(".") or path.is_symlink():
             continue
         try:
-            document = _as_document(path.stem, path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
+            document = _as_document(path.stem, text)
             target, already = _target(docs_dir, path.stem, document)
             if not already:
                 target.write_text(document, encoding="utf-8")
@@ -159,8 +173,12 @@ def move_company_playbooks(company_dir: Path) -> list[Path]:
             # changed, or a custom step naming its own) keep following this.
             # Recorded before the playbook goes, so a boot stopped right
             # here still follows the company's version next time.
-            record["followed"][path.stem] = target.name
-            _write_record(docs_dir, record)
+            # Only one that took effect before: a playbook whose header
+            # parsed, and the first of that name. Any other is still kept as
+            # a document, but followed nothing then and follows nothing now.
+            if _took_effect(text) and path.stem not in record["followed"]:
+                record["followed"][path.stem] = target.name
+                _write_record(docs_dir, record)
             path.unlink()
             written.append(target)
         except Exception:
