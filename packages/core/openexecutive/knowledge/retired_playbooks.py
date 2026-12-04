@@ -73,7 +73,8 @@ def move_company_playbooks(company_dir: Path) -> list[Path]:
     written: list[Path] = []
     left = 0
     for path in sorted(skills_dir.rglob("*.md")):
-        if path.name.startswith("."):
+        # A link is not a playbook the company wrote: never read through one.
+        if path.name.startswith(".") or path.is_symlink():
             continue
         try:
             text = path.read_text(encoding="utf-8")

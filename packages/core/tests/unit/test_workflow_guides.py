@@ -247,3 +247,14 @@ def test_retire_playbooks_drops_the_old_index(tmp_path: Path) -> None:
     assert not store.collection_exists(rp.OLD_COLLECTION)
     # Nothing to drop the second time.
     assert rp.retire_playbooks(store, tmp_path / "company") == 0
+
+
+def test_a_link_in_the_playbooks_folder_is_never_read(tmp_path: Path) -> None:
+    company = tmp_path / "company"
+    secret = tmp_path / "elsewhere.md"
+    secret.write_text("not a playbook\n", encoding="utf-8")
+    (company / "skills" / "general").mkdir(parents=True)
+    (company / "skills" / "general" / "linked.md").symlink_to(secret)
+    assert rp.move_company_playbooks(company) == []
+    assert not (company / "docs" / "linked.md").exists()
+    assert secret.read_text() == "not a playbook\n"
