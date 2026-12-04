@@ -779,6 +779,27 @@ def test_one_persons_own_words_from_a_later_run_still_restate() -> None:
     assert _get(later).superseded_by_alert_id == first
 
 
+def test_a_runs_end_message_after_its_step_message_tells_them_once() -> None:
+    """Each hourly run messages from a step and again as it ends: the step
+    message restates the card and tells them; the end message adds nothing."""
+    first = _run("Vrbo check", "Vrbo check: blocked by bot page", run="run-1")
+    _seen(first)
+    step = _run("Vrbo check", "Vrbo check: payout blocked by bot page", run="run-2")
+    assert _get(first).headline == "Vrbo check: payout blocked by bot page"
+    assert not one_card.quiet(_get(step), _get(first))
+    end = _run("Vrbo check", "Vrbo check: still blocked by bot page", run="run-2")
+    assert "Then: " in _get(first).body
+    assert one_card.quiet(_get(end), _get(first))
+
+
+def test_a_runs_end_message_with_news_tells_them() -> None:
+    first = _run("Vrbo check", "Vrbo check: blocked by bot page", run="run-1")
+    _seen(first)
+    _run("Vrbo check", "Vrbo check: still blocked by bot page", run="run-2")
+    end = _run("Vrbo check", "Vrbo check: blocked by bot page, booking cancelled", run="run-2")
+    assert not one_card.quiet(_get(end), _get(first))
+
+
 def test_a_new_number_on_the_same_matter_tells_them() -> None:
     first = _run("Vrbo check", "Kissimmee house Vrbo check: payout failed")
     _seen(first)

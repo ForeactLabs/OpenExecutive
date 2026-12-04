@@ -627,7 +627,10 @@ def _join(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
     severity = max(
         (str(survivor["severity"]), str(joining["severity"])), key=lambda sev: SEVERITY_RANK.get(sev, 0),
     )
-    if into.status == "unread" and card.run and into.run and card.run != into.run:
+    # An unopened card was told about when it came or was last restated,
+    # by this run or an earlier one (a run's step message, then its
+    # end-of-run message); saying it again need not tell them again.
+    if into.status == "unread" and card.run and into.run:
         _note_nothing_new(conn, card, into)
     # Text the reader hasn't seen makes an opened card new again. Holding
     # more than its own step, its button no longer names just one.
@@ -782,16 +785,10 @@ def quiet(joined: Any, survivor: Any, *, db_path: Path | None = None) -> bool:
     if not mine["nothing_new"]:
         # New words ("failed" after "completed") are news: they are told.
         return False
-    if earlier == run:
-        # Restated: the card took this run's id and now says what it said
-        # (a "Then:" from the same run keeps the older text above).
-        return (
-            str(survivor.headline or "") == str(joined.headline or "")
-            and str(survivor.body or "") == str(joined.body or "")
-        )
-    # Not yet opened, so added as "Then:": they were told about this matter
-    # when the card came and haven't looked since, so a later run saying it
-    # again (overnight, hourly) waits there without telling them again.
+    # Either it restated a card they had seen, or it was added as "Then:" to
+    # one they haven't opened since they were told about it (by an earlier
+    # run, or by this run's own earlier message): saying it again (overnight,
+    # hourly) waits there without telling them again.
     return bool(earlier)
 
 
