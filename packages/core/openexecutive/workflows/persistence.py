@@ -44,8 +44,8 @@ Private text
 ------------
 A run that drew on what is private to the principal (the principal's own
 briefs) keeps ``PRIVATE_RUN_ARTIFACT`` in ``artifact``, which everyone's reads
-see, and its full text in ``private_run_artifacts``, which only the
-principal's own reads open (``orchestrator.artifact_records``).
+see, and its full text in ``private_run_artifacts``, which the principal's
+own view opens (``orchestrator.artifact_records``).
 """
 from __future__ import annotations
 
@@ -193,7 +193,7 @@ def keep_private_artifact(
     run_id: str, artifact: str, *, private_to_principal: bool, db_path: Path | None = None
 ) -> None:
     """Keep the full text of a run that drew on what is private to the
-    principal, for the principal alone (``private_artifact``): the shared
+    principal, for the principal's own view (``private_artifact``): the shared
     history holds ``PRIVATE_RUN_ARTIFACT`` in its place. Nothing for any
     other run."""
     if not (private_to_principal and artifact):
@@ -209,7 +209,7 @@ def keep_private_artifact(
 
 def private_artifact(run_id: str, db_path: Path | None = None) -> str | None:
     """The full text ``keep_private_artifact`` kept for ``run_id``, or None.
-    Only the principal's own reads use it."""
+    ``orchestrator.artifact_records`` reads it for the principal's own view."""
     if not _resolve(db_path).exists():
         return None
     with _get_conn(_resolve(db_path)) as conn:
