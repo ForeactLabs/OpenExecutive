@@ -168,7 +168,8 @@ async function closeTabsOf(key) {
     for (const t of gone) await chrome.tabs.remove(t.id).catch(() => undefined);
   });
   // Still there (a step opened another tab in it meanwhile): a later close is the person's.
-  if (ownId !== null && (await chrome.windows.get(ownId).catch(() => null))) {
+  // (A window that lost its last tab may still answer while Chrome closes it: only one with tabs left counts.)
+  if (ownId !== null && (await chrome.tabs.query({ windowId: ownId }).catch(() => [])).length > 0) {
     const { ownTidied } = await chrome.storage.session.get("ownTidied");
     if (ownTidied === ownId) await chrome.storage.session.set({ ownTidied: null });
   }
