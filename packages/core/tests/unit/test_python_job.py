@@ -166,6 +166,9 @@ def test_the_team_and_their_background_work_get_the_tool() -> None:
     # The rest of the set stays withheld from unattended runs.
     assert "load_mcp_server" in principal_only_withheld(SimpleNamespace(unattended=True))
     assert python_job.TOOL_NAME in principal_only_withheld(SimpleNamespace(unattended=True, from_host=True))
+    # Where others' words drive the run, it stays withheld.
+    for driven in ({"shared_chat": True}, {"others_spoke_last": True}, {"sender_off_team": True}):
+        assert python_job.TOOL_NAME in principal_only_withheld(SimpleNamespace(unattended=True, **driven))
     assert chat_tools.label(python_job.TOOL_NAME) == chat_tools.USE
     assert chat_tools.TIMEOUT_S[python_job.TOOL_NAME] > 900
     # No network, so a turn that read the owner's mail still works on its files.

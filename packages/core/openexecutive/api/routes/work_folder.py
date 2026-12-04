@@ -77,7 +77,10 @@ async def remove_work_file(scope: str, name: str, request: Request) -> dict[str,
         raise HTTPException(status_code=404, detail="No such file.")
     from openexecutive.audit import log_event
 
-    log_event("work_folder_remove", f"Removed {name} from the {scope} work folder")
+    await asyncio.to_thread(
+        log_event, "work_folder_remove", f"Removed {name} from the {scope} work folder",
+        details={"scope": scope, "name": name, "by": owner if scope == "yours" else work_folder.caller_owner(request)},
+    )
     return {"removed": True}
 
 

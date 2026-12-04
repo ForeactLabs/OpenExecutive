@@ -280,7 +280,14 @@ def principal_only_withheld(session: Any) -> frozenset[str]:
     # these too, and Approvals decides what runs (orchestrator.levels).
     if getattr(session, "from_host", False) is not True and _teammate_speaking(session):
         return frozenset()
-    if getattr(session, "unattended", False) is True and getattr(session, "from_host", False) is not True:
+    if (
+        getattr(session, "unattended", False) is True
+        and getattr(session, "from_host", False) is not True
+        # Others' words drive these, as on a shared chat's attended turn.
+        and getattr(session, "shared_chat", False) is not True
+        and getattr(session, "others_spoke_last", False) is not True
+        and getattr(session, "sender_off_team", False) is not True
+    ):
         return PRINCIPAL_ONLY_TOOLS - UNATTENDED_OFFERED
     return PRINCIPAL_ONLY_TOOLS
 
