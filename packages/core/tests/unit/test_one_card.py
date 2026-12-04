@@ -825,6 +825,13 @@ def test_a_graver_later_run_tells_them(opened: bool) -> None:
     assert not one_card.quiet(_get(later), _get(first))
 
 
+def test_a_later_run_with_no_words_to_go_by_tells_them() -> None:
+    failed = _run("Daily watch", "Backup failed")
+    later = _run("Daily watch", "All OK", joins=failed)
+    assert _get(later).superseded_by_alert_id == failed
+    assert not one_card.quiet(_get(later), _get(failed))
+
+
 def test_a_later_run_takes_its_own_plan() -> None:
     first = _run(
         "Vrbo check", "Kissimmee house Vrbo check blocked by a bot page", suggested_action="Sign in on Vrbo",
