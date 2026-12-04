@@ -2972,6 +2972,13 @@ async def handle_find_alerts(tool_input: dict[str, Any]) -> str:
             for a in matches
         ],
     }
+    if not asking:
+        # Not "nothing matches": no one it could answer for was proven here.
+        result["note"] = (
+            "It isn't known who is asking here, so no briefing items can be "
+            "shown. Suggest they ask in their own chat with you, or look at "
+            "their briefing page."
+        )
     if capped:
         result["note"] = (
             f"Only {_FIND_ALERTS_MAX_PER_TURN} items can be made clearable per "
@@ -3017,10 +3024,14 @@ def _conversation_is_theirs(session: Any) -> bool:
 async def _send_found_privately(person_id: int, query: str, matches: list[Any]) -> str:
     """Send what ``find_alerts`` found to ``person_id`` alone
     (``message_person``), and tell the model only that it went."""
+    # The query is the model's, which others in the conversation may have
+    # steered: only a short echo of it goes into a message in our voice.
+    asked = " ".join(query.split())
+    asked = asked if len(asked) <= 60 else asked[:59].rstrip() + "…"
     if not matches:
-        lines = [f"Nothing on your briefing list matches \"{query}\"."]
+        lines = [f"Nothing on your briefing list matches \"{asked}\"."]
     else:
-        lines = [f"What I found on your briefing list for \"{query}\":"]
+        lines = [f"What I found on your briefing list for \"{asked}\":"]
     for a in matches:
         status = "" if a.status in ("unread", "read") else f" ({a.status})"
         lines.append(f"- {' '.join(str(a.headline or '').split())}{status}")
