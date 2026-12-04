@@ -562,6 +562,25 @@ def test_the_memory_page_undo_names_the_change_it_showed(client: TestClient, ids
     assert res.status_code == 200 and res.json()["skill"]["check"].startswith("Billing shows")
 
 
+def test_an_edit_never_overwrites_an_update_it_did_not_see(client: TestClient, ids: dict[str, int]) -> None:
+    me = ids["principal"]
+    sid = _save(me)
+    shown = ls.changes_for(sid, person_id=me)[0]["id"]
+    # The Executive updates it from a chat while the editor is open.
+    newer = ls.check_skill(_raw(steps=["Go to Account then Billing"]))
+    assert newer is not None
+    ls.save_skill(me, newer)
+    res = client.patch(f"/memories/skills/{sid}?expected={shown}", json={"name": "Pay the electric bill"},
+                       headers=OWNER)
+    assert res.status_code == 409 and res.json()["detail"]["code"] == "changed_since"
+    kept = ls.get_skill(sid, person_id=me)
+    assert kept is not None and kept["steps"] == ["Go to Account then Billing"]
+    latest = ls.changes_for(sid, person_id=me)[0]["id"]
+    res = client.patch(f"/memories/skills/{sid}?expected={latest}", json={"name": "Pay the electric bill"},
+                       headers=OWNER)
+    assert res.status_code == 200 and res.json()["name"] == "Pay the electric bill"
+
+
 def test_undo_never_brings_back_a_name_another_skill_has_now(client: TestClient, ids: dict[str, int]) -> None:
     me = ids["principal"]
     first = _save(me)

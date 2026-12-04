@@ -8402,8 +8402,11 @@ export async function getLearnedSkill(id: number): Promise<LearnedSkill> {
   return res.json();
 }
 
-export async function editLearnedSkill(id: number, patch: LearnedSkillEdit): Promise<LearnedSkill> {
-  const res = await fetch(`${API_BASE}/memories/skills/${id}`, {
+/** Save the person's edit. `expected`: the newest change the editor showed,
+ *  refused (409) when a newer one came in. */
+export async function editLearnedSkill(id: number, patch: LearnedSkillEdit, expected?: number): Promise<LearnedSkill> {
+  const query = expected === undefined ? "" : `?expected=${expected}`;
+  const res = await fetch(`${API_BASE}/memories/skills/${id}${query}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),

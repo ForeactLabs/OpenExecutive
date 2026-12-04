@@ -400,11 +400,13 @@ def forget_skill(skill_id: int, *, person_id: int, db_path: Path | None = None) 
         conn.close()
 
 
-def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any],
+def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any], expected: int | None = None,
                db_path: Path | None = None) -> dict[str, Any] | None:
     """Change one of ``person_id``'s own skills to their wording. None when
     it isn't theirs; ``ValueError`` when the result isn't a skill that could
-    be kept (``check_skill``). Kept as a change, so it can be undone."""
+    be kept (``check_skill``). Kept as a change, so it can be undone.
+    ``expected``: the newest change the editor showed, else ``ChangedSince``,
+    so an edit never overwrites an update it didn't see."""
     current = get_skill(skill_id, person_id=person_id, db_path=db_path)
     if current is None:
         return None
@@ -434,11 +436,19 @@ def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any],
             raise ValueError("You already have one by that name. Pick another name, or remove that one first.")
     conn = _connect(db_path)
     try:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(f"SELECT * FROM {TABLE} WHERE id = ? AND person_id = ?",  # noqa: S608
                            (int(skill_id), int(person_id))).fetchone()
         if row is None:
             # Removed since it was read (another tab, an undo, the limit).
+            conn.rollback()
             return None
+        if expected is not None:
+            last = conn.execute(f"SELECT MAX(id) AS id FROM {CHANGES} WHERE skill_id = ?",  # noqa: S608
+                                (int(skill_id),)).fetchone()
+            if last is None or last["id"] is None or int(last["id"]) != int(expected):
+                conn.rollback()
+                raise ChangedSince(skill_id)
         conn.execute(
             f"UPDATE {TABLE} SET name = ?, name_key = ?, when_to_use = ?, steps = ?, watch_out = ?, "  # noqa: S608
             "check_text = ?, updated_at = ? WHERE id = ? AND person_id = ?",

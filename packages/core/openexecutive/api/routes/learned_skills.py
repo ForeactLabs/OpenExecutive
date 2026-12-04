@@ -105,12 +105,18 @@ async def learned_skill_md(request: Request, skill_id: int) -> PlainTextResponse
 
 
 @router.patch("/memories/skills/{skill_id}", response_model=SkillOut)
-async def edit_learned_skill(request: Request, skill_id: int, body: SkillEdit) -> SkillOut:
+async def edit_learned_skill(request: Request, skill_id: int, body: SkillEdit,
+                             expected: int | None = None) -> SkillOut:
+    """``expected``: the newest change the editor showed; 409 when a newer
+    one came in, so the edit never overwrites it."""
     person = _caller(request)
     assert person.id is not None
     try:
         row = learned_skills.edit_skill(skill_id, person_id=person.id,
-                                        changes=body.model_dump(exclude_none=True))
+                                        changes=body.model_dump(exclude_none=True), expected=expected)
+    except learned_skills.ChangedSince:
+        raise _refuse(409, "changed_since", "It has changed since you opened it. Cancel, then edit it again "
+                      "to see the latest.") from None
     except ValueError as exc:
         raise _refuse(422, "not_allowed", str(exc)) from None
     if row is None:

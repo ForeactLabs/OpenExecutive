@@ -302,7 +302,7 @@ function SkillEditor({
           steps: linesOf(steps),
           watch_out: linesOf(watch),
           check: check.trim(),
-        }),
+        }, skill.changes?.[0]?.id),
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't save that change.");
