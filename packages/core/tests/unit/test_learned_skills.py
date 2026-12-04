@@ -516,3 +516,14 @@ def test_an_edit_with_too_many_steps_says_so_rather_than_cutting_them() -> None:
     with pytest.raises(ValueError, match="6 things to watch out for"):
         ls.edit_skill(sid, person_id=1, changes={"watch_out": [f"Watch item {n}" for n in range(7)]})
     assert len(ls.get_skill(sid, person_id=1)["steps"]) == 4  # type: ignore[index]
+
+
+def test_a_keep_past_the_turns_limit_hears_it_is_not_kept(own_turn: None) -> None:
+    from openexecutive.audit.context import set_turn
+
+    with set_turn(session_id="s1", turn_id="t-limit"):
+        first = _run(tools.handle_keep_skill, _raw(), _session())
+        second = _run(tools.handle_keep_skill, _raw(name="Pay the water bill"), _session())
+        third = _run(tools.handle_keep_skill, _raw(name="Pay the gas bill"), _session())
+    assert [first["status"], second["status"], third["status"]] == ["noted", "noted", "not_kept"]
+    assert "Don't tell them it is saved" in first["message"]

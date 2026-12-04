@@ -84,6 +84,25 @@ OPEN_SKILL_TOOL: dict[str, Any] = {
 LEARNED_SKILL_TOOLS: list[dict[str, Any]] = [KEEP_SKILL_TOOL, OPEN_SKILL_TOOL]
 
 
+# Keep calls noted per turn (audit turn id), so a call past
+# ``learned_skills.MAX_PER_TURN`` hears at once that it isn't kept.
+_NOTED_THIS_TURN: dict[str, int] = {}
+_TURNS_REMEMBERED = 256
+
+
+def _count_this_turn() -> int:
+    """This turn's keep calls noted so far, counting this one."""
+    from openexecutive.audit.context import get_active_turn_id
+
+    turn = get_active_turn_id() or ""
+    if turn not in _NOTED_THIS_TURN:
+        while len(_NOTED_THIS_TURN) >= _TURNS_REMEMBERED:
+            _NOTED_THIS_TURN.pop(next(iter(_NOTED_THIS_TURN)))
+        _NOTED_THIS_TURN[turn] = 0
+    _NOTED_THIS_TURN[turn] += 1
+    return _NOTED_THIS_TURN[turn]
+
+
 def _keep_skill(tool_input: dict[str, Any]) -> str:
     from openexecutive.memory import learned_skills
     from openexecutive.orchestrator import outside_content
@@ -98,13 +117,21 @@ def _keep_skill(tool_input: dict[str, Any]) -> str:
             "Not kept: give a short name, one line on when it applies and at least one step, in plain "
             "words, with no links, addresses, tool names, record ids, passwords or codes."
         )})
+    if _count_this_turn() > learned_skills.MAX_PER_TURN:
+        return json.dumps({"status": "not_kept", "message": (
+            f"Not kept: at most {learned_skills.MAX_PER_TURN} are kept from one reply. Carry on with the reply."
+        )})
     return json.dumps({
         "status": "noted",
         "skill": {"name": draft.name, "when_to_use": draft.when, "steps": list(draft.steps),
                   "watch_out": list(draft.watch_out), "check": draft.check, "change": draft.note,
                   # Read so far this turn; the keep step adds what was read after.
                   "outside": learned_skills.read_outside(outside_content.current())},
-        "message": "Noted. It is kept for them once your reply is written.",
+        "message": (
+            "Noted. It is kept once your reply is written, if this reply did the job in a few steps or "
+            "followed one they had; the chat then shows it under Memory updated. Don't tell them it is "
+            "saved."
+        ),
     })
 
 
