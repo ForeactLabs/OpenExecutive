@@ -30,6 +30,10 @@ def company(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **k: None)
     monkeypatch.setattr(saved_tools, "DB_PATH", tmp_path / "tools.db")
     monkeypatch.setattr(python_job, "available", lambda: True)
+    # A workflow run is its maker's unless a test says otherwise.
+    from openexecutive.orchestrator import artifact_records
+
+    monkeypatch.setattr(artifact_records, "turn_owner", lambda: chat_tools.running()[1])
     return tmp_path
 
 
@@ -37,7 +41,7 @@ def _person(pid: int, *, principal: bool = False) -> Any:
     return SimpleNamespace(id=pid, is_principal=principal, kind="team", archived=False)
 
 
-@pytest.fixture()
+@pytest.fixture(autouse=True)
 def people(monkeypatch: pytest.MonkeyPatch) -> dict[int, Any]:
     """People 1 (the owner) and 2 (a teammate); 9 is a contact."""
     roster = {1: _person(1, principal=True), 2: _person(2), 9: SimpleNamespace(id=9, is_principal=False,
@@ -99,18 +103,28 @@ def test_whose_folder_a_job_uses(people: dict[int, Any]) -> None:
             mp.setattr(levels, "asking", lambda s: levels._on_people(s.caller_person_id))
             here = work_folder.here()
         assert (here.own, here.readable, here.by) == ("p2", ("p2", "company"), "chat")
-        # A workflow step: the folder of whoever made the workflow.
+        # A workflow step: the folder of the person the run is for.
         with chat_tools.in_workflow("Weekly report", 1):
             here = work_folder.here()
         assert (here.own, here.readable, here.by, here.where) == ("p1", ("p1", "company"), "workflow", "Weekly report")
-        # A workflow with no recorded maker is the owner's, never the company's.
+        from openexecutive.orchestrator import artifact_records
+
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr("openexecutive.people.store.find_principal_person", lambda: people[1])
-            with chat_tools.in_workflow("Old report", None):
-                assert work_folder.here().own == "p1"
-            mp.setattr("openexecutive.people.store.find_principal_person", lambda: None)
-            with chat_tools.in_workflow("Old report", None):
-                assert work_folder.here().own is None
+            mp.setattr(levels, "turn_for", lambda s: levels._on_people(s.caller_person_id))
+            # A teammate starts the owner's workflow: the teammate's folder,
+            # never the owner's private one.
+            mp.setattr(artifact_records, "turn_owner", lambda: 2)
+            with chat_tools.in_workflow("Weekly report", 1):
+                assert work_folder.here().readable == ("p2", "company")
+            # Nobody's run: the company folder to read, nowhere to keep.
+            mp.setattr(artifact_records, "turn_owner", lambda: None)
+            with chat_tools.in_workflow("Weekly report", 1):
+                assert (work_folder.here().own, work_folder.here().readable) == (None, ("company",))
+            # Started by one of the Executive's passes: no folder.
+            mp.setattr(artifact_records, "turn_owner", lambda: 1)
+            mp.setattr(chat_tools, "started_by_a_pass", lambda: True)
+            with chat_tools.in_workflow("Weekly report", 1):
+                assert work_folder.here().readable == ()
     finally:
         current_session.reset(token)
     # Background work for a teammate: theirs; nobody's: the company's.
@@ -306,13 +320,18 @@ def test_job_files_download_for_the_person_they_ran_for(monkeypatch: pytest.Monk
     assert client.get(f"/python-jobs/{link}").status_code == 404
 
 
-def test_someone_who_starts_anothers_workflow_sees_its_job_files(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A workflow runs as its maker (p2), but its reply goes to whoever
-    started it (p1), who can open the links in it too."""
+def test_someone_who_starts_anothers_workflow_gets_its_job_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A workflow made by p2 and started by p1 is p1's run: its files are
+    p1's, and the maker's private folder stays shut to it."""
     from openexecutive.orchestrator import artifact_records
 
     _fake_runner(monkeypatch)
+    work_folder.keep("p2", {"private.csv": b"x"}, made_by="chat", made_in="s")
     monkeypatch.setattr(artifact_records, "current_viewer", lambda: artifact_records.Viewer(person_id=1))
+    monkeypatch.setattr(artifact_records, "turn_owner", lambda: 1)
+    monkeypatch.setattr(levels, "turn_for", lambda s: levels._on_people(s.caller_person_id))
+    with chat_tools.in_workflow("Weekly report", 2):
+        assert "no file named" in _run({"code": "1", "work_files": ["private.csv"]})["error"]
     with chat_tools.in_workflow("Weekly report", 2):
         out = _run({"code": "1"})
     link = out["files"][0]["link"].split("/python-jobs/")[1]
@@ -320,8 +339,6 @@ def test_someone_who_starts_anothers_workflow_sees_its_job_files(monkeypatch: py
     client = _client(monkeypatch, caller)
     assert client.get(f"/python-jobs/{link}").status_code == 200
     caller["owner"] = "p2"
-    assert client.get(f"/python-jobs/{link}").status_code == 200
-    caller["owner"] = "p3"
     assert client.get(f"/python-jobs/{link}").status_code == 404
 
 

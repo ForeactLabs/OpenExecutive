@@ -10,10 +10,11 @@ run or in background work.
 
 * a chat turn uses the folder of the person it is with
   (``levels.turn_for``);
-* a workflow step uses the folder of the person who made the workflow
-  (``chat_tools.running``; the owner's for one saved before makers were
-  recorded), whoever starts it: a workflow runs as its maker, as its other
-  tools do (``workflows/chat_tools.py``);
+* a workflow step uses the folder of the person the run is for
+  (``artifact_records.turn_owner``): its maker on their own or scheduled
+  runs, whoever started it otherwise, so no run reads someone else's
+  private files; a run nobody's reads the company folder only, and one an
+  Executive pass started has none;
 * background work uses the folder of the person it is for (or who set it
   up); the Executive's own passes, which are nobody's, use the owner's.
 
@@ -313,19 +314,25 @@ def here() -> Here:
     from openexecutive.orchestrator.schedule_tools import current_session
     from openexecutive.workflows import chat_tools
 
-    chain, creator = chat_tools.running()
+    chain, _creator = chat_tools.running()
     if chain:
-        # A workflow saved before makers were recorded is the owner's, as
-        # all workflows were then: never the company's, which the team sees.
-        if creator is None:
-            from openexecutive.people.store import find_principal_person
+        # The folder of the person the run is for (``turn_owner``): its maker
+        # on their own or scheduled runs, whoever started it otherwise, so
+        # nobody's run reads someone else's private files. A run one of the
+        # Executive's passes started has no folder; a run that is nobody's
+        # reads the company folder only.
+        from openexecutive.orchestrator.artifact_records import turn_owner
 
-            principal = find_principal_person()
-            if principal is None:
-                return Here(None, (), "workflow", chain[-1])
-            creator = principal.id
-        own = owner_key(creator)
-        return Here(own, tuple(dict.fromkeys((own, COMPANY))), "workflow", chain[-1])
+        if chat_tools.started_by_a_pass():
+            return Here(None, (), "workflow", chain[-1])
+        runner = turn_owner()
+        if runner is None:
+            return Here(None, (COMPANY,), "workflow", chain[-1])
+        who = levels.turn_for(SimpleNamespace(caller_person_id=runner))
+        if who.who not in (levels.OWNER, levels.TEAMMATE) or who.person is None:
+            return Here(None, (), "workflow", chain[-1])
+        own = owner_key(who.person.id)
+        return Here(own, (own, COMPANY), "workflow", chain[-1])
     session = current_session.get()
     title = str(getattr(session, "title", "") or "")
     if session is None or getattr(session, "unattended", False) is True:
