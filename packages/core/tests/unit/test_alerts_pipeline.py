@@ -1025,6 +1025,8 @@ def test_a_workflows_runs_overnight_tell_them_once(monkeypatch, db: Path) -> Non
     assert sent == [first]
     run("3am", "Lease renewal for the Kissimmee house is due Friday")
     assert len(sent) == 2
+    run("4am", "Kissimmee house Vrbo check blocked by a bot page: sign-in failed")
+    assert len(sent) == 3 and sent[-1] == first
 
 
 def test_a_workflows_later_run_restates_its_card_without_telling_them_again(monkeypatch, db: Path) -> None:

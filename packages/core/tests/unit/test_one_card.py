@@ -667,7 +667,7 @@ def test_a_later_run_never_writes_over_a_waiting_question() -> None:
         "Vrbo check", "Kissimmee house Vrbo check blocked: retry the sign-in?", severity="high",
         needs="choice", question="Renew it?", choices=["Yes", "No"],
     )
-    blocked_again = _run("Vrbo check", "Kissimmee house Vrbo check blocked: sign-in retry failed", severity="low")
+    blocked_again = _run("Vrbo check", "Kissimmee house Vrbo check still blocked: retry the sign-in", severity="low")
     card = _get(asked)
     assert card.needs == "choice" and card.question == "Renew it?"
     assert "Then: " in card.body
@@ -757,6 +757,26 @@ def test_wording_that_changes_each_run_is_not_another_matter(older: str, newer: 
     _seen(first)
     _run("Vrbo check", newer)
     assert _get(first).headline == newer
+
+
+@pytest.mark.parametrize(
+    ("older", "newer"),
+    [
+        ("Backup completed for prod database", "Backup failed for prod database"),
+        ("Kissimmee house payment received", "Kissimmee house payment failed"),
+        ("Kissimmee house lease signed", "Kissimmee house lease cancelled"),
+        ("Acme invoice paid", "Acme invoice overdue"),
+    ],
+)
+@pytest.mark.parametrize("opened", [True, False])
+def test_a_later_run_with_news_tells_them(older: str, newer: str, opened: bool) -> None:
+    """Whether it takes the card's place or joins below, a run that says
+    something the card didn't (failed after completed) is told."""
+    first = _run("Daily watch", older)
+    if opened:
+        _seen(first)
+    later = _run("Daily watch", newer)
+    assert not one_card.quiet(_get(later), _get(first))
 
 
 def test_a_later_run_takes_its_own_plan() -> None:
