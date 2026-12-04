@@ -76,6 +76,7 @@ def test_a_job_takes_only_from_the_folders_open_to_it() -> None:
     assert all(e.used_by != "x" for e in work_folder.list_files("p2"))
     assert work_folder.path_of("p2", "../p1/secret.csv") is None
     assert "plain file name" in str(work_folder.keep("p2", {"../x": b""}, made_by="", made_in=""))
+    assert work_folder.keep("p2", {"index.json": b"{}"}, made_by="", made_in="") == ["index.json"]
     with pytest.raises(ValueError):
         work_folder.list_files("../p1")
 

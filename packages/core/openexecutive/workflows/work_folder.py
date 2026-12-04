@@ -25,7 +25,7 @@ it by naming a file ``company/<name>``. A turn that is with no one on the team
 and finds nothing there.
 
 Files live on the company volume under ``work_folder/<owner>/``, next to an
-``index.json`` that records where each file came from and what used it last.
+``.index.json`` that records where each file came from and what used it last.
 Nothing is cleared on a timer: a person removes their own files. A save that
 would leave the company volume nearly full keeps nothing and says so.
 """
@@ -48,7 +48,8 @@ logger = logging.getLogger(__name__)
 
 COMPANY = "company"
 COMPANY_PREFIX = "company/"
-_INDEX = "index.json"
+# Hidden: no plain file name (``_SAFE_NAME``) can be it.
+_INDEX = ".index.json"
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,120}\Z")
 _OWNER = re.compile(r"^(company|p[0-9]{1,12})\Z")
 # Free space a save must leave on the company volume, which also holds the
