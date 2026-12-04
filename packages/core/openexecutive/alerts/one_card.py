@@ -543,16 +543,23 @@ def _restate(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
     """A workflow's newer run on the same matter says how things stand now:
     its words take the place of the open card's, rather than adding a
     "Then:" for every run (an hourly check blocked all night stays one short
-    card). The graver severity stays. The card shows as new again on Home,
-    and the person is told again only when the run is grave
-    (``alerts.pipeline``, :func:`restated`)."""
+    card). The graver severity stays, and so does what joined the open card
+    below "Then:". The card shows as new again on Home, and the person is
+    told again only when the run is grave (``alerts.pipeline``,
+    :func:`restated`)."""
     from openexecutive.alerts.models import SEVERITY_RANK
 
     newer = conn.execute(
         "SELECT headline, body, severity, needs, question, choices, suggested_action FROM alerts WHERE id = ?",
         (card.id,),
     ).fetchone()
-    older = conn.execute("SELECT severity FROM alerts WHERE id = ?", (into.id,)).fetchone()
+    older = conn.execute("SELECT severity, body FROM alerts WHERE id = ?", (into.id,)).fetchone()
+    # What had joined the open card below "Then:" (a second message from
+    # that turn, a correction) stays under the newer words.
+    body = str(newer["body"] or "")
+    for follow_up in str(older["body"] or "").split(_THEN)[1:]:
+        if follow_up not in body.split(_THEN)[1:]:
+            body = _with_then(body, follow_up)
     # The graver of the two stays, as when any card joins another.
     severity = max(
         (str(older["severity"]), str(newer["severity"])), key=lambda sev: SEVERITY_RANK.get(sev, 0),
@@ -562,7 +569,7 @@ def _restate(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
         "suggested_action = ?, "
         "action_label = '', occurrence_count = COALESCE(occurrence_count, 1) + 1, last_seen_at = ?, "
         "status = CASE WHEN status = 'read' THEN 'unread' ELSE status END WHERE id = ?",
-        (newer["headline"], newer["body"], severity, newer["needs"], newer["question"],
+        (newer["headline"], body, severity, newer["needs"], newer["question"],
          newer["choices"], newer["suggested_action"] or "", _now(), into.id),
     )
     _close(conn, card.id, into.id)
@@ -582,7 +589,8 @@ def restated(joined: Any, survivor: Any, *, db_path: Path | None = None) -> bool
     thread = str(row["thread"]) if row is not None else ""
     return (
         thread.startswith((_MESSAGE + _WORKFLOW, _OWN_MESSAGE + _WORKFLOW))
-        and str(survivor.body or "") == str(joined.body or "")
+        and str(survivor.headline or "") == str(joined.headline or "")
+        and str(survivor.body or "").split(_THEN)[0] == str(joined.body or "").split(_THEN)[0]
     )
 
 

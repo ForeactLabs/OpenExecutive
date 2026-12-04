@@ -697,3 +697,16 @@ def test_a_card_named_as_the_same_matter_is_added_not_written_over() -> None:
     _run("Daily watch", "Vrbo blocked the check this hour", joins=lease)
     card = _get(lease)
     assert card.headline == "Kissimmee house: lease signed" and "Then: " in card.body
+
+
+def test_a_later_run_keeps_what_joined_the_card_below_then() -> None:
+    with set_turn(session_id="s", turn_id="t1"):
+        first = _run("Vrbo check", "Kissimmee house Vrbo check: booking confirmed by Lechel")
+        _run("Vrbo check", "Kissimmee house Vrbo check: Lechel asks about parking")
+    with set_turn(session_id="s2", turn_id="t2"):
+        later = _run("Vrbo check", "Kissimmee house Vrbo check blocked again")
+    card = _get(first)
+    assert card.headline == "Kissimmee house Vrbo check blocked again"
+    assert card.body.startswith("Kissimmee house Vrbo check blocked again body")
+    assert "Then: " in card.body and "parking" in card.body
+    assert one_card.restated(_get(later), card)
