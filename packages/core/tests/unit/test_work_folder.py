@@ -96,6 +96,14 @@ def test_whose_folder_a_job_uses(people: dict[int, Any]) -> None:
         with chat_tools.in_workflow("Weekly report", 1):
             here = work_folder.here()
         assert (here.own, here.readable, here.by, here.where) == ("p1", ("p1", "company"), "workflow", "Weekly report")
+        # A workflow with no recorded maker is the owner's, never the company's.
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr("openexecutive.people.store.find_principal_person", lambda: people[1])
+            with chat_tools.in_workflow("Old report", None):
+                assert work_folder.here().own == "p1"
+            mp.setattr("openexecutive.people.store.find_principal_person", lambda: None)
+            with chat_tools.in_workflow("Old report", None):
+                assert work_folder.here().own is None
     finally:
         current_session.reset(token)
     # Background work for a teammate: theirs; nobody's: the company's.

@@ -11,7 +11,9 @@ run or in background work.
 * a chat turn uses the folder of the person it is with
   (``levels.turn_for``);
 * a workflow step uses the folder of the person who made the workflow
-  (``chat_tools.running``);
+  (``chat_tools.running``; the owner's for one saved before makers were
+  recorded), whoever starts it: a workflow runs as its maker, as its other
+  tools do (``workflows/chat_tools.py``);
 * background work that is nobody's (department work, the Executive's own
   passes) uses the company folder.
 
@@ -252,6 +254,15 @@ def here() -> Here:
 
     chain, creator = chat_tools.running()
     if chain:
+        # A workflow saved before makers were recorded is the owner's, as
+        # all workflows were then: never the company's, which the team sees.
+        if creator is None:
+            from openexecutive.people.store import find_principal_person
+
+            principal = find_principal_person()
+            if principal is None:
+                return Here(None, (), "workflow", chain[-1])
+            creator = principal.id
         own = owner_key(creator)
         return Here(own, tuple(dict.fromkeys((own, COMPANY))), "workflow", chain[-1])
     session = current_session.get()
