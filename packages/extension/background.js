@@ -66,7 +66,8 @@ async function openedTabIds() {
 
 const TIDY_KEYS_MAX = 50;
 const CHAT_IDLE_MS = 60 * 60 * 1000;
-const WAITING_IDLE_MS = 24 * 60 * 60 * 1000;
+// As long as a sign-off waits by default (``wait_for_human``, 48 hours).
+const WAITING_IDLE_MS = 48 * 60 * 60 * 1000;
 
 // The key a step's tabs are kept under, or "" for none.
 function tidyKey(args) {
@@ -177,7 +178,7 @@ async function closeTabsOf(key) {
 }
 
 // A chat's tabs once it has been quiet an hour; anything kept for a step
-// waiting on a card (or a run the server never said ended) after a day.
+// waiting on a card (or a run the server never said ended) after two days.
 async function tidyIdle(now = Date.now()) {
   const all = await tidyAll();
   for (const [key, entry] of Object.entries(all)) {
@@ -186,11 +187,8 @@ async function tidyIdle(now = Date.now()) {
   }
 }
 
-const TIDY_ALARM = "oe-tidy-tabs";
-chrome.alarms.create(TIDY_ALARM, { periodInMinutes: 5 });
-chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === TIDY_ALARM) void tidyIdle().catch(() => undefined);
-});
+// Run from the one-minute keep-connected alarm (``KEEP_ALARM``): an alarm of
+// its own, created again each time the worker starts, would keep moving out.
 
 // One pick per chat (the last few chats), so one chat's pick or page never
 // ends another's.
@@ -456,7 +454,9 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
 const KEEP_ALARM = "oe-keep-connected";
 chrome.alarms.create(KEEP_ALARM, { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === KEEP_ALARM) void keepConnected().catch(() => undefined);
+  if (alarm.name !== KEEP_ALARM) return;
+  void keepConnected().catch(() => undefined);
+  void tidyIdle().catch(() => undefined);
 });
 chrome.runtime.onStartup.addListener(() => void keepConnected().catch(() => undefined));
 chrome.storage.onChanged.addListener((changes, area) => {

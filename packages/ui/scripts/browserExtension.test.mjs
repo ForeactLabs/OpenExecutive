@@ -1392,7 +1392,9 @@ test("a quiet chat's tabs close after an hour, unless they are looking at it or 
   assert.deepEqual(removed, [90]);
   assert.ok(wins.get(1).tabs.some((t) => t.id === 92), "the tab in front of them stays");
   assert.equal(store.tidyTabs["chat:c3"], undefined, "and is theirs now");
-  await bg.tidyIdle(now + 25 * 60 * 60 * 1000);
+  await bg.tidyIdle(now + 47 * 60 * 60 * 1000);
+  assert.deepEqual(removed, [90]);
+  await bg.tidyIdle(now + 49 * 60 * 60 * 1000);
   assert.deepEqual(removed.sort(), [90, 91]);
 });
 
@@ -1420,4 +1422,11 @@ test("a tab they took out of the Open Executive group is theirs and stays open",
   for (const t of wins.get(3).tabs) t.groupId = t.id === 90 ? -1 : 7;
   assert.equal((await bg.run({ action: "close_run", args: { run: "r1" } }, null)).closed, 1);
   assert.deepEqual(removed, [91]);
+});
+
+test("tidying runs on the one-minute alarm, never one made again at each start", () => {
+  const bg = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
+  const keep = bg.slice(bg.indexOf("chrome.alarms.onAlarm.addListener((alarm) => {\n  if (alarm.name !== KEEP_ALARM)"));
+  assert.match(keep.slice(0, 200), /tidyIdle\(\)/);
+  assert.equal((bg.match(/chrome\.alarms\.create\(/g) || []).length, 2, "only the keep-connected and texts alarms");
 });
