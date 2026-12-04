@@ -733,8 +733,9 @@ class DynamicWorkflow(Workflow):
                         type="progress",
                         step_id=step.id,
                         summary=(
-                            f"'{step.playbook}' is no longer a guide in the knowledge "
-                            "library; this step runs on its own goal."
+                            f"This step no longer follows '{step.playbook}': it was "
+                            "turned off, or it isn't in the knowledge library any more. "
+                            "The step runs on its own goal."
                         ),
                     )
                 result = await route_to_specialist(

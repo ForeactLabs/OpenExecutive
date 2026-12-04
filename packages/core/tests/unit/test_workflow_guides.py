@@ -174,7 +174,7 @@ async def test_a_saved_step_naming_a_gone_playbook_says_so_and_runs(
     calls, events = await _run_dyn(monkeypatch, "our-own-thing")
     assert calls[0]["query"] == "Analyze pricing."
     notes = [e.summary for e in events if e.type == "progress"]
-    assert any("'our-own-thing' is no longer a guide" in (n or "") for n in notes)
+    assert any("no longer follows 'our-own-thing'" in (n or "") for n in notes)
 
 
 # --------------------------------------------------------------------------- #
