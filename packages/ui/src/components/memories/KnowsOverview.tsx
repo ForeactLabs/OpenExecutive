@@ -605,7 +605,9 @@ export function AboutYouBlock({
       open={fold.open}
       onToggle={fold.onToggle}
     >
-      {card}
+      {/* The card mounts once what you said is known, so it never moves out
+          of the fold (and reloads) if that read then fails. */}
+      {notes === undefined ? <Loading /> : card}
     </FoldCard>
   );
 }
