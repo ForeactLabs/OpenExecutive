@@ -145,6 +145,17 @@ def test_asked_notes_do_not_take_the_places_of_ones_to_show(roster: SimpleNamesp
     assert "price list" in later.text and "old thing" not in later.text
 
 
+@pytest.mark.parametrize("quote,line", [
+    ("I'll send it Monday", "1. Did you send it? It was due 30 Nov."),
+    ("I'll get the deck over", "1. Did you get the deck over? It was due 30 Nov."),
+    ("We will ship the samples", "1. Did you ship the samples? It was due 30 Nov."),
+])
+def test_a_short_promise_asked_as_did_you_counts_as_asked(roster: SimpleNamespace, quote: str, line: str) -> None:
+    _note(roster.owner, quote, due=TODAY - timedelta(days=3))
+    block = hb.due_soon_block(roster.owner, TODAY)
+    assert hb.asked_told(block, {}, "**Do today**\n" + line) == block.asked != {}
+
+
 def test_a_past_due_ask_of_someone_else_is_not_the_readers_to_do(roster: SimpleNamespace) -> None:
     _note(roster.owner, "send me the signed memo by Friday", kind="asked", due=TODAY - timedelta(days=3))
     block = hb.due_soon_block(roster.owner, TODAY)

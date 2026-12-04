@@ -33,6 +33,15 @@ OVERDUE_DAYS = 7
 AHEAD_DAYS = 7
 # "with him", "to her": a person the note leaves unnamed.
 _BARE_PRONOUN = re.compile(r"\b(?:him|her|them)\b", re.IGNORECASE)
+# The note's own words in the first person ("I'll", "we will") and its
+# own day ("Monday", "tomorrow"): a brief asks "Did you ...? It was due
+# 30 Nov.", so they never match and are left out when checking whether it
+# asked.
+_FIRST_PERSON = re.compile(
+    r"\b(?:(?:i|we|you|they|he|she)['’](?:ll|m|ve|d|re|s)|will|would|shall|going|gonna"
+    r"|today|tonight|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|next|week)\b",
+    re.IGNORECASE,
+)
 # A note this many days past its date is asked about ("did it happen?"),
 # once: the brief that asked records it (``asked_key``) and later briefs
 # leave it out.
@@ -198,7 +207,8 @@ def due_soon_block(person_id: int, today: date, told: dict[str, str] | None = No
             if shown >= MAX_LINES:
                 continue
             asked[key] = "asked"
-            asking[key] = note.corrected if note.correction else note.quote
+            words = note.corrected if note.correction else note.quote
+            asking[key] = " ".join(_FIRST_PERSON.sub(" ", words or "").split())
             state = "ask"
             # What the reader asked of someone else is theirs to do, not
             # the reader's.
