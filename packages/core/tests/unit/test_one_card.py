@@ -605,13 +605,14 @@ def test_an_email_watch_card_joins_the_card_of_its_mail_thread(mail_turn: Sessio
 
 
 def _run(
-    workflow: str, headline: str, *, severity: str = "medium", joins: int | None = None, run: str = "", **kw: Any,
+    workflow: str, headline: str, *, severity: str = "medium", joins: int | None = None, run: str = "",
+    person: int | None = None, **kw: Any,
 ) -> int:
     """A message passed on by a run of ``workflow`` (a new session each run;
     its own run unless ``run`` names one)."""
     from openexecutive.workflows.chat_tools import in_workflow
 
-    token = current_session.set(Session())
+    token = current_session.set(Session(caller_person_id=person))
     try:
         with one_card.in_run(run or f"run-{headline}"), in_workflow(workflow, None):
             thread = one_card.chat_conversation()
@@ -723,3 +724,12 @@ def test_two_messages_from_one_scheduled_run_both_stay() -> None:
     card = _get(first)
     assert card.headline == "Kissimmee house Vrbo booking confirmed for Dec 23"
     assert "Then: " in card.body and "parking" in card.body
+
+
+def test_a_workflow_run_from_chat_keeps_another_matter_apart() -> None:
+    """Runs started from someone's chat carry who they are for: that alone
+    doesn't make Tuesday's lease news part of Monday's blocked check."""
+    blocked = _run("Daily watch", "Kissimmee house: Vrbo blocked", person=OWNER)
+    lease = _run("Daily watch", "The lease came back signed", person=OWNER)
+    assert _get(lease).superseded_by_alert_id is None
+    assert "Then: " not in _get(blocked).body

@@ -694,13 +694,13 @@ def _same_topic(card: _Card, other: _Card, joins: int | None) -> bool:
     if joins == 0:
         # The model said this is another matter: the thread doesn't join it.
         return False
+    if _from_a_workflow(card) and card.thread == other.thread:
+        # A workflow's conversation spans all its runs, whoever started them:
+        # what the card is about says it is the same matter. Another matter
+        # from the same workflow (the lease came back, the site was blocked)
+        # keeps a card of its own, even for the same person.
+        return _same_subject(card, other) or (joins is not None and joins == other.id)
     if card.thread and card.thread == other.thread and card.person and card.person == other.person:
-        return True
-    if _from_a_workflow(card) and card.thread == other.thread and _same_subject(card, other):
-        # A workflow's runs are no one's turn: its conversation and what the
-        # card is about say it is the same matter. Another matter from the
-        # same workflow (the lease came back, the site was blocked) keeps a
-        # card of its own.
         return True
     return joins is not None and joins == other.id
 
