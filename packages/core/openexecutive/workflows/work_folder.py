@@ -170,11 +170,15 @@ def keep(owner: str, files: Mapping[str, Path | bytes], *, made_by: str, made_in
             )
         now = _now()
         for name, value in files.items():
-            target = folder / name
+            # Written beside it, then moved into place: a job reading the old
+            # file meanwhile never sees half of the new one.
+            fd, tmp = tempfile.mkstemp(dir=folder, prefix=".keep-")
+            os.close(fd)
             if isinstance(value, bytes):
-                target.write_bytes(value)
+                Path(tmp).write_bytes(value)
             else:
-                shutil.copyfile(value, target)
+                shutil.copyfile(value, tmp)
+            os.replace(tmp, folder / name)
             entries[name] = Entry(name, sizes[name], now, made_by, made_in)
         _write_index(owner, entries)
     return sorted(files)
