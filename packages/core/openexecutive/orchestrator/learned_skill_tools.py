@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -88,6 +89,8 @@ LEARNED_SKILL_TOOLS: list[dict[str, Any]] = [KEEP_SKILL_TOOL, OPEN_SKILL_TOOL]
 # ``learned_skills.MAX_PER_TURN`` hears at once that it isn't kept.
 _NOTED_THIS_TURN: dict[str, int] = {}
 _TURNS_REMEMBERED = 256
+# Keep calls of one round run on worker threads at once.
+_NOTED_LOCK = threading.Lock()
 
 
 def _count_this_turn() -> int:
@@ -95,12 +98,13 @@ def _count_this_turn() -> int:
     from openexecutive.audit.context import get_active_turn_id
 
     turn = get_active_turn_id() or ""
-    if turn not in _NOTED_THIS_TURN:
-        while len(_NOTED_THIS_TURN) >= _TURNS_REMEMBERED:
-            _NOTED_THIS_TURN.pop(next(iter(_NOTED_THIS_TURN)))
-        _NOTED_THIS_TURN[turn] = 0
-    _NOTED_THIS_TURN[turn] += 1
-    return _NOTED_THIS_TURN[turn]
+    with _NOTED_LOCK:
+        if turn not in _NOTED_THIS_TURN:
+            while len(_NOTED_THIS_TURN) >= _TURNS_REMEMBERED:
+                _NOTED_THIS_TURN.pop(next(iter(_NOTED_THIS_TURN)))
+            _NOTED_THIS_TURN[turn] = 0
+        _NOTED_THIS_TURN[turn] += 1
+        return _NOTED_THIS_TURN[turn]
 
 
 def _keep_skill(tool_input: dict[str, Any]) -> str:
