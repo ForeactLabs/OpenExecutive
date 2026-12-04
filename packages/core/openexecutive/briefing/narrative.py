@@ -175,11 +175,13 @@ CARD_OWNER_RULE = (
 NOTES_RULE = (
     "A line under FROM YOUR NOTES marked 'don't guess who' has no one on "
     "record: keep every name the note gives, add none it doesn't, and never "
-    "say who an unnamed 'him', 'her' or 'them' is; keep the reader's own words. A note marked 'ask the reader if they did it' is "
-    "past its date: ask the reader directly, as one question to them, with "
-    "the day it was due ('Did you walk Alex through the costs? It was due 29 "
-    "Nov.'), never as a to-do to ask someone, never naming the reader as a "
-    "third person, and never tied to a meeting on today's calendar."
+    "say who an unnamed 'him', 'her' or 'them' is; keep the reader's own words. A note marked 'ask the reader if they did it' "
+    "or 'ask the reader if it was done' is past its date: ask the reader "
+    "directly, as one question to them, with the day it was due ('Did you "
+    "walk Alex through the costs? It was due 29 Nov.'; for what they asked "
+    "of someone else, 'Did Dana send the signed memo? It was due 28 Nov.'), "
+    "never as a to-do to ask someone, never naming the reader as a third "
+    "person, and never tied to a meeting on today's calendar."
 )
 
 

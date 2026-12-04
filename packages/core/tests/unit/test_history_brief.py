@@ -141,6 +141,13 @@ def test_asked_notes_do_not_take_the_places_of_ones_to_show(roster: SimpleNamesp
     assert "price list" in later.text and "old thing" not in later.text
 
 
+def test_a_past_due_ask_of_someone_else_is_not_the_readers_to_do(roster: SimpleNamespace) -> None:
+    _note(roster.owner, "send me the signed memo by Friday", kind="asked", due=TODAY - timedelta(days=3))
+    block = hb.due_soon_block(roster.owner, TODAY)
+    assert "ask the reader if it was done: you asked" in block.text
+    assert "if they did it" not in block.text
+
+
 def test_an_asked_note_alone_makes_no_block_and_stays_asked(roster: SimpleNamespace) -> None:
     _note(roster.owner, "the deck goes over Monday", due=TODAY - timedelta(days=3))
     first = hb.due_soon_block(roster.owner, TODAY)

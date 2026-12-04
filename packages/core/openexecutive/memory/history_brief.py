@@ -193,7 +193,10 @@ def due_soon_block(person_id: int, today: date, told: dict[str, str] | None = No
             asked[key] = "asked"
             asking[key] = note.corrected if note.correction else note.quote
             state = "ask"
-            lead = f"past its date ({due}), ask the reader if they did it: "
+            # What the reader asked of someone else is theirs to do, not
+            # the reader's.
+            whose = "if it was done" if note.kind == "asked" else "if they did it"
+            lead = f"past its date ({due}), ask the reader {whose}: "
         if shown >= MAX_LINES:
             continue
         lines.append(_marked_line(note, lead))
