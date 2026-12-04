@@ -606,7 +606,7 @@ def test_an_email_watch_card_joins_the_card_of_its_mail_thread(mail_turn: Sessio
 
 def _run(
     workflow: str, headline: str, *, severity: str = "medium", joins: int | None = None, run: str = "",
-    person: int | None = None, **kw: Any,
+    person: int | None = None, own_words: bool = False, **kw: Any,
 ) -> int:
     """A message passed on by a run of ``workflow`` (a new session each run;
     its own run unless ``run`` names one)."""
@@ -615,8 +615,8 @@ def _run(
     token = current_session.set(Session(caller_person_id=person))
     try:
         with one_card.in_run(run or f"run-{headline}"), in_workflow(workflow, None):
-            thread = one_card.chat_conversation()
-            with one_card.about(thread=thread, raised=True, joins=joins):
+            thread = one_card.chat_conversation(own_words=own_words)
+            with one_card.about(thread=thread, raised=True, joins=joins, own_words=own_words):
                 alert_id = alerts_store.insert_alert(
                     source="message", external_id=f"{headline}-{severity}", severity=severity, headline=headline,
                     body=f"{headline} body", routed_to_person_id=OWNER, topic_tags=[], **kw,
@@ -757,6 +757,26 @@ def test_a_matter_named_apart_keeps_its_card(older: str, newer: str, opened: boo
     later = _run("Rental watch", newer)
     assert _get(first).headline == older and "Then: " not in _get(first).body
     assert _get(later).superseded_by_alert_id is None
+
+
+@pytest.mark.parametrize("opened", [True, False])
+def test_one_teammates_own_words_never_take_in_anothers(opened: bool) -> None:
+    """Two teammates running one shared workflow: each one's own words keep
+    their own card, however alike."""
+    first = _run("Vrbo check", "Kissimmee house Vrbo check blocked by a bot page", person=2, own_words=True)
+    if opened:
+        _seen(first)
+    later = _run("Vrbo check", "Kissimmee house Vrbo check still blocked by a bot page", person=3, own_words=True)
+    assert _get(first).headline == "Kissimmee house Vrbo check blocked by a bot page"
+    assert "Then: " not in _get(first).body
+    assert _get(later).superseded_by_alert_id is None
+
+
+def test_one_persons_own_words_from_a_later_run_still_restate() -> None:
+    first = _run("Vrbo check", "Kissimmee house Vrbo check blocked by a bot page", person=2, own_words=True)
+    _seen(first)
+    later = _run("Vrbo check", "Kissimmee house Vrbo check still blocked by a bot page", person=2, own_words=True)
+    assert _get(later).superseded_by_alert_id == first
 
 
 def test_a_new_number_on_the_same_matter_tells_them() -> None:

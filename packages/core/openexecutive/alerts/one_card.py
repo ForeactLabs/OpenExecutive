@@ -407,6 +407,10 @@ def _dates(text: str) -> set[str]:
 
 
 def _same_subject(card: _Card, other: _Card) -> bool:
+    # One person's own words are theirs alone: another teammate's run of a
+    # shared workflow never joins or writes over them, however alike.
+    if card.thread.startswith(_OWN_MESSAGE) and card.person != other.person:
+        return False
     return _same_headline(card.headline, other.headline, thread=card.thread)
 
 
@@ -851,6 +855,8 @@ def _same_topic(card: _Card, other: _Card, joins: int | None) -> bool:
         # what the card is about says it is the same matter. Another matter
         # from the same workflow (the lease came back, the site was blocked)
         # keeps a card of its own, even for the same person.
+        if card.thread.startswith(_OWN_MESSAGE) and card.person != other.person:
+            return False
         return _same_subject(card, other) or (joins is not None and joins == other.id)
     if card.thread and card.thread == other.thread and card.person and card.person == other.person:
         return True
