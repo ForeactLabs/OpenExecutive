@@ -32,6 +32,11 @@ NOW = datetime.now(UTC)
 TODAY = hb.local_today(NOW)
 
 
+def _due_words(days_ago: int) -> str:
+    """How a brief gives a note's due date ("30 Nov")."""
+    return (TODAY - timedelta(days=days_ago)).strftime("%-d %b")
+
+
 @pytest.fixture(autouse=True)
 def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     path = tmp_path / "episodic.db"
@@ -124,12 +129,14 @@ def test_a_past_due_note_is_asked_about_once(roster: SimpleNamespace) -> None:
 def test_a_past_due_note_counts_as_asked_only_when_the_brief_asked_it(roster: SimpleNamespace) -> None:
     _note(roster.owner, "I'll walk through the costs with Alex on our daily", due=TODAY - timedelta(days=3))
     block = hb.due_soon_block(roster.owner, TODAY)
-    asked = hb.asked_told(block, {}, "**Do today** 1. Did you walk Alex through the costs? It was due 1 Dec.")
+    asked = hb.asked_told(block, {}, f"**Do today** 1. Did you walk Alex through the costs? It was due {_due_words(3)}.")
     assert asked == block.asked and asked
     # A busy brief that left it out: still to be asked.
     assert hb.asked_told(block, {}, "**Do today** 1. Sign the lease.") == {}
     # Its words spread over lines that are about other things: not asked.
     assert hb.asked_told(block, {}, "Costs are up.\nAlex is out on Monday.") == {}
+    # The question without its due date is not taken as this note's.
+    assert hb.asked_told(block, {}, "1. Did you walk Alex through the costs?") == {}
     # A line of news sharing its words is not the question.
     assert hb.asked_told(block, {}, "3. Alex flagged that costs are up 4% this week.") == {}
     # No block today (notes switched off): what was asked stays asked.
@@ -149,14 +156,20 @@ def test_asked_notes_do_not_take_the_places_of_ones_to_show(roster: SimpleNamesp
 
 
 @pytest.mark.parametrize("quote,line", [
-    ("I'll send it Monday", "1. Did you send it? It was due 30 Nov."),
-    ("I'll get the deck over", "1. Did you get the deck over? It was due 30 Nov."),
-    ("We will ship the samples", "1. Did you ship the samples? It was due 30 Nov."),
+    ("I'll send it Monday", "1. Did you send it? It was due {due}."),
+    ("I'll get the deck over", "1. Did you get the deck over? It was due {due}."),
+    ("We will ship the samples", "1. Did you ship the samples (due {due})?"),
 ])
 def test_a_short_promise_asked_as_did_you_counts_as_asked(roster: SimpleNamespace, quote: str, line: str) -> None:
     _note(roster.owner, quote, due=TODAY - timedelta(days=3))
     block = hb.due_soon_block(roster.owner, TODAY)
-    assert hb.asked_told(block, {}, "**Do today**\n" + line) == block.asked != {}
+    assert hb.asked_told(block, {}, "**Do today**\n" + line.format(due=_due_words(3))) == block.asked != {}
+
+
+def test_an_offer_sharing_a_word_is_not_the_question(roster: SimpleNamespace) -> None:
+    _note(roster.owner, "I'll send it Monday", due=TODAY - timedelta(days=3))
+    block = hb.due_soon_block(roster.owner, TODAY)
+    assert hb.asked_told(block, {}, "2. Want me to send Sam the renewal draft?") == {}
 
 
 def test_a_past_due_ask_of_someone_else_is_not_the_readers_to_do(roster: SimpleNamespace) -> None:
@@ -297,7 +310,7 @@ def test_the_delivered_brief_asks_a_past_due_note_once(
 
     async def _synth(**kw: object) -> str:
         calls.append(kw)
-        return "**Do today**\n1. Did you walk Alex through the costs? It was due on the 1st."
+        return f"**Do today**\n1. Did you walk Alex through the costs? It was due {_due_words(3)}."
 
     monkeypatch.setattr(briefing_narrative, "synthesize_briefing_narrative", _synth)
     _keep(roster.owner)
