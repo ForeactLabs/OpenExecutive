@@ -349,20 +349,19 @@ def _from_a_workflow(card: _Card) -> bool:
 
 
 _WORD = re.compile(r"[a-z0-9]+")
-# How many of the shorter headline's words the other must share to be about
-# the same thing ("Vrbo check (Kissimmee, Dec 23-26): couldn't check" and
-# "Your Vrbo inbox check for the Kissimmee house couldn't run" share most),
-# and at least how many words: "Kissimmee house: lease signed" and
-# "Kissimmee house: Vrbo blocked" share only the place, two words.
-_SAME_SUBJECT = 0.4
-_SAME_SUBJECT_WORDS = 3
-# Two headlines that each name something the other doesn't (a capitalized
-# word mid-sentence, "Vrbo check for Kissimmee blocked" / "Vrbo check for
-# Orlando blocked") are about two things; a run's own wording ("again",
-# "sign in and retry") is not a name. A word that starts a sentence or
-# follows a colon is no name, nor is any word of a Title Case headline.
-_NAME = re.compile(r"(?<=\s)(?<![:.!?;]\s)[A-Z][A-Za-z]{3,}")
-_LONG_WORD = re.compile(r"[A-Za-z]{4,}")
+# A later run is on the same matter only when its headline says nearly
+# the same thing: of the words left once the workflow's own name, a lead-in
+# both headlines share before a colon ("Kissimmee house Vrbo check:") and
+# filler are set aside, most must be shared, at least two. A wrong match
+# would write over or quietly add to another matter, so a looser one ("Your
+# Vrbo inbox check for the Kissimmee house couldn't run") stays its own card.
+_SAME_SUBJECT = 0.6
+_SAME_SUBJECT_WORDS = 2
+_FILLER = frozenset({
+    "about", "after", "again", "also", "been", "before", "from", "have", "here", "hour", "into", "just",
+    "more", "once", "only", "over", "some", "still", "than", "that", "their", "then", "there", "they",
+    "this", "today", "tonight", "were", "what", "when", "which", "will", "with", "would", "your",
+})
 # A date tells two matters apart ("Dec 23-26" / "Jan 2-5", "12/23"); other
 # numbers change from run to run on one matter ("at 3 PM", "blocked 4 times").
 _DATE = re.compile(
@@ -372,15 +371,8 @@ _DATE = re.compile(
 _NUMBER = re.compile(r"\d+")
 
 
-def _subject_words(text: str) -> set[str]:
-    return {w for w in _WORD.findall(text.lower()) if len(w) > 3}
-
-
-def _names(text: str) -> set[str]:
-    words = _LONG_WORD.findall(text)
-    if sum(w[0].isupper() for w in words) * 2 > len(words):
-        return set()
-    return {w.lower() for w in _NAME.findall(text)}
+def _subject_words(text: str, workflow: set[str]) -> set[str]:
+    return {w for w in _WORD.findall(text.lower()) if len(w) > 3 and w not in _FILLER and w not in workflow}
 
 
 def _dates(text: str) -> set[str]:
@@ -388,20 +380,24 @@ def _dates(text: str) -> set[str]:
 
 
 def _same_subject(card: _Card, other: _Card) -> bool:
-    return _same_headline(card.headline, other.headline)
+    return _same_headline(card.headline, other.headline, thread=card.thread)
 
 
-def _same_headline(headline: str, other_headline: str) -> bool:
-    mine, theirs = _subject_words(headline), _subject_words(other_headline)
+def _same_headline(headline: str, other_headline: str, *, thread: str = "") -> bool:
+    workflow = set(_WORD.findall(thread.partition(_WORKFLOW)[2].lower()))
+    lead, colon, rest = headline.partition(":")
+    other_lead, other_colon, other_rest = other_headline.partition(":")
+    mine_text, theirs_text = headline, other_headline
+    if colon and other_colon and " ".join(lead.lower().split()) == " ".join(other_lead.lower().split()):
+        mine_text, theirs_text = rest, other_rest
+    mine, theirs = _subject_words(mine_text, workflow), _subject_words(theirs_text, workflow)
     if not mine or not theirs:
         return False
     shared = len(mine & theirs)
-    if shared < _SAME_SUBJECT_WORDS or shared / min(len(mine), len(theirs)) < _SAME_SUBJECT:
+    if shared < _SAME_SUBJECT_WORDS or shared / max(len(mine), len(theirs)) < _SAME_SUBJECT:
         return False
-    if _names(headline) - theirs and _names(other_headline) - mine:
-        return False
-    my_numbers, their_numbers = _dates(headline), _dates(other_headline)
-    return not (my_numbers and their_numbers and my_numbers != their_numbers)
+    my_dates, their_dates = _dates(headline), _dates(other_headline)
+    return not (my_dates and their_dates and my_dates != their_dates)
 
 
 def chat_conversation(session: Any = None, *, own_words: bool = False) -> str:
@@ -703,7 +699,7 @@ def quiet(joined: Any, survivor: Any, *, db_path: Path | None = None) -> bool:
     # when the card came and haven't looked since, so a later run on it
     # (overnight, hourly) waits there for them without telling them again.
     return bool(earlier) and bool(mine["joined_unopened"]) and _same_headline(
-        str(joined.headline or ""), str(survivor.headline or ""),
+        str(joined.headline or ""), str(survivor.headline or ""), thread=thread,
     )
 
 
