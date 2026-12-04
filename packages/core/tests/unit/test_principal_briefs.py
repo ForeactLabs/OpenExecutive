@@ -825,6 +825,8 @@ def test_a_private_brief_is_delivered_whole_but_kept_out_of_run_history(
     runs = wf_persistence.list_runs(workflow_name="morning_brief")
     stored = wf_persistence.get_run(runs[0]["run_id"])
     assert stored is not None and stored["artifact"] == wf_persistence.PRIVATE_RUN_ARTIFACT
+    # The principal's own copy, for their Documents page.
+    assert wf_persistence.private_artifact(runs[0]["run_id"]) == "PRIVATE BRIEF"
 
 
 def test_a_delivered_brief_is_recorded_as_a_brief_not_as_work_done(
