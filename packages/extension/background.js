@@ -964,14 +964,194 @@ async function intoGroup(tab) {
   await chrome.tabGroups.update(groupId, { title: GROUP_TITLE, color: "blue" });
 }
 
+const PAGE_FILES = ["site-rules.js", "shared.js", "content.js"];
+
 async function sendToPage(tabId, msg) {
   try {
-    return await chrome.tabs.sendMessage(tabId, msg);
+    return await chrome.tabs.sendMessage(tabId, msg, { frameId: 0 });
   } catch {
     // A tab opened before the extension was added has no page script yet.
-    await chrome.scripting.executeScript({ target: { tabId }, files: ["site-rules.js", "shared.js", "content.js"] });
-    return await chrome.tabs.sendMessage(tabId, msg);
+    // Now, not once the page is idle: a page that keeps loading would
+    // otherwise hold the step past its time.
+    await chrome.scripting.executeScript({ target: { tabId }, files: PAGE_FILES, injectImmediately: true });
+    return await chrome.tabs.sendMessage(tabId, msg, { frameId: 0 });
   }
+}
+
+// ---- Frames inside the page ----
+//
+// Some sites put their sign-in boxes (or more) in a frame from another of
+// their sites (Disney's, some banks'). A look reads each such frame after the
+// page and numbers its elements after the page's, so one number names one
+// element anywhere on the page; a step on a number goes to its frame.
+// Payment providers' frames are never read or typed in.
+
+const MAX_FRAMES = 6;
+const SHOT_MS = 12000;
+const FRAME_MS = 5000;
+const MAX_FRAME_TEXT = 6000;
+
+// Per tab: the frames a look numbered, [{ frameId, from, to, url }], and the
+// frame last clicked or typed in (where a key goes when the cursor is in one).
+const frameRefs = new Map();
+const frameFocus = new Map();
+
+function within(promise, ms) {
+  let timer;
+  return Promise.race([promise, new Promise((ok) => (timer = setTimeout(() => ok(null), ms)))]).finally(() =>
+    clearTimeout(timer),
+  );
+}
+
+/** The page's frames worth reading: big enough for a box, on the web, not a
+ * payment provider's. [{ frameId, url }] */
+async function pageFrames(tabId) {
+  const got = await within(
+    chrome.scripting
+      .executeScript({
+        target: { tabId, allFrames: true },
+        injectImmediately: true,
+        func: () => ({ url: location.href, w: innerWidth, h: innerHeight }),
+      })
+      .catch(() => []),
+    FRAME_MS,
+  );
+  const out = [];
+  for (const r of got || []) {
+    const v = r && r.result;
+    if (!v || r.frameId === 0 || typeof v.url !== "string" || !/^https?:/i.test(v.url)) continue;
+    if (v.w < 80 || v.h < 40 || OE.paymentFrame(v.url, "") || OE.blockedUrl(v.url)) continue;
+    out.push({ frameId: r.frameId, url: v.url });
+    if (out.length >= MAX_FRAMES) break;
+  }
+  return out;
+}
+
+async function sendToFrame(tabId, frameId, msg) {
+  const ask = { ...msg, frame: true };
+  try {
+    return await chrome.tabs.sendMessage(tabId, ask, { frameId });
+  } catch {
+    await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, files: PAGE_FILES, injectImmediately: true });
+    return await chrome.tabs.sendMessage(tabId, ask, { frameId });
+  }
+}
+
+function hostOf(url) {
+  try {
+    return new URL(String(url)).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+/** The frame a number belongs to, or null for the page's own. */
+function frameOfRef(tabId, ref) {
+  const n = Number(ref);
+  if (!Number.isFinite(n)) return null;
+  return (frameRefs.get(tabId) || []).find((f) => n >= f.from && n <= f.to) || null;
+}
+
+function noteFrameRefs(tabId, frame, from, to) {
+  if (!(to >= from)) return;
+  const list = (frameRefs.get(tabId) || []).filter((f) => f.frameId !== frame.frameId);
+  list.push({ frameId: frame.frameId, url: frame.url, from, to });
+  frameRefs.set(tabId, list);
+}
+
+/** A look's frames, read after the page: their text and numbered elements
+ * added to `out`, numbered from the page's last. */
+async function lookInFrames(tabId, out) {
+  frameRefs.delete(tabId);
+  if (!out.frames) return;
+  let last = Number(out.last) || 0;
+  let read = 0;
+  for (const frame of await pageFrames(tabId)) {
+    const got = await within(sendToFrame(tabId, frame.frameId, { type: "act", action: "look", args: { base: last } }).catch(() => null), FRAME_MS);
+    if (!got || !got.ok || !(Number(got.last) >= last)) continue;
+    const text = String(got.text || "").trim();
+    const elements = String(got.elements || "").trim();
+    if (!text && !elements) continue;
+    const head = `\n\n(A part of the page from ${hostOf(frame.url)}:)\n`;
+    if (text) out.text = `${out.text || ""}${head}${OE.squeeze(text, MAX_FRAME_TEXT)}`;
+    if (elements) out.elements = `${out.elements || ""}${head}${elements}`;
+    noteFrameRefs(tabId, frame, last + 1, Number(got.last));
+    last = Number(got.last);
+    read += 1;
+  }
+  if (out.frames > read) {
+    out.unread_parts = `${out.frames - read} embedded part(s) of the page couldn't be read (still loading, or empty).`;
+  }
+}
+
+/** The page's sign-in boxes, or else those of a frame in it (a sign-in box
+ * another site embeds). */
+async function pageFields(tabId) {
+  const top = await sendToPage(tabId, { type: "act", action: "fields", args: {} }).catch(() => null);
+  if (!top || !top.ok || (Array.isArray(top.fields) && top.fields.length)) return top;
+  let last = Number(top.last) || 0;
+  for (const f of frameRefs.get(tabId) || []) last = Math.max(last, f.to);
+  for (const frame of await pageFrames(tabId)) {
+    const known = (frameRefs.get(tabId) || []).find((f) => f.frameId === frame.frameId);
+    const base = known ? known.from - 1 : last;
+    const got = await within(sendToFrame(tabId, frame.frameId, { type: "act", action: "fields", args: { base } }).catch(() => null), FRAME_MS);
+    if (!got || !got.ok || !Array.isArray(got.fields) || !got.fields.length) continue;
+    noteFrameRefs(tabId, frame, base + 1, Math.max(Number(got.last) || 0, known ? known.to : 0));
+    return { ...got, url: top.url, frame_site: hostOf(frame.url) };
+  }
+  return top;
+}
+
+/** A step on the page, or on the frame its number belongs to. A key goes
+ * to the frame last clicked or typed in when the cursor is in a frame. */
+async function actOnPage(tabId, action, args) {
+  if (action === "fields") {
+    const out = await pageFields(tabId);
+    return out;
+  }
+  const frame = args && args.ref != null ? frameOfRef(tabId, args.ref) : null;
+  if (frame) {
+    const out = await sendToFrame(tabId, frame.frameId, { type: "act", action, args });
+    if (out && out.ok) frameFocus.set(tabId, frame.frameId);
+    return out;
+  }
+  const out = await sendToPage(tabId, { type: "act", action, args });
+  if (action === "key" && out && out.in_frame) {
+    const focus = frameFocus.get(tabId);
+    if (focus == null) return { ok: false, error: "The cursor is in an embedded part of the page: click the box first, then press the key." };
+    return await sendToFrame(tabId, focus, { type: "act", action, args });
+  }
+  if (out && out.ok && (action === "click" || action === "type")) frameFocus.delete(tabId);
+  return out;
+}
+
+async function nameOnPage(tabId, action, args) {
+  const frame = args && args.ref != null ? frameOfRef(tabId, args.ref) : null;
+  if (frame) return await sendToFrame(tabId, frame.frameId, { type: "name", action, args });
+  return await sendToPage(tabId, { type: "name", action, args });
+}
+
+// A page that loads anew numbers its frames anew.
+chrome.tabs.onUpdated.addListener((tabId, info) => {
+  if (info.status === "loading") {
+    frameRefs.delete(tabId);
+    frameFocus.delete(tabId);
+  }
+});
+chrome.tabs.onRemoved.addListener((tabId) => {
+  frameRefs.delete(tabId);
+  frameFocus.delete(tabId);
+});
+
+/** Whether a sign-in form is on the page, or in a frame in it. */
+async function pageHasSignIn(tabId) {
+  const top = await sendToPage(tabId, { type: "signin" }).catch(() => null);
+  if (!top || top.signIn) return top;
+  for (const frame of await pageFrames(tabId)) {
+    const got = await within(sendToFrame(tabId, frame.frameId, { type: "signin" }).catch(() => null), FRAME_MS);
+    if (got && got.signIn) return got;
+  }
+  return top;
 }
 
 // ---- The screenshot with each look ----
@@ -1173,7 +1353,7 @@ async function handOver(args, relayTab, own, side, origins, chat = "") {
   // unless the chat they are in asks it (`front: false`): the page stays where
   // it is, and the chat's ask brings it up when they want (hand_over_show).
   if (args.front !== false) await bringUp(tab);
-  const form = await sendToPage(tab.id, { type: "signin" }).catch(() => null);
+  const form = await pageHasSignIn(tab.id).catch(() => null);
   const all = await handovers();
   all[tab.id] = {
     id,
@@ -1226,7 +1406,8 @@ async function handoverForm(action, args, origins, late = { on: false }) {
     return { ok: false, error: "That page can't be used by the extension." };
   }
   if (action === "signin_fields") {
-    const out = await sendToPage(tab.id, { type: "act", action: "fields", args: {} }).catch(() => null);
+    const out = await pageFields(tab.id).catch(() => null);
+    if (out && typeof out === "object") delete out.last;
     return out && typeof out === "object" ? out : { ok: false, error: "The page didn't answer." };
   }
   const site = String(args.site || "").toLowerCase().replace(/^www\./, "");
@@ -1237,7 +1418,16 @@ async function handoverForm(action, args, origins, late = { on: false }) {
   if (late.on) return { ok: false, error: "Too late." };
   // Typed by the person, so not held as the Executive's typing on a mail site.
   const fill = { fields: Array.isArray(args.fields) ? args.fields : [], site, submit: args.submit === true, send_ok: true };
-  const out = await sendToPage(tab.id, { type: "act", action: "fill", args: fill }).catch(() => null);
+  // Boxes in a frame (a sign-in another site embeds): typed in that frame,
+  // and only while it is still on the site it was when its boxes were read.
+  const inFrame = fill.fields.map((f) => frameOfRef(tab.id, f && f.ref));
+  const frame = inFrame[0];
+  if (inFrame.some((f) => (f && f.frameId) !== (frame && frame.frameId))) {
+    return { ok: false, error: "The sign-in boxes on the page changed. Look at it again." };
+  }
+  const out = frame
+    ? await sendToFrame(tab.id, frame.frameId, { type: "act", action: "fill", args: { ...fill, frame_site: hostOf(frame.url) } }).catch(() => null)
+    : await sendToPage(tab.id, { type: "act", action: "fill", args: fill }).catch(() => null);
   return out && typeof out === "object" ? out : { ok: false, error: "The page didn't answer." };
 }
 
@@ -1282,7 +1472,7 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
     if (entry.signIn) {
       // A moment for the page to draw its form.
       await new Promise((ok) => setTimeout(ok, 1500));
-      const form = await sendToPage(tabId, { type: "signin" }).catch(() => null);
+      const form = await pageHasSignIn(tabId).catch(() => null);
       const now = await chrome.tabs.get(tabId).catch(() => tab);
       if (form && OE.pastSignIn(entry.start, now.url, Boolean(form.signIn))) {
         // Only a hint from the page: the server takes it only while the
@@ -1498,7 +1688,7 @@ async function run(step, relayTab, late = { on: false }) {
   if (!SHOWS.has(action) && args.hold === true) {
     // Waits for their OK first (a workflow's step): only name what it would
     // act on, for the question they are asked. Nothing is clicked or typed.
-    const named = await sendToPage(tab.id, { type: "name", action, args }).catch(() => null);
+    const named = await nameOnPage(tab.id, action, args).catch(() => null);
     const held = { ok: false, held: true, url: String(tab.url || "").slice(0, 2048) };
     if (named && typeof named.element === "string") held.element = named.element.slice(0, 200);
     return held;
@@ -1509,7 +1699,7 @@ async function run(step, relayTab, late = { on: false }) {
     if (stop) {
       // Name what it would have acted on, for the card it waits on. The
       // page only names it: nothing is clicked or typed.
-      const named = await sendToPage(tab.id, { type: "name", action, args }).catch(() => null);
+      const named = await nameOnPage(tab.id, action, args).catch(() => null);
       if (named && typeof named.element === "string") stop.element = named.element.slice(0, 200);
       return stop;
     }
@@ -1526,15 +1716,21 @@ async function run(step, relayTab, late = { on: false }) {
   // Answered "didn't finish" already: the Executive has moved on, so a step
   // that got this far late does nothing on the page.
   if (late.on) return { ok: false, error: "Too late." };
-  const out = await sendToPage(tab.id, { type: "act", action, args });
+  const out = await actOnPage(tab.id, action, args);
   if (!out || typeof out !== "object") return { ok: false, error: "The page didn't answer. Look again." };
+  if (action === "look" && out.ok) await lookInFrames(tab.id, out).catch(() => undefined);
+  delete out.last;
+  delete out.frames;
   if (action === "look" && out.ok) {
     // What is on screen, beside the text: never stops the look.
     // A tab picked in another window may be in a minimized one (its own,
     // or theirs): lifted just for the capture, as for an ask from away.
     const lift = (own && args.shot === true) || (side && tab.windowId !== (await sideWindowId()));
-    const shot = await (lift ? ownScreenshot(tab, out.view) : screenshot(tab, out.view)).catch(
-      () => null,
+    // A page Chrome is slow to draw answers without its picture rather than
+    // holding the look past its time.
+    const shot = await within(
+      (lift ? ownScreenshot(tab, out.view) : screenshot(tab, out.view)).catch(() => null),
+      SHOT_MS,
     );
     if (shot) out.screenshot = shot;
   }

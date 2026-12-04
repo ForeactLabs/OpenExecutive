@@ -252,14 +252,17 @@ test("the chat's sign-in form types only on the site it showed, into the boxes i
   assert.ok(/if \(!OE\.sameSite\(tab\.url, site\)\) return/.test(form), "the background checks the tab's site");
   assert.ok(form.indexOf("OE.sameSite") < form.indexOf('action: "fill"'), "before it sends the fill");
   const fill = content.slice(content.indexOf("function fillSignIn"), content.indexOf("function setValue"));
-  assert.ok(fill.indexOf("OE.sameSite(location.href, args.site)") >= 0, "the page checks its own site again");
+  assert.ok(fill.indexOf("OE.sameSite(location.href, TOP ? args.site : args.frame_site)") >= 0, "the page (or the frame) checks its own site again");
   assert.ok(fill.indexOf("OE.sameSite") < fill.indexOf("setValue("), "before it types");
   assert.ok(fill.includes("OE.matchSignInFields("), "and types only into boxes that still match");
   assert.ok(fill.indexOf("pairs.length !== given.length") >= 0 && fill.indexOf("pairs.length !== given.length") < fill.indexOf("setValue("), "every box or none");
   // A plain step (the Executive's) can never ask the page to fill.
   const run = background.slice(background.indexOf("async function run("));
   const guard = run.indexOf('if (action === "fill") return { ok: false');
-  assert.ok(guard > 0 && guard < run.indexOf('sendToPage(tab.id, { type: "act", action, args })'), "fill is refused before any step reaches the page");
+  assert.ok(guard > 0 && guard < run.indexOf("actOnPage(tab.id, action, args)"), "fill is refused before any step reaches the page");
+  // Boxes in a frame: typed only in that one frame, while it is on the site it was.
+  assert.ok(form.includes("frame_site: hostOf(frame.url)"), "a frame's fill names the frame's site");
+  assert.ok(form.includes("inFrame.some((f) => (f && f.frameId) !== (frame && frame.frameId))"), "all boxes in one frame, or none");
 });
 
 test("a page's sign-in fields are listed by number, label and kind, never by what is in them", () => {
@@ -269,7 +272,7 @@ test("a page's sign-in fields are listed by number, label and kind, never by wha
   assert.ok(listing.includes("OE.signInFieldKind(") && listing.includes("OE.pickSignInFields(") && listing.includes("OE.signInAreaOf("));
   assert.ok(listing.includes("areas.some((a) => OE.composedContains(a, el))"), "a box with no form: any area holding it, a form around components too");
   assert.ok(!/\.value\b/.test(listing), "never reads a field's value");
-  assert.ok(content.includes('if (action === "fields") return { now: { ok: true, url: location.href, ...signInFields() } };'));
+  assert.ok(content.includes('return { now: { ok: true, url: location.href, ...found, last } };'));
   assert.ok(listing.includes("document.hasFocus() ? OE.deepActive(document) : null"), "says where the keyboard really types");
   assert.ok(listing.includes('OE.deepFind(document.documentElement, (x) => x.tagName === "INPUT", Infinity)'), "finds boxes inside components");
   assert.ok(!content.includes("document.activeElement"), "every key goes to the box the keyboard is in, inside components too");
@@ -1429,4 +1432,23 @@ test("tidying runs on the one-minute alarm, never one made again at each start",
   const keep = bg.slice(bg.indexOf("chrome.alarms.onAlarm.addListener((alarm) => {\n  if (alarm.name !== KEEP_ALARM)"));
   assert.match(keep.slice(0, 200), /tidyIdle\(\)/);
   assert.equal((bg.match(/chrome\.alarms\.create\(/g) || []).length, 2, "only the keep-connected and texts alarms");
+});
+
+test("a frame inside the page is read and acted on through its own numbers, never a payment provider's", () => {
+  const background = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
+  const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
+  // A frame answers only what is asked of it alone, and only steps.
+  assert.ok(content.includes('if (TOP ? msg && msg.frame === true : !msg || msg.frame !== true || !["act", "name", "signin"].includes(msg.type))'));
+  // The relay and texts run only on the page itself.
+  assert.ok(content.includes("if (TOP) void textsLoop();"));
+  // A message to the whole tab goes to the page itself, not to its frames.
+  assert.ok(background.includes("chrome.tabs.sendMessage(tabId, msg, { frameId: 0 })"));
+  const frames = background.slice(background.indexOf("async function pageFrames"), background.indexOf("async function sendToFrame"));
+  assert.ok(frames.includes("OE.paymentFrame(v.url"), "card frames are never read");
+  assert.ok(frames.includes("r.frameId === 0"), "the page itself isn't one of its frames");
+  // Numbers run on from the page's: one number names one element.
+  assert.ok(content.includes("let n = refBase;"));
+  assert.ok(background.includes('sendToFrame(tab.id, frame.frameId, { type: "act", action: "fill"'));
+  // Injected now, not once a page that keeps loading is idle.
+  assert.ok(!/executeScript\(\{ target: \{ tabId \}, files: PAGE_FILES \}\)/.test(background));
 });
