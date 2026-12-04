@@ -1484,11 +1484,18 @@ test("a frame inside the page is read and acted on through its own numbers, neve
   assert.ok(fieldsFn.includes(".filter((frame) => tab && sameOwner(frame.url, tab.url))"));
   // Each frame numbers in its own block, past the page's own numbers, so a
   // box the page numbers later is never taken for a frame's.
-  assert.ok(background.includes("const base = slotFor(state, frame) * FRAME_BLOCK;"));
+  assert.ok(background.includes("const bases = frames.map((frame) => slotFor(state, frame) * FRAME_BLOCK);"));
   assert.ok(background.includes("if (!Number.isFinite(n) || n <= FRAME_BLOCK) return null;"));
   // Kept in session storage: the worker may stop between the form and the fill.
   assert.ok(background.includes("await chrome.storage.session.set({ [frameKey(tabId)]: state });"), "one key per tab");
   assert.ok(!/const frame(Refs|Focus) = new Map\(\)/.test(background));
+  // Blocks are handed out under the tab's lock: two steps at once never give one frame two.
+  assert.ok(background.includes("const prev = frameLocks.get(tabId) || Promise.resolve();"));
+  assert.equal((background.match(/await blocksFor\(tabId, frames\)/g) || []).length, 2);
+  assert.equal((background.match(/slotFor\(state, frame\)/g) || []).length, 1);
+  // A hand-over answered "didn't finish" puts up no bar.
+  const hand = background.slice(background.indexOf("async function handOver"), background.indexOf("async function bringUp"));
+  assert.ok(hand.indexOf("if (late.on) return") > 0 && hand.indexOf("if (late.on) return") < hand.indexOf("saveHandovers(all)"));
   // Frames are read all at once, within one deadline each, not one after another.
   assert.ok(background.includes("const got = await Promise.all(asked);"));
   const formFn = background.slice(background.indexOf("async function handoverForm"), background.indexOf("async function finishHandover"));
@@ -1508,6 +1515,7 @@ test("a frame inside the page is read and acted on through its own numbers, neve
   assert.notEqual(siteOf("trust-a.nhs.uk"), siteOf("trust-b.nhs.uk"));
   assert.notEqual(siteOf("x.gob.mx"), siteOf("y.gob.mx"));
   assert.notEqual(siteOf("a.hf.space"), siteOf("b.hf.space"));
+  assert.notEqual(siteOf("victim.uk.com"), siteOf("evil.uk.com"));
   assert.equal(siteOf("www.example.com"), siteOf("login.example.com"));
   assert.equal(siteOf("disneyworld.disney.go.com"), siteOf("cdn.registerdisney.go.com"));
   assert.equal(siteOf("shop.example.co.uk"), "example.co.uk");

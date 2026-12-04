@@ -1015,6 +1015,23 @@ async function saveFrameState(tabId, state) {
   else await chrome.storage.session.remove(frameKey(tabId));
 }
 
+// A tab's blocks are handed out one step at a time, so two steps at once
+// never give one frame two blocks.
+const frameLocks = new Map();
+
+/** Each frame's block (base number) on the tab, handed out under the tab's lock. */
+function blocksFor(tabId, frames) {
+  const prev = frameLocks.get(tabId) || Promise.resolve();
+  const next = prev.then(async () => {
+    const state = await frameState(tabId);
+    const bases = frames.map((frame) => slotFor(state, frame) * FRAME_BLOCK);
+    await saveFrameState(tabId, state);
+    return bases;
+  });
+  frameLocks.set(tabId, next.catch(() => undefined));
+  return next;
+}
+
 /** A frame's block on the page: the one it had, else the next free one. */
 function slotFor(state, frame) {
   const had = state.frames[frame.frameId];
@@ -1093,7 +1110,8 @@ const SHARED_HOSTS = [
   "googleusercontent.com", "sharepoint.com", "my.salesforce.com", "force.com", "zendesk.com", "freshdesk.com",
   "readthedocs.io", "gitbook.io", "statuspage.io", "typeform.com", "jotform.com", "hubspotpagebuilder.com",
   "pantheonsite.io", "wpengine.com", "wpenginepowered.com", "azureedge.net", "azurefd.net", "kinsta.cloud",
-  "pythonanywhere.com", "us.com", "eu.org", "hf.space", "streamlit.app", "github.dev", "neocities.org",
+  "pythonanywhere.com", "us.com", "eu.org", "uk.com", "eu.com", "cn.com", "de.com", "jpn.com", "br.com", "ru.com",
+  "sa.com", "za.com", "gb.com", "gb.net", "uk.net", "us.org", "jp.net", "hf.space", "streamlit.app", "github.dev", "neocities.org",
   "trycloudflare.com", "lovable.app", "replit.dev", "fastly.net", "edgekey.net", "akamaized.net", "b-cdn.net", "netlify.com", "web.core.windows.net",
 ];
 
@@ -1141,15 +1159,14 @@ async function frameOfRef(tabId, ref) {
  * their text and numbered elements added to `out`, each in its own block. */
 async function lookInFrames(tabId, out) {
   if (!out.frames) return;
-  const state = await frameState(tabId);
   const frames = await pageFrames(tabId);
   const tab = await chrome.tabs.get(tabId).catch(() => null);
-  const asked = frames.map((frame) => {
-    const base = slotFor(state, frame) * FRAME_BLOCK;
-    return within(sendToFrame(tabId, frame.frameId, { type: "act", action: "look", args: { base } }).catch(() => null), FRAME_MS);
-  });
-  await saveFrameState(tabId, state);
-  const got = await Promise.all(asked);
+  const bases = await blocksFor(tabId, frames);
+  const got = await Promise.all(
+    frames.map((frame, i) =>
+      within(sendToFrame(tabId, frame.frameId, { type: "act", action: "look", args: { base: bases[i] } }).catch(() => null), FRAME_MS),
+    ),
+  );
   let read = 0;
   frames.forEach((frame, i) => {
     const one = got[i];
@@ -1175,16 +1192,15 @@ async function pageFields(tabId) {
   const top = await sendToPage(tabId, { type: "act", action: "fields", args: {} }).catch(() => null);
   if (!top || !top.ok || (Array.isArray(top.fields) && top.fields.length)) return top;
   const tab = await chrome.tabs.get(tabId).catch(() => null);
-  const state = await frameState(tabId);
   // The person's password goes only to the page's own site, never to a
   // widget another site put on the page.
   const frames = (await pageFrames(tabId)).filter((frame) => tab && sameOwner(frame.url, tab.url));
-  const asked = frames.map((frame) => {
-    const base = slotFor(state, frame) * FRAME_BLOCK;
-    return within(sendToFrame(tabId, frame.frameId, { type: "act", action: "fields", args: { base } }).catch(() => null), FRAME_MS);
-  });
-  await saveFrameState(tabId, state);
-  const got = await Promise.all(asked);
+  const bases = await blocksFor(tabId, frames);
+  const got = await Promise.all(
+    frames.map((frame, i) =>
+      within(sendToFrame(tabId, frame.frameId, { type: "act", action: "fields", args: { base: bases[i] } }).catch(() => null), FRAME_MS),
+    ),
+  );
   const i = got.findIndex((one) => one && one.ok && Array.isArray(one.fields) && one.fields.length);
   if (i < 0) return top;
   return { ...got[i], url: top.url, frame_site: hostOf(frames[i].url) };
@@ -1279,12 +1295,11 @@ async function pageHasSignIn(tabId) {
   const top = await sendToPage(tabId, { type: "signin" }).catch(() => null);
   if (!top || top.signIn) return top;
   const tab = await chrome.tabs.get(tabId).catch(() => null);
-  for (const frame of await pageFrames(tabId)) {
-    if (!tab || !sameOwner(frame.url, tab.url)) continue;
-    const got = await within(sendToFrame(tabId, frame.frameId, { type: "signin" }).catch(() => null), FRAME_MS);
-    if (got && got.signIn) return got;
-  }
-  return top;
+  const frames = (await pageFrames(tabId)).filter((frame) => tab && sameOwner(frame.url, tab.url));
+  const got = await Promise.all(
+    frames.map((frame) => within(sendToFrame(tabId, frame.frameId, { type: "signin" }).catch(() => null), FRAME_MS)),
+  );
+  return got.find((one) => one && one.signIn) || top;
 }
 
 // ---- The screenshot with each look ----
@@ -1474,7 +1489,7 @@ async function saveHandovers(all) {
   await chrome.storage.session.set({ handovers: all });
 }
 
-async function handOver(args, relayTab, own, side, origins, chat = "") {
+async function handOver(args, relayTab, own, side, origins, chat = "", late = { on: false }) {
   const id = String(args.id || "").slice(0, 64);
   const need = OE.squeeze(String(args.need || ""), 140);
   if (!/^[0-9a-f]{8,64}$/.test(id) || !need) return { ok: false, error: "Say what they need to do." };
@@ -1490,6 +1505,8 @@ async function handOver(args, relayTab, own, side, origins, chat = "") {
   // it is, and the chat's ask brings it up when they want (hand_over_show).
   if (args.front !== false) await bringUp(tab);
   const form = await pageHasSignIn(tab.id).catch(() => null);
+  // Answered "didn't finish" already: no bar for a hand-over the Executive has left.
+  if (late.on) return { ok: false, error: "Too late." };
   const all = await handovers();
   all[tab.id] = {
     id,
@@ -1657,7 +1674,7 @@ async function run(step, relayTab, late = { on: false }) {
   }
   const key = tidyKey(args);
   await noteStep(key);
-  if (action === "hand_over") return await handOver(args, relayTab, own, side, origins, chat);
+  if (action === "hand_over") return await handOver(args, relayTab, own, side, origins, chat, late);
   if (action === "hand_over_end") return await endHandover(String(args.id || ""));
   if (action === "signin_fields" || action === "signin_fill") return await handoverForm(action, args, origins, late);
   if (action === "hand_over_show") return await showHandover(args, origins);
