@@ -315,8 +315,11 @@ def _from_a_workflow(card: _Card) -> bool:
 _WORD = re.compile(r"[a-z0-9]+")
 # How many of the shorter headline's words the other must share to be about
 # the same thing ("Vrbo check (Kissimmee, Dec 23-26): couldn't check" and
-# "Your Vrbo inbox check for the Kissimmee house couldn't run" share most).
+# "Your Vrbo inbox check for the Kissimmee house couldn't run" share most),
+# and at least how many words: "Kissimmee house: lease signed" and
+# "Kissimmee house: Vrbo blocked" share only the place, two words.
 _SAME_SUBJECT = 0.4
+_SAME_SUBJECT_WORDS = 3
 
 
 def _subject_words(text: str) -> set[str]:
@@ -327,7 +330,8 @@ def _same_subject(card: _Card, other: _Card) -> bool:
     mine, theirs = _subject_words(card.headline), _subject_words(other.headline)
     if not mine or not theirs:
         return False
-    return len(mine & theirs) / min(len(mine), len(theirs)) >= _SAME_SUBJECT
+    shared = len(mine & theirs)
+    return shared >= _SAME_SUBJECT_WORDS and shared / min(len(mine), len(theirs)) >= _SAME_SUBJECT
 
 
 def chat_conversation(session: Any = None, *, own_words: bool = False) -> str:
@@ -482,10 +486,12 @@ def _join(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
     asks = ("answer", "choice")
     if (
         not into.approve and _from_a_workflow(card) and card.thread == into.thread
+        and not (card.turn and card.turn == into.turn)
         and not (into.needs in asks and card.needs not in asks)
     ):
-        # A question still waiting is never written over by a later FYI: that
-        # joins it as "Then: ..." below.
+        # Only a later run restates: two messages from one turn are two
+        # things to say, and a question still waiting is never written over
+        # by a later FYI. Both join as "Then: ..." below.
         _restate(conn, card, into)
         return
     survivor = conn.execute("SELECT body, needs, severity FROM alerts WHERE id = ?", (into.id,)).fetchone()
@@ -542,7 +548,8 @@ def _restate(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
     from openexecutive.alerts.models import SEVERITY_RANK
 
     newer = conn.execute(
-        "SELECT headline, body, severity, needs, question, choices FROM alerts WHERE id = ?", (card.id,),
+        "SELECT headline, body, severity, needs, question, choices, suggested_action FROM alerts WHERE id = ?",
+        (card.id,),
     ).fetchone()
     older = conn.execute("SELECT severity FROM alerts WHERE id = ?", (into.id,)).fetchone()
     # The graver of the two stays, as when any card joins another.
@@ -551,10 +558,11 @@ def _restate(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
     )
     conn.execute(
         "UPDATE alerts SET headline = ?, body = ?, severity = ?, needs = ?, question = ?, choices = ?, "
+        "suggested_action = ?, "
         "action_label = '', occurrence_count = COALESCE(occurrence_count, 1) + 1, last_seen_at = ?, "
         "status = CASE WHEN status = 'read' THEN 'unread' ELSE status END WHERE id = ?",
         (newer["headline"], newer["body"], severity, newer["needs"], newer["question"],
-         newer["choices"], _now(), into.id),
+         newer["choices"], newer["suggested_action"] or "", _now(), into.id),
     )
     _close(conn, card.id, into.id)
 

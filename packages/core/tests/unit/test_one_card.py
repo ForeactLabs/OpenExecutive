@@ -664,3 +664,28 @@ def test_a_later_run_keeps_the_graver_severity() -> None:
     card = _get(first)
     assert card.headline == "Kissimmee house Vrbo check blocked again this hour"
     assert card.severity == "high"
+
+
+def test_two_messages_from_one_turn_of_a_workflow_both_stay() -> None:
+    """Only a later run restates: two things said on one turn join as "Then:"."""
+    with set_turn(session_id="s", turn_id="t1"):
+        first = _run("Vrbo check", "Kissimmee house Vrbo check: booking confirmed by Lechel")
+        _run("Vrbo check", "Kissimmee house Vrbo check: Lechel asks about parking")
+    card = _get(first)
+    assert card.headline == "Kissimmee house Vrbo check: booking confirmed by Lechel"
+    assert "Then: " in card.body and "parking" in card.body
+
+
+def test_a_shared_place_alone_is_not_the_same_matter() -> None:
+    lease = _run("Daily watch", "Kissimmee house: lease signed")
+    blocked = _run("Daily watch", "Kissimmee house: Vrbo blocked")
+    assert _get(blocked).superseded_by_alert_id is None
+    assert _get(lease).headline == "Kissimmee house: lease signed"
+
+
+def test_a_later_run_takes_its_own_plan() -> None:
+    first = _run(
+        "Vrbo check", "Kissimmee house Vrbo check: renewal is due", suggested_action="Renew it on Vrbo",
+    )
+    _run("Vrbo check", "Kissimmee house Vrbo check blocked by a bot page")
+    assert not _get(first).suggested_action
