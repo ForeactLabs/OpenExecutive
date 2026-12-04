@@ -648,7 +648,7 @@ async def _rebuild_vector_state(settings: Any, app_state: Any | None) -> int:
     # A slot parked before playbooks were retired may still hold the ones its
     # company wrote: they become its documents, indexed just below.
     try:
-        move_company_playbooks(settings.company_profile_path.parent)
+        await asyncio.to_thread(move_company_playbooks, settings.company_profile_path.parent)
     except Exception:
         logger.exception("client-slots: moving old playbooks into documents failed")
 

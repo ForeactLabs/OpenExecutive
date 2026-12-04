@@ -374,3 +374,39 @@ async def test_a_saved_step_keeps_following_the_companys_own_playbook(
     calls, events = await _run_dyn(monkeypatch, "our-own-thing")
     assert calls[0]["query"] == "Analyze pricing.\n\nFollow this guide:\n\n# Our QBR\n\nPre-read first."
     assert not [e for e in events if e.type == "progress"]
+
+
+@pytest.mark.asyncio
+async def test_a_restored_slot_indexes_its_moved_playbooks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The move runs before the restored documents are indexed."""
+    from types import SimpleNamespace
+
+    from openexecutive.clients import slots
+    from openexecutive.knowledge import (
+        confluence_sync,
+        drive_sync,
+        loader,
+        notion_sync,
+        onedrive_sync,
+    )
+    from openexecutive.knowledge import store as store_mod
+
+    company = tmp_path / "company"
+    _write(company / "skills" / "board" / "x.md", "# X\n")
+    indexed: list[str] = []
+
+    async def fake_ingest(path: Path, store: Any, **_: Any) -> int:
+        indexed.append(path.name)
+        return 1
+
+    monkeypatch.setattr(store_mod, "ChromaDBStore", MagicMock())
+    monkeypatch.setattr(loader, "ingest_file", fake_ingest)
+    for mod in (notion_sync, drive_sync, onedrive_sync, confluence_sync):
+        monkeypatch.setattr(mod, "reset_local_state", lambda **_: None)
+    settings = SimpleNamespace(
+        company_profile_path=company / "profile.yaml", vector_store_path=str(tmp_path / "v")
+    )
+    assert await slots._rebuild_vector_state(settings, None) == 1
+    assert indexed == ["x.md"]
