@@ -101,7 +101,7 @@ def test_due_soon_block_lists_overdue_today_and_soon_with_their_words(roster: Si
     assert 'their words: "the price list goes to Dana on Friday"' in lines[2]
     assert lines[3].startswith(f"- due {(TODAY + timedelta(days=3)).isoformat()}: you asked")
     assert "memo" not in block.text and "venue" not in block.text
-    assert sorted(state for _id, state in block.keys) == ["ask", "soon", "today"]
+    assert sorted(state for _id, state in block.keys) == [f"asking:{TODAY.isoformat()}", "soon", "today"]
 
 
 def test_a_past_due_note_is_asked_about_once(roster: SimpleNamespace) -> None:
@@ -109,15 +109,16 @@ def test_a_past_due_note_is_asked_about_once(roster: SimpleNamespace) -> None:
     _note(roster.owner, "the price list goes to Dana on Friday", due=TODAY)
     first = hb.due_soon_block(roster.owner, TODAY)
     assert "ask the reader if they did it" in first.text
-    assert list(first.asked.values()) == ["asked"]
+    assert list(first.asked.values()) == [f"asking:{TODAY.isoformat()}"]
     # The brief that asked was delivered: the next one leaves it out, and
     # keeps it as asked while it is still in the window.
     later = hb.due_soon_block(roster.owner, TODAY, dict(first.asked))
     assert "deck" not in later.text and "price list" in later.text
     assert later.asked == first.asked
-    # The asked note keeps its place in the fingerprint, so the day after
-    # the ask isn't news by itself.
+    # The asked note keeps a steady place in the fingerprint, so the day
+    # after the ask isn't news by itself; one not asked yet is news each day.
     assert later.keys == first.keys
+    assert hb.due_soon_block(roster.owner, TODAY + timedelta(days=1)).keys != first.keys
 
 
 def test_a_past_due_note_counts_as_asked_only_when_the_brief_asked_it(roster: SimpleNamespace) -> None:

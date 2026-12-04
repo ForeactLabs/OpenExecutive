@@ -203,15 +203,19 @@ def due_soon_block(person_id: int, today: date, told: dict[str, str] | None = No
             if key in told:
                 # Asked before: not shown again, but still in the
                 # fingerprint, so a quiet day after the ask stays quiet.
-                asked[key] = "asked"
-                keys.append((note.id, "ask"))
+                # Its state is the one the brief that asked it had, so the
+                # fingerprint is the same as that brief's.
+                asked[key] = told[key]
+                keys.append((note.id, told[key]))
                 continue
             if shown >= MAX_LINES:
                 continue
-            asked[key] = "asked"
             words = note.corrected if note.correction else note.quote
             asking[key] = " ".join(_FIRST_PERSON.sub(" ", words or "").split())
-            state = "ask"
+            # Not asked yet: news each day until a delivered brief asks it,
+            # so a quiet morning after one that left it out isn't skipped.
+            state = f"asking:{today.isoformat()}"
+            asked[key] = state
             # What the reader asked of someone else is theirs to do, not
             # the reader's.
             whose = "if it was done" if note.kind == "asked" else "if they did it"
