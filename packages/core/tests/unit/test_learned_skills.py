@@ -432,6 +432,27 @@ def test_opening_a_skill_from_outside_text_queues_it_for_the_content_check(
     assert queued == [(outside_content.QUOTED, out["skill"])]
 
 
+def test_opening_a_skill_kept_from_their_mailbox_keeps_the_turn_private(
+        own_turn: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import history_tools
+
+    made_private: list[int] = []
+    monkeypatch.setattr(history_tools, "_keep_private",
+                        lambda session, person: made_private.append(person.id) or True)
+    clean = _save()
+    assert _run(tools.handle_open_skill, {"id": clean}, _session())["status"] == "ok"
+    assert made_private == []
+    draft = ls.check_skill(_raw(name="Pay the water bill"))
+    assert draft is not None
+    mail = ls.save_skill(1, draft, private=True)
+    assert _run(tools.handle_open_skill, {"id": mail}, _session())["status"] == "ok"
+    assert made_private == [1]
+    # When the turn can't be made private, the steps stay out of it.
+    monkeypatch.setattr(history_tools, "_keep_private", lambda session, person: False)
+    out = _run(tools.handle_open_skill, {"id": mail}, _session())
+    assert out["status"] == "not_opened" and "skill" not in out
+
+
 def test_the_tools_are_in_the_chat_loop_and_kept_out_of_unattended_runs() -> None:
     from openexecutive.orchestrator import executive
     from openexecutive.orchestrator.schedule_tools import (

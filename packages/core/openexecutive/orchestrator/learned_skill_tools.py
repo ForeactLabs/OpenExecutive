@@ -152,6 +152,17 @@ def _open_skill(tool_input: dict[str, Any]) -> str:
     skill = learned_skills.get_skill(skill_id, person_id=person_id)
     if skill is None:
         return json.dumps({"status": "not_found", "message": "No skill of this person's by that id."})
+    if skill.get("private"):
+        # Kept on a turn that touched their mailbox: this turn becomes private
+        # the same way before its steps enter it, so nothing from it reaches
+        # shared memory (as recall_history does for their notes).
+        from types import SimpleNamespace
+
+        from openexecutive.orchestrator.history_tools import _keep_private
+
+        if not _keep_private(session, SimpleNamespace(id=person_id)):
+            return json.dumps({"status": "not_opened", "message": (
+                "I couldn't keep this conversation private, so I didn't open that one. Do the job without it.")})
     if not learned_skills._no_speaker(session):
         learned_skills.record_use(skill_id, person_id=person_id)
     text = learned_skills.render_skill(skill)
