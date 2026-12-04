@@ -35,7 +35,8 @@ function extLabel(name: string): string {
 function made(file: WorkFile): string {
   const when = formatRelativeTime(file.made_at);
   if (file.made_by === "you") return `Added by you · ${when}`;
-  if (file.made_by === "workflow") return `Made by workflow “${file.made_in}” · ${when}`;
+  if (file.made_by === "teammate") return `Added by a teammate · ${when}`;
+  if (file.made_by === "workflow") return file.made_in ? `Made by workflow “${file.made_in}” · ${when}` : `Made by a workflow · ${when}`;
   if (file.made_by === "background work") return `Made by background work${file.made_in ? ` “${file.made_in}”` : ""} · ${when}`;
   return `Made in a chat · ${when}`;
 }
@@ -43,7 +44,7 @@ function made(file: WorkFile): string {
 function used(file: WorkFile): string | null {
   if (!file.used_at) return null;
   const when = formatRelativeTime(file.used_at);
-  if (file.used_by === "workflow") return `used by workflow “${file.used_in}” ${when}`;
+  if (file.used_by === "workflow") return file.used_in ? `used by workflow “${file.used_in}” ${when}` : `used by a workflow ${when}`;
   if (file.used_by === "background work") return `used by background work ${when}`;
   return `used in a chat ${when}`;
 }

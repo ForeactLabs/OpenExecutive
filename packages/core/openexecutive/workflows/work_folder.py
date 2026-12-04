@@ -73,6 +73,10 @@ class Entry:
     # carries the same marks into its own turn (``python_job._gather_files``).
     from_mail: bool = False
     from_outside: bool = False
+    # Whose work made / last used it (an owner key), so the company folder
+    # shows where that happened only to them (``as_json``).
+    made_for: str = ""
+    used_for: str = ""
 
 
 @dataclass
@@ -123,6 +127,7 @@ def _read_index(owner: str) -> dict[str, Entry]:
                     made_in=str(row.get("made_in") or ""),
                     used_at=row.get("used_at"), used_by=row.get("used_by"), used_in=row.get("used_in"),
                     from_mail=bool(row.get("from_mail")), from_outside=bool(row.get("from_outside")),
+                    made_for=str(row.get("made_for") or ""), used_for=str(row.get("used_for") or ""),
                 )
             except (TypeError, ValueError):
                 continue
@@ -170,7 +175,7 @@ def path_of(owner: str, name: str) -> Path | None:
 
 def keep(
     owner: str, files: Mapping[str, Path | bytes], *, made_by: str, made_in: str,
-    from_mail: bool = False, from_outside: bool = False,
+    from_mail: bool = False, from_outside: bool = False, made_for: str = "",
 ) -> list[str] | str:
     """Keep ``files`` (name → bytes, or a file on disk to copy) in ``owner``'s
     folder, replacing any of the same name. ``from_mail`` / ``from_outside``:
@@ -205,6 +210,7 @@ def keep(
             os.replace(tmp, folder / name)
             entries[name] = Entry(
                 name, sizes[name], now, made_by, made_in, from_mail=from_mail, from_outside=from_outside,
+                made_for=made_for,
             )
         _write_index(owner, entries)
     return sorted(files)
@@ -212,6 +218,7 @@ def keep(
 
 def take(
     owners: list[str], names: list[str], *, used_by: str, used_in: str, max_bytes: int | None = None,
+    used_for: str = "",
 ) -> Taken | str:
     """Read ``names`` for a job: a plain name from the first of ``owners`` (the
     person's own folder), ``company/<name>`` from the company folder. Marks
@@ -267,6 +274,7 @@ def take(
                 from_outside = from_outside or entry is None or entry.from_outside
                 if plain in entries:
                     entries[plain].used_at, entries[plain].used_by, entries[plain].used_in = now, used_by, used_in
+                    entries[plain].used_for = used_for
             try:
                 _write_index(owner, entries)
             except OSError:
@@ -383,5 +391,19 @@ def caller_sees(request: Any, owner: str) -> bool:
     return mine is not None and owner in (mine, COMPANY)
 
 
-def as_json(entry: Entry) -> dict[str, Any]:
-    return asdict(entry)
+def as_json(entry: Entry, viewer: str | None = None) -> dict[str, Any]:
+    """``entry`` for the Work folder page. Shown to ``viewer`` in a folder
+    others see too (the company's), where someone else's work happened (a
+    chat, a background job's title) is left out, and "you" is said only to
+    the person who added it."""
+    row = asdict(entry)
+    made_for, used_for = row.pop("made_for"), row.pop("used_for")
+    row.pop("from_mail"), row.pop("from_outside")
+    if viewer is not None:
+        if made_for != viewer:
+            row["made_in"] = ""
+            if row["made_by"] == "you":
+                row["made_by"] = "teammate"
+        if used_for != viewer:
+            row["used_in"] = None
+    return row

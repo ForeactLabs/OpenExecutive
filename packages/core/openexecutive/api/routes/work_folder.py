@@ -70,8 +70,8 @@ def _owner(request: Request, scope: str) -> str | None:
     return None
 
 
-def _rows(owner: str | None) -> list[dict[str, Any]]:
-    return [work_folder.as_json(e) for e in work_folder.list_files(owner)] if owner else []
+def _rows(owner: str | None, viewer: str | None = None) -> list[dict[str, Any]]:
+    return [work_folder.as_json(e, viewer) for e in work_folder.list_files(owner)] if owner else []
 
 
 @router.get("/work-folder")
@@ -80,7 +80,7 @@ async def list_work_folder(request: Request) -> dict[str, Any]:
     company = await asyncio.to_thread(_owner, request, "company")
     return {
         "yours": await asyncio.to_thread(_rows, yours),
-        "company": await asyncio.to_thread(_rows, company),
+        "company": await asyncio.to_thread(_rows, company, yours),
     }
 
 
@@ -120,8 +120,9 @@ async def add_work_files(
     request: Request,
     files: list[UploadFile] = File(...),  # noqa: B008 — FastAPI multipart marker, mirrors chat.py
 ) -> dict[str, Any]:
-    owner = await asyncio.to_thread(_owner, request, scope)
-    if owner is None:
+    by = await asyncio.to_thread(work_folder.caller_owner, request)
+    owner = by if scope == "yours" else work_folder.COMPANY if scope == "company" and by else None
+    if owner is None or by is None:
         raise HTTPException(status_code=404, detail="No work folder here.")
     if len(files) > _MAX_UPLOAD_FILES:  # input-safety
         raise HTTPException(status_code=400, detail=f"At most {_MAX_UPLOAD_FILES} files at a time.")
@@ -137,7 +138,7 @@ async def add_work_files(
     kept = await asyncio.to_thread(
         work_folder.keep, owner, _plain_names(collect(uploads)),
         # Checked like a file attached in chat when a job takes it.
-        made_by="you", made_in="added by hand", from_outside=True,
+        made_by="you", made_in="added by hand", from_outside=True, made_for=by,
     )
     if isinstance(kept, str):  # input-safety
         raise HTTPException(status_code=507 if "too full" in kept else 400, detail=kept)

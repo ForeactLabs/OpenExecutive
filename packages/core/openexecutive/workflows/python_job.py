@@ -902,7 +902,7 @@ async def _gather_files(
         where = work_folder.here()
         taken = await asyncio.to_thread(
             work_folder.take, list(where.readable), [str(n) for n in work_names], used_by=where.by, used_in=where.where,
-            max_bytes=max(0, _MAX_INPUT_BYTES - sum(map(len, files.values()))),
+            used_for=where.own or "", max_bytes=max(0, _MAX_INPUT_BYTES - sum(map(len, files.values()))),
         )
         if isinstance(taken, str):
             return _err(taken)
@@ -1541,6 +1541,7 @@ def _keep_in_work_folder(
     for owner, chosen in by_owner.items():
         kept = work_folder.keep(
             owner, chosen, made_by=where.by, made_in=where.where, from_mail=from_mail, from_outside=from_outside,
+            made_for=where.own,
         )
         if isinstance(kept, str):
             return {"work_folder_error": kept, "kept_in_work_folder": kept_all}

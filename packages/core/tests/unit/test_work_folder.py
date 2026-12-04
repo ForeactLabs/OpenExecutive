@@ -329,9 +329,19 @@ def test_a_job_and_a_person_can_keep_files_for_the_whole_company(monkeypatch: py
         out = _run({"code": "1", "keep_in_work_folder": ["clean.csv", "company/chart.png"]})
     assert out["kept_in_work_folder"] == ["clean.csv", "company/chart.png"]
     assert [e.name for e in work_folder.list_files("company")] == ["chart.png"]
-    client = _client(monkeypatch, {"owner": "p1"})
+    caller: dict[str, str | None] = {"owner": "p1"}
+    client = _client(monkeypatch, caller)
     assert client.post("/work-folder/company", files={"files": ("plan.md", b"x")}).json()["kept"] == ["plan.md"]
     assert {r["name"] for r in client.get("/work-folder").json()["company"]} == {"chart.png", "plan.md"}
+    # Someone else's work shows without where it happened, and "you" only to them.
+    caller["owner"] = "p2"
+    rows = {r["name"]: r for r in client.get("/work-folder").json()["company"]}
+    assert rows["chart.png"]["made_in"] == "Sales check-in"
+    assert rows["plan.md"]["made_by"] == "teammate"
+    assert "from_mail" not in rows["plan.md"] and "made_for" not in rows["plan.md"]
+    caller["owner"] = "p1"
+    rows = {r["name"]: r for r in client.get("/work-folder").json()["company"]}
+    assert (rows["plan.md"]["made_by"], rows["chart.png"]["made_in"]) == ("you", "")
     # Added by hand: checked like a chat attachment when a job takes it.
     assert next(e for e in work_folder.list_files("company") if e.name == "plan.md").from_outside
 
