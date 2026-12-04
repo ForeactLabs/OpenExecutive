@@ -41,9 +41,10 @@ def _plain(name: str) -> str:
     return f"{stem[: 110 - len(ext)]}{dot}{ext}"
 
 
-def _plain_names(files: dict[str, bytes]) -> dict[str, bytes]:
+def _plain_names(files: dict[str, bytes], taken: frozenset[str] = frozenset()) -> dict[str, bytes]:
     """``files`` under work folder names (``_plain``), two that shorten to
-    the same name kept apart as "name (2)"."""
+    the same name, or one named like a file in ``taken``, kept apart as
+    "name (2)"."""
     out: dict[str, bytes] = {}
     for raw, data in files.items():
         name = _plain(raw)
@@ -51,7 +52,7 @@ def _plain_names(files: dict[str, bytes]) -> dict[str, bytes]:
         if not dot:
             stem, ext = name, ""
         n = 2
-        while name in out:
+        while name in out or name in taken:
             name = f"{stem[:100]} ({n}){dot}{ext}"
             n += 1
         out[name] = data
@@ -135,11 +136,24 @@ async def add_work_files(
             raise HTTPException(status_code=400, detail=f"Each file can be at most {_MAX_UPLOAD_BYTES // 2**20} MB.")
         uploads.append((upload.filename or "file", body))
     # Two files of the same name in one go are both kept, the second as "name (2)".
+    # Someone else's company file is never replaced from here: the new one
+    # is kept beside it as "name (2)".
+    others = frozenset(
+        e.name for e in await asyncio.to_thread(work_folder.list_files, owner)
+        if owner == work_folder.COMPANY and e.made_for != by
+    )
     kept = await asyncio.to_thread(
-        work_folder.keep, owner, _plain_names(collect(uploads)),
+        work_folder.keep, owner, _plain_names(collect(uploads), others),
         # Checked like a file attached in chat when a job takes it.
         made_by="you", made_in="added by hand", from_outside=True, made_for=by,
     )
     if isinstance(kept, str):  # input-safety
         raise HTTPException(status_code=507 if "too full" in kept else 400, detail=kept)
+    if owner == work_folder.COMPANY:
+        from openexecutive.audit import log_event
+
+        await asyncio.to_thread(
+            log_event, "work_folder_add", f"Added {', '.join(kept)} to the company work folder",
+            details={"scope": scope, "names": kept, "by": by},
+        )
     return {"kept": kept}

@@ -54,12 +54,12 @@ def test_keep_take_list_and_remove() -> None:
     assert work_folder.keep("p2", {"clean.csv": b"a,b\n"}, made_by="chat", made_in="s1") == ["clean.csv"]
     work_folder.keep(work_folder.COMPANY, {"plan.md": b"# plan"}, made_by="background work", made_in="Sales")
     taken = work_folder.take(["p2", "company"], ["clean.csv", "company/plan.md"], used_by="workflow", used_in="Weekly")
-    assert taken == work_folder.Taken({"clean.csv": b"a,b\n", "plan.md": b"# plan"})
+    assert taken == work_folder.Taken({"clean.csv": b"a,b\n", "plan.md": b"# plan"}, from_private=True)
     [entry] = work_folder.list_files("p2")
     assert (entry.name, entry.made_by, entry.used_by, entry.used_in) == ("clean.csv", "chat", "workflow", "Weekly")
     # Kept again under the same name: replaced.
     work_folder.keep("p2", {"clean.csv": b"new"}, made_by="chat", made_in="s2")
-    assert work_folder.take(["p2"], ["clean.csv"], used_by="chat", used_in="s3") == work_folder.Taken({"clean.csv": b"new"})
+    assert work_folder.take(["p2"], ["clean.csv"], used_by="chat", used_in="s3") == work_folder.Taken({"clean.csv": b"new"}, from_private=True)
     assert work_folder.remove("p2", "clean.csv") is True
     assert work_folder.remove("p2", "clean.csv") is False
     assert work_folder.list_files("p2") == []
@@ -274,6 +274,28 @@ def test_reply_card_work_is_not_offered_jobs() -> None:
     assert "run_python_job" in content_trust.principal_only_withheld(session)
     session.reply_card_work = None
     assert "run_python_job" not in content_trust.principal_only_withheld(session)
+
+
+def test_a_file_made_from_your_own_work_files_stays_yours(monkeypatch: pytest.MonkeyPatch) -> None:
+    _fake_runner(monkeypatch)
+    work_folder.keep("p2", {"comp_plan.xlsx": b"x"}, made_by="chat", made_in="s")
+    with chat_tools.in_workflow("Share plan", 2):
+        out = _run({"code": "1", "work_files": ["comp_plan.xlsx"], "keep_in_work_folder": ["company/clean.csv"]})
+    assert "their own work folder" in out["work_folder_note"]
+    assert work_folder.list_files("company") == []
+
+
+def test_an_upload_never_replaces_a_teammates_company_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    logged: list[Any] = []
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **k: logged.append(k["details"]))
+    work_folder.keep("company", {"forecast.xlsx": b"A"}, made_by="chat", made_in="s", made_for="p1")
+    client = _client(monkeypatch, {"owner": "p2"})
+    kept = client.post("/work-folder/company", files={"files": ("forecast.xlsx", b"B")}).json()["kept"]
+    assert kept == ["forecast (2).xlsx"]
+    assert work_folder.take(["company"], ["company/forecast.xlsx"], used_by="", used_in="").files == {"forecast.xlsx": b"A"}
+    assert logged == [{"scope": "company", "names": kept, "by": "p2"}]
+    # Your own you can replace.
+    assert client.post("/work-folder/company", files={"files": ("forecast (2).xlsx", b"C")}).json()["kept"] == ["forecast (2).xlsx"]
 
 
 def test_unwatched_jobs_get_the_long_limit_on_a_runner(monkeypatch: pytest.MonkeyPatch) -> None:

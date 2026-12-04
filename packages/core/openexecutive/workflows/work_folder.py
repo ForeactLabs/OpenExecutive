@@ -87,6 +87,8 @@ class Taken:
     files: dict[str, bytes]
     from_mail: bool = False
     from_outside: bool = False
+    # Taken from a person's own folder: what is made from it stays private.
+    from_private: bool = False
 
 
 def root() -> Path:
@@ -285,7 +287,9 @@ def take(
                 _write_index(owner, entries)
             except OSError:
                 logger.warning("work folder: couldn't mark %s files used", owner, exc_info=True)
-    return Taken(out, from_mail=from_mail, from_outside=from_outside)
+    return Taken(
+        out, from_mail=from_mail, from_outside=from_outside, from_private=any(o != COMPANY for o in used),
+    )
 
 
 def remove(owner: str, name: str) -> bool:

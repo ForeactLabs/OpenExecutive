@@ -840,7 +840,7 @@ def _prune_unlocked(root: Path) -> None:
 
 async def _gather_files(
     tool_input: dict[str, Any], *, chat_gone: bool = False,
-) -> tuple[dict[str, bytes], list[str], tuple[bool, bool]] | str:
+) -> tuple[dict[str, bytes], list[str], tuple[bool, bool, bool]] | str:
     """The job's input files, the attachments among them, and whether any
     work file among them came from mail / from outside (a workflow step or a
     scheduled run has no turn to mark, so the job carries it itself), or an
@@ -896,7 +896,7 @@ async def _gather_files(
         if path is None:
             return _err(f"no Knowledge file named {str(name)[:80]!r}")
         files[path.name] = await asyncio.to_thread(path.read_bytes)
-    work_marks = (False, False)
+    work_marks = (False, False, False)
     work_names = tool_input.get("work_files") or []
     if work_names:
         from openexecutive.workflows import work_folder
@@ -914,7 +914,7 @@ async def _gather_files(
         if clash:  # input-safety
             return _err(f"a work file and another input are both named {clash[0][:80]!r}; take one of them")
         _carry_where_from(taken)
-        work_marks = (taken.from_mail, taken.from_outside)
+        work_marks = (taken.from_mail, taken.from_outside, taken.from_private)
         files.update(taken.files)
     text_files = tool_input.get("text_files") or {}
     if not isinstance(text_files, dict):
@@ -1071,7 +1071,7 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
     gathered = await _gather_files(tool_input, chat_gone=carried)
     if isinstance(gathered, str):
         return gathered
-    files, attached, (work_mail, work_outside) = gathered
+    files, attached, (work_mail, work_outside, work_private) = gathered
 
     # Read now, while this turn is still the one asking (a long job's reply
     # is written after the turn has ended), and again when the job ends, for
@@ -1088,7 +1088,7 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
         return await _run_and_reply(
             code, files, attached, inputs, saved, save_as, tool_input,
             timeout_s=_in_turn_timeout_s(settings), read_outside=read_outside, from_mail=from_mail,
-            turn_outside=turn_outside, sites=sites,
+            turn_outside=turn_outside, sites=sites, from_private=work_private,
         )
     # A web chat with a job runner: a long job keeps going on its own after
     # a minute, and its result is posted in the chat when it ends.
@@ -1097,7 +1097,7 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
         _run_and_reply(
             code, files, attached, inputs, saved, save_as, tool_input,
             timeout_s=timeout_s, read_outside=read_outside, from_mail=from_mail,
-            turn_outside=turn_outside, sites=sites,
+            turn_outside=turn_outside, sites=sites, from_private=work_private,
         ),
         label=python_job_later.label_of(tool_input.get("label")),
     )
@@ -1175,7 +1175,7 @@ async def _run_approved(tool_input: dict[str, Any], sites: list[str], chat: str,
         current_session.reset(token)
     if isinstance(gathered, str):
         return gathered
-    files, attached, _marks = gathered
+    files, attached, (_mail, _outside, work_private) = gathered
     timeout_s = max(settings.python_job_timeout_s, settings.python_job_background_timeout_s)
 
     async def work() -> str:
@@ -1186,6 +1186,7 @@ async def _run_approved(tool_input: dict[str, Any], sites: list[str], chat: str,
             return await _run_and_reply(
                 code, files, attached, inputs, saved, None, asked,
                 timeout_s=timeout_s, read_outside=True, from_mail=True, sites=sites,
+                from_private=work_private,
             )
         finally:
             current_session.reset(token)
@@ -1199,7 +1200,7 @@ async def _run_approved(tool_input: dict[str, Any], sites: list[str], chat: str,
 async def _run_and_reply(
     code: str, files: dict[str, bytes], attached: list[str], inputs: dict[str, Any], saved: Any,
     save_as: Any, tool_input: dict[str, Any], *, timeout_s: float, read_outside: bool,
-    from_mail: bool, turn_outside: Any = None, sites: list[str] | None = None,
+    from_mail: bool, turn_outside: Any = None, sites: list[str] | None = None, from_private: bool = False,
 ) -> str:
     """Run the job and write the tool's reply: its result, kept files and
     links, and the saved tool. Never raises (cancellation aside)."""
@@ -1268,6 +1269,7 @@ async def _run_and_reply(
         reply.update(await asyncio.to_thread(
             _keep_in_work_folder, where, tool_input, job_folder,
             from_mail=from_mail, from_outside=read_outside or _read_anything_outside(turn_outside),
+            from_private=from_private,
         ))
     # After keeping, so the new files count toward the total.
     await asyncio.to_thread(_prune, jobs_dir())
@@ -1509,6 +1511,7 @@ async def _keep(
 
 def _keep_in_work_folder(
     where: Any, tool_input: dict[str, Any], job_folder: Path | None, *, from_mail: bool, from_outside: bool,
+    from_private: bool = False,
 ) -> dict[str, Any]:
     """Copy the result files the call named in ``keep_in_work_folder`` into
     the work folder (``work_folder.here``), or the company's for a name
@@ -1527,7 +1530,7 @@ def _keep_in_work_folder(
     made = {p.name: p for p in job_folder.iterdir()} if job_folder is not None and job_folder.is_dir() else {}
     # Made from someone's mail, or on a turn private to the principal: the
     # whole team sees the company folder, so it goes in their own instead.
-    private = from_mail or getattr(current_session.get(), "private_to_principal", False) is True
+    private = from_mail or from_private or getattr(current_session.get(), "private_to_principal", False) is True
     moved: list[str] = []
     by_owner: dict[str, dict[str, Path]] = {}
     for raw in asked:
@@ -1560,7 +1563,7 @@ def _keep_in_work_folder(
     if moved:
         note += (
             f" {', '.join(moved)} went in their own work folder, not the company's: it was made from "
-            "their mail or a private conversation, which only they see."
+            "their mail, their own work files or a private conversation, which only they see."
         )
     return {"kept_in_work_folder": kept_all, "work_folder_note": note}
 
