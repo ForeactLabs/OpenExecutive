@@ -59,7 +59,8 @@ system:
           by OPENROUTER_CATALOG_TIMEOUT_S) and again every
           OPENROUTER_CATALOG_REFRESH_S in a background task, then filters
           to: vendor prefix in OPENROUTER_CATALOG_PROVIDERS (default
-          openai, google, anthropic, meta-llama, deepseek, x-ai), "tools"
+          openai, google, anthropic, meta-llama, deepseek, x-ai, qwen,
+          moonshotai, z-ai, minimax, mistralai), "tools"
           in supported_parameters, text-only output, no ":variant" suffix
           (:free / :batch / :thinking …), paid pricing, newest
           OPENROUTER_CATALOG_PER_PROVIDER (default 6) per vendor.
@@ -602,8 +603,9 @@ providers:
     ``thinking={"type":"adaptive"}`` + ``output_config.effort``
     (SPECIALIST_EFFORT) to the call. It is honoured on: Claude Opus/Sonnet
     via Anthropic direct; Claude via OpenRouter; and every non-Claude
-    OpenRouter model the live catalog marks reasoning-capable (today: all
-    OpenAI, Gemini, DeepSeek and Grok entries — not Llama). It is a silent
+    OpenRouter model the live catalog marks reasoning-capable (today: most
+    OpenAI, Gemini, DeepSeek and Grok entries and some Qwen, Kimi, GLM,
+    MiniMax and Mistral ones — not Llama). It is a silent
     no-op on models that can't reason (feature gate strips the fields).
     Haiku guard: Haiku rejects adaptive thinking (HTTP 400), so
     providers.registry.model_supports_deep_reasoning() returns False for any
@@ -3387,6 +3389,13 @@ memory:
       never a teammate's notes. A run that used any is private_to_principal
       (the run history keeps PRIVATE_RUN_ARTIFACT) and the note ids with
       their state enter the fingerprint.
+    - Take-on Hide learning (briefing.take_on.turned_down_kinds): Not useful
+      twice on one kind within MUTE_DAYS (7) rests that kind for that week.
+      Of the kinds the daily pass offered that week, KEEP_OPEN (2) always
+      stay on offer (the ones turned down longest ago); watch neither holds
+      a place nor takes one first, since watch suggestions are never
+      quieted, so the list never goes empty. Topic
+      memory (about_already) still keeps turned-down ideas away for 30 days.
     - First look (briefing.first_look) learns from a person's own mail once,
       the first time they turn Act as me on with their mailbox connected (and,
       once, for anyone who already had it on when it shipped): their
