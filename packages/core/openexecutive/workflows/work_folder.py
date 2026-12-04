@@ -443,7 +443,11 @@ def _beside_others(
             stem, ext = name, ""
         chosen, n = name, 2
         while chosen in taken or chosen in out:
-            chosen = f"{stem[:100]} ({n}){dot}{ext}"
+            # Kept within a plain name's length (``_SAFE_NAME``), or it could
+            # never be seen, taken or removed again.
+            suffix = f" ({n})"
+            short_ext = ext[: max(0, 120 - len(suffix) - len(dot))]
+            chosen = f"{stem[: 121 - len(suffix) - len(dot) - len(short_ext)]}{suffix}{dot}{short_ext}"
             n += 1
         out[chosen] = value
     return out

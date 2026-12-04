@@ -308,6 +308,13 @@ def test_a_jobs_company_keep_never_replaces_a_teammates_file(monkeypatch: pytest
     assert work_folder.take(["company"], ["company/clean.csv"], used_by="", used_in="").files == {"clean.csv": b"theirs"}
 
 
+def test_a_renamed_company_file_stays_a_plain_name() -> None:
+    long = "a." + "x" * 119
+    work_folder.keep("company", {long: b"1"}, made_by="", made_in="", made_for="p1")
+    [kept] = work_folder.keep("company", {long: b"2"}, made_by="", made_in="", made_for="p2")
+    assert kept != long and work_folder._SAFE_NAME.match(kept) and work_folder.path_of("company", kept)
+
+
 def test_unwatched_jobs_get_the_long_limit_on_a_runner(monkeypatch: pytest.MonkeyPatch) -> None:
     jobs = _fake_runner(monkeypatch)
     monkeypatch.setenv("PYTHON_JOB_RUNNER_URL", "https://runner.internal")
