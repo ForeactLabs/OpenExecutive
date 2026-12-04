@@ -125,6 +125,15 @@ def test_a_skill_from_outside_text_is_offered_under_a_fixed_label(own_turn: None
     assert "Pay the water bill" not in block and "When the water bill comes in" not in block
 
 
+def test_a_skill_kept_from_their_mailbox_is_offered_under_a_fixed_label(own_turn: None) -> None:
+    draft = ls.check_skill(_raw(name="Reply to the landlord", when_to_use="When the deposit comes up"))
+    assert draft is not None
+    sid = ls.save_skill(1, draft, private=True)
+    block = ls.build_skills_block(1, "reply to the landlord", session=_session())
+    assert f"(id {sid})" in block
+    assert "landlord" not in block and "deposit" not in block
+
+
 def test_a_skill_changed_lately_outranks_one_only_used_earlier() -> None:
     a = _save(name="Pay the power bill")
     ls.record_use(a, person_id=1)

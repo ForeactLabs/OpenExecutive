@@ -656,10 +656,11 @@ def skills_for(person_id: int | None, message: str, *, db_path: Path | None = No
 def _offer_line(skill: dict[str, Any]) -> str:
     from openexecutive.utils.prompt_blocks import no_tags
 
-    # One learned on a turn that read outside text shows a fixed label, since
-    # even its name may be outside words; all of it is checked when it is
+    # One learned on a turn that read outside text or their mailbox shows a
+    # fixed label, since even its name may be outside or mail words; all of
+    # it is checked (and a mailbox one makes the turn private) when it is
     # opened (open_skill).
-    if skill.get("from_outside"):
+    if skill.get("from_outside") or skill.get("private"):
         return f"A way of doing this job, learned while reading outside text (id {skill['id']})"
     return no_tags(f"{skill['name']} (id {skill['id']}): {skill['when_to_use']}")
 
