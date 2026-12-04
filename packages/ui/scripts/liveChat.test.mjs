@@ -99,7 +99,11 @@ test("a reply written again replaces what streamed before it", () => {
   let step = applyLiveEvent(EMPTY_LIVE, started, opts());
   step = applyLiveEvent(step.state, { type: "chunk", turn_key: "t1", content: "Made it green." }, opts());
   step = applyLiveEvent(step.state, { type: "rewrite", turn_key: "t1" }, opts());
-  assert.equal(step.state.turn?.reply, "");
+  // The answer stays on screen while the next round works...
+  assert.equal(step.state.turn?.reply, "Made it green.");
+  step = applyLiveEvent(step.state, { type: "activity", turn_key: "t1", label: "Checking" }, opts());
+  assert.equal(step.state.turn?.reply, "Made it green.");
+  // ...and the new words replace it, not trail it.
   step = applyLiveEvent(step.state, { type: "chunk", turn_key: "t1", content: "It isn't green yet." }, opts());
   assert.equal(step.state.turn?.reply, "It isn't green yet.");
 });

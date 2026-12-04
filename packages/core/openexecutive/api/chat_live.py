@@ -162,10 +162,14 @@ def turn_event(session_id: str, turn_key: str, event: dict[str, Any]) -> None:
         return
     kind = event.get("type")
     if kind == "chunk":
+        if turn.pop("rewriting", False):
+            turn["reply"] = ""
         turn["reply"] += str(event.get("content") or "")
     elif kind == "rewrite":
-        # The reply is written again whole: a page joining now starts clean.
-        turn["reply"] = ""
+        # The reply is written again whole. What it said stays until the new
+        # words start, so a page joining meanwhile still sees an answer, not
+        # a blank while the next round works.
+        turn["rewriting"] = True
     elif kind == "action_taken":
         turn["actions"].append(event)
     publish(session_id, {**event, "turn_key": turn_key})
@@ -184,7 +188,10 @@ def snapshot(session_id: str) -> dict[str, Any] | None:
     turn = _turns.get(session_id)
     if turn is None:
         return None
-    return {**turn, "actions": list(turn["actions"])}
+    return {
+        **{k: v for k, v in turn.items() if k != "rewriting"},
+        "actions": list(turn["actions"]),
+    }
 
 
 def typing(session_id: str, person_id: int, name: str) -> bool:
