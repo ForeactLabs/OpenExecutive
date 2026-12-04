@@ -995,14 +995,13 @@ const MAX_FRAME_TEXT = 6000;
 // (the first frame from 1001, the next from 2001, ...), past any number the
 // page itself gives, so one number names one element anywhere on the page.
 // Kept per tab in session storage (the worker may stop between steps):
-// { [tabId]: { frames: { [frameId]: { slot, url } }, focus } }, `focus` the
-// frame last clicked or typed in (where a key goes when the cursor is in one).
+// { [tabId]: { frames: { [frameId]: { slot, url } } } }.
 const FRAME_BLOCK = 1000;
 
 async function frameState(tabId) {
   const { frames: all } = await chrome.storage.session.get("frames");
   const one = all && typeof all === "object" ? all[tabId] : null;
-  return one && typeof one === "object" ? { frames: one.frames || {}, focus: one.focus ?? null } : { frames: {}, focus: null };
+  return one && typeof one === "object" ? { frames: one.frames || {} } : { frames: {} };
 }
 
 async function saveFrameState(tabId, state) {
@@ -1178,29 +1177,25 @@ async function pageFields(tabId) {
 }
 
 /** A step on the page, or on the frame its number belongs to. A key goes
- * to the frame last clicked or typed in when the cursor is in a frame. */
+ * to the frame the cursor is in when it is in one. */
 async function actOnPage(tabId, action, args) {
   if (action === "fields") return await pageFields(tabId);
   const frame = args && args.ref != null ? await frameOfRef(tabId, args.ref) : null;
   if (frame) {
-    const out = await sendToFrame(tabId, frame.frameId, { type: "act", action, args });
-    if (out && out.ok) await saveFrameState(tabId, { ...(await frameState(tabId)), focus: frame.frameId });
-    return out;
+    return await sendToFrame(tabId, frame.frameId, { type: "act", action, args });
   }
   const out = await sendToPage(tabId, { type: "act", action, args });
   if (action === "key" && out && out.in_frame) {
-    // The frame the cursor is really in, else the one last clicked.
+    // Only the frame the cursor is really in (in a frame inside a frame, the
+    // innermost answers last); never a guess, which could send a form.
     const frames = await pageFrames(tabId);
     const asked = await Promise.all(
       frames.map((f) => within(sendToFrame(tabId, f.frameId, { type: "focus" }).catch(() => null), 2000)),
     );
-    const i = asked.findIndex((a) => a && a.focused === true);
-    const focus = i >= 0 ? frames[i].frameId : (await frameState(tabId)).focus;
+    const focused = frames.filter((f, i) => asked[i] && asked[i].focused === true);
+    const focus = focused.length ? focused[focused.length - 1].frameId : null;
     if (focus == null) return { ok: false, error: "The cursor is in an embedded part of the page: click the box first, then press the key." };
     return await sendToFrame(tabId, focus, { type: "act", action, args });
-  }
-  if (out && out.ok && (action === "click" || action === "type")) {
-    await saveFrameState(tabId, { ...(await frameState(tabId)), focus: null });
   }
   return out;
 }
