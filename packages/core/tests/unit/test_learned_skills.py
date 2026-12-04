@@ -297,6 +297,32 @@ def test_a_chat_with_turns_from_before_chats_were_marked_counts_as_outside(own_t
     assert ls.chat_read_outside("new-chat") is False
 
 
+@pytest.mark.parametrize("line", [
+    "Check the token is still valid",
+    "The secret: keep receipts",
+    "Call +44 20 7946 0958 if it fails",
+    "Pay by 12/04/2026 10.30",
+])
+def test_ordinary_steps_are_not_taken_for_secrets(line: str) -> None:
+    assert ls.check_skill(_raw(steps=[line])) is not None
+
+
+@pytest.mark.parametrize("line", [
+    "The password is hunter2",
+    "Token: ab_c9x",
+    "Use card 4111 1111 1111 1111",
+    "Enter code 482913",
+])
+def test_secrets_still_are(line: str) -> None:
+    assert ls.check_skill(_raw(steps=[line])) is None
+
+
+def test_an_edit_with_a_line_too_long_says_so() -> None:
+    sid = _save()
+    with pytest.raises(ValueError, match="characters or fewer"):
+        ls.edit_skill(sid, person_id=1, changes={"check": "x " * 130})
+
+
 def test_a_turn_that_did_too_little_keeps_nothing(own_turn: None) -> None:
     assert ls.keep_turn_skills([("browser_open", "page"), _noted()], session=_session(), person_id=1,
                                private=False) == []

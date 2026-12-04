@@ -13,7 +13,11 @@ import {
   type LearnedSkill,
 } from "@/lib/api";
 import { changeLine, linesOf, shortWhen, skillBadge, skillUseLine } from "@/lib/skillLines";
+
 import { EmptyState } from "./shared";
+
+/** The longest step, watch-out or check line the server keeps. */
+const LINE_MAX = 240;
 
 // Memory → How I do things: the jobs the Executive worked out how to do for
 // the signed-in person (memory.learned_skills), each with its steps, what to
@@ -284,6 +288,10 @@ function SkillEditor({
   const [error, setError] = useState<string | null>(null);
 
   const save = async () => {
+    if ([...linesOf(steps), ...linesOf(watch), check.trim()].some((line) => line.length > LINE_MAX)) {
+      setError(`Keep each line to ${LINE_MAX} characters or fewer.`);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -322,7 +330,7 @@ function SkillEditor({
       </label>
       <label className="block text-sm text-fg-muted">
         How I check it worked
-        <input value={check} onChange={(e) => setCheck(e.target.value)} maxLength={300} className={`${FIELD} h-10 mt-1`} />
+        <input value={check} onChange={(e) => setCheck(e.target.value)} maxLength={LINE_MAX} className={`${FIELD} h-10 mt-1`} />
       </label>
       {error && <p className="text-sm text-fg-muted">{error}</p>}
       <div className="flex gap-2">

@@ -90,19 +90,27 @@ BY_EXECUTIVE = "executive"
 BY_PERSON = "person"
 
 # A secret never belongs in a skill: a password, passcode, PIN, key or token
-# given ("password is ...", "password hunter2", "log in with Tr0ub4dor"), or
+# given ("password is hunter2", "token: ab_c9", "log in with Tr0ub4dor"; a
+# value with a digit or symbol, so "check the token is still valid" passes), or
 # a one-time code (six or more digits together) or an account or card number
 # (twelve or more, however split). "Checking ending 4411", a date and a phone
 # number are fine.
 _SECRET_WORD = (r"(?:passwords?|passcodes?|passphrases?|pins?|one[- ]time codes?|security answers?"
                 r"|api[- ]?keys?|access keys?|tokens?|secrets?)")
 _SECRET = re.compile(
-    rf"\b{_SECRET_WORD}\s*(?:is|was|are|:|=)\s*\S"
+    rf"\b{_SECRET_WORD}\s*(?:is|was|are|:|=)\s*(?=\S*[\d!@#$%^&*_])\S{{4,}}"
     rf"|\b{_SECRET_WORD}\s+(?=\S*\d)\S{{4,}}"
     r"|\b(?:log ?in|sign ?in) (?:with|using) (?=\S*\d)\S{4,}"
     r"|\b\d{6,}\b"
     r"|\d(?:[\s./-]?\d){11,}",
     re.IGNORECASE,
+)
+# Phone numbers (starting with +), dates and times are taken out before the
+# digit checks, so "Call +44 20 7946 0958" or "by 12/04/2026 10.30" pass.
+_NOT_SECRET = re.compile(
+    r"\+\d[\d\s().-]{6,}\d"
+    r"|\b\d{1,4}[/.-]\d{1,2}[/.-]\d{2,4}\b"
+    r"|\b\d{1,2}[:.]\d{2}\b"
 )
 
 
@@ -212,7 +220,7 @@ def _lines(value: Any, limit: int) -> tuple[str, ...] | None:
 def _unsafe(text: str) -> bool:
     from openexecutive.memory.worked_out import _denied
 
-    return _denied(text) or bool(_SECRET.search(text))
+    return _denied(text) or bool(_SECRET.search(_NOT_SECRET.sub(" ", text)))
 
 
 def check_skill(raw: Any) -> Draft | None:
@@ -394,6 +402,11 @@ def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any],
             # The model's notes are cut to the limit; a person's edit is never
             # cut without saying so.
             raise ValueError(f"Keep it to {limit} {what} or fewer.")
+    lines = [*(merged["steps"] if isinstance(merged["steps"], list) else [merged["steps"]]),
+             *(merged["watch_out"] if isinstance(merged["watch_out"], list) else [merged["watch_out"]]),
+             merged["check"]]
+    if any(len(" ".join(str(line or "").split())) > _LINE_MAX for line in lines):
+        raise ValueError(f"Keep each line to {_LINE_MAX} characters or fewer.")
     draft = check_skill(merged)
     if draft is None:
         raise ValueError("Write each part in plain words, without links, addresses, codes or passwords, "
