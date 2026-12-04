@@ -1076,14 +1076,15 @@ def opened_text(person_id: int | None, names: list[str], *, mail: bool = False,
     """The current text of the person's skills named ``names`` (the ones the
     chat opened), each with whether it is marked ``from_outside`` or
     ``private``; a private one only for a chat that touched mail too
-    (``_shown``)."""
+    (``_shown``). Set-aside ones too: the grade that set one aside comes just
+    before the pass that may fix it."""
     from openexecutive.memory.worked_out import same_subject
 
     if person_id is None or not names or not _enabled():
         return []
     keys = [_key(n) for n in names]
     return [(render_skill(s), bool(s.get("from_outside") or s.get("private")))
-            for s in list_skills(person_id, db_path=db_path)
+            for s in list_skills(person_id, set_aside=True, db_path=db_path)
             if _shown(s, mail) and any(same_subject(k, _key(str(s["name"]))) for k in keys)]
 
 
@@ -1127,9 +1128,10 @@ def keep_from_look_back(raw: Any, *, raw_calls: Any, session: Any, person_id: in
             if not any(same_subject(_key(draft.name), _key(n)) for n in opened_in(raw_calls)):
                 return None, "not kept: that turn didn't do a job of several steps or follow this one"
             # Only following that skill made the turn count: fix it only while
-            # it is still kept, never bring back one they removed since.
+            # it is still kept (set aside on this very grade counts: the fix
+            # brings it back), never bring back one they removed since.
             if not any(same_subject(_key(draft.name), _key(str(k["name"])))
-                       for k in list_skills(person_id, db_path=db_path)):
+                       for k in list_skills(person_id, set_aside=True, db_path=db_path)):
                 return None, "not kept: that skill is no longer kept"
         opened = opened_in(raw_calls)
         if any(_hidden_from(s, private, opened) and same_subject(_key(draft.name), _key(str(s["name"])))

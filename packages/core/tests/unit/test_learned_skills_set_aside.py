@@ -189,3 +189,42 @@ def test_the_look_back_counts_a_turn_that_opened_the_skill(db: Path, owner: Any,
     finally:
         conn.close()
     assert (fine, miss) == (1, 0)
+
+
+class _FixingProvider(_Provider):
+    """Grades the turn a miss worth fixing, then keeps new steps for it."""
+
+    def __init__(self) -> None:
+        super().__init__("miss")
+        self.fix_prompts: list[str] = []
+
+    async def messages_create(self, **kw: Any) -> Any:
+        if (kw.get("tool_choice") or {}).get("name") == cr.GRADE_TOOL["name"]:
+            payload = {"grades": [{"turn": 1, "verdict": "miss", "kind": "wrong_result",
+                                   "wanted": "the bill paid", "cause": "a step no longer worked"}],
+                       "left_undone": False, "keep_how": True}
+            return SimpleNamespace(content=[SimpleNamespace(
+                type="tool_use", id="g0", name=cr.GRADE_TOOL["name"], input=payload)])
+        if not self.fix_prompts:
+            self.fix_prompts.append(str(kw["messages"][0]["content"]))
+            fixed = {**SKILL, "turn": 1, "steps": ["Open the power company site", "Go to Payments", "Pay"]}
+            return SimpleNamespace(content=[SimpleNamespace(type="tool_use", id="k0", name="keep_skill",
+                                                            input=fixed)], stop_reason="tool_use")
+        return SimpleNamespace(content=[SimpleNamespace(type="text", text="done")], stop_reason="end_turn")
+
+
+def test_the_miss_that_sets_it_aside_can_still_fix_it(db: Path, owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    skill_id = _kept(db, owner.id)
+    _grade(db, owner.id, ["miss", "fine", "miss", "fine"], name=SKILL["name"])
+    fake = _FixingProvider()
+    monkeypatch.setattr(providers, "get_provider", lambda _model: fake)
+    skill = _skill(db, owner.id, skill_id)
+    opened = json.dumps({"status": "ok", "name": skill["name"], "skill": ls.render_skill(skill)})
+    session = Session(session_id="s-1", from_web_chat=True, caller_person_id=owner.id, web_caller_signed_in=True)
+    assert cr.record_turn("Can you pay the power bill for me please", "I couldn't find the pay button.",
+                          session=session, person_id=owner.id, calls=[("open_skill", opened)], now=NOW) is not None
+    asyncio.run(cr.run_scheduled("s-1", NOW + timedelta(hours=1), db_path=db))
+    # The fixing pass saw the steps it followed, and its fix brought it back.
+    assert fake.fix_prompts and "Go to Billing" in fake.fix_prompts[0]
+    fixed = _skill(db, owner.id, skill_id)
+    assert fixed["retired_at"] is None and fixed["steps"][1] == "Go to Payments"
