@@ -735,9 +735,11 @@ def test_another_date_or_place_is_another_matter(older: str, newer: str) -> None
         ("Kissimmee house Vrbo check blocked at 3 PM", "Kissimmee house Vrbo check blocked at 4 PM"),
         ("Kissimmee house Vrbo check blocked 3 times in a row", "Kissimmee house Vrbo check blocked 4 times in a row"),
         ("Vrbo check (Kissimmee, Dec 23-26) blocked 3 times", "Vrbo check (Kissimmee, Dec 23-26) blocked 4 times"),
+        ("Vrbo Inbox Check Blocked By Captcha", "Vrbo Inbox Check Still Failing"),
+        ("Vrbo check for Kissimmee: Couldn't run tonight", "Vrbo check for Kissimmee: Still Blocked by captcha"),
     ],
 )
-def test_a_number_that_changes_each_run_is_not_another_matter(older: str, newer: str) -> None:
+def test_wording_that_changes_each_run_is_not_another_matter(older: str, newer: str) -> None:
     first = _run("Vrbo check", older)
     _seen(first)
     _run("Vrbo check", newer)

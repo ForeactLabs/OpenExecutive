@@ -357,10 +357,12 @@ _WORD = re.compile(r"[a-z0-9]+")
 _SAME_SUBJECT = 0.4
 _SAME_SUBJECT_WORDS = 3
 # Two headlines that each name something the other doesn't (a capitalized
-# word past the first, "Vrbo check for Kissimmee blocked" / "Vrbo check for
+# word mid-sentence, "Vrbo check for Kissimmee blocked" / "Vrbo check for
 # Orlando blocked") are about two things; a run's own wording ("again",
-# "sign in and retry") is not a name.
-_NAME = re.compile(r"(?<=\s)[A-Z][A-Za-z]{3,}")
+# "sign in and retry") is not a name. A word that starts a sentence or
+# follows a colon is no name, nor is any word of a Title Case headline.
+_NAME = re.compile(r"(?<=\s)(?<![:.!?;]\s)[A-Z][A-Za-z]{3,}")
+_LONG_WORD = re.compile(r"[A-Za-z]{4,}")
 # A date tells two matters apart ("Dec 23-26" / "Jan 2-5", "12/23"); other
 # numbers change from run to run on one matter ("at 3 PM", "blocked 4 times").
 _DATE = re.compile(
@@ -375,6 +377,9 @@ def _subject_words(text: str) -> set[str]:
 
 
 def _names(text: str) -> set[str]:
+    words = _LONG_WORD.findall(text)
+    if sum(w[0].isupper() for w in words) * 2 > len(words):
+        return set()
     return {w.lower() for w in _NAME.findall(text)}
 
 
