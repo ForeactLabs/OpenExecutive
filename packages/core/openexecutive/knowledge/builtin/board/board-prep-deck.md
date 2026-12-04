@@ -1,10 +1,3 @@
----
-name: board-prep-deck
-description: Full board deck outline for a quarterly board meeting — exec summary, business update, deep dives, decisions, executive session
-when_to_use: User is preparing for a board meeting, asks for a board deck structure, or "what should be in my Q[X] board deck"
-category: board
----
-
 # Board Prep Deck
 
 A board deck is not a status update. It is a structured artifact that lets the board efficiently exercise oversight, contribute strategic input, and make required decisions. Most decks fail because they substitute information density for clarity.

@@ -1,0 +1,249 @@
+"""Built-in workflows follow guides from the knowledge library; playbooks are retired."""
+from __future__ import annotations
+
+import inspect
+import os
+import re
+from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock
+
+import pytest
+
+os.environ.setdefault("ANTHROPIC_API_KEY", "sk-test-not-used")
+
+from openexecutive.knowledge import retired_playbooks as rp  # noqa: E402
+from openexecutive.knowledge.loader import BUILTIN_KNOWLEDGE_PATH  # noqa: E402
+from openexecutive.knowledge.shipped_manifest import SHIPPED_BUILTIN_FILES  # noqa: E402
+from openexecutive.knowledge.store import ChromaDBStore  # noqa: E402
+from openexecutive.workflows import (  # noqa: E402
+    WORKFLOW_REGISTRY,
+    competitive_teardown,
+    exec_search_brief,
+    fundraising_prep,
+    guides,
+    mbr,
+)
+from openexecutive.workflows import dynamic as dyn  # noqa: E402
+from openexecutive.workflows.dynamic import DynamicWorkflow  # noqa: E402
+from openexecutive.workflows.dynamic_models import (  # noqa: E402
+    DynamicWorkflowDef,
+    validate_definition,
+)
+
+EXPECTED = {
+    "board_prep": ("board-prep-deck",),
+    "quarterly_plan": ("quarterly-okr-set", "quarterly-forecast"),
+    "mbr": ("monthly-business-review",),
+    "competitive_teardown": ("competitive-teardown",),
+    "fundraising_prep": ("fundraise-narrative",),
+    "exec_search_brief": ("role-scorecard",),
+    "weekly_review": ("weekly-review",),
+}
+
+
+def test_builtins_declare_the_expected_guides() -> None:
+    declared = {n: wf.guides for n, wf in WORKFLOW_REGISTRY.items() if wf.guides}
+    assert declared == EXPECTED
+
+
+def test_declared_guides_ship_and_match_what_run_loads() -> None:
+    for name, wf in WORKFLOW_REGISTRY.items():
+        source = inspect.getsource(inspect.getmodule(type(wf)))  # type: ignore[arg-type]
+        loaded = set(re.findall(r'load_guide\("([^"]+)"\)', source))
+        assert loaded == set(wf.guides), name
+        for guide in wf.guides:
+            path = guides.guide_path(guide)
+            assert path is not None, guide
+            rel = path.relative_to(BUILTIN_KNOWLEDGE_PATH).as_posix()
+            assert rel in SHIPPED_BUILTIN_FILES, rel
+            assert guides.load_guide(guide).startswith("# "), guide
+
+
+def test_guides_are_plain_knowledge_docs() -> None:
+    """No playbook header block is left on a shipped doc, and none lives apart."""
+    assert not (BUILTIN_KNOWLEDGE_PATH / "skills").exists()
+    for rel in SHIPPED_BUILTIN_FILES:
+        assert not rel.startswith("skills/"), rel
+        if rel.startswith("failures/"):
+            continue  # Notes on failed companies keep their header block.
+        text = (BUILTIN_KNOWLEDGE_PATH / rel).read_text(encoding="utf-8")
+        assert not text.startswith("---"), rel
+
+
+def test_load_guide_misses_and_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert guides.load_guide("never-existed") == ""
+    assert guides.load_guide("../escape") == ""
+    assert guides.load_guide("") == ""
+    # Notes on failed companies are knowledge, not guides.
+    failure = next((BUILTIN_KNOWLEDGE_PATH / "failures").rglob("*.md"))
+    assert guides.load_guide(failure.stem) == ""
+
+    def boom(name: str, root: Path | None = None) -> Any:
+        raise RuntimeError("disk on fire")
+
+    monkeypatch.setattr(guides, "guide_path", boom)
+    assert guides.load_guide("weekly-review") == ""
+
+
+def test_guide_clause() -> None:
+    assert guides.guide_clause("", "Follow") == ""
+    assert guides.guide_clause("  \n", "Follow") == ""
+    assert guides.guide_clause("steps", "Follow this") == "\n\nFollow this:\n\nsteps"
+
+
+@pytest.mark.parametrize(
+    ("module", "ctx_cls", "builders"),
+    [
+        (mbr, "_MBRContext",
+         ["_build_financial_summary_prompt", "_build_kpi_prompt", "_build_function_prompt"]),
+        (competitive_teardown, "_CTCtx",
+         ["_build_positioning_prompt", "_build_product_prompt",
+          "_build_counter_prompt", "_build_battlecard_prompt"]),
+        (fundraising_prep, "_FundraisingPrepContext", ["_build_narrative_prompt"]),
+        (exec_search_brief, "_ESCtx", ["_build_profile_prompt"]),
+    ],
+)
+def test_wired_prompts_carry_the_guide(module: Any, ctx_cls: str, builders: list[str]) -> None:
+    wf = next(w for w in WORKFLOW_REGISTRY.values() if inspect.getmodule(type(w)) is module)
+    ctx = getattr(module, ctx_cls)(wf.input_model()(**wf.sample_inputs()))
+    for builder in builders:
+        ctx.guide = "GUIDE-MARKER"
+        assert getattr(module, builder)(ctx).endswith("GUIDE-MARKER"), builder
+        ctx.guide = ""
+        assert "GUIDE-MARKER" not in getattr(module, builder)(ctx), builder
+
+
+def test_meta_no_longer_names_playbooks() -> None:
+    for wf in WORKFLOW_REGISTRY.values():
+        dumped = wf.meta().model_dump()
+        assert "playbooks" not in dumped and "quick" not in dumped
+
+
+def _dyn_def(playbook: str) -> DynamicWorkflowDef:
+    return DynamicWorkflowDef.model_validate({
+        "name": "weekly_watch",
+        "title": "Weekly Watch",
+        "input_fields": [{"name": "topic", "label": "Topic"}],
+        "steps": [
+            {"kind": "specialist", "id": "research", "title": "Research",
+             "specialist": "cso", "goal": "Analyze {topic}.", "playbook": playbook},
+            {"kind": "synthesis", "id": "assemble", "title": "Assemble"},
+        ],
+    })
+
+
+def test_a_saved_step_naming_a_playbook_still_validates() -> None:
+    for name in ("monthly-business-review", "our-own-thing"):
+        assert not [e for e in validate_definition(_dyn_def(name)) if "playbook" in e]
+
+
+async def _run_dyn(monkeypatch: pytest.MonkeyPatch, playbook: str) -> tuple[list[Any], list[Any]]:
+    calls: list[dict[str, Any]] = []
+
+    async def fake_route(**kwargs: Any) -> str:
+        calls.append(kwargs)
+        return "section"
+
+    profile = MagicMock()
+    profile.is_empty.return_value = True
+    monkeypatch.setattr(dyn, "load_or_create_profile", lambda: profile)
+    monkeypatch.setattr(dyn, "route_to_specialist", fake_route)
+    wf = DynamicWorkflow(_dyn_def(playbook))
+    events = [e async for e in wf.run(inputs=wf.input_model()(topic="pricing"), store=MagicMock())]
+    return calls, events
+
+
+@pytest.mark.asyncio
+async def test_a_saved_step_naming_a_shipped_guide_follows_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Braces in a guide must not be treated as input placeholders.
+    monkeypatch.setattr(dyn, "load_guide", lambda name: f"Use {{braces}} from {name}")
+    calls, events = await _run_dyn(monkeypatch, "monthly-business-review")
+    assert not [e for e in events if e.type == "error"]
+    assert calls[0]["query"] == (
+        "Analyze pricing.\n\nFollow this guide:\n\nUse {braces} from monthly-business-review"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_saved_step_naming_a_gone_playbook_says_so_and_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls, events = await _run_dyn(monkeypatch, "our-own-thing")
+    assert calls[0]["query"] == "Analyze pricing."
+    notes = [e.summary for e in events if e.type == "progress"]
+    assert any("'our-own-thing' is no longer a guide" in (n or "") for n in notes)
+
+
+# --------------------------------------------------------------------------- #
+# A company's own playbooks move into its documents
+# --------------------------------------------------------------------------- #
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def test_company_playbooks_move_into_documents(tmp_path: Path) -> None:
+    company = tmp_path / "company"
+    _write(
+        company / "skills" / "finance" / "close-checklist.md",
+        "---\nname: close-checklist\ndescription: How we close the month\n"
+        "when_to_use: w\ncategory: finance\n---\n\n1. Reconcile\n2. Accrue\n",
+    )
+    _write(
+        company / "skills" / "board" / "board-prep-deck.md",
+        "---\nname: board-prep-deck\ndescription: d\nwhen_to_use: w\n"
+        "category: board\ncustomizes_builtin: true\n---\n\n# Our board deck\n\nTen slides.\n",
+    )
+    _write(company / "skills" / ".hidden.yaml", "hidden: [market-sizing]\n")
+    _write(company / "docs" / "board-prep-deck.md", "someone's upload\n")
+
+    written = rp.move_company_playbooks(company)
+
+    assert sorted(p.name for p in written) == ["board-prep-deck-playbook.md", "close-checklist.md"]
+    assert (company / "docs" / "close-checklist.md").read_text() == (
+        "# Close checklist\n\nHow we close the month\n\n1. Reconcile\n2. Accrue\n"
+    )
+    assert (company / "docs" / "board-prep-deck-playbook.md").read_text() == (
+        "# Our board deck\n\nTen slides.\n"
+    )
+    # The upload of the same name is untouched, and the old folder is gone.
+    assert (company / "docs" / "board-prep-deck.md").read_text() == "someone's upload\n"
+    assert not (company / "skills").exists()
+    # A second boot has nothing to do.
+    assert rp.move_company_playbooks(company) == []
+
+
+def test_a_playbook_that_cannot_move_stays_for_next_boot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    company = tmp_path / "company"
+    _write(company / "skills" / "general" / "a.md", "# A\n")
+    _write(company / "skills" / "general" / "b.md", "# B\n")
+    real = rp._as_document
+
+    def flaky(name: str, text: str) -> str:
+        if name == "b":
+            raise OSError("nope")
+        return real(name, text)
+
+    monkeypatch.setattr(rp, "_as_document", flaky)
+    written = rp.move_company_playbooks(company)
+    assert [p.name for p in written] == ["a.md"]
+    assert (company / "skills" / "general" / "b.md").exists()
+
+
+def test_retire_playbooks_drops_the_old_index(tmp_path: Path) -> None:
+    store = ChromaDBStore(persist_directory=str(tmp_path / "chroma"))
+    store.add_documents(
+        texts=["x"], metadatas=[{"source": "builtin"}], ids=["one"], collection=rp.OLD_COLLECTION
+    )
+    assert store.collection_exists(rp.OLD_COLLECTION)
+    assert rp.retire_playbooks(store, tmp_path / "company") == 0
+    assert not store.collection_exists(rp.OLD_COLLECTION)
+    # Nothing to drop the second time.
+    assert rp.retire_playbooks(store, tmp_path / "company") == 0

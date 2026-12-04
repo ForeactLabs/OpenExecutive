@@ -1,0 +1,110 @@
+"""Move a company's own playbooks into its documents, once.
+
+Playbooks were retired: the shipped ones are now guides in the knowledge
+library (``knowledge/builtin/<area>/``), and the know-how the Executive
+picks up lives in learned skills ("How I do things"). A company that wrote or
+changed playbooks kept them as files under ``company/skills/``. Those are its
+own writing, so they move into ``company/docs/`` as ordinary documents; the
+boot reconcile (``loader.reconcile_company_docs``) indexes them like any other
+document. The old search index of playbooks is dropped.
+
+Safe on every boot: once ``company/skills/`` is gone there is nothing to do.
+A file that can't be moved stays where it is and is tried again next boot.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import shutil
+from pathlib import Path
+
+from openexecutive.knowledge.store import ChromaDBStore
+
+logger = logging.getLogger(__name__)
+
+# The search index the playbook tools read.
+OLD_COLLECTION = "skills"
+
+_FRONTMATTER = re.compile(r"\A---\r?\n(.*?)\r?\n---\r?\n+", re.S)
+_TITLE = re.compile(r"^description:\s*(.+)$", re.M)
+
+
+def _as_document(name: str, text: str) -> str:
+    """The playbook's text without its header block, starting with a title."""
+    description = ""
+    match = _FRONTMATTER.match(text)
+    if match:
+        found = _TITLE.search(match.group(1))
+        description = found.group(1).strip().strip("'\"") if found else ""
+        text = text[match.end():]
+    text = text.strip()
+    if not text.startswith("# "):
+        title = " ".join(name.replace("-", " ").replace("_", " ").split()).capitalize()
+        lead = f"# {title}\n\n" + (f"{description}\n\n" if description else "")
+        text = lead + text
+    return text + "\n"
+
+
+def _free_name(docs_dir: Path, stem: str) -> Path:
+    """`stem`.md in `docs_dir`, or the first `stem`-playbook[-N].md that is free."""
+    target = docs_dir / f"{stem}.md"
+    if not target.exists():
+        return target
+    target = docs_dir / f"{stem}-playbook.md"
+    n = 2
+    while target.exists():
+        target = docs_dir / f"{stem}-playbook-{n}.md"
+        n += 1
+    return target
+
+
+def move_company_playbooks(company_dir: Path) -> list[Path]:
+    """Move every playbook under ``company_dir/skills`` into ``company_dir/docs``.
+
+    Returns the documents written. ``company_dir/skills`` is removed once
+    every playbook in it has moved.
+    """
+    skills_dir = company_dir / "skills"
+    if not skills_dir.is_dir():
+        return []
+    docs_dir = company_dir / "docs"
+    docs_dir.mkdir(parents=True, exist_ok=True)
+
+    written: list[Path] = []
+    left = 0
+    for path in sorted(skills_dir.rglob("*.md")):
+        if path.name.startswith("."):
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+            target = _free_name(docs_dir, path.stem)
+            target.write_text(_as_document(path.stem, text), encoding="utf-8")
+            path.unlink()
+            written.append(target)
+        except Exception:
+            left += 1
+            logger.exception("Could not move playbook %s into documents; will retry", path)
+    if left == 0:
+        # What is left is the list of hidden built-ins and empty folders.
+        shutil.rmtree(skills_dir, ignore_errors=True)
+    return written
+
+
+def retire_playbooks(store: ChromaDBStore, company_dir: Path) -> int:
+    """Move the company's playbooks into documents and drop the old index.
+
+    Returns how many playbooks moved.
+    """
+    moved = move_company_playbooks(company_dir)
+    if moved:
+        logger.info(
+            "Moved %d playbook(s) into company documents: %s",
+            len(moved),
+            ", ".join(p.name for p in moved),
+        )
+    try:
+        if store.drop_collection(OLD_COLLECTION):
+            logger.info("Dropped the old playbook search index")
+    except Exception:
+        logger.exception("Could not drop the old playbook search index")
+    return len(moved)
