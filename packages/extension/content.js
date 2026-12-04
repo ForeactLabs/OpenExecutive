@@ -624,7 +624,8 @@
       out.push({ x: r.left - 2, y: r.top - 2, w: r.width + 4, h: r.height + 4 });
     };
     // Inside components too, as the sign-in list finds them.
-    for (const el of OE.deepFind(document.documentElement, (x) => x.tagName === "INPUT" || x.tagName === "TEXTAREA")) {
+    // No cap: a mask must reach every field, however long the page.
+    for (const el of OE.deepFind(document.documentElement, (x) => x.tagName === "INPUT" || x.tagName === "TEXTAREA", Infinity)) {
       if (OE.sensitiveField(attrs(el))) add(el);
     }
     for (const el of document.querySelectorAll("iframe")) {
@@ -638,7 +639,7 @@
   /** Whether a sign-in form is on the page now (a password, a code, an
    * account name a sign-in asks for first). */
   function hasSignIn() {
-    for (const el of OE.deepFind(document.documentElement, (x) => x.tagName === "INPUT")) {
+    for (const el of OE.deepFind(document.documentElement, (x) => x.tagName === "INPUT", Infinity)) {
       if (String(el.getAttribute("type") || "").toLowerCase() === "hidden") continue;
       if (visible(el) && OE.signInField(attrs(el))) return true;
     }

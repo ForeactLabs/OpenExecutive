@@ -189,7 +189,7 @@ test("a page's sign-in fields are listed by number, label and kind, never by wha
   assert.ok(listing.includes('OE.deepFind(document.documentElement, (x) => x.tagName === "INPUT")'), "finds boxes inside components");
   const masking = content.slice(content.indexOf("function masks()"), content.indexOf("let handBar"));
   assert.ok(!masking.includes("document.querySelectorAll(\"input"), "masks and the sign-in check look inside components too");
-  assert.equal((masking.match(/OE\.deepFind\(document\.documentElement/g) || []).length, 2);
+  assert.equal((masking.match(/OE\.deepFind\(document\.documentElement[^\n]*, Infinity\)\)/g) || []).length, 2, "with no cap on a mask");
   const background = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
   assert.ok(background.includes('const SHOWS = new Set(["look", "scroll", "point", "fields"]);'), "listing them changes nothing on the page");
 });
