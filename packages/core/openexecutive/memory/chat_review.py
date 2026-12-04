@@ -1478,7 +1478,7 @@ def _store_grades(
 ) -> None:
     now = _now().isoformat()
     counted: list[tuple[str | None, str]] = []
-    skills_counted: list[tuple[int, Any, str]] = []
+    skills_counted: list[tuple[int, Any, str, str]] = []
     conn = _connect(db_path)
     try:
         for row in turns:
@@ -1502,7 +1502,7 @@ def _store_grades(
                     (_week(str(row["created_at"])), int(row["person_id"]), 1 if verdict == "miss" else 0),
                 )
                 counted.append((str(row["turn_id"]) if row["turn_id"] else None, verdict))
-                skills_counted.append((int(row["person_id"]), row["calls"], verdict))
+                skills_counted.append((int(row["person_id"]), row["calls"], verdict, str(row["created_at"])))
         # At most MAX_KEPT pass cases per person: their oldest go first.
         for pid in {int(row["person_id"]) for row in turns}:
             conn.execute(
@@ -1523,8 +1523,9 @@ def _store_grades(
     # So do the skills it followed (memory.learned_skills).
     from openexecutive.memory import learned_skills
 
-    for person_id, calls, verdict in skills_counted:
-        learned_skills.note_outcome(person_id, learned_skills.opened_in(calls), verdict, db_path=db_path)
+    for person_id, calls, verdict, turn_at in skills_counted:
+        learned_skills.note_outcome(person_id, learned_skills.opened_in(calls), verdict, turn_at=turn_at,
+                                    db_path=db_path)
 
 
 async def _grade_turns(

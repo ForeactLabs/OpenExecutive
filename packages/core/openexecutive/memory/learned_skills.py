@@ -662,7 +662,7 @@ def record_use(skill_id: int, *, person_id: int, db_path: Path | None = None) ->
         logger.warning("learned_skills: couldn't count a use", exc_info=True)
 
 
-def note_outcome(person_id: int | None, names: list[str], verdict: str, *,
+def note_outcome(person_id: int | None, names: list[str], verdict: str, *, turn_at: str | None = None,
                  db_path: Path | None = None) -> list[int]:
     """The chat look-back graded ``verdict`` a turn of ``person_id``'s that
     opened the skills ``names``: count it for each, and set aside the ones
@@ -681,8 +681,11 @@ def note_outcome(person_id: int | None, names: list[str], verdict: str, *,
         conn = _connect(db_path)
         try:
             conn.execute("BEGIN IMMEDIATE")
-            for row in conn.execute(f"SELECT * FROM {TABLE} WHERE person_id = ? AND retired_at IS NULL",  # noqa: S608
-                                    (int(person_id),)).fetchall():
+            rows = conn.execute(f"SELECT * FROM {TABLE} WHERE person_id = ? AND retired_at IS NULL",  # noqa: S608
+                                (int(person_id),)).fetchall()
+            for row in rows:
+                if turn_at and str(row["updated_at"]) > turn_at:
+                    continue
                 if not any(same_subject(k, str(row["name_key"])) for k in keys):
                     continue
                 fine = int(row["fine_after"]) + (verdict == "fine")

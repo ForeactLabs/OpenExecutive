@@ -26,7 +26,8 @@ from openexecutive.orchestrator.session import Session
 from openexecutive.people import registry as people_registry
 from openexecutive.people import store as people_store
 
-NOW = datetime(2026, 10, 15, 15, 0, tzinfo=UTC)
+# The turn runs after the skill was kept, as it would.
+NOW = datetime.now(UTC) + timedelta(minutes=1)
 SKILL = {"name": "Pay the power bill", "when_to_use": "When asked to pay the power bill",
          "steps": ["Open the power company site", "Go to Billing", "Pay from checking"]}
 
@@ -224,7 +225,19 @@ def test_the_miss_that_sets_it_aside_can_still_fix_it(db: Path, owner: Any, monk
     assert cr.record_turn("Can you pay the power bill for me please", "I couldn't find the pay button.",
                           session=session, person_id=owner.id, calls=[("open_skill", opened)], now=NOW) is not None
     asyncio.run(cr.run_scheduled("s-1", NOW + timedelta(hours=1), db_path=db))
-    # The fixing pass saw the steps it followed, and its fix brought it back.
+    # The grade set it aside (the fifth, three misses); the fixing pass still
+    # saw the steps it followed, and its fix brought it back.
     assert fake.fix_prompts and "Go to Billing" in fake.fix_prompts[0]
     fixed = _skill(db, owner.id, skill_id)
     assert fixed["retired_at"] is None and fixed["steps"][1] == "Go to Payments"
+
+
+def test_a_grade_of_the_old_steps_does_not_count_against_new_ones(db: Path) -> None:
+    skill_id = _kept(db, 1)
+    turn_at = _skill(db, 1, skill_id)["updated_at"]
+    _kept(db, 1)  # fixed after that turn ran, before its grade
+    for _ in range(ls.RETIRE_AFTER):
+        ls.note_outcome(1, [SKILL["name"]], "miss", turn_at=turn_at, db_path=db)
+    assert _skill(db, 1, skill_id)["retired_at"] is None
+    later = _skill(db, 1, skill_id)["updated_at"]
+    assert ls.note_outcome(1, [SKILL["name"]], "miss", turn_at=later, db_path=db) == []

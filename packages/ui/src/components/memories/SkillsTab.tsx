@@ -79,7 +79,7 @@ export default function SkillsTab() {
       {inUse.length > 0 ? (
         <div className="divide-y divide-line">{inUse.map(row)}</div>
       ) : (
-        <EmptyState message={NOTHING_YET} />
+        <EmptyState message={setAside.length > 0 ? "None in use right now." : NOTHING_YET} />
       )}
       {setAside.length > 0 && (
         <div className="mt-6">
