@@ -210,6 +210,16 @@ def test_a_past_due_ask_of_someone_else_is_not_the_readers_to_do(roster: SimpleN
     assert "if they did it" not in block.text
 
 
+def test_a_pending_note_left_off_the_limit_keeps_its_count(roster: SimpleNamespace) -> None:
+    _note(roster.owner, "the deck goes over", due=TODAY - timedelta(days=2))
+    key = next(iter(hb.due_soon_block(roster.owner, TODAY).asked))
+    for i in range(hb.MAX_LINES):
+        _note(roster.owner, f"old thing {i} goes out", due=TODAY - timedelta(days=6))
+    block = hb.due_soon_block(roster.owner, TODAY, {key: hb.PENDING})
+    assert "deck" not in block.text
+    assert hb.asked_told(block, {key: hb.PENDING}, "Sign the lease.")[key] == hb.PENDING
+
+
 def test_an_asked_note_alone_makes_no_block_and_stays_asked(roster: SimpleNamespace) -> None:
     _note(roster.owner, "the deck goes over Monday", due=TODAY - timedelta(days=3))
     first = hb.due_soon_block(roster.owner, TODAY)

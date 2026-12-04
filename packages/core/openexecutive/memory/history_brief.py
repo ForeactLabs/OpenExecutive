@@ -270,6 +270,10 @@ def due_soon_block(person_id: int, today: date, told: dict[str, str] | None = No
                 keys.append((note.id, "ask"))
                 continue
             if shown >= MAX_LINES:
+                # Not shown today: a pending one keeps its count.
+                if told.get(key) == PENDING:
+                    asked[key] = PENDING
+                    keys.append((note.id, "ask"))
                 continue
             words = note.corrected if note.correction else note.quote
             asking[key] = (_strip(words), _strip(note.summary), due)
