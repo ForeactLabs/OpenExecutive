@@ -311,3 +311,17 @@ def test_a_pass_only_for_a_skill_offers_only_the_skill(db: Path, owner: Any, pro
     provider.keep_how = True
     _review(db)
     assert _offered(provider) == {"keep_skill", "list_followups", "list_open_loops"}
+
+
+def test_the_chats_own_undo_never_takes_back_the_look_backs_fix(db: Path, owner: Any, provider: _Provider) -> None:
+    draft = ls.check_skill(SKILL)
+    assert draft is not None
+    skill_id = ls.save_skill(owner.id, draft, session_id="s-1", db_path=db)
+    chip = ls.changes_for(skill_id, person_id=owner.id, db_path=db)[0]["id"]
+    assert ls.chat_can_undo(skill_id, person_id=owner.id, back_to=chip, db_path=db)
+    _record(owner, [("open_skill", _opened_result(db, owner, skill_id))])
+    provider.keep_how = True
+    provider.script = [[("keep_skill", {"turn": 1, **SKILL, "steps": ["Use the app"]})]]
+    _review(db)
+    assert _results(provider)[0]["status"] == "kept"
+    assert not ls.chat_can_undo(skill_id, person_id=owner.id, back_to=chip, db_path=db)

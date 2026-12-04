@@ -911,6 +911,9 @@ def keep_turn_skills(calls: list[tuple[str, str]] | None, *, session: Any, perso
 # --------------------------------------------------------------------------- #
 
 LOOK_BACK_NOTE = "Learned by looking back at a chat."
+# A change the look-back makes is kept under its own key, not the chat's,
+# so the chat's own Undo (``chat_can_undo``) never takes it back too.
+LOOK_BACK_SESSION = "chat-review:"
 # The start of an open_skill result as the chat look-back records it (the
 # result is cut short there, so it is read by its first fields, not parsed).
 _OPENED_RE = re.compile(r'"status":\s*"ok",\s*"name":\s*"((?:[^"\\]|\\.)*)"')
@@ -1031,7 +1034,8 @@ def keep_from_look_back(raw: Any, *, raw_calls: Any, session: Any, person_id: in
         outside = outside or private or chat_read_outside(sid, db_path=db_path)
         note = f"{LOOK_BACK_NOTE} {draft.note}" if draft.note else LOOK_BACK_NOTE
         draft = replace(draft, note=note[:_LINE_MAX])
-        skill_id = save_skill(person_id, draft, session_id=sid, private=private, from_outside=outside,
+        skill_id = save_skill(person_id, draft, session_id=f"{LOOK_BACK_SESSION}{sid}", private=private,
+                              from_outside=outside,
                               db_path=db_path)
     except Exception:
         logger.warning("learned_skills: keeping a skill from the look-back failed", exc_info=True)
