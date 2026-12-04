@@ -240,12 +240,13 @@
       if (t) return t;
     }
     if (el.labels && el.labels.length) return Array.from(el.labels).map((l) => l.innerText).join(" ");
-    // A box inside a component: the component often carries the label.
+    // A box inside a component: the component often carries the label. The
+    // box's own placeholder comes first, as one component may hold several boxes.
     const host = el.getRootNode && el.getRootNode().host;
     const hostLabel = host && (host.getAttribute("label") || host.getAttribute("aria-label"));
-    if (hostLabel) return hostLabel;
     return (
       el.getAttribute("placeholder") ||
+      hostLabel ||
       el.innerText ||
       el.getAttribute("title") ||
       el.getAttribute("alt") ||

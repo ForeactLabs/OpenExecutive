@@ -199,6 +199,8 @@ test("a page's sign-in fields are listed by number, label and kind, never by wha
   assert.equal((masking.match(/OE\.deepFind\(document\.documentElement[^\n]*, Infinity\)\)/g) || []).length, 3, "with no cap on a mask");
   assert.ok(!masking.includes('document.querySelectorAll("iframe")'), "card frames inside components are masked too");
   assert.ok(content.includes("el.getRootNode()?.getElementById?.(id) || document.getElementById(id)"), "a label inside the component names its box");
+  const naming = content.slice(content.indexOf("function labelOf"), content.indexOf("function nameOf"));
+  assert.ok(naming.indexOf('el.getAttribute("placeholder")') < naming.indexOf("hostLabel ||"), "a box's own placeholder before its component's label, as one component may hold several boxes");
   const background = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
   assert.ok(background.includes('const SHOWS = new Set(["look", "scroll", "point", "fields"]);'), "listing them changes nothing on the page");
 });
