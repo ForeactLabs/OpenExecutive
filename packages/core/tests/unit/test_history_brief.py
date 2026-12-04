@@ -144,6 +144,8 @@ def test_a_past_due_note_counts_as_asked_only_when_the_brief_asked_it(roster: Si
     assert hb.asked_told(block, {}, "3. Alex flagged that costs are up 4% this week.") == pending
     linked = "3. Alex flagged that costs are up 4% this week. [Review](https://app.example/?card=82)"
     assert hb.asked_told(block, {}, linked) == pending
+    offer = "1. Alex sent the costs walkthrough: want me to draft a reply?"
+    assert hb.asked_told(block, {}, offer) == pending
     # Shown a second time and still not found: counted as asked anyway, so
     # it is asked twice at most.
     assert hb.asked_told(block, pending, "**Do today** 1. Sign the lease.") == asked

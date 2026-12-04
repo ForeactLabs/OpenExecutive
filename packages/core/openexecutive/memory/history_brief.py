@@ -105,14 +105,18 @@ def _content_words(text: str) -> int:
 
 def _asked_on(line: str, quote: str, summary: str, due: str) -> bool:
     """Whether a question ``line`` of the brief is the one about this note:
-    it shares the note's words (its quote, or what it was noted as), and,
-    when those come down to one word or none ("do it", "send it"), it also
-    gives the due date, so an offer ("Want me to send Sam the draft?")
-    isn't taken for it."""
+    it shares the note's words (its quote, or what it was noted as) and
+    asks whether it happened or gives the due date; when those words come
+    down to one or none ("do it", "send it"), it must give the due date, so
+    an offer ("Want me to send Sam the draft?") isn't taken for it."""
     from openexecutive.briefing.brief_items import mentioned
 
+    # A question about whether it happened ("Did you ...?", "Has Dana
+    # ...?") or one giving its due date: an offer about the same people
+    # ("Dana sent a revised budget: want me to draft a reply?") isn't it.
+    past = re.search(r"\b(?:did|has|have|was|were)\b", line, re.IGNORECASE) is not None
     for words in (quote, summary):
-        if _content_words(words) >= 2 and mentioned(words, line):
+        if _content_words(words) >= 2 and mentioned(words, line) and (past or _names_day(line, due)):
             return True
     if not _names_day(line, due):
         return False
