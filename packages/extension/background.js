@@ -1189,7 +1189,13 @@ async function actOnPage(tabId, action, args) {
   }
   const out = await sendToPage(tabId, { type: "act", action, args });
   if (action === "key" && out && out.in_frame) {
-    const { focus } = await frameState(tabId);
+    // The frame the cursor is really in, else the one last clicked.
+    const frames = await pageFrames(tabId);
+    const asked = await Promise.all(
+      frames.map((f) => within(sendToFrame(tabId, f.frameId, { type: "focus" }).catch(() => null), 2000)),
+    );
+    const i = asked.findIndex((a) => a && a.focused === true);
+    const focus = i >= 0 ? frames[i].frameId : (await frameState(tabId)).focus;
     if (focus == null) return { ok: false, error: "The cursor is in an embedded part of the page: click the box first, then press the key." };
     return await sendToFrame(tabId, focus, { type: "act", action, args });
   }

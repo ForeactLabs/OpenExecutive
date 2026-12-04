@@ -860,7 +860,13 @@
   chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     // A frame answers only what is asked of it alone, and only steps: a
     // message to the whole tab is the page's to answer.
-    if (TOP ? msg && msg.frame === true : !msg || msg.frame !== true || !["act", "name", "signin"].includes(msg.type)) {
+    if (TOP ? msg && msg.frame === true : !msg || msg.frame !== true || !["act", "name", "signin", "focus"].includes(msg.type)) {
+      return false;
+    }
+    if (msg.type === "focus") {
+      // Only the background asks: whether the cursor is in this frame.
+      if (_sender.id !== chrome.runtime.id || _sender.tab) return false;
+      reply({ focused: document.hasFocus() });
       return false;
     }
     if (msg && msg.type === "texts_post") {

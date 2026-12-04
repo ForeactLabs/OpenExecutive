@@ -1438,7 +1438,7 @@ test("a frame inside the page is read and acted on through its own numbers, neve
   const background = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
   const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
   // A frame answers only what is asked of it alone, and only steps.
-  assert.ok(content.includes('if (TOP ? msg && msg.frame === true : !msg || msg.frame !== true || !["act", "name", "signin"].includes(msg.type))'));
+  assert.ok(content.includes('if (TOP ? msg && msg.frame === true : !msg || msg.frame !== true || !["act", "name", "signin", "focus"].includes(msg.type))'));
   // The relay and texts run only on the page itself.
   assert.ok(content.includes("if (TOP) void textsLoop();"));
   // A message to the whole tab goes to the page itself, not to its frames.
