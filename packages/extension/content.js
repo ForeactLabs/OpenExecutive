@@ -510,10 +510,15 @@
     }
     // A box inside a component: the nearest box around it (a few levels up)
     // with a button that sends it, else Enter for the component to hear.
-    const sends = (b) => /sign in|log ?in|continue|next|submit|verify/i.test(labelOf(b)) || b.type === "submit";
+    // A submit button first; else one that says it signs in, never one
+    // that signs in another way ("Continue with Google", "Use a passkey").
+    const other = /\bwith\b|google|apple|microsoft|facebook|passkey|sso|single sign/i;
+    const says = (b) => /sign in|log ?in|continue|next|submit|verify/i.test(labelOf(b)) && !other.test(labelOf(b));
+    const buttons = (box) => OE.deepFind(box, (x) => x.matches("button, input[type=submit], [role=button]") && visible(x), 50);
     let box = OE.composedParent(el);
     for (let depth = 0; box && box !== document.body && depth < 6; depth += 1) {
-      const go = OE.deepFind(box, (x) => x.matches("button, input[type=submit], [role=button]") && visible(x) && sends(x), 1)[0];
+      const all = buttons(box);
+      const go = all.find((b) => b.type === "submit" && !other.test(labelOf(b))) || all.find(says);
       if (go) {
         click(go);
         return;

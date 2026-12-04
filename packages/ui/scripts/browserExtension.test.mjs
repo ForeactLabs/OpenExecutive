@@ -1269,3 +1269,10 @@ test("the chat's sign-in form fills only a hand-over's listed sign-in fields, on
   assert.ok(content.includes("location.origin !== msg.site"), "the page checks its origin again");
   assert.ok(background.includes("if (args.front !== false) await bringUp(tab);"), "asked in the chat, the page stays where it is");
 });
+
+test("a sign-in box with no form is sent by its own button, never another way to sign in", () => {
+  const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
+  const send = content.slice(content.indexOf("function sendForm"), content.indexOf("// Steps that may leave the page answer first"));
+  assert.ok(send.includes('all.find((b) => b.type === "submit" && !other.test(labelOf(b))) || all.find(says)'), "a submit button first");
+  assert.ok(send.includes("google|apple|microsoft|facebook|passkey"), "never Continue with Google and the like");
+});
