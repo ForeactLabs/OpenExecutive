@@ -241,47 +241,53 @@ class TestTheWideningIsNotAHole:
         """A default `Session()` has an EMPTY trusted set, not None — that
         empty set is how Google Chat, someone else's DM and email-started
         turns refuse every ack. Widening it whenever it exists let any of them
-        find-then-ack anything; and the board is company-wide, so it must not
-        be readable there either."""
+        find-then-ack anything. With no one on the team asking, privacy hides
+        every item."""
         aid = _alert(db, "Wire transfer approval")
         set_status(aid, "read", db_path=db)
         # The adapter never renders the board (no roster gate, no sender
         # identity), so the turn holds the default empty set.
         s = Session(origin_channel="google_chat")
         with _bind(s):
-            assert _refused(_find("wire transfer"))
+            assert _find("wire transfer")["matches"] == []
             assert "error" in _ack(aid, "dismissed")
         assert alert_store.get_alert(aid).status == "read"
 
-    def test_the_principal_in_a_shared_thread_gets_nothing(self, db, people):
+    def test_the_principal_in_a_shared_thread_finds_but_cannot_clear(self, db, people):
         # Slack and Discord verify the speaker, so the principal's turn in a
-        # shared thread passes is_principal_on_verified_surface. But the
+        # shared thread passes is_principal_on_verified_surface. The look-up
+        # runs (a look-up by someone on the team runs anywhere), but the
         # adapters render the board only in their DM, and others in the thread
-        # read the reply and write into what the model reasons over.
+        # write into what the model reasons over: nothing becomes clearable.
         aid = _alert(db, "Wire transfer approval")
         set_status(aid, "read", db_path=db)
         s = Session(origin_channel="slack", caller_person_id=people.principal)
         with _bind(s):
-            assert _refused(_find("wire transfer"))
+            found = _find("wire transfer")
+            assert [m["alert_id"] for m in found["matches"]] == [aid]
+            assert found["matches"][0]["can_ack"] is False
             assert "error" in _ack(aid, "dismissed")
         assert alert_store.get_alert(aid).status == "read"
 
-    def test_a_teammate_in_the_web_app_gets_nothing(self, db, people):
+    def test_a_teammate_in_the_web_app_finds_what_they_may_see(self, db, people):
         aid = _alert(db, "Wire transfer approval")
         set_status(aid, "read", db_path=db)
         s = Session(from_web_chat=True, caller_person_id=people.teammate)
         render_and_trust(s)
         with _bind(s):
-            assert _refused(_find("wire transfer"))
+            found = _find("wire transfer")
+            assert [m["alert_id"] for m in found["matches"]] == [aid]
+            assert found["matches"][0]["can_ack"] is False
             assert "error" in _ack(aid, "dismissed")
         assert alert_store.get_alert(aid).status == "read"
 
-    def test_an_unattended_run_with_the_principals_identity_gets_nothing(self, db, people):
+    def test_an_unattended_run_with_the_principals_identity_cannot_clear(self, db, people):
         s = Session(from_web_chat=True, caller_person_id=people.principal, unattended=True)
         s.principal_board_shown = True
-        _alert(db, "Wire transfer approval")
+        aid = _alert(db, "Wire transfer approval")
         with _bind(s):
-            assert _refused(_find("wire transfer"))
+            assert all(m["can_ack"] is False for m in _find("wire transfer")["matches"])
+            assert "error" in _ack(aid, "dismissed")
 
     def test_the_next_turn_starts_without_last_turns_finds(self, db, session):
         aid = _alert(db, "Gulf Coast port disruption")
@@ -311,7 +317,7 @@ class TestTheWideningIsNotAHole:
             return found, acked
 
         found, acked = asyncio.run(find_then_ack())
-        assert _refused(found)
+        assert found["matches"] == []
         assert "error" in acked
         assert alert_store.get_alert(aid).status == "unread"
 

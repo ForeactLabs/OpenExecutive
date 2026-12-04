@@ -708,9 +708,10 @@ FIND_ALERTS_TOOL: dict[str, Any] = {
         "have already opened (status 'read'), one they snoozed, or one older than "
         "the board shows. Searches headline and body across every status and "
         "returns each match's alert_id, headline, status and can_ack.\n"
-        "Works only in the principal's own conversation with you (the web app, "
-        "or their direct messages) — anywhere else it returns an error, and you "
-        "should point them at the briefing page.\n"
+        "Works wherever someone on the team asks: they see only the items "
+        "that are theirs to see. Items can be cleared (can_ack) only in the "
+        "principal's own conversation with you (the web app, or their direct "
+        "messages).\n"
         "When the principal asks you to approve or dismiss such an item, call this "
         "first rather than telling them you cannot. A match with can_ack=true "
         "becomes a valid ack_alert argument for the rest of this turn — the server "
@@ -2855,12 +2856,13 @@ async def handle_find_alerts(tool_input: dict[str, Any]) -> str:
 
     The bounds, each shown refusing in tests/unit/test_find_alerts.py:
 
-    - Only where the principal's own board was shown this turn
-      (`_may_search_alerts`). Everywhere else it answers nothing: the board is
-      company-wide and is kept out of shared channels, Google Chat and other
-      people's DMs, and an empty `trusted_alert_ids` is how those turns refuse
-      every ack — every `Session` starts with one, so "widen if a set exists"
-      would have let any of them find-then-ack anything.
+    - Made ackable only where the principal's own board was shown this turn
+      (`_may_search_alerts`). Everywhere else it is a look-up only: someone on
+      the team sees what `visible_alert` shows them, a turn with no one on
+      the team asking sees nothing, and an empty `trusted_alert_ids` is how
+      those turns refuse every ack — every `Session` starts with one, so
+      "widen if a set exists" would have let any of them find-then-ack
+      anything.
     - Only ids this function's SQL returned, never anything from the model's
       arguments. `query` steers WHICH rows come back; it cannot name an id.
     - Only open rows (`_FIND_ALERTS_ACKABLE_STATUSES`), never roster-request
@@ -2879,12 +2881,10 @@ async def handle_find_alerts(tool_input: dict[str, Any]) -> str:
     from openexecutive.people.roster_requests import ALERT_SOURCE as _ROSTER_SOURCE
 
     session = current_session.get()
-    if not _may_search_alerts(session):
-        return json.dumps({"error": (
-            "Briefing items can only be looked up in the principal's own "
-            "conversation with me — the web app or their direct messages. "
-            "Point them at the briefing page."
-        )})
+    # A look-up runs for anyone on the team, wherever they ask: privacy
+    # decides what they see (``visible_alert`` for the person asking), and
+    # only a turn that was shown the board can clear what it finds.
+    board = _may_search_alerts(session)
 
     query = str(tool_input.get("query") or "").strip()
     if not any(len(w) >= _FIND_ALERTS_MIN_WORD for w in query.split()):
@@ -2913,13 +2913,17 @@ async def handle_find_alerts(tool_input: dict[str, Any]) -> str:
     from openexecutive.orchestrator.artifact_records import current_viewer
 
     viewer = current_viewer()
+    if getattr(viewer, "person_id", None) is None and not board:
+        # No one on the team is asking (a shared surface, an outside sender):
+        # there is no one whose items these are, so privacy hides them all.
+        matches = []
     own = own_chat.readers(matches)  # once for the list, not once per card
     matches = [a for a in matches if visible_alert(a, viewer, own_chat_readers=own)]
 
-    found: set[int] = session.found_alert_ids
-    trusted: set[int] = session.trusted_alert_ids
+    found: set[int] = session.found_alert_ids if board else set()
+    trusted: set[int] = session.trusted_alert_ids if board else set()
     capped = False
-    for a in matches:
+    for a in matches if board else ():
         if a.id is None or a.status not in _FIND_ALERTS_ACKABLE_STATUSES:
             continue
         aid = int(a.id)
