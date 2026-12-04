@@ -69,6 +69,7 @@ CHANGES = "learned_skill_changes"
 # Chats where a turn read outside text: the model's history still carries it,
 # so a skill kept later in the same chat is marked too.
 OUTSIDE_CHATS = "learned_skill_outside_chats"
+META = "learned_skill_meta"
 MAX_PER_PERSON = 100
 MAX_PER_TURN = 2
 MAX_SHOWN = 3
@@ -169,6 +170,11 @@ def _connect(db_path: Path | None) -> sqlite3.Connection:
     )
     conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{CHANGES}_skill ON {CHANGES}(skill_id, id DESC)")
     conn.execute(f"CREATE TABLE IF NOT EXISTS {OUTSIDE_CHATS} (session_id TEXT PRIMARY KEY, at TEXT NOT NULL)")
+    # When the chats started being marked: a chat with turns from before
+    # then can't be told, so it counts as having read outside text.
+    conn.execute(f"CREATE TABLE IF NOT EXISTS {META} (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    conn.execute(f"INSERT OR IGNORE INTO {META} (key, value) VALUES ('outside_marked_since', ?)",  # noqa: S608
+                 (_now().isoformat(),))
     conn.commit()
     return conn
 
@@ -756,14 +762,23 @@ def note_outside_chat(session_id: str | None, *, db_path: Path | None = None) ->
 
 def chat_read_outside(session_id: str | None, *, db_path: Path | None = None) -> bool:
     """Whether any turn of this chat read outside text. True when it can't
-    be told, so a skill is marked rather than trusted."""
+    be told (it has turns from before chats were marked, or the lookup
+    fails), so a skill is marked rather than trusted."""
     if not session_id:
         return False
     try:
         conn = _connect(db_path)
         try:
-            return conn.execute(f"SELECT 1 FROM {OUTSIDE_CHATS} WHERE session_id = ?",  # noqa: S608
-                                (str(session_id),)).fetchone() is not None
+            if conn.execute(f"SELECT 1 FROM {OUTSIDE_CHATS} WHERE session_id = ?",  # noqa: S608
+                            (str(session_id),)).fetchone() is not None:
+                return True
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chat_messages'"
+                            ).fetchone() is None:
+                return False
+            since = conn.execute(f"SELECT value FROM {META} WHERE key = 'outside_marked_since'"  # noqa: S608
+                                 ).fetchone()
+            return conn.execute("SELECT 1 FROM chat_messages WHERE session_id = ? AND created_at < ? LIMIT 1",
+                                (str(session_id), str(since["value"]))).fetchone() is not None
         finally:
             conn.close()
     except Exception:

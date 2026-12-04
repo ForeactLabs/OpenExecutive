@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -274,6 +276,25 @@ def test_a_turn_that_did_the_job_keeps_its_skill(own_turn: None) -> None:
     assert len(ids) == 1
     skill = ls.get_skill(ids[0], person_id=1)
     assert skill is not None and skill["private"] is True
+
+
+def test_a_chat_with_turns_from_before_chats_were_marked_counts_as_outside(own_turn: None) -> None:
+    from openexecutive.memory.episodic import _resolve_db_path
+
+    ls.list_skills(1)  # the tables exist, and the marking has started
+    conn = sqlite3.connect(str(_resolve_db_path(None)))
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS chat_messages (id INTEGER PRIMARY KEY, session_id TEXT, "
+                     "role TEXT, content TEXT, created_at TEXT)")
+        conn.execute("INSERT INTO chat_messages (session_id, role, content, created_at) VALUES "
+                     "('old-chat', 'user', 'hi', '2000-01-01T00:00:00+00:00')")
+        conn.execute("INSERT INTO chat_messages (session_id, role, content, created_at) VALUES "
+                     "('new-chat', 'user', 'hi', ?)", (datetime.now(UTC).isoformat(),))
+        conn.commit()
+    finally:
+        conn.close()
+    assert ls.chat_read_outside("old-chat") is True
+    assert ls.chat_read_outside("new-chat") is False
 
 
 def test_a_turn_that_did_too_little_keeps_nothing(own_turn: None) -> None:
