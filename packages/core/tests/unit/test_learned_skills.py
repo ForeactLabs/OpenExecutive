@@ -299,7 +299,8 @@ def test_a_chat_with_turns_from_before_chats_were_marked_counts_as_outside(own_t
 
 @pytest.mark.parametrize("line", [
     "Check the token is still valid",
-    "The secret: keep receipts",
+    "Make sure the password is still valid",
+    "Enter password then press Pay",
     "Call +44 20 7946 0958 if it fails",
     "Pay by 12/04/2026 10.30",
 ])
@@ -312,6 +313,10 @@ def test_ordinary_steps_are_not_taken_for_secrets(line: str) -> None:
     "Token: ab_c9x",
     "Use card 4111 1111 1111 1111",
     "Enter code 482913",
+    "Log in with password: sunflower",
+    "The password is correcthorsebatterystaple",
+    "Use passcode Sunflower!",
+    "Sign in as jdoe with password sunflower",
 ])
 def test_secrets_still_are(line: str) -> None:
     assert ls.check_skill(_raw(steps=[line])) is None

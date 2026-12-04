@@ -90,16 +90,25 @@ BY_EXECUTIVE = "executive"
 BY_PERSON = "person"
 
 # A secret never belongs in a skill: a password, passcode, PIN, key or token
-# given ("password is hunter2", "token: ab_c9", "log in with Tr0ub4dor"; a
-# value with a digit or symbol, so "check the token is still valid" passes), or
-# a one-time code (six or more digits together) or an account or card number
-# (twelve or more, however split). "Checking ending 4411", a date and a phone
-# number are fine.
-_SECRET_WORD = (r"(?:passwords?|passcodes?|passphrases?|pins?|one[- ]time codes?|security answers?"
-                r"|api[- ]?keys?|access keys?|tokens?|secrets?)")
+# given ("password: sunflower", "password is hunter2", "with password
+# sunflower", "token ab_c9", "log in with Tr0ub4dor"), or a one-time code
+# (six or more digits together) or an account or card number (twelve or more,
+# however split). For the words that also name a thing ("token", "secret",
+# "key"), a value after "is" needs a digit or symbol, so "check the token is
+# still valid" passes. "Checking ending 4411", a date and a phone number are
+# fine.
+_STRONG_WORD = r"(?:passwords?|passcodes?|passphrases?|pins?|security answers?)"
+_SECRET_WORD = (rf"(?:{_STRONG_WORD}|one[- ]time codes?|api[- ]?keys?|access keys?|tokens?|secrets?)")
+# Words that follow "password is" / "enter password" without being one.
+_NOT_A_VALUE = (r"(?!(?:still|not|now|the|then|and|field|box|page|reset|correct|wrong|expired|changed"
+                r"|valid|invalid|required|needed|saved|stored|kept|manager|prompt|screen)\b)")
+_VALUE_MARK = r"(?=\S*[\d!@#$%^&*_])"
 _SECRET = re.compile(
-    rf"\b{_SECRET_WORD}\s*(?:is|was|are|:|=)\s*(?=\S*[\d!@#$%^&*_])\S{{4,}}"
-    rf"|\b{_SECRET_WORD}\s+(?=\S*\d)\S{{4,}}"
+    rf"\b{_SECRET_WORD}\s*[:=]\s*\S{{4,}}"
+    rf"|\b{_STRONG_WORD}\s+(?:is|was|are)\s+{_NOT_A_VALUE}\S{{4,}}"
+    rf"|\b{_SECRET_WORD}\s+(?:is|was|are)\s+{_VALUE_MARK}\S{{4,}}"
+    rf"|\b{_SECRET_WORD}\s+{_VALUE_MARK}\S{{4,}}"
+    rf"|\b(?:with|using|enter|type)\s+(?:the\s+|your\s+|my\s+)?{_STRONG_WORD}\s+{_NOT_A_VALUE}\S{{4,}}"
     r"|\b(?:log ?in|sign ?in) (?:with|using) (?=\S*\d)\S{4,}"
     r"|\b\d{6,}\b"
     r"|\d(?:[\s./-]?\d){11,}",
