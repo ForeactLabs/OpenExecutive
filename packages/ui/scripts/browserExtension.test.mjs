@@ -1604,3 +1604,36 @@ test("a frame on an email or chat site, a connected Open Executive or titled as 
   assert.equal((act.match(/!readableFrame\(await frameUrl\(tabId, /g) || []).length, 2);
   assert.ok(act.indexOf("!readableFrame(await frameUrl(tabId, frame.frameId)") < act.indexOf("sendToFrame(tabId, frame.frameId"));
 });
+
+test("the page's own sign-in frame is read even behind six adverts", async () => {
+  const background = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
+  const psl = readFileSync(new URL("../../extension/psl.js", import.meta.url), "utf8");
+  const results = [{ frameId: 0, result: { url: "https://www.shop.example/plans", w: 1200, h: 900, cardHosts: [] } }];
+  for (let i = 1; i <= 7; i++) results.push({ frameId: i, result: { url: `https://ads${i}.other.example/slot`, w: 300, h: 250, cardHosts: [] } });
+  results.push({ frameId: 9, result: { url: "https://login.shop.example/sign-in", w: 400, h: 500, cardHosts: [] } });
+  const box = {
+    URL,
+    setTimeout,
+    clearTimeout,
+    chrome: { scripting: { executeScript: async () => results } },
+  };
+  box.globalThis = box;
+  vm.createContext(box);
+  vm.runInContext(rules, box);
+  vm.runInContext(src, box);
+  vm.runInContext(psl, box);
+  const part = (from, to) => background.slice(background.indexOf(from), background.indexOf(to));
+  vm.runInContext(
+    [
+      "const OE = globalThis.OE; const MAX_FRAMES = 6; const FRAME_MS = 1000; const connectedOrigins = async () => [];",
+      part("function within(", "/** Whether a frame's page may be read"),
+      part("function readableFrame(", "/** Where a frame's page is now"),
+      part("function hostOf(", "/** The frame a number belongs to"),
+      "globalThis.pageFrames = pageFrames;",
+    ].join("\n"),
+    box,
+  );
+  const frames = await box.pageFrames(1);
+  assert.equal(frames.length, 6);
+  assert.equal(frames[0].url, "https://login.shop.example/sign-in");
+});

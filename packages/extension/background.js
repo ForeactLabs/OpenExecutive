@@ -1100,9 +1100,12 @@ async function pageFrames(tabId) {
     if (!v || r.frameId === 0 || !readableFrame(v.url, origins)) continue;
     if (v.w < 80 || v.h < 40 || cardHosts.has(new URL(v.url).host)) continue;
     out.push({ frameId: r.frameId, url: v.url });
-    if (out.length >= MAX_FRAMES) break;
   }
-  return out;
+  // The page's own site's frames first (its sign-in), then the rest, so a
+  // page full of adverts never pushes its sign-in out of the few it reads.
+  const pageUrl = (top && top.result && top.result.url) || "";
+  const own = (f) => (sameOwner(f.url, pageUrl) ? 0 : 1);
+  return out.sort((a, b) => own(a) - own(b)).slice(0, MAX_FRAMES);
 }
 
 /** Where a frame's page is now, or "" when it is gone. */
