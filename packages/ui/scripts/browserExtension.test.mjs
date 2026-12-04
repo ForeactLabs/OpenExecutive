@@ -1337,3 +1337,61 @@ test("a hand-over asked in the chat stays in the background until they ask to se
   assert.ok(show.includes("all[t].id === id") && show.includes("await bringUp(tab);"), "only the tab of that hand-over, by its id");
   assert.ok(bg.includes('if (action === "hand_over_show") return await showHandover(args, origins);'));
 });
+
+// ---- Tidying up the tabs it opened ----
+
+function withMaking(fake) {
+  const { bg, wins } = withTabs(fake);
+  let next = 90;
+  bg.chrome.tabs.create = async ({ url, windowId, active }) => {
+    const tab = { id: next++, url, windowId, active: !!active, status: "complete", title: "New" };
+    if (active) for (const t of wins.get(windowId).tabs) t.active = false;
+    wins.get(windowId).tabs.push(tab);
+    return { ...tab };
+  };
+  const removed = [];
+  bg.chrome.tabs.remove = async (ids) => {
+    for (const id of Array.isArray(ids) ? ids : [ids]) {
+      removed.push(id);
+      for (const w of wins.values()) w.tabs = w.tabs.filter((t) => t.id !== id);
+    }
+  };
+  return { ...fake, removed };
+}
+
+test("a workflow run's tabs close when it ends, never a page of theirs it went to", async () => {
+  const { bg, removed } = withMaking(fakeBrowser());
+  await bg.run({ action: "open_tab", args: { window: "own", run: "r1", url: "https://example.com/a" } }, null);
+  await bg.run({ action: "open_tab", args: { window: "own", run: "r1", url: "https://example.com/b" } }, null);
+  // Another run's tab stays.
+  await bg.run({ action: "open_tab", args: { window: "own", run: "r2", url: "https://example.com/c" } }, null);
+  // Going to a page in a tab it already had opens nothing new.
+  await bg.run({ action: "navigate", args: { window: "own", run: "r1", url: "https://example.com/d" } }, null);
+  const out = await bg.run({ action: "close_run", args: { run: "r1" } }, null);
+  assert.equal(out.ok, true);
+  assert.equal(out.closed, 2);
+  assert.deepEqual(removed.sort(), [90, 91]);
+  // Their own tabs and the pinned Open Executive tab are never closed.
+  assert.ok(!removed.includes(11) && !removed.includes(21) && !removed.includes(31) && !removed.includes(32));
+  // Said twice: nothing more.
+  assert.equal((await bg.run({ action: "close_run", args: { run: "r1" } }, null)).closed, 0);
+});
+
+test("a quiet chat's tabs close after an hour, unless they are looking at it or it waits on a card", async () => {
+  const { bg, wins, removed, store } = withMaking(fakeBrowser());
+  await bg.run({ action: "open_tab", args: { window: "own", chat: "c1", url: "https://example.com/a" } }, null);
+  await bg.run({ action: "open_tab", args: { window: "own", chat: "c2", url: "https://example.com/b" } }, null);
+  // c2's step waits on a card: kept for a day.
+  await bg.noteStep("chat:c2", null, true);
+  // A new tab in their window, which they are looking at.
+  await bg.run({ action: "open_tab", args: { chat: "c3", url: "https://example.com/c" } }, null);
+  const now = Date.now();
+  await bg.tidyIdle(now + 30 * 60 * 1000);
+  assert.deepEqual(removed, []);
+  await bg.tidyIdle(now + 61 * 60 * 1000);
+  assert.deepEqual(removed, [90]);
+  assert.ok(wins.get(1).tabs.some((t) => t.id === 92), "the tab in front of them stays");
+  assert.equal(store.tidyTabs["chat:c3"], undefined, "and is theirs now");
+  await bg.tidyIdle(now + 25 * 60 * 60 * 1000);
+  assert.deepEqual(removed.sort(), [90, 91]);
+});
