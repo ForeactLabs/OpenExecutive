@@ -1492,12 +1492,12 @@ test("a frame inside the page is read and acted on through its own numbers, neve
   // Blocks are handed out under the tab's lock: two steps at once never give one frame two.
   assert.ok(background.includes("const prev = frameLocks.get(tabId) || Promise.resolve();"));
   assert.equal((background.match(/await blocksFor\(tabId, frames\)/g) || []).length, 2);
-  assert.equal((background.match(/slotFor\(state, frame\)/g) || []).length, 1);
+  assert.equal((background.match(/slotFor\(state, frame\) \*/g) || []).length, 1, "blocks are handed out only under the lock");
   // A hand-over answered "didn't finish" puts up no bar.
   const hand = background.slice(background.indexOf("async function handOver"), background.indexOf("async function bringUp"));
   assert.ok(hand.indexOf("if (late.on) return") > 0 && hand.indexOf("if (late.on) return") < hand.indexOf("saveHandovers(all)"));
   // Frames are read all at once, within one deadline each, not one after another.
-  assert.ok(background.includes("const got = await Promise.all(asked);"));
+  assert.equal((background.match(/const got = await Promise.all\(/g) || []).length, 3, "frames are asked all at once");
   const formFn = background.slice(background.indexOf("async function handoverForm"), background.indexOf("async function finishHandover"));
   assert.ok(formFn.indexOf("!sameOwner(frame.url, tab.url)") > 0 && formFn.indexOf("!sameOwner(frame.url, tab.url)") < formFn.indexOf("sendToFrame("));
   const siteOf = new Function(`${background.slice(background.indexOf("const SHARED_HOSTS"), background.indexOf("/** Whether a frame is"))}; return siteOf;`)();
