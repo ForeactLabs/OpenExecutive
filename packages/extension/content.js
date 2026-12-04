@@ -240,6 +240,10 @@
       if (t) return t;
     }
     if (el.labels && el.labels.length) return Array.from(el.labels).map((l) => l.innerText).join(" ");
+    // A box inside a component: the component often carries the label.
+    const host = el.getRootNode && el.getRootNode().host;
+    const hostLabel = host && (host.getAttribute("label") || host.getAttribute("aria-label"));
+    if (hostLabel) return hostLabel;
     return (
       el.getAttribute("placeholder") ||
       el.innerText ||
@@ -352,7 +356,8 @@
 
   function signInFields() {
     const inputs = [];
-    for (const el of document.querySelectorAll("input")) {
+    // Inside components too: some sites keep their sign-in boxes in them.
+    for (const el of OE.deepFind(document.documentElement, (x) => x.tagName === "INPUT")) {
       if (el.disabled || el.readOnly || !visible(el)) continue;
       if (!TEXTLIKE.has(String(el.getAttribute("type") || "").toLowerCase())) continue;
       const kind = OE.signInFieldKind(attrs(el));
@@ -363,9 +368,9 @@
     // Its form, or for one outside any form the fields right around it.
     const all = inputs.map((f) => f.el);
     const areas = secrets.map((f) => f.el.form || OE.signInAreaOf(f.el, all, document.body)).filter(Boolean);
-    const inArea = (el) => (el.form ? areas.includes(el.form) : areas.some((a) => a.tagName !== "FORM" && a.contains(el)));
+    const inArea = (el) => (el.form ? areas.includes(el.form) : areas.some((a) => a.tagName !== "FORM" && OE.composedContains(a, el)));
     const picked = OE.pickSignInFields(inputs.filter((f) => inArea(f.el)), MAX_FIELDS);
-    const typingIn = document.hasFocus() ? document.activeElement : null;
+    const typingIn = document.hasFocus() ? OE.deepActive(document) : null;
     const here = picked.find((f) => f.el === typingIn);
     return {
       fields: picked.map((f) => ({

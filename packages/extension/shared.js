@@ -257,15 +257,55 @@
    * need only parentElement and contains. */
   function signInAreaOf(el, inputs, page, levels = 5) {
     const fields = Array.isArray(inputs) ? inputs : [];
-    let box = el && el.parentElement;
+    let box = composedParent(el);
     for (let depth = 0; box && box !== page && depth < levels; depth += 1) {
-      const n = fields.filter((f) => box.contains(f)).length;
+      const n = fields.filter((f) => composedContains(box, f)).length;
       if (n >= 2) return box;
-      box = box.parentElement;
+      box = composedParent(box);
     }
     // Just its own box, never the page: a field right on the page stands alone.
-    const own = el && el.parentElement;
+    const own = composedParent(el);
     return own && own !== page ? own : el;
+  }
+
+  /** The element an element sits in, across a component's shadow root: a
+   * page built of components (a sign-in box inside <faceplate-text-input>)
+   * keeps its fields in the component, and the component in the page. */
+  function composedParent(el) {
+    if (!el) return null;
+    if (el.parentElement) return el.parentElement;
+    const up = el.parentNode;
+    return up && up.host ? up.host : null;
+  }
+
+  /** Whether `box` holds `el`, inside components too. */
+  function composedContains(box, el) {
+    for (let x = el; x; x = composedParent(x)) if (x === box) return true;
+    return false;
+  }
+
+  /** Every element under `root` that `match` keeps, in page order, inside
+   * open components (shadow roots) too, at most `max`. */
+  function deepFind(root, match, max = 2000) {
+    const out = [];
+    const walk = (node) => {
+      for (const child of Array.from(node.children || [])) {
+        if (out.length >= max) return;
+        if (match(child)) out.push(child);
+        if (child.shadowRoot) walk(child.shadowRoot);
+        walk(child);
+      }
+    };
+    if (root) walk(root);
+    return out;
+  }
+
+  /** The element the keyboard types into, inside components too (the page
+   * itself names only the outermost component). */
+  function deepActive(doc) {
+    let el = doc ? doc.activeElement : null;
+    while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+    return el;
   }
 
   /** A sign-in form's fields to ask for, in page order: none without a
@@ -303,5 +343,5 @@
     }
   }
 
-  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, pickSignInFields, pastSignIn, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, PROTOCOL };
+  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, composedParent, composedContains, deepFind, deepActive, pickSignInFields, pastSignIn, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, PROTOCOL };
 })(globalThis);

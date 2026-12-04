@@ -116,6 +116,45 @@ test("a sign-in outside any form takes only the fields right around it", () => {
   assert.equal(OE.signInAreaOf(onPage, [search, onPage], body), onPage);
 });
 
+// A page built of components: each box sits in its own shadow root, inside
+// a host element in the page (as on Reddit's sign-in page).
+function el(tag, parent = null) {
+  const n = { tagName: tag, children: [], parentElement: null, parentNode: parent, shadowRoot: null };
+  if (parent) {
+    parent.children.push(n);
+    if (!parent.host) n.parentElement = parent;
+  }
+  return n;
+}
+function shadow(host) {
+  const root = { host, children: [], activeElement: null };
+  host.shadowRoot = root;
+  return root;
+}
+
+test("sign-in boxes inside components are found, in page order, with their sign-in area", () => {
+  const html = el("HTML");
+  const body = el("BODY", html);
+  const search = el("INPUT", el("HEADER", body));
+  const card = el("FORM-CARD", body);
+  const userHost = el("FACEPLATE-TEXT-INPUT", card);
+  const user = el("INPUT", shadow(userHost));
+  const passHost = el("FACEPLATE-TEXT-INPUT", card);
+  const pass = el("INPUT", el("DIV", shadow(passHost)));
+  const found = OE.deepFind(html, (x) => x.tagName === "INPUT");
+  assert.equal(found.length, 3);
+  assert.ok(found[0] === search && found[1] === user && found[2] === pass, "in page order");
+  assert.equal(OE.composedParent(user), userHost);
+  assert.ok(OE.composedContains(card, pass) && !OE.composedContains(userHost, pass));
+  const area = OE.signInAreaOf(pass, found, body);
+  assert.equal(area, card, "the box holding both components, not the page");
+  assert.ok(OE.composedContains(area, user) && !OE.composedContains(area, search));
+  // The keyboard is in the password box: the page names only its component.
+  passHost.shadowRoot.activeElement = pass;
+  assert.equal(OE.deepActive({ activeElement: passHost }), pass);
+  assert.equal(OE.deepActive({ activeElement: search }), search);
+});
+
 test("a checkout form has no sign-in fields; a sign-in form keeps its password past the limit", () => {
   const text = (n) => ({ n, kind: "text" });
   // Card fields are never listed, so what is left has no password or code.
@@ -136,7 +175,8 @@ test("a page's sign-in fields are listed by number, label and kind, never by wha
   assert.ok(listing.includes('a.tagName !== "FORM"'), "a fieldset outside a form is an area like any box");
   assert.ok(!/\.value\b/.test(listing), "never reads a field's value");
   assert.ok(content.includes('if (action === "fields") return { now: { ok: true, url: location.href, ...signInFields() } };'));
-  assert.ok(listing.includes("document.hasFocus() ? document.activeElement : null"), "says where the keyboard really types");
+  assert.ok(listing.includes("document.hasFocus() ? OE.deepActive(document) : null"), "says where the keyboard really types");
+  assert.ok(listing.includes('OE.deepFind(document.documentElement, (x) => x.tagName === "INPUT")'), "finds boxes inside components");
   const background = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
   assert.ok(background.includes('const SHOWS = new Set(["look", "scroll", "point", "fields"]);'), "listing them changes nothing on the page");
 });
