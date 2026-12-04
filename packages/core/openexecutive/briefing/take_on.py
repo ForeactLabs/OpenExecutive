@@ -597,14 +597,17 @@ def turned_down_kinds(email: str, *, db_path: Path | None = None, now: datetime 
     except (sqlite3.Error, OSError):
         logger.warning("take_on: couldn't read what was turned down", exc_info=True)
         return set()
-    # Newest turned down first, so the ones left open are the oldest.
+    # Newest turned down first, so the ones left open are the oldest. Watch
+    # suggestions are never quieted (``offers_for``), so watch goes last and
+    # never takes a rest from a kind it would actually hide.
     rested = sorted(
-        ((str(r["last"]), r["kind"]) for r in rows if int(r["n"]) >= LEARN_AFTER and r["kind"] in KINDS),
+        ((r["kind"] != "watch", str(r["last"]), r["kind"])
+         for r in rows if int(r["n"]) >= LEARN_AFTER and r["kind"] in KINDS),
         reverse=True,
     )
     # With ``KEEP_OPEN`` kinds or fewer offered so far, none rests.
     most = max(len(offered) - KEEP_OPEN, 0)
-    return {kind for _, kind in rested[:most]}
+    return {kind for _, _, kind in rested[:most]}
 
 
 def recent_titles(email: str, *, db_path: Path | None = None, days: int = LEARN_DAYS) -> dict[str, list[str]]:
