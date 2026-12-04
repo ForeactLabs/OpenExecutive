@@ -1078,7 +1078,7 @@ async function handoverForm(action, args, origins) {
   if (!site || host !== site) return { ok: false, error: "The page moved to another site. Look at it again." };
   forgetShot(tab.id);
   // Typed by the person, so not held as the Executive's typing on a mail site.
-  const fill = { fields: Array.isArray(args.fields) ? args.fields : [], submit: args.submit === true, send_ok: true };
+  const fill = { fields: Array.isArray(args.fields) ? args.fields : [], site, submit: args.submit === true, send_ok: true };
   const out = await sendToPage(tab.id, { type: "act", action: "fill", args: fill }).catch(() => null);
   return out && typeof out === "object" ? out : { ok: false, error: "The page didn't answer." };
 }
@@ -1339,6 +1339,9 @@ async function run(step, relayTab, late = { on: false }) {
       return stop;
     }
   }
+  // Typing into the page's sign-in boxes comes only through handoverForm
+  // (the person's own chat form), never as one of the Executive's steps.
+  if (action === "fill") return { ok: false, error: "Unknown step." };
   if (action !== "look" && action !== "point" && action !== "fields") {
     // Anything that can move or change the page makes the last screenshot
     // stale: a click on it needs a new look first.

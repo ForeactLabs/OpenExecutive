@@ -432,6 +432,11 @@
   // that moved on gets nothing), then Enter. Only the person's own form
   // sends this, never the Executive's steps; what is typed isn't answered back.
   function fillSignIn(args) {
+    // Checked again here: the tab may have moved to another site since.
+    const here = location.hostname.toLowerCase().replace(/^www\./, "");
+    if (!args.site || here !== String(args.site).toLowerCase().replace(/^www\./, "")) {
+      return { now: { ok: false, error: "The page moved to another site. Look at it again." } };
+    }
     const given = Array.isArray(args.fields) ? args.fields.slice(0, MAX_FIELDS) : [];
     const now = signInFields().fields;
     const used = new Set();
