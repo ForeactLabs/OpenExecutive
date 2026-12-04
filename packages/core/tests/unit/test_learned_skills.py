@@ -482,3 +482,28 @@ def test_the_skill_md_name_never_ends_in_a_hyphen() -> None:
                          "watch_out": [], "check": ""})
     name = md.split("\n")[1].removeprefix("name: ")
     assert len(name) <= 64 and not name.endswith("-")
+
+
+def test_a_chats_undo_happens_wholly_or_not_at_all(monkeypatch: pytest.MonkeyPatch) -> None:
+    first = ls.check_skill(_raw())
+    again = ls.check_skill(_raw(steps=["Go to Billing then Pay now"]))
+    assert first is not None and again is not None
+    sid = ls.save_skill(1, first, session_id="chat-1")
+    ls.save_skill(1, again, session_id="chat-1")
+    back_to = ls.changes_for(sid, person_id=1)[-1]["id"]
+    real = ls._undo_one
+    steps: list[int] = []
+
+    def _second_step_finds_a_newer_change(conn: Any, skill_id: int, person_id: int, expected: Any) -> Any:
+        steps.append(expected)
+        if len(steps) == 2:
+            raise ls.ChangedSince(skill_id)
+        return real(conn, skill_id, person_id, expected)
+
+    monkeypatch.setattr(ls, "_undo_one", _second_step_finds_a_newer_change)
+    with pytest.raises(ls.ChangedSince):
+        ls.undo_chat_changes(sid, person_id=1, back_to=back_to)
+    # The first step was rolled back with the rest.
+    kept = ls.get_skill(sid, person_id=1)
+    assert kept is not None and kept["steps"] == ["Go to Billing then Pay now"]
+    assert len(ls.changes_for(sid, person_id=1)) == 2

@@ -407,6 +407,35 @@ def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any],
     return get_skill(skill_id, person_id=person_id, db_path=db_path)
 
 
+def _undo_one(conn: sqlite3.Connection, skill_id: int, person_id: int, expected: int | None) -> bool | None:
+    """Undo the skill's newest change on ``conn``, uncommitted: True when that
+    removed the skill, False when it put back what the change replaced, None
+    when there was nothing to undo. ``expected``: the change it must be, else
+    ``ChangedSince``."""
+    last = conn.execute(
+        f"SELECT * FROM {CHANGES} WHERE skill_id = ? AND person_id = ? ORDER BY id DESC LIMIT 1",  # noqa: S608
+        (int(skill_id), int(person_id)),
+    ).fetchone()
+    if last is None:
+        return None
+    if expected is not None and int(last["id"]) != int(expected):
+        raise ChangedSince(skill_id)
+    if last["before"] is None:
+        conn.execute(f"DELETE FROM {TABLE} WHERE id = ? AND person_id = ?",  # noqa: S608
+                     (int(skill_id), int(person_id)))
+        conn.execute(f"DELETE FROM {CHANGES} WHERE skill_id = ?", (int(skill_id),))  # noqa: S608
+        return True
+    before = json.loads(last["before"])
+    conn.execute(
+        f"UPDATE {TABLE} SET name = ?, name_key = ?, when_to_use = ?, steps = ?, watch_out = ?, "  # noqa: S608
+        "check_text = ?, updated_at = ? WHERE id = ? AND person_id = ?",
+        (before["name"], _key(before["name"]), before["when_to_use"], json.dumps(before["steps"]),
+         json.dumps(before["watch_out"]), before["check"], _now().isoformat(), int(skill_id), int(person_id)),
+    )
+    conn.execute(f"DELETE FROM {CHANGES} WHERE id = ?", (int(last["id"]),))  # noqa: S608
+    return False
+
+
 def undo_last_change(skill_id: int, *, person_id: int, expected: int | None = None,
                      db_path: Path | None = None) -> dict[str, Any] | None:
     """Put one of ``person_id``'s skills back as it was before its latest
@@ -414,31 +443,19 @@ def undo_last_change(skill_id: int, *, person_id: int, expected: int | None = No
     it is now, ``{}`` when it was removed, None when there is nothing to undo."""
     conn = _connect(db_path)
     try:
-        last = conn.execute(
-            f"SELECT * FROM {CHANGES} WHERE skill_id = ? AND person_id = ? ORDER BY id DESC LIMIT 1",  # noqa: S608
-            (int(skill_id), int(person_id)),
-        ).fetchone()
-        if last is None:
-            return None
-        if expected is not None and int(last["id"]) != int(expected):
-            raise ChangedSince(skill_id)
-        if last["before"] is None:
-            conn.execute(f"DELETE FROM {TABLE} WHERE id = ? AND person_id = ?",  # noqa: S608
-                         (int(skill_id), int(person_id)))
-            conn.execute(f"DELETE FROM {CHANGES} WHERE skill_id = ?", (int(skill_id),))  # noqa: S608
-            conn.commit()
-            return {}
-        before = json.loads(last["before"])
-        conn.execute(
-            f"UPDATE {TABLE} SET name = ?, name_key = ?, when_to_use = ?, steps = ?, watch_out = ?, "  # noqa: S608
-            "check_text = ?, updated_at = ? WHERE id = ? AND person_id = ?",
-            (before["name"], _key(before["name"]), before["when_to_use"], json.dumps(before["steps"]),
-             json.dumps(before["watch_out"]), before["check"], _now().isoformat(), int(skill_id), int(person_id)),
-        )
-        conn.execute(f"DELETE FROM {CHANGES} WHERE id = ?", (int(last["id"]),))  # noqa: S608
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            removed = _undo_one(conn, skill_id, person_id, expected)
+        except BaseException:
+            conn.rollback()
+            raise
         conn.commit()
     finally:
         conn.close()
+    if removed is None:
+        return None
+    if removed:
+        return {}
     return get_skill(skill_id, person_id=person_id, db_path=db_path)
 
 
@@ -485,17 +502,27 @@ def undo_chat_changes(skill_id: int, *, person_id: int, back_to: int,
     never undoes someone else's change. Returns as ``undo_last_change``."""
     conn = _connect(db_path)
     try:
-        ids = [int(r["id"]) for r in _chat_changes(conn, skill_id, person_id, back_to)]
+        # One transaction: the check and every step, so it happens wholly or
+        # not at all, and nothing from elsewhere lands in between.
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            ids = [int(r["id"]) for r in _chat_changes(conn, skill_id, person_id, back_to)]
+            removed: bool | None = None
+            for change_id in reversed(ids):
+                removed = _undo_one(conn, skill_id, person_id, change_id)
+                if removed:
+                    break
+        except BaseException:
+            conn.rollback()
+            raise
+        conn.commit()
     finally:
         conn.close()
-    result: dict[str, Any] | None = None
-    # Newest first, each only while it is still the newest: a change made
-    # elsewhere in the meantime stops it (ChangedSince) rather than being undone.
-    for change_id in reversed(ids):
-        result = undo_last_change(skill_id, person_id=person_id, expected=change_id, db_path=db_path)
-        if not result:
-            break
-    return result
+    if removed is None:
+        return None
+    if removed:
+        return {}
+    return get_skill(skill_id, person_id=person_id, db_path=db_path)
 
 
 def record_use(skill_id: int, *, person_id: int, db_path: Path | None = None) -> None:
