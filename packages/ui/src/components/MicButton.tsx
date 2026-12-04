@@ -86,6 +86,10 @@ export default function MicButton({ disabled, onLive, onText, onBetter, onError 
   // Counts recordings: a written-out version still on its way when another
   // recording starts (or the page goes) is dropped.
   const takeRef = useRef(0);
+  // Live words stopped before the recording did (Android after a pause, or
+  // an error): they aren't the whole recording, so the box waits for the
+  // written-out words as before.
+  const liveCutRef = useRef(false);
   // For leaving mid-recording: the box keeps what was heard and unlocks.
   const onTextRef = useRef(onText);
   useEffect(() => {
@@ -244,6 +248,7 @@ export default function MicButton({ disabled, onLive, onText, onBetter, onError 
         if (recognitionRef.current !== rec) return;
         recognitionRef.current = null;
         if (failed || restarts >= maxRestarts) {
+          liveCutRef.current = true;
           if (by) finishAlone(failed);
           return;
         }
@@ -309,7 +314,7 @@ export default function MicButton({ disabled, onLive, onText, onBetter, onError 
         setPhase("idle");
         return;
       }
-      if (heard.trim() && onBetter) {
+      if (heard.trim() && onBetter && !liveCutRef.current) {
         // The live words go in now and the box is free; the written-out
         // version follows when it's ready.
         onText(heard);
@@ -342,6 +347,7 @@ export default function MicButton({ disabled, onLive, onText, onBetter, onError 
     recorderRef.current = rec;
     heardRef.current = "";
     takeRef.current += 1;
+    liveCutRef.current = false;
     rec.start();
     onLive?.("", "");
     listen();
