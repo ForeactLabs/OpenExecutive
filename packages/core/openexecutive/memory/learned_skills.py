@@ -435,6 +435,60 @@ def undo_last_change(skill_id: int, *, person_id: int, db_path: Path | None = No
     return get_skill(skill_id, person_id=person_id, db_path=db_path)
 
 
+class ChangedSince(LookupError):
+    """The change a chat's Undo stands for is no longer the skill's newest:
+    it was updated or edited since, somewhere else."""
+
+
+def _chat_changes(conn: sqlite3.Connection, skill_id: int, person_id: int, back_to: int) -> list[sqlite3.Row]:
+    """The skill's changes from ``back_to`` on, if they are all one chat's,
+    made by the Executive, with ``back_to`` the first; else raise
+    ``ChangedSince``."""
+    rows = conn.execute(
+        f"SELECT * FROM {CHANGES} WHERE skill_id = ? AND person_id = ? AND id >= ? ORDER BY id",  # noqa: S608
+        (int(skill_id), int(person_id), int(back_to)),
+    ).fetchall()
+    if not rows or int(rows[0]["id"]) != int(back_to):
+        raise ChangedSince(skill_id)
+    session = rows[0]["session_id"]
+    if any(r["by"] != BY_EXECUTIVE or r["session_id"] != session for r in rows):
+        raise ChangedSince(skill_id)
+    return rows
+
+
+def chat_can_undo(skill_id: int, *, person_id: int, back_to: int, db_path: Path | None = None) -> bool:
+    """Whether ``undo_chat_changes`` would take back a chat's changes from
+    ``back_to`` on: they are still the skill's newest and all that chat's."""
+    conn = _connect(db_path)
+    try:
+        _chat_changes(conn, skill_id, person_id, back_to)
+        return True
+    except ChangedSince:
+        return False
+    finally:
+        conn.close()
+
+
+def undo_chat_changes(skill_id: int, *, person_id: int, back_to: int,
+                      db_path: Path | None = None) -> dict[str, Any] | None:
+    """Take back what one chat did to a skill (the "Memory updated" chip's
+    Undo): its changes from ``back_to`` on, newest first, so the skill is as
+    it was before that chat (removed if the chat made it). Raises
+    ``ChangedSince`` when anything newer came from elsewhere, so a stale chip
+    never undoes someone else's change. Returns as ``undo_last_change``."""
+    conn = _connect(db_path)
+    try:
+        count = len(_chat_changes(conn, skill_id, person_id, back_to))
+    finally:
+        conn.close()
+    result: dict[str, Any] | None = None
+    for _ in range(count):
+        result = undo_last_change(skill_id, person_id=person_id, db_path=db_path)
+        if not result:
+            break
+    return result
+
+
 def record_use(skill_id: int, *, person_id: int, db_path: Path | None = None) -> None:
     """Count a use of one of ``person_id``'s skills. Never raises."""
     try:

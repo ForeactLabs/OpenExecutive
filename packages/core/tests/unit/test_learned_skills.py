@@ -389,6 +389,34 @@ def client() -> TestClient:
     return TestClient(app)
 
 
+def test_a_chips_undo_takes_back_what_that_chat_did_and_never_a_later_change(
+        client: TestClient, ids: dict[str, int]) -> None:
+    from openexecutive.memory import changes
+
+    me = ids["principal"]
+    since = "2000-01-01T00:00:00+00:00"
+    first = ls.check_skill(_raw())
+    again = ls.check_skill(_raw(steps=["Go to Billing then Pay now"]))
+    assert first is not None and again is not None
+    # Two keeps in one chat: the chip shows it as saved, and Undo removes it.
+    sid = ls.save_skill(me, first, session_id="chat-1")
+    ls.save_skill(me, again, session_id="chat-1")
+    chip = changes.changes_since(me, principal=True, since=since, session_id="chat-1")[0]
+    assert chip["source"] == "Saved how I did this" and chip["can_undo"] is True
+    res = client.post(f"/memories/skills/{sid}/undo?change_id={chip['change_id']}", headers=OWNER)
+    assert res.status_code == 200 and res.json()["removed"] is True
+    assert ls.get_skill(sid, person_id=me) is None
+    # A stale chip: chat-1 saved it, then the person edited it on the Memory page.
+    sid = ls.save_skill(me, first, session_id="chat-1")
+    chip = changes.changes_since(me, principal=True, since=since, session_id="chat-1")[0]
+    ls.edit_skill(sid, person_id=me, changes={"check": "Nothing is due"})
+    res = client.post(f"/memories/skills/{sid}/undo?change_id={chip['change_id']}", headers=OWNER)
+    assert res.status_code == 409 and res.json()["detail"]["message"].startswith("It has changed since")
+    kept = ls.get_skill(sid, person_id=me)
+    assert kept is not None and kept["check"] == "Nothing is due"
+    assert [c["by"] for c in ls.changes_for(sid, person_id=me)] == [ls.BY_PERSON, ls.BY_EXECUTIVE]
+
+
 def test_each_person_sees_edits_and_removes_only_their_own(client: TestClient, ids: dict[str, int]) -> None:
     mine = _save(ids["principal"])
     _save(ids["teammate"], name="Weekly broker report", when_to_use="When asked for the broker numbers")

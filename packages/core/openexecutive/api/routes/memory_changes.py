@@ -35,6 +35,8 @@ class ChangeOut(BaseModel):
     status: str
     created_at: str
     can_undo: bool
+    # For a skill: the change its Undo stands for (POST .../undo?change_id=).
+    change_id: int | None = None
 
 
 class ChangesOut(BaseModel):

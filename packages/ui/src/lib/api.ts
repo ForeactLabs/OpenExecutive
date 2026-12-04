@@ -8412,9 +8412,15 @@ export async function editLearnedSkill(id: number, patch: LearnedSkillEdit): Pro
   return res.json();
 }
 
-/** Put back what its latest change replaced; `removed` when that change made it. */
-export async function undoLearnedSkill(id: number): Promise<{ removed: boolean; skill: LearnedSkill | null }> {
-  const res = await fetch(`${API_BASE}/memories/skills/${id}/undo`, { method: "POST" });
+/** Put back what its latest change replaced; `removed` when that change made
+ *  it. With `changeId` (a chat's "Memory updated" chip), take back what that
+ *  chat did from that change on, refused when it has changed since. */
+export async function undoLearnedSkill(
+  id: number,
+  changeId?: number,
+): Promise<{ removed: boolean; skill: LearnedSkill | null }> {
+  const query = changeId === undefined ? "" : `?change_id=${changeId}`;
+  const res = await fetch(`${API_BASE}/memories/skills/${id}/undo${query}`, { method: "POST" });
   if (!res.ok) throw await learnedSkillError(res, "Couldn't undo it.");
   return res.json();
 }
@@ -8439,6 +8445,8 @@ export interface MemoryChange {
   status: "active" | "proposed";
   created_at: string;
   can_undo: boolean;
+  // For a skill: the change its Undo stands for.
+  change_id?: number | null;
 }
 
 export async function listMemoryChanges(since: string, sessionId?: string): Promise<MemoryChange[] | null> {
@@ -8464,7 +8472,7 @@ export async function undoMemoryChange(change: MemoryChange): Promise<void> {
     case "note":
       return forgetHistoryNote(change.id);
     case "skill":
-      await undoLearnedSkill(change.id);
+      await undoLearnedSkill(change.id, change.change_id ?? undefined);
       return;
   }
 }

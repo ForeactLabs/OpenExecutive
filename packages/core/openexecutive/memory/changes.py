@@ -164,8 +164,7 @@ def _skills(person_id: int, since: str, session_id: str | None, db_path: Path | 
     conn = learned_skills._connect(db_path)
     try:
         rows = conn.execute(
-            f"SELECT s.id, s.name, c.at, c.before IS NULL AS made, "  # noqa: S608
-            f"c.id = (SELECT MAX(l.id) FROM {learned_skills.CHANGES} l WHERE l.skill_id = c.skill_id) AS latest "
+            f"SELECT s.id, s.name, c.at, c.id AS change_id, c.before IS NULL AS made "  # noqa: S608
             f"FROM {learned_skills.CHANGES} c "
             f"JOIN {learned_skills.TABLE} s ON s.id = c.skill_id AND s.person_id = c.person_id "
             f"WHERE {where} ORDER BY c.id DESC LIMIT ?",
@@ -173,19 +172,27 @@ def _skills(person_id: int, since: str, session_id: str | None, db_path: Path | 
         ).fetchall()
     finally:
         conn.close()
-    seen: set[int] = set()
-    out: list[dict[str, Any]] = []
+    # One row per skill, newest first, saying what its latest change here
+    # did. In one chat, Undo takes back everything that chat did to it (its
+    # earliest change on); elsewhere, just the latest. It is offered only
+    # while those are still the skill's newest changes and all one chat's
+    # (learned_skills.chat_can_undo), never after the person's own edit or
+    # another chat's update, and the chip sends ``change_id`` so a stale one
+    # is turned down rather than undoing something else.
+    groups: dict[int, list[Any]] = {}
     for r in rows:
-        # One row per skill: its latest change here. Undo takes back the
-        # skill's newest change, so it is offered only while that is this one
-        # (not after the person's own edit or another chat's update).
-        if int(r["id"]) in seen:
-            continue
-        seen.add(int(r["id"]))
+        groups.setdefault(int(r["id"]), []).append(r)
+    out: list[dict[str, Any]] = []
+    for skill_id, group in groups.items():
+        newest = group[0]
+        back_to = int(group[-1]["change_id"]) if session_id else int(newest["change_id"])
+        made = any(r["made"] for r in group) if session_id else bool(newest["made"])
         out.append({
-            "kind": "skill", "id": int(r["id"]), "title": r["name"],
-            "source": "Saved how I did this" if r["made"] else "Updated how I do this",
-            "status": "active", "created_at": r["at"], "can_undo": bool(r["latest"]),
+            "kind": "skill", "id": skill_id, "title": newest["name"],
+            "source": "Saved how I did this" if made else "Updated how I do this",
+            "status": "active", "created_at": newest["at"], "change_id": back_to,
+            "can_undo": learned_skills.chat_can_undo(skill_id, person_id=person_id, back_to=back_to,
+                                                     db_path=db_path),
         })
     return out
 
