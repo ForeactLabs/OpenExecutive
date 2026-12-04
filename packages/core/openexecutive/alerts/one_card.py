@@ -376,8 +376,17 @@ _DATE = re.compile(
 _NUMBER = re.compile(r"\d+")
 
 
+# Short as they are, these turn a headline around ("not completed"), so
+# they always count; "n't" is read as "not".
+_NEGATIONS = frozenset({"no", "not", "never", "none", "nor", "off", "cannot", "without"})
+_NT = re.compile(r"n[\'\u2019]t\b")
+
+
 def _subject_words(text: str, workflow: set[str]) -> set[str]:
-    return {w for w in _WORD.findall(text.lower()) if len(w) > 3 and w not in _FILLER and w not in workflow}
+    return {
+        w for w in _WORD.findall(_NT.sub(" not", text.lower()))
+        if w in _NEGATIONS or (len(w) > 3 and w not in _FILLER and w not in workflow)
+    }
 
 
 def _dates(text: str) -> set[str]:
