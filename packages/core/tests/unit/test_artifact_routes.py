@@ -41,6 +41,8 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     # The principal is calling unless a test says otherwise: a draft with no
     # owner is theirs.
     monkeypatch.setattr(artifacts_route, "_viewer", lambda request: PRINCIPAL)
+    # Whom a run's private text is kept for (workflows.persistence).
+    monkeypatch.setattr("openexecutive.people.registry.get_principal", lambda: SimpleNamespace(id=1))
     return db_path
 
 
@@ -746,13 +748,15 @@ def test_a_private_brief_is_the_principals_to_read_and_nobody_elses(db: Path) ->
 def test_only_a_private_run_keeps_a_private_copy(db: Path) -> None:
     wf_persistence.keep_private_artifact("run-a", "text", private_to_principal=False, db_path=db)
     wf_persistence.keep_private_artifact("run-b", "", private_to_principal=True, db_path=db)
-    assert wf_persistence.private_artifact("run-a", db_path=db) is None
-    assert wf_persistence.private_artifact("run-b", db_path=db) is None
+    assert wf_persistence.private_artifact("run-a", 1, db_path=db) is None
+    assert wf_persistence.private_artifact("run-b", 1, db_path=db) is None
     wf_persistence.create_run("run-c", "morning_brief", "Brief", {}, db_path=db)
     wf_persistence.keep_private_artifact("run-c", "text", private_to_principal=True, db_path=db)
-    assert wf_persistence.private_artifact("run-c", db_path=db) == "text"
+    assert wf_persistence.private_artifact("run-c", 1, db_path=db) == "text"
+    # Kept for the principal it was written for, not whoever is principal later.
+    assert wf_persistence.private_artifact("run-c", 2, db_path=db) is None
     wf_persistence.delete_run("run-c", db_path=db)
-    assert wf_persistence.private_artifact("run-c", db_path=db) is None
+    assert wf_persistence.private_artifact("run-c", 1, db_path=db) is None
 
 
 def test_keeping_the_private_copy_never_stops_the_run(

@@ -353,7 +353,7 @@ def _require_run(
     if private_text and run.get("artifact") == PRIVATE_RUN_ARTIFACT:
         # The principal reads the text itself on their own Documents page (a
         # run from before it was kept shows the stand-in).
-        run = {**run, "artifact": private_artifact(native_id) or PRIVATE_RUN_ARTIFACT}
+        run = {**run, "artifact": private_artifact(native_id, viewer.person_id) or PRIVATE_RUN_ARTIFACT}
     return run
 
 

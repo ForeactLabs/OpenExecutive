@@ -125,8 +125,9 @@ def initialize_runs_db(db_path: Path | None = None) -> None:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS private_run_artifacts (
-                run_id   TEXT PRIMARY KEY,
-                artifact TEXT NOT NULL
+                run_id    TEXT PRIMARY KEY,
+                artifact  TEXT NOT NULL,
+                person_id INTEGER
             )
             """
         )
@@ -196,33 +197,44 @@ def keep_private_artifact(
     run_id: str, artifact: str, *, private_to_principal: bool, db_path: Path | None = None
 ) -> None:
     """Keep the full text of a run that drew on what is private to the
-    principal, for the principal's own view (``private_artifact``): the shared
+    principal, for that person's own view (``private_artifact``): the shared
     history holds ``PRIVATE_RUN_ARTIFACT`` in its place. Nothing for any
     other run. Never raises: a copy for the Documents page never stops the
     run's delivery."""
     if not (private_to_principal and artifact):
         return
     try:
+        from openexecutive.people.registry import get_principal
+
+        principal = get_principal()
+        if principal is None or principal.id is None:
+            return  # nobody it is private to: the stand-in is all there is
         initialize_runs_db(db_path)
         with _get_conn(_resolve(db_path)) as conn:
             conn.execute(
-                "INSERT INTO private_run_artifacts (run_id, artifact) VALUES (?, ?) "
-                "ON CONFLICT(run_id) DO UPDATE SET artifact = excluded.artifact",
-                (run_id, artifact),
+                "INSERT INTO private_run_artifacts (run_id, artifact, person_id) VALUES (?, ?, ?) "
+                "ON CONFLICT(run_id) DO UPDATE SET artifact = excluded.artifact, "
+                "person_id = excluded.person_id",
+                (run_id, artifact, int(principal.id)),
             )
     except Exception:
         logger.exception("workflow run %s: its private copy wasn't kept", run_id)
 
 
-def private_artifact(run_id: str, db_path: Path | None = None) -> str | None:
-    """The full text ``keep_private_artifact`` kept for ``run_id``, or None.
-    ``orchestrator.artifact_records`` reads it for the principal's own view."""
+def private_artifact(run_id: str, person_id: int | None, db_path: Path | None = None) -> str | None:
+    """The full text ``keep_private_artifact`` kept for ``run_id``, when it
+    was private to ``person_id`` (the principal it was written for, not
+    whoever is principal now), or None. ``orchestrator.artifact_records``
+    reads it for that person's own view."""
+    if person_id is None:
+        return None
     if not _resolve(db_path).exists():
         return None
     with _get_conn(_resolve(db_path)) as conn:
         try:
             row = conn.execute(
-                "SELECT artifact FROM private_run_artifacts WHERE run_id = ?", (run_id,)
+                "SELECT artifact FROM private_run_artifacts WHERE run_id = ? AND person_id = ?",
+                (run_id, int(person_id)),
             ).fetchone()
         except sqlite3.OperationalError:
             return None  # no table yet: nothing was kept
@@ -401,11 +413,13 @@ def list_artifact_runs(
     exclude_clause = (
         f"AND workflow_name NOT IN ({', '.join('?' * len(excluded))}) " if excluded else ""
     )
-    # The principal searches the text they see: a private run's kept text.
+    # The principal searches the text they see: a private run's kept text,
+    # when it was kept for them.
+    # (Its person id is an int, written into the expression as one.)
     text = (
         "COALESCE((SELECT p.artifact FROM private_run_artifacts p "
-        "WHERE p.run_id = workflow_runs.run_id), artifact)"
-        if private_too
+        f"WHERE p.run_id = workflow_runs.run_id AND p.person_id = {int(visible_to)}), artifact)"
+        if private_too and isinstance(visible_to, int) and not isinstance(visible_to, bool)
         else "artifact"
     )
     search_clause, search_params = words_clause(
