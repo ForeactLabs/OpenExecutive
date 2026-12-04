@@ -241,3 +241,31 @@ def test_a_grade_of_the_old_steps_does_not_count_against_new_ones(db: Path) -> N
     assert _skill(db, 1, skill_id)["retired_at"] is None
     later = _skill(db, 1, skill_id)["updated_at"]
     assert ls.note_outcome(1, [SKILL["name"]], "miss", turn_at=later, db_path=db) == []
+
+
+def test_a_db_made_before_these_columns_gets_them(db: Path) -> None:
+    import sqlite3
+
+    conn = sqlite3.connect(db)
+    try:
+        conn.execute(
+            f"CREATE TABLE {ls.TABLE} (id INTEGER PRIMARY KEY AUTOINCREMENT, person_id INTEGER NOT NULL, "
+            "name TEXT NOT NULL, name_key TEXT NOT NULL, when_to_use TEXT NOT NULL, steps TEXT NOT NULL, "
+            "watch_out TEXT NOT NULL DEFAULT '[]', check_text TEXT NOT NULL DEFAULT '', "
+            "private INTEGER NOT NULL DEFAULT 0, from_outside INTEGER NOT NULL DEFAULT 0, "
+            "session_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, "
+            "uses INTEGER NOT NULL DEFAULT 0, last_used_at TEXT)"
+        )
+        conn.execute(f"CREATE TABLE {ls.META} (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        conn.execute(f"INSERT INTO {ls.META} VALUES ('outside_marked_since', '2026-12-01T00:00:00+00:00')")
+        conn.execute(f"INSERT INTO {ls.TABLE} (person_id, name, name_key, when_to_use, steps, created_at, "
+                     "updated_at) VALUES (1, 'Pay the power bill', ?, 'When asked', "
+                     "'[\"Pay it\"]', '2026-12-01T00:00:00+00:00', '2026-12-01T00:00:00+00:00')",
+                     (ls._key("Pay the power bill"),))
+        conn.commit()
+    finally:
+        conn.close()
+    [old] = ls.list_skills(1, db_path=db)
+    assert old["retired_at"] is None
+    _grade(db, 1, ["miss"] * ls.RETIRE_AFTER)
+    assert _skill(db, 1, old["id"])["retired_at"] is not None

@@ -171,8 +171,10 @@ def _connect(db_path: Path | None) -> sqlite3.Connection:
     # Made once: after that a connection only reads here, so read paths
     # never wait on the write lock.
     made = conn.execute(f"SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '{META}'").fetchone()
+    # Each key marks a step of the tables done; a DB missing one (made before
+    # that step) is brought up to date once.
     if made is None or conn.execute(  # noqa: S608
-            f"SELECT 1 FROM {META} WHERE key = 'outside_marked_since'").fetchone() is None:
+            f"SELECT COUNT(*) FROM {META} WHERE key IN ('outside_marked_since', 'outcome_columns')").fetchone()[0] < 2:
         _make_tables(conn)
     return conn
 
@@ -222,6 +224,7 @@ def _make_tables(conn: sqlite3.Connection) -> None:
     # When the chats started being marked: a chat with turns from before
     # then can't be told, so it counts as having read outside text.
     conn.execute(f"CREATE TABLE IF NOT EXISTS {META} (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    conn.execute(f"INSERT OR IGNORE INTO {META} (key, value) VALUES ('outcome_columns', '1')")  # noqa: S608
     conn.execute(f"INSERT OR IGNORE INTO {META} (key, value) VALUES ('outside_marked_since', ?)",  # noqa: S608
                  (_now().isoformat(),))
     conn.commit()
