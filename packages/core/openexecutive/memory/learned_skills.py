@@ -689,6 +689,10 @@ def build_skills_block(person_id: int | None, message: str, *, session: Any,
         if not _their_own_turn(session, person_id):
             return ""
         found = skills_for(person_id, message, db_path=db_path)
+        # Those under the fixed label look alike, so only the best match of
+        # them is offered (skills_for returns best first).
+        labelled = [s for s in found if s.get("from_outside") or s.get("private")]
+        found = [s for s in found if s not in labelled[1:]]
         if not found:
             return ""
         return _HEADER + "\n" + "\n".join(f"- {_offer_line(s)}" for s in found)

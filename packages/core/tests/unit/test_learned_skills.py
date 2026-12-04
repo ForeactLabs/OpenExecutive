@@ -134,6 +134,17 @@ def test_a_skill_kept_from_their_mailbox_is_offered_under_a_fixed_label(own_turn
     assert "landlord" not in block and "deposit" not in block
 
 
+def test_only_the_best_match_under_the_fixed_label_is_offered(own_turn: None) -> None:
+    for name in ("Pay the water bill", "Pay the water bill online"):
+        draft = ls.check_skill(_raw(name=name, when_to_use="When the water bill comes in"))
+        assert draft is not None
+        ls.save_skill(1, draft, from_outside=True)
+    _save(name="Pay the water bill by phone", when_to_use="When the water bill comes in")
+    block = ls.build_skills_block(1, "pay the water bill", session=_session())
+    assert block.count("learned while reading outside text") == 1
+    assert "Pay the water bill by phone" in block
+
+
 def test_a_skill_changed_lately_outranks_one_only_used_earlier() -> None:
     a = _save(name="Pay the power bill")
     ls.record_use(a, person_id=1)
