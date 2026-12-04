@@ -2917,10 +2917,15 @@ async def handle_find_alerts(tool_input: dict[str, Any]) -> str:
 
     viewer = current_viewer()
     asker = getattr(viewer, "person_id", None)
-    if not board and (asker is None or getattr(session, "unattended", False) is True):
-        # No one on the team is asking (an outside sender, a scheduled or
-        # workflow run whose output may go to someone else): there is no one
-        # whose items these are, so privacy hides them all.
+    if not board and (
+        asker is None
+        or getattr(session, "unattended", False) is True
+        or not _asker_proven(session, viewer)
+    ):
+        # No one on the team is asking (an outside sender, a From line or
+        # name nobody proved, a scheduled or workflow run whose output may
+        # go to someone else): there is no one whose items these are, so
+        # privacy hides them all.
         matches = []
     if not board and not getattr(viewer, "is_principal", False):
         # The principal's private items are theirs alone.
@@ -2974,6 +2979,25 @@ async def handle_find_alerts(tool_input: dict[str, Any]) -> str:
     return json.dumps(result)
 
 
+def _asker_proven(session: Any, viewer: Any) -> bool:
+    """Whether the surface proved the person asking is ``viewer``: the
+    principal on a verified surface, or that teammate on one
+    (``people_tools``). Fails closed."""
+    from openexecutive.orchestrator.people_tools import (
+        is_principal_on_verified_surface,
+        teammate_on_verified_surface,
+    )
+
+    try:
+        if getattr(viewer, "is_principal", False):
+            return is_principal_on_verified_surface(session)
+        teammate = teammate_on_verified_surface(session)
+        return teammate is not None and getattr(teammate, "id", None) == getattr(viewer, "person_id", None)
+    except Exception:
+        logger.warning("find_alerts: could not tell who is asking", exc_info=True)
+        return False
+
+
 def _conversation_is_theirs(session: Any) -> bool:
     """Whether only the person asking reads this conversation
     (``delegation.settings.private_conversation``). Fails closed: shared."""
@@ -3009,9 +3033,9 @@ async def _send_found_privately(person_id: int, query: str, matches: list[Any]) 
     except (ValueError, TypeError, AttributeError):
         sent = None
     if sent in ("sent", "held"):
+        # No count: everyone here would read it.
         return json.dumps({
             "query": query,
-            "count": len(matches),
             "matches": [],
             "sent_privately": True,
             "note": (
@@ -3022,7 +3046,6 @@ async def _send_found_privately(person_id: int, query: str, matches: list[Any]) 
         })
     return json.dumps({
         "query": query,
-        "count": len(matches),
         "matches": [],
         "sent_privately": False,
         "note": (

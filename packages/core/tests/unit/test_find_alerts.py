@@ -295,7 +295,8 @@ class TestTheWideningIsNotAHole:
         with _bind(s):
             found = _find("wire transfer")
             assert found["matches"] == []
-            assert (found["count"], found["sent_privately"]) == (2, True)
+            assert found["sent_privately"] is True
+            assert "count" not in found
             assert "error" in _ack(aid, "dismissed")
             assert "error" in _ack(private, "dismissed")
         assert [person_id for person_id, _ in sent] == [people.principal]
@@ -312,6 +313,25 @@ class TestTheWideningIsNotAHole:
             found = _find("wire transfer")
         assert found["matches"] == []
         assert found["sent_privately"] is False
+
+    @pytest.mark.parametrize("proven", [False, True])
+    def test_an_email_from_the_principals_address_counts_only_when_proven(
+        self, db, people, monkeypatch, proven,
+    ):
+        # A From line anyone can type: unproven, no one is asking, so nothing
+        # is found and nothing tells the people on the thread whether it
+        # matched. Proven, the principal gets it privately (others are on it).
+        sent = _capture_private_sends(monkeypatch)
+        _alert(db, "Wire transfer from Acme legal", topic_tags=[PRIVATE_ALERT_TAG])
+        s = Session(
+            origin_channel="email", email_from="pat@example.com",
+            email_authenticated=proven, caller_person_id=people.principal,
+        )
+        with _bind(s):
+            found = _find("wire transfer")
+        assert found["matches"] == []
+        assert found.get("sent_privately", False) is proven
+        assert [person_id for person_id, _ in sent] == ([people.principal] if proven else [])
 
     def test_a_teammates_private_send_is_recorded_as_theirs(self, db, people, monkeypatch):
         sent = _capture_private_sends(monkeypatch)
