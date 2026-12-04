@@ -18,6 +18,7 @@ import logging
 import os
 import re
 import shutil
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,10 @@ OLD_COLLECTION = "skills"
 # carried over: the screen that hid them is gone, so nothing could turn them
 # back on, and every built-in guide is followed again.
 RECORD_NAME = ".retired-playbooks.json"
+
+# One writer of the record at a time (removals of different documents run in
+# parallel worker threads).
+_LOCK = threading.RLock()
 
 
 def read_record(docs_dir: Path) -> dict[str, Any]:
@@ -64,13 +69,14 @@ def _write_record(docs_dir: Path, record: dict[str, Any]) -> None:
 
 
 def _move_entries(docs_dir: Path, filename: str, *, source: str, dest: str) -> None:
-    record = read_record(docs_dir)
-    moving = {k: v for k, v in record[source].items() if v == filename}
-    if not moving:
-        return
-    record[source] = {k: v for k, v in record[source].items() if v != filename}
-    record[dest].update(moving)
-    _write_record(docs_dir, record)
+    with _LOCK:
+        record = read_record(docs_dir)
+        moving = {k: v for k, v in record[source].items() if v == filename}
+        if not moving:
+            return
+        record[source] = {k: v for k, v in record[source].items() if v != filename}
+        record[dest].update(moving)
+        _write_record(docs_dir, record)
 
 
 def forget_document(docs_dir: Path, filename: str) -> None:
@@ -156,34 +162,35 @@ def move_company_playbooks(company_dir: Path) -> list[Path]:
     docs_dir = company_dir / "docs"
     docs_dir.mkdir(parents=True, exist_ok=True)
 
-    record = read_record(docs_dir)
-    written: list[Path] = []
-    left = 0
-    for path in sorted(skills_dir.rglob("*.md")):
-        # A link is not a playbook the company wrote: never read through one.
-        if path.name.startswith(".") or path.is_symlink():
-            continue
-        try:
-            text = path.read_text(encoding="utf-8")
-            document = _as_document(path.stem, text)
-            target, already = _target(docs_dir, path.stem, document)
-            if not already:
-                target.write_text(document, encoding="utf-8")
-            # Workflows that followed it (a built-in's guide the company had
-            # changed, or a custom step naming its own) keep following this.
-            # Recorded before the playbook goes, so a boot stopped right
-            # here still follows the company's version next time.
-            # Only one that took effect before: a playbook whose header
-            # parsed, and the first of that name. Any other is still kept as
-            # a document, but followed nothing then and follows nothing now.
-            if _took_effect(text) and path.stem not in record["followed"]:
-                record["followed"][path.stem] = target.name
-                _write_record(docs_dir, record)
-            path.unlink()
-            written.append(target)
-        except Exception:
-            left += 1
-            logger.exception("Could not move playbook %s into documents; will retry", path)
+    with _LOCK:
+        record = read_record(docs_dir)
+        written: list[Path] = []
+        left = 0
+        for path in sorted(skills_dir.rglob("*.md")):
+            # A link is not a playbook the company wrote: never read through one.
+            if path.name.startswith(".") or path.is_symlink():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+                document = _as_document(path.stem, text)
+                target, already = _target(docs_dir, path.stem, document)
+                if not already:
+                    target.write_text(document, encoding="utf-8")
+                # Workflows that followed it (a built-in's guide the company had
+                # changed, or a custom step naming its own) keep following this.
+                # Recorded before the playbook goes, so a boot stopped right
+                # here still follows the company's version next time.
+                # Only one that took effect before: a playbook whose header
+                # parsed, and the first of that name. Any other is still kept as
+                # a document, but followed nothing then and follows nothing now.
+                if _took_effect(text) and path.stem not in record["followed"]:
+                    record["followed"][path.stem] = target.name
+                    _write_record(docs_dir, record)
+                path.unlink()
+                written.append(target)
+            except Exception:
+                left += 1
+                logger.exception("Could not move playbook %s into documents; will retry", path)
     if left == 0:
         # What is left is the old hidden list and empty folders.
         shutil.rmtree(skills_dir, ignore_errors=True)
