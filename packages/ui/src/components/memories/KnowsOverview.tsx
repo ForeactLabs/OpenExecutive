@@ -22,7 +22,7 @@ import {
   type WorkedOutFigure,
 } from "@/lib/api";
 import type { HistoryNote } from "@/lib/history";
-import { countLabel } from "@/lib/folds";
+import { countLabel, foldsAboutYou } from "@/lib/folds";
 import { lessonUseLine, totalUses, weekUseLine } from "@/lib/lessonUse";
 import { useFolds } from "@/lib/useFolds";
 import { skillBadge, skillUseLine } from "@/lib/skillLines";
@@ -542,10 +542,14 @@ export function AboutYouBlock({ fold }: { fold?: { open: boolean; onToggle: () =
       cancelled = true;
     };
   }, []);
+  // Without what you said (it couldn't be read) the card may have nothing to
+  // show at all, so it isn't folded behind a line that would open empty, and
+  // keeps its own title and frame.
+  const folded = foldsAboutYou(fold !== undefined, notes);
   const card = (
     <AboutYouCard
       title="About you"
-      bare={fold !== undefined}
+      bare={folded}
       description="Learned from talking with you. Remove any line that's wrong. Only you see this."
       footer={
         notes ? (
@@ -571,9 +575,7 @@ export function AboutYouBlock({ fold }: { fold?: { open: boolean; onToggle: () =
       }
     />
   );
-  // Without what you said (it couldn't be read) the card may have nothing to
-  // show at all, so it isn't folded behind a line that would open empty.
-  if (!fold || notes === null) return card;
+  if (!fold || !folded) return card;
   return (
     <FoldCard
       icon="user"

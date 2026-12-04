@@ -28,3 +28,10 @@ export function setAllOpen(ids: readonly string[], open: boolean): string[] {
 export function countLabel(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
+
+/** Whether About you goes inside a fold: only on a page that folds it, and
+ *  not when what you said couldn't be read (null), when the card may have
+ *  nothing to show and so keeps its own title and frame. */
+export function foldsAboutYou(pageFolds: boolean, notes: readonly unknown[] | null | undefined): boolean {
+  return pageFolds && notes !== null;
+}
