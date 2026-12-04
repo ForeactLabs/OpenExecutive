@@ -252,7 +252,7 @@ function SkillRow({
               </>
             ) : (
               <>
-                <Button variant="secondary" size="sm" className="!h-10" disabled={busy} onClick={() => setEditing(true)}>
+                <Button variant="secondary" size="sm" className="!h-10" disabled={busy || !full} onClick={() => setEditing(true)}>
                   Edit
                 </Button>
                 <Button variant="secondary" size="sm" className="!h-10" disabled={busy} onClick={() => setConfirming(true)}>
@@ -302,7 +302,7 @@ function SkillEditor({
           steps: linesOf(steps),
           watch_out: linesOf(watch),
           check: check.trim(),
-        }, skill.changes?.[0]?.id),
+        }, skill.changes[0]?.id),
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't save that change.");
