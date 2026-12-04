@@ -840,8 +840,11 @@ def _prune_unlocked(root: Path) -> None:
 
 async def _gather_files(
     tool_input: dict[str, Any], *, chat_gone: bool = False,
-) -> tuple[dict[str, bytes], list[str]] | str:
-    """The job's input files and the attachments among them, or an error.
+) -> tuple[dict[str, bytes], list[str], tuple[bool, bool]] | str:
+    """The job's input files, the attachments among them, and whether any
+    work file among them came from mail / from outside (a workflow step or a
+    scheduled run has no turn to mark, so the job carries it itself), or an
+    error.
     ``chat_gone``: approved on a card that kept no chat, so the asking
     message's files can't be found."""
     from openexecutive.orchestrator import file_refs, take_the_lead
@@ -893,6 +896,7 @@ async def _gather_files(
         if path is None:
             return _err(f"no Knowledge file named {str(name)[:80]!r}")
         files[path.name] = await asyncio.to_thread(path.read_bytes)
+    work_marks = (False, False)
     work_names = tool_input.get("work_files") or []
     if work_names:
         from openexecutive.workflows import work_folder
@@ -910,6 +914,7 @@ async def _gather_files(
         if clash:  # input-safety
             return _err(f"a work file and another input are both named {clash[0][:80]!r}; take one of them")
         _carry_where_from(taken)
+        work_marks = (taken.from_mail, taken.from_outside)
         files.update(taken.files)
     text_files = tool_input.get("text_files") or {}
     if not isinstance(text_files, dict):
@@ -920,7 +925,7 @@ async def _gather_files(
         files[str(name)] = text.encode()
     if len(files) > _MAX_INPUT_FILES or sum(map(len, files.values())) > _MAX_INPUT_BYTES:
         return _err(_TOO_MUCH)
-    return files, attached
+    return files, attached, work_marks
 
 
 def _carry_where_from(taken: Any) -> None:
@@ -1066,7 +1071,7 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
     gathered = await _gather_files(tool_input, chat_gone=carried)
     if isinstance(gathered, str):
         return gathered
-    files, attached = gathered
+    files, attached, (work_mail, work_outside) = gathered
 
     # Read now, while this turn is still the one asking (a long job's reply
     # is written after the turn has ended), and again when the job ends, for
@@ -1077,8 +1082,8 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
     # The asking turn's record, kept: once that turn ends, ``current()`` no
     # longer finds it, and a long job ends after it.
     turn_outside = outside_content.current()
-    read_outside = carried or (save_as is not None and _read_outside_this_turn(turn_outside))
-    from_mail = carried or _used_mail()
+    read_outside = carried or work_outside or (save_as is not None and _read_outside_this_turn(turn_outside))
+    from_mail = carried or work_mail or _used_mail()
     if not python_job_later.claim():
         return await _run_and_reply(
             code, files, attached, inputs, saved, save_as, tool_input,
@@ -1170,7 +1175,7 @@ async def _run_approved(tool_input: dict[str, Any], sites: list[str], chat: str,
         current_session.reset(token)
     if isinstance(gathered, str):
         return gathered
-    files, attached = gathered
+    files, attached, _marks = gathered
     timeout_s = max(settings.python_job_timeout_s, settings.python_job_background_timeout_s)
 
     async def work() -> str:

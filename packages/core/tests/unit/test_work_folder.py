@@ -241,6 +241,19 @@ def test_a_file_made_from_mail_brings_that_into_the_job_that_takes_it(monkeypatc
     assert seen == []
 
 
+def test_a_workflow_step_carries_mail_marks_without_a_turn_to_mark(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A workflow step has no turn state to mark: the job carries the marks
+    of the work files it took into what it keeps."""
+    _fake_runner(monkeypatch)
+    work_folder.keep("p2", {"inbox.csv": b"a"}, made_by="chat", made_in="s", from_mail=True, from_outside=True)
+    with chat_tools.in_workflow("Monday summary", 2):
+        out = _run({"code": "1", "work_files": ["inbox.csv"], "keep_in_work_folder": ["company/clean.csv"]})
+    assert "their own work folder" in out["work_folder_note"]
+    assert work_folder.list_files("company") == []
+    kept = next(e for e in work_folder.list_files("p2") if e.name == "clean.csv")
+    assert kept.from_mail and kept.from_outside
+
+
 def test_unwatched_jobs_get_the_long_limit_on_a_runner(monkeypatch: pytest.MonkeyPatch) -> None:
     jobs = _fake_runner(monkeypatch)
     monkeypatch.setenv("PYTHON_JOB_RUNNER_URL", "https://runner.internal")
