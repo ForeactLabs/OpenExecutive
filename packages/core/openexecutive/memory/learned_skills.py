@@ -299,6 +299,9 @@ def save_skill(person_id: int, draft: Draft, *, session_id: str = "", private: b
     key = _key(draft.name)
     conn = _connect(db_path)
     try:
+        # Look up and write in one transaction, so two turns keeping the same
+        # skill at once can't both add it.
+        conn.execute("BEGIN IMMEDIATE")
         same = next((r for r in conn.execute(
             f"SELECT * FROM {TABLE} WHERE person_id = ?", (person_id,))  # noqa: S608
             if same_subject(key, str(r["name_key"]))), None)
@@ -330,6 +333,9 @@ def save_skill(person_id: int, draft: Draft, *, session_id: str = "", private: b
             conn.execute(f"DELETE FROM {TABLE} WHERE id = ?", (old,))  # noqa: S608
             conn.execute(f"DELETE FROM {CHANGES} WHERE skill_id = ?", (old,))  # noqa: S608
         conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
     finally:
         conn.close()
     return skill_id

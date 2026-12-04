@@ -328,6 +328,27 @@ def test_an_edit_with_a_line_too_long_says_so() -> None:
         ls.edit_skill(sid, person_id=1, changes={"check": "x " * 130})
 
 
+def test_two_turns_keeping_the_same_skill_at_once_add_it_once() -> None:
+    import threading
+
+    draft = ls.check_skill(_raw())
+    assert draft is not None
+    ls.list_skills(1)  # make the tables first
+    start = threading.Barrier(4)
+    ids: list[int] = []
+
+    def keep() -> None:
+        start.wait()
+        ids.append(ls.save_skill(1, draft))
+
+    threads = [threading.Thread(target=keep) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(set(ids)) == 1 and len(ls.list_skills(1)) == 1
+
+
 def test_a_turn_that_did_too_little_keeps_nothing(own_turn: None) -> None:
     assert ls.keep_turn_skills([("browser_open", "page"), _noted()], session=_session(), person_id=1,
                                private=False) == []
