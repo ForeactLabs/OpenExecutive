@@ -254,6 +254,28 @@ def test_a_workflow_step_carries_mail_marks_without_a_turn_to_mark(monkeypatch: 
     assert kept.from_mail and kept.from_outside
 
 
+def test_a_failed_keep_leaves_the_jobs_result_and_no_stray_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    _fake_runner(monkeypatch)
+
+    def full(*_a: Any, **_k: Any) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("shutil.copyfile", full)
+    with chat_tools.in_workflow("Weekly report", 2):
+        out = _run({"code": "1", "keep_in_work_folder": ["clean.csv"]})
+    assert out["result"] == "ok" and "couldn't keep" in out["work_folder_error"]
+    assert not [p for p in (work_folder.root() / "p2").iterdir() if p.name.startswith(".keep-")]
+
+
+def test_reply_card_work_is_not_offered_jobs() -> None:
+    from openexecutive.orchestrator import content_trust
+
+    session = SimpleNamespace(unattended=True, reply_card_work="c1", caller_person_id=1)
+    assert "run_python_job" in content_trust.principal_only_withheld(session)
+    session.reply_card_work = None
+    assert "run_python_job" not in content_trust.principal_only_withheld(session)
+
+
 def test_unwatched_jobs_get_the_long_limit_on_a_runner(monkeypatch: pytest.MonkeyPatch) -> None:
     jobs = _fake_runner(monkeypatch)
     monkeypatch.setenv("PYTHON_JOB_RUNNER_URL", "https://runner.internal")

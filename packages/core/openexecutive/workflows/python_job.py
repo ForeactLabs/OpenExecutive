@@ -1544,10 +1544,15 @@ def _keep_in_work_folder(
         by_owner.setdefault(owner, {})[name] = made[name]
     kept_all: list[str] = []
     for owner, chosen in by_owner.items():
-        kept = work_folder.keep(
-            owner, chosen, made_by=where.by, made_in=where.where, from_mail=from_mail, from_outside=from_outside,
-            made_for=where.own,
-        )
+        try:
+            kept = work_folder.keep(
+                owner, chosen, made_by=where.by, made_in=where.where, from_mail=from_mail,
+                from_outside=from_outside, made_for=where.own,
+            )
+        except OSError:
+            # The job's result and files still reach the person.
+            logger.warning("python job: couldn't keep files in the work folder", exc_info=True)
+            kept = "couldn't keep these files in the work folder just now; the job's result is above"
         if isinstance(kept, str):
             return {"work_folder_error": kept, "kept_in_work_folder": kept_all}
         kept_all += [f"{work_folder.COMPANY_PREFIX}{n}" if owner == work_folder.COMPANY else n for n in kept]

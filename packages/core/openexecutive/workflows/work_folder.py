@@ -204,11 +204,16 @@ def keep(
             # file meanwhile never sees half of the new one.
             fd, tmp = tempfile.mkstemp(dir=folder, prefix=".keep-")
             os.close(fd)
-            if isinstance(value, bytes):
-                Path(tmp).write_bytes(value)
-            else:
-                shutil.copyfile(value, tmp)
-            os.replace(tmp, folder / name)
+            try:
+                if isinstance(value, bytes):
+                    Path(tmp).write_bytes(value)
+                else:
+                    shutil.copyfile(value, tmp)
+                os.replace(tmp, folder / name)
+            except OSError:
+                # No stray copy left behind, hidden from the list for good.
+                Path(tmp).unlink(missing_ok=True)
+                raise
             entries[name] = Entry(
                 name, sizes[name], now, made_by, made_in, from_mail=from_mail, from_outside=from_outside,
                 made_for=made_for,

@@ -287,6 +287,8 @@ def principal_only_withheld(session: Any) -> frozenset[str]:
         and getattr(session, "shared_chat", False) is not True
         and getattr(session, "others_spoke_last", False) is not True
         and getattr(session, "sender_off_team", False) is not True
+        # Work on a reply card answers an email, whoever wrote it.
+        and not getattr(session, "reply_card_work", None)
     ):
         return PRINCIPAL_ONLY_TOOLS - UNATTENDED_OFFERED
     return PRINCIPAL_ONLY_TOOLS
