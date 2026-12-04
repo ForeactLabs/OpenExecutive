@@ -13,6 +13,10 @@ const CHANGED = "oe-folds-changed";
 const fallback = new Map<string, string>();
 
 function read(key: string): string | null {
+  // A value that couldn't be stored wins, so a fold still opens when only
+  // setItem throws (a full store, some private modes).
+  const kept = fallback.get(key);
+  if (kept !== undefined) return kept;
   try {
     return window.localStorage.getItem(key);
   } catch {
@@ -55,6 +59,7 @@ export function useFolds(storageKey: string) {
       if (!open.includes(id)) save([...open, id]);
     },
     setAll: (ids: readonly string[], value: boolean) => save(setAllOpen(ids, value)),
-    anyOpen: open.length > 0,
+    /** Whether any of these (the folds on the page now) is open. */
+    anyOpen: (ids: readonly string[]) => ids.some((id) => open.includes(id)),
   };
 }

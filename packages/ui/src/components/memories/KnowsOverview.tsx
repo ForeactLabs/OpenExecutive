@@ -295,6 +295,10 @@ export default function KnowsOverview({ pulse, lastVisit }: { pulse: PulseData; 
   const used = totalUses(reflection?.used_this_week);
   const usedWhere = weekUseLine(reflection?.used_this_week);
 
+  // The folds on the page now: a list that isn't offered to this person
+  // (null) has none, so "Close all" only counts what can be seen.
+  const shownFolds = KNOWS_FOLDS.filter((id) => (id === "learned" ? lessons !== null : id === "skills" ? skills !== null : true));
+
   const chip = (id: Source | "all", label: string, n: number) => (
     <button
       key={id}
@@ -343,10 +347,10 @@ export default function KnowsOverview({ pulse, lastVisit }: { pulse: PulseData; 
       <div className="flex justify-end -mb-2">
         <button
           type="button"
-          onClick={() => folds.setAll(KNOWS_FOLDS, !folds.anyOpen)}
+          onClick={() => folds.setAll(KNOWS_FOLDS, !folds.anyOpen(shownFolds))}
           className="min-h-touch rounded-lg px-2 -mr-2 text-sm font-semibold text-accent hover:bg-surface-overlay transition-colors"
         >
-          {folds.anyOpen ? "Close all" : "Open all"}
+          {folds.anyOpen(shownFolds) ? "Close all" : "Open all"}
         </button>
       </div>
 
@@ -567,7 +571,9 @@ export function AboutYouBlock({ fold }: { fold?: { open: boolean; onToggle: () =
       }
     />
   );
-  if (!fold) return card;
+  // Without what you said (it couldn't be read) the card may have nothing to
+  // show at all, so it isn't folded behind a line that would open empty.
+  if (!fold || notes === null) return card;
   return (
     <FoldCard
       icon="user"

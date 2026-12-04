@@ -9,7 +9,7 @@ import Icon, { type IconName } from "@/components/Icon";
 // chevron. Tapping the line opens the full card in place. Used where a page
 // is a stack of cards that each hold a list (Memory → What it knows), so the
 // page reads as a short table of contents. Which ones are open is the page's
-// (lib/useFolds.ts).
+// (lib/useFolds.ts). The body stays mounted while folded, so it loads once.
 
 export type FoldTone = "accent" | "amber" | "violet" | "emerald" | "neutral";
 
@@ -93,11 +93,11 @@ export default function FoldCard({
           className={`flex-none text-fg-subtle transition-transform ${open ? "rotate-90" : ""}`}
         />
       </button>
-      {open && (
-        <div id={bodyId} className="border-t border-line px-4 sm:px-6 pb-5 pt-1">
-          {children}
-        </div>
-      )}
+      {/* Kept mounted while folded: what it loaded (and anything opened
+          inside it) stays, and aria-controls always names an element. */}
+      <div id={bodyId} hidden={!open} className="border-t border-line px-4 sm:px-6 pb-5 pt-1">
+        {children}
+      </div>
     </section>
   );
 }
