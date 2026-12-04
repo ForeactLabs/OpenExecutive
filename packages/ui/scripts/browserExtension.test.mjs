@@ -1395,3 +1395,19 @@ test("a quiet chat's tabs close after an hour, unless they are looking at it or 
   await bg.tidyIdle(now + 25 * 60 * 60 * 1000);
   assert.deepEqual(removed.sort(), [90, 91]);
 });
+
+test("a tab another run went on to use stays open until that run ends too", async () => {
+  const { bg, removed } = withMaking(fakeBrowser());
+  await bg.run({ action: "open_tab", args: { window: "own", run: "rB", url: "https://example.com/b" } }, null);
+  // Run A goes to a page in the tab in front of its window: B's.
+  await bg.run({ action: "navigate", args: { window: "own", run: "rA", url: "https://example.com/form" } }, null);
+  assert.equal((await bg.run({ action: "close_run", args: { run: "rB" } }, null)).closed, 0);
+  assert.deepEqual(removed, []);
+  assert.equal((await bg.run({ action: "close_run", args: { run: "rA" } }, null)).closed, 1);
+  assert.deepEqual(removed, [90]);
+  // A page of its own window it didn't open (32 was there before) is never filed under a run.
+  const { bg: bg2, removed: removed2 } = withMaking(fakeBrowser());
+  await bg2.run({ action: "navigate", args: { window: "own", run: "rC", url: "https://example.com/x" } }, null);
+  assert.equal((await bg2.run({ action: "close_run", args: { run: "rC" } }, null)).closed, 0);
+  assert.deepEqual(removed2, []);
+});

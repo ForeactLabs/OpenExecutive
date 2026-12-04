@@ -98,6 +98,15 @@ async function noteStep(key, tabId = null, waits = false) {
   await saveTidy(all);
 }
 
+// A step went to a page in a tab it opened for another run or chat (the
+// window it works in is shared): kept under this one too, so it stays open
+// until both are done. Never one of the person's own tabs.
+async function shareTab(key, tabId) {
+  if (!key || typeof tabId !== "number") return;
+  const all = await tidyAll();
+  if (Object.values(all).some((e) => (e.tabs || []).includes(tabId))) await noteStep(key, tabId);
+}
+
 // Close the tabs kept under `key`, and forget it. Never a tab the person is
 // looking at (active in the window they are in), one handed over to them,
 // the pinned Open Executive tab, Google Messages or an Open Executive page.
@@ -132,6 +141,11 @@ async function closeTabsOf(key) {
   await chrome.tabs.remove(gone.map((t) => t.id)).catch(async () => {
     for (const t of gone) await chrome.tabs.remove(t.id).catch(() => undefined);
   });
+  // Still there (a step opened another tab in it meanwhile): a later close is the person's.
+  if (ownId !== null && (await chrome.windows.get(ownId).catch(() => null))) {
+    const { ownTidied } = await chrome.storage.session.get("ownTidied");
+    if (ownTidied === ownId) await chrome.storage.session.set({ ownTidied: null });
+  }
   return gone.length;
 }
 
@@ -1371,6 +1385,7 @@ async function run(step, relayTab, late = { on: false }) {
     } else {
       await chrome.tabs.update(current.id, { url: args.url.trim() });
       tabId = current.id;
+      await shareTab(key, tabId);
     }
     await noteOpened(tabId);
     await waitLoaded(tabId);
@@ -1405,6 +1420,7 @@ async function run(step, relayTab, late = { on: false }) {
           return made.id;
         }
         await chrome.tabs.update(there.id, { url: args.url.trim() });
+        await shareTab(key, there.id);
         return there.id;
       });
       await noteOpened(tabId);
