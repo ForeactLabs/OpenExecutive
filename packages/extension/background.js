@@ -990,6 +990,9 @@ const MAX_FRAMES = 6;
 const SHOT_MS = 12000;
 const FRAME_MS = 5000;
 const MAX_FRAME_TEXT = 6000;
+// Another site's frame on the page (an ad, a chat widget): a little of it,
+// its elements still numbered.
+const MAX_OTHER_FRAME_TEXT = 800;
 
 // Each frame read on a page numbers its elements in a block of its own
 // (the first frame from 1001, the next from 2001, ...), past any number the
@@ -1136,6 +1139,7 @@ async function lookInFrames(tabId, out) {
   if (!out.frames) return;
   const state = await frameState(tabId);
   const frames = await pageFrames(tabId);
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
   const asked = frames.map((frame) => {
     const base = slotFor(state, frame) * FRAME_BLOCK;
     return within(sendToFrame(tabId, frame.frameId, { type: "act", action: "look", args: { base } }).catch(() => null), FRAME_MS);
@@ -1150,13 +1154,15 @@ async function lookInFrames(tabId, out) {
     const elements = String(one.elements || "").trim();
     if (!text && !elements) return;
     const head = `\n\n(A part of the page from ${hostOf(frame.url)}:)\n`;
-    if (text) out.text = `${out.text || ""}${head}${OE.squeeze(text, MAX_FRAME_TEXT)}`;
+    const own = tab && sameOwner(frame.url, tab.url);
+    if (text) out.text = `${out.text || ""}${head}${OE.squeeze(text, own ? MAX_FRAME_TEXT : MAX_OTHER_FRAME_TEXT)}`;
     if (elements) out.elements = `${out.elements || ""}${head}${elements}`;
     read += 1;
   });
-  if (out.frames > read) {
-    out.unread_parts = `${out.frames - read} embedded part(s) of the page couldn't be read (still loading, or empty).`;
-  }
+  // Only frames it could have read (on the web, not a card frame) that
+  // didn't answer: a blank ad slot isn't one.
+  const unread = got.filter((one) => !one || !one.ok).length;
+  if (unread) out.unread_parts = `${unread} embedded part(s) of the page didn't answer (still loading).`;
 }
 
 /** The page's sign-in boxes, or else those of a frame of the page's own
@@ -1190,22 +1196,49 @@ async function actOnPage(tabId, action, args) {
   }
   const out = await sendToPage(tabId, { type: "act", action, args });
   if (action === "key" && out && out.in_frame) {
-    const focus = await focusedFrame(tabId);
+    const focus = await focusedFrame(tabId, out.frame_src);
     if (focus == null) return { ok: false, error: "The cursor is in an embedded part of the page: click the box first, then press the key." };
     return await sendToFrame(tabId, focus, { type: "act", action, args });
   }
   return out;
 }
 
-/** The frame the cursor is really in, or null: in a frame inside a frame,
- * the innermost (it answers last); never a guess, which could send a form. */
-async function focusedFrame(tabId) {
+/** The frame the cursor is really in, or null: never a guess, which could
+ * send a form. Followed from the page's own cursor (the frame element it is
+ * on, by its address) down through any frame inside a frame; a frame it
+ * doesn't read (a card frame) gives null. Failing that, the one frame that
+ * says it has focus with its cursor on a box. */
+async function focusedFrame(tabId, src) {
   const frames = await pageFrames(tabId);
   const asked = await Promise.all(
     frames.map((f) => within(sendToFrame(tabId, f.frameId, { type: "focus" }).catch(() => null), 2000)),
   );
-  const focused = frames.filter((f, i) => asked[i] && asked[i].focused === true);
-  return focused.length ? focused[focused.length - 1].frameId : null;
+  const origin = (u) => {
+    try {
+      return new URL(String(u)).origin;
+    } catch {
+      return "";
+    }
+  };
+  const bySrc = (want) => {
+    const exact = frames.findIndex((f) => f.url === want);
+    if (exact >= 0) return exact;
+    const same = frames.map((f, i) => (origin(f.url) && origin(f.url) === origin(want) ? i : -1)).filter((i) => i >= 0);
+    return same.length === 1 ? same[0] : -1;
+  };
+  let want = String(src || "");
+  for (let depth = 0; want && depth < 4; depth += 1) {
+    const i = bySrc(want);
+    if (i < 0) break;
+    const a = asked[i];
+    if (a && a.on_frame) {
+      want = a.frame_src;
+      continue;
+    }
+    return frames[i].frameId;
+  }
+  const focused = asked.map((a, i) => (a && a.focused === true && a.on_frame !== true ? i : -1)).filter((i) => i >= 0);
+  return focused.length === 1 ? frames[focused[0]].frameId : null;
 }
 
 /** What a held step would act on, named where it would act: a key in the
@@ -1216,7 +1249,7 @@ async function nameOnPage(tabId, action, args) {
   if (frame) return await sendToFrame(tabId, frame.frameId, { type: "name", action, args });
   const top = await sendToPage(tabId, { type: "name", action, args });
   if (action === "key" && top && top.in_frame) {
-    const focus = await focusedFrame(tabId);
+    const focus = await focusedFrame(tabId, top.frame_src);
     if (focus != null) return await sendToFrame(tabId, focus, { type: "name", action, args });
   }
   return top;
@@ -1292,16 +1325,16 @@ async function stillShown(tab) {
 // window is kept minimized, and a minimized window has nothing on screen to
 // capture, so it is shown behind the person's own windows (never focused)
 // just for the capture, then minimized again.
-async function ownScreenshot(tab, view) {
+async function ownScreenshot(tab, view, cut = { on: false }) {
   const win = await chrome.windows.get(tab.windowId).catch(() => null);
   // Up already for a press: held too, so the press can't put it down mid-capture.
-  if (!win || (win.state !== "minimized" && !shownFor.has(win.id))) return await screenshot(tab, view);
+  if (!win || (win.state !== "minimized" && !shownFor.has(win.id))) return await screenshot(tab, view, cut);
   const lifted = win.state === "minimized";
   holdShown(win.id, lifted);
   if (lifted) await chrome.windows.update(win.id, { state: "normal", focused: false });
   try {
     if (lifted) await new Promise((done) => setTimeout(done, 400));
-    return await screenshot(tab, view);
+    return await screenshot(tab, view, cut);
   } finally {
     // Put it back only if nothing else still needs it up and the person
     // didn't open it meanwhile.
@@ -1316,7 +1349,7 @@ async function ownScreenshot(tab, view) {
 
 // What is on screen in `tab` (the active tab of its window), shrunk to at
 // most SHOT_WIDTH CSS pixels wide, as JPEG.
-async function screenshot(tab, view) {
+async function screenshot(tab, view, cut = { on: false }) {
   const snap = await sendToPage(tab.id, { type: "snap", masks: true }).catch(() => null);
   // No word from the page means no masks for its password, card and code
   // fields: no picture then.
@@ -1347,6 +1380,9 @@ async function screenshot(tab, view) {
     if (data.length <= SHOT_MAX_CHARS) break;
   }
   if (data.length > SHOT_MAX_CHARS) return null;
+  // Too late: the look answered without it, and the page may have moved on
+  // since, so it is never kept for a click on it.
+  if (cut.on) return null;
   shots[tab.id] = { url: tab.url, width, height, cssWidth, cssHeight, at: sameView(at) };
   void chrome.storage.session.set({ shots });
   return { media_type: "image/jpeg", data, width, height };
@@ -1820,10 +1856,12 @@ async function run(step, relayTab, late = { on: false }) {
     const lift = (own && args.shot === true) || (side && tab.windowId !== (await sideWindowId()));
     // A page Chrome is slow to draw answers without its picture rather than
     // holding the look past its time.
+    const cut = { on: false };
     const shot = await within(
-      (lift ? ownScreenshot(tab, out.view) : screenshot(tab, out.view)).catch(() => null),
+      (lift ? ownScreenshot(tab, out.view, cut) : screenshot(tab, out.view, cut)).catch(() => null),
       SHOT_MS,
     );
+    if (!shot) cut.on = true;
     if (shot) out.screenshot = shot;
   }
   return out;

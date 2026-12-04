@@ -1449,9 +1449,28 @@ test("a frame inside the page is read and acted on through its own numbers, neve
   // Numbers run on from the page's: one number names one element.
   assert.ok(content.includes("let n = refBase;"));
   assert.ok(content.includes("if (!TOP && refBase !== base) {"), "a frame numbers in the block it was given");
+  // A key when the cursor is in a frame: the page says so instead of pressing
+  // it on the frame element; a frame says whether the cursor is on a box in it
+  // (only to the background), and only the frame whose cursor is on a box,
+  // not one around it, gets the key; none, and it says to click the box first.
+  assert.ok(content.includes("return { now: TOP ? { ok: false, in_frame: true, frame_src: String(el.src || \"\") } : { ok: false, error: \"Click the box first, then press the key.\" } };"));
+  const focusMsg = content.slice(content.indexOf('if (msg.type === "focus")'), content.indexOf('if (msg && msg.type === "texts_post")'));
+  assert.ok(focusMsg.includes("if (_sender.id !== chrome.runtime.id || _sender.tab) return false;"));
+  assert.ok(focusMsg.includes("const onFrame = Boolean(at && (at.tagName === \"IFRAME\" || at.tagName === \"FRAME\"));"));
+  const focusFn = background.slice(background.indexOf("async function focusedFrame"), background.indexOf("async function nameOnPage"));
+  // Followed from the page's own cursor down through frames inside frames…
+  assert.ok(focusFn.includes("if (a && a.on_frame) {") && focusFn.includes("want = a.frame_src;"));
+  // …else only one frame that has focus with its cursor on a box, never a pick among several.
+  assert.ok(focusFn.includes("a && a.focused === true && a.on_frame !== true") && focusFn.includes("focused.length === 1"));
+  assert.ok(background.includes("await focusedFrame(tabId, out.frame_src)") && background.includes("await focusedFrame(tabId, top.frame_src)"));
+  assert.ok(background.includes("if (focus == null) return { ok: false, error: \"The cursor is in an embedded part of the page: click the box first, then press the key.\" };"));
+  // A capture that came too late is never kept for a click on it.
+  assert.ok(background.includes("if (cut.on) return null;") && background.includes("if (!shot) cut.on = true;"));
+  // Another site's frame gives only a little text.
+  assert.ok(background.includes("own ? MAX_FRAME_TEXT : MAX_OTHER_FRAME_TEXT"));
   // A held key for a box in a frame is named, and checked after the OK, in that frame.
   const naming = background.slice(background.indexOf("async function nameOnPage"), background.indexOf("// A page that loads anew"));
-  assert.ok(naming.includes('if (action === "key" && top && top.in_frame)') && naming.includes("await focusedFrame(tabId)"));
+  assert.ok(naming.includes('if (action === "key" && top && top.in_frame)') && naming.includes("await focusedFrame(tabId, top.frame_src)"));
   assert.ok(background.includes('sendToFrame(tab.id, frame.frameId, { type: "act", action: "fill"'));
   // The person's sign-in goes only to the page's own site's frames, never a
   // widget another site put on the page: listed, checked and filled.

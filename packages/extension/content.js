@@ -596,8 +596,11 @@
     }
     if (action === "key") {
       const el = OE.deepActive(document) || document.body;
-      // The cursor is in an embedded frame: the background sends the key there.
-      if (TOP && (el.tagName === "IFRAME" || el.tagName === "FRAME")) return { now: { ok: false, in_frame: true } };
+      // The cursor is in an embedded frame: the background sends the key there
+      // (from a frame, the page itself asks which frame has it).
+      if (el.tagName === "IFRAME" || el.tagName === "FRAME") {
+        return { now: TOP ? { ok: false, in_frame: true, frame_src: String(el.src || "") } : { ok: false, error: "Click the box first, then press the key." } };
+      }
       if (args.key === "Enter") return { now: { ok: true, done: true }, after: () => pressEnter(el) };
       if (args.key === "Backspace" && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) {
         if (OE.sensitiveField(attrs(el))) return { now: { ok: false, error: "That's a sensitive field. Ask them to do it." } };
@@ -866,7 +869,9 @@
     if (msg.type === "focus") {
       // Only the background asks: whether the cursor is in this frame.
       if (_sender.id !== chrome.runtime.id || _sender.tab) return false;
-      reply({ focused: document.hasFocus() });
+      const at = OE.deepActive(document);
+      const onFrame = Boolean(at && (at.tagName === "IFRAME" || at.tagName === "FRAME"));
+      reply({ focused: document.hasFocus(), on_frame: onFrame, frame_src: onFrame ? String(at.src || "") : "" });
       return false;
     }
     if (msg && msg.type === "texts_post") {
@@ -942,7 +947,7 @@
       const target = targetOf(msg.action, msg.args || {});
       // The cursor is in an embedded frame: the background names it there.
       if (TOP && msg.action === "key" && target && (target.tagName === "IFRAME" || target.tagName === "FRAME")) {
-        reply({ element: null, in_frame: true });
+        reply({ element: null, in_frame: true, frame_src: String(target.src || "") });
         return false;
       }
       reply({ element: target && target !== document.body ? nameOf(target) : null });
@@ -968,7 +973,7 @@
           const target = targetOf(msg.action, msg.args || {});
           // A key for a box in a frame: that frame checks it.
           if (TOP && msg.action === "key" && target && (target.tagName === "IFRAME" || target.tagName === "FRAME")) {
-            return { now: { ok: false, in_frame: true } };
+            return { now: { ok: false, in_frame: true, frame_src: String(target.src || "") } };
           }
           if (!target || nameOf(target) !== expected) {
             return { now: { ok: false, error: "The page changed since this was approved. Look again." } };
