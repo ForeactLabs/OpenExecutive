@@ -346,8 +346,6 @@ export default function KnowsOverview({ pulse, lastVisit }: { pulse: PulseData; 
       )}
       <NewSinceCard since={lastVisit} />
 
-      <FirstLookMemory />
-
       <div className="flex justify-end -mb-2">
         <button
           type="button"
@@ -365,6 +363,7 @@ export default function KnowsOverview({ pulse, lastVisit }: { pulse: PulseData; 
           onFolded: setAboutYouFolded,
         }}
       />
+      <FirstLookMemory />
 
       <FoldCard
         icon="building"
