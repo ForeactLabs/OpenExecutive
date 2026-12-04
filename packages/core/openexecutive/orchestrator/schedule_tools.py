@@ -2036,13 +2036,10 @@ SOLO_UNATTENDED_WITHHELD_TOOLS: frozenset[str] = frozenset({
 # person's own request, never something stored text talks an unattended run
 # into (its handler refuses an unattended session too).
 UNATTENDED_WITHHELD_TOOLS: frozenset[str] = frozenset({
-    # Library work on files (workflows/python_job.py): the principal's own
-    # turns only; research synthesis and reflection build from the full list.
-    "run_python_job",
     # Saving files into the company's Drive (orchestrator/file_tools.py): the
     # principal asks for it, never stored text.
     "save_file",
-    # Its sibling, for the reason this whole set exists: an unattended run's
+    # run_script, for the reason this whole set exists: an unattended run's
     # context is stored or inbound text with nobody watching, and run_script
     # turns one instruction in it into a program spending the run's own tool
     # budget (CHAT_SCRIPT_MAX_CALLS, default 200). A workflow's own action step

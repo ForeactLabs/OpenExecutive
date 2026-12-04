@@ -1,0 +1,227 @@
+"""The work folder (workflows/work_folder.py): files a Python job keeps for
+a later job, in the folder of the person the work is for or the company's,
+and the Documents page's routes over it (api/routes/work_folder.py)."""
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+os.environ.setdefault("ANTHROPIC_API_KEY", "sk-test-not-used")
+
+from openexecutive.api.routes import python_jobs as jobs_route  # noqa: E402
+from openexecutive.api.routes import work_folder as route  # noqa: E402
+from openexecutive.orchestrator import levels  # noqa: E402
+from openexecutive.orchestrator.schedule_tools import current_session  # noqa: E402
+from openexecutive.workflows import chat_tools, python_job, saved_tools, work_folder  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def company(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("COMPANY_PROFILE_PATH", str(tmp_path / "profile.yaml"))
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **k: None)
+    monkeypatch.setattr(saved_tools, "DB_PATH", tmp_path / "tools.db")
+    monkeypatch.setattr(python_job, "available", lambda: True)
+    return tmp_path
+
+
+def _person(pid: int, *, principal: bool = False) -> Any:
+    return SimpleNamespace(id=pid, is_principal=principal, kind="team", archived=False)
+
+
+@pytest.fixture()
+def people(monkeypatch: pytest.MonkeyPatch) -> dict[int, Any]:
+    """People 1 (the owner) and 2 (a teammate); 9 is a contact."""
+    roster = {1: _person(1, principal=True), 2: _person(2), 9: SimpleNamespace(id=9, is_principal=False,
+                                                                              kind="contact", archived=False)}
+    monkeypatch.setattr("openexecutive.people.store.get_person", lambda pid: roster.get(pid))
+    return roster
+
+
+def test_keep_take_list_and_remove() -> None:
+    assert work_folder.keep("p2", {"clean.csv": b"a,b\n"}, made_by="chat", made_in="s1") == ["clean.csv"]
+    work_folder.keep(work_folder.COMPANY, {"plan.md": b"# plan"}, made_by="background work", made_in="Sales")
+    taken = work_folder.take(["p2", "company"], ["clean.csv", "company/plan.md"], used_by="workflow", used_in="Weekly")
+    assert taken == {"clean.csv": b"a,b\n", "plan.md": b"# plan"}
+    [entry] = work_folder.list_files("p2")
+    assert (entry.name, entry.made_by, entry.used_by, entry.used_in) == ("clean.csv", "chat", "workflow", "Weekly")
+    # Kept again under the same name: replaced.
+    work_folder.keep("p2", {"clean.csv": b"new"}, made_by="chat", made_in="s2")
+    assert work_folder.take(["p2"], ["clean.csv"], used_by="chat", used_in="s3") == {"clean.csv": b"new"}
+    assert work_folder.remove("p2", "clean.csv") is True
+    assert work_folder.remove("p2", "clean.csv") is False
+    assert work_folder.list_files("p2") == []
+
+
+def test_a_job_takes_only_from_the_folders_open_to_it() -> None:
+    work_folder.keep("p1", {"secret.csv": b"x"}, made_by="chat", made_in="s")
+    # Someone else's folder is not open, and names stay plain.
+    assert "no file named" in str(work_folder.take(["p2", "company"], ["company/../p1/secret.csv"], used_by="", used_in=""))
+    assert "no file named" in str(work_folder.take(["p2", "company"], ["secret.csv"], used_by="", used_in=""))
+    assert "no work folder" in str(work_folder.take([], ["secret.csv"], used_by="", used_in=""))
+    assert "isn't open" in str(work_folder.take(["p2"], ["company/x"], used_by="", used_in=""))
+    assert work_folder.path_of("p2", "../p1/secret.csv") is None
+    assert "plain file name" in str(work_folder.keep("p2", {"../x": b""}, made_by="", made_in=""))
+    with pytest.raises(ValueError):
+        work_folder.list_files("../p1")
+
+
+def test_a_nearly_full_disk_keeps_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("shutil.disk_usage", lambda _p: SimpleNamespace(free=work_folder.DISK_RESERVE_BYTES))
+    assert "too full" in str(work_folder.keep("p2", {"a.txt": b"x"}, made_by="", made_in=""))
+    assert work_folder.list_files("p2") == []
+
+
+def _in_session(session: Any) -> Any:
+    return current_session.set(session)
+
+
+def test_whose_folder_a_job_uses(people: dict[int, Any]) -> None:
+    # A teammate's own chat: their folder, and the company's to read.
+    token = _in_session(SimpleNamespace(caller_person_id=2, unattended=False, session_id="s1", title="Chat"))
+    try:
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(levels, "asking", lambda s: levels._on_people(s.caller_person_id))
+            here = work_folder.here()
+        assert (here.own, here.readable, here.by) == ("p2", ("p2", "company"), "chat")
+        # A workflow step: the folder of whoever made the workflow.
+        with chat_tools.in_workflow("Weekly report", 1):
+            here = work_folder.here()
+        assert (here.own, here.readable, here.by, here.where) == ("p1", ("p1", "company"), "workflow", "Weekly report")
+    finally:
+        current_session.reset(token)
+    # Background work for a teammate: theirs; nobody's: the company's.
+    token = _in_session(SimpleNamespace(caller_person_id=2, unattended=True, title="Brief"))
+    try:
+        assert work_folder.here().own == "p2"
+    finally:
+        current_session.reset(token)
+    token = _in_session(SimpleNamespace(caller_person_id=None, unattended=True, title="Sales work"))
+    try:
+        assert (work_folder.here().own, work_folder.here().readable) == ("company", ("company",))
+    finally:
+        current_session.reset(token)
+    # A contact on the turn: no folder.
+    token = _in_session(SimpleNamespace(caller_person_id=9, unattended=False, session_id="s2", title=""))
+    try:
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(levels, "asking", lambda s: levels._on_people(s.caller_person_id))
+            assert work_folder.here().own is None
+    finally:
+        current_session.reset(token)
+
+
+def _fake_runner(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    jobs: list[dict[str, Any]] = []
+
+    async def fake(code: str, files: dict[str, bytes], *, timeout_s: float, **_: Any) -> dict[str, Any]:
+        jobs.append({"files": files, "timeout_s": timeout_s})
+        return {"result": "ok", "files": {"clean.csv": base64.b64encode(b"tidy").decode(),
+                                          "chart.png": base64.b64encode(b"png").decode()}}
+
+    monkeypatch.setattr(python_job, "run_job", fake)
+    return jobs
+
+
+def _run(tool_input: dict[str, Any]) -> dict[str, Any]:
+    return json.loads(asyncio.run(python_job.handle_run_python_job(tool_input)))
+
+
+def test_a_workflow_job_keeps_files_that_a_later_job_takes(monkeypatch: pytest.MonkeyPatch) -> None:
+    jobs = _fake_runner(monkeypatch)
+    with chat_tools.in_workflow("Weekly report", 2):
+        out = _run({"code": "1", "keep_in_work_folder": ["clean.csv"]})
+    assert out["kept_in_work_folder"] == ["clean.csv"]
+    assert "work folder" in out["work_folder_note"]
+    [entry] = work_folder.list_files("p2")
+    assert (entry.made_by, entry.made_in) == ("workflow", "Weekly report")
+    # The job's own result files are the workflow maker's.
+    job_id = out["files"][0]["link"].split("/")[-2]
+    assert python_job.job_owner(job_id) == "p2"
+    with chat_tools.in_workflow("Monday follow-up", 2):
+        _run({"code": "2", "work_files": ["clean.csv"]})
+    assert jobs[-1]["files"] == {"clean.csv": b"tidy"}
+    # A name the job never wrote keeps nothing.
+    with chat_tools.in_workflow("Weekly report", 2):
+        out = _run({"code": "1", "keep_in_work_folder": ["missing.csv"]})
+    assert "no result file" in out["work_folder_error"]
+
+
+def test_unwatched_jobs_get_the_long_limit_on_a_runner(monkeypatch: pytest.MonkeyPatch) -> None:
+    jobs = _fake_runner(monkeypatch)
+    monkeypatch.setenv("PYTHON_JOB_RUNNER_URL", "https://runner.internal")
+    monkeypatch.setenv("PYTHON_JOB_RUNNER_KEY", "k")
+    monkeypatch.setenv("PYTHON_JOB_TIMEOUT_S", "120")
+    monkeypatch.setenv("PYTHON_JOB_BACKGROUND_TIMEOUT_S", "900")
+    with chat_tools.in_workflow("Weekly report", 2):
+        _run({"code": "1"})
+    assert jobs[-1]["timeout_s"] == 900
+    token = _in_session(SimpleNamespace(unattended=False, from_web_chat=False, caller_person_id=None))
+    try:
+        _run({"code": "1"})
+    finally:
+        current_session.reset(token)
+    assert jobs[-1]["timeout_s"] == 120
+
+
+def _client(monkeypatch: pytest.MonkeyPatch, caller: dict[str, str | None]) -> TestClient:
+    monkeypatch.setattr(work_folder, "caller_owner", lambda _r: caller["owner"])
+    app = FastAPI()
+    app.include_router(route.router)
+    app.include_router(jobs_route.router)
+    return TestClient(app)
+
+
+def test_the_routes_show_your_folder_to_you_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    work_folder.keep("p2", {"mine.csv": b"m"}, made_by="chat", made_in="s")
+    work_folder.keep("company", {"team.md": b"t"}, made_by="background work", made_in="Sales")
+    caller: dict[str, str | None] = {"owner": "p2"}
+    client = _client(monkeypatch, caller)
+    listed = client.get("/work-folder").json()
+    assert [r["name"] for r in listed["yours"]] == ["mine.csv"]
+    assert [r["name"] for r in listed["company"]] == ["team.md"]
+    resp = client.get("/work-folder/yours/mine.csv")
+    assert resp.status_code == 200 and resp.content == b"m"
+    assert resp.headers["content-security-policy"] == "sandbox"
+    assert client.get("/work-folder/company/team.md").content == b"t"
+    # Someone else on the team sees the company's files, never another's.
+    caller["owner"] = "p1"
+    assert client.get("/work-folder").json()["yours"] == []
+    assert client.get("/work-folder/yours/mine.csv").status_code == 404
+    assert client.get("/work-folder/company/team.md").status_code == 200
+    # Someone not on the team has no folder at all.
+    caller["owner"] = None
+    assert client.get("/work-folder").json() == {"yours": [], "company": []}
+    assert client.get("/work-folder/company/team.md").status_code == 404
+    assert client.post("/work-folder/yours", files={"files": ("a.txt", b"x")}).status_code == 404
+
+
+def test_adding_and_removing_your_own_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    caller: dict[str, str | None] = {"owner": "p2"}
+    client = _client(monkeypatch, caller)
+    resp = client.post("/work-folder/yours", files=[("files", ("../price list.csv", b"1")), ("files", ("b.txt", b"2"))])
+    assert resp.status_code == 200 and resp.json()["kept"] == ["b.txt", "price list.csv"]
+    assert work_folder.list_files("p2")[0].made_in == "added by hand"
+    assert client.delete("/work-folder/yours/b.txt").json() == {"removed": True}
+    assert client.delete("/work-folder/yours/b.txt").status_code == 404
+    assert client.delete("/work-folder/elsewhere/price list.csv").status_code == 404
+
+
+def test_job_files_download_for_the_person_they_ran_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    _fake_runner(monkeypatch)
+    with chat_tools.in_workflow("Weekly report", 2):
+        out = _run({"code": "1"})
+    link = out["files"][0]["link"].split("/python-jobs/")[1]
+    caller: dict[str, str | None] = {"owner": "p2"}
+    client = _client(monkeypatch, caller)
+    assert client.get(f"/python-jobs/{link}").status_code == 200
+    caller["owner"] = "p1"
+    assert client.get(f"/python-jobs/{link}").status_code == 404

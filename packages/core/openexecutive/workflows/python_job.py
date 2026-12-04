@@ -112,8 +112,10 @@ _STREAM_CHUNK = 2**20
 _prune_lock = threading.Lock()
 # One job at a time per process: each takes 200-450 MB while it runs.
 _slot = asyncio.Semaphore(1)
-_SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,120}$")
-_JOB_ID = re.compile(r"^[0-9a-f]{32}$")
+_SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,120}\Z")
+_JOB_ID = re.compile(r"^[0-9a-f]{32}\Z")
+# Beside a job's result files: whose they are (``job_owner``).
+OWNER_FILE = ".owner"
 
 _MAX_INPUTS_CHARS = 20_000
 # Sites one job may name: each one host ("api.shopify.com"), never every
@@ -168,7 +170,11 @@ TOOL_DEFINITION: dict[str, Any] = {
         "description (one sentence on what it does and which files and inputs it "
         "takes); write such code to read its per-run values from the dict "
         "`inputs`. list_saved_tools shows kept jobs (run_with run_python_job); run "
-        "one with tool (its name), inputs and its files instead of code."
+        "one with tool (its name), inputs and its files instead of code. Files a later "
+        "job will want (cleaned data, a draft to build on) go in the work folder: name "
+        "them in keep_in_work_folder, and a later job, in this chat or any other, a "
+        "workflow or background work, takes them with work_files. Say in the answer "
+        "which files you kept there."
     ),
     "input_schema": {
         "type": "object",
@@ -201,6 +207,22 @@ TOOL_DEFINITION: dict[str, Any] = {
                 "type": "object",
                 "additionalProperties": {"type": "string"},
                 "description": "Name -> text content, written to /in as text files.",
+            },
+            "work_files": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "Files kept in the work folder by an earlier job, copied to /in: a plain name from "
+                    "the person's own folder, company/<name> from the company's."
+                ),
+            },
+            "keep_in_work_folder": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "Names of result files (written to /out) to keep in the work folder too, so a later "
+                    "job in any chat, workflow or background work can take them back with work_files."
+                ),
             },
             "save_as": {
                 "type": "string",
@@ -867,6 +889,19 @@ async def _gather_files(
         if path is None:
             return _err(f"no Knowledge file named {str(name)[:80]!r}")
         files[path.name] = await asyncio.to_thread(path.read_bytes)
+    work_names = tool_input.get("work_files") or []
+    if work_names:
+        from openexecutive.workflows import work_folder
+
+        if not isinstance(work_names, list):  # input-safety
+            return _err("work_files must be a list of file names")
+        where = work_folder.here()
+        taken = await asyncio.to_thread(
+            work_folder.take, list(where.readable), [str(n) for n in work_names], used_by=where.by, used_in=where.where,
+        )
+        if isinstance(taken, str):
+            return _err(taken)
+        files.update(taken)
     text_files = tool_input.get("text_files") or {}
     if not isinstance(text_files, dict):
         return _err("text_files must map names to text")
@@ -1019,7 +1054,7 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
     if not python_job_later.claim():
         return await _run_and_reply(
             code, files, attached, inputs, saved, save_as, tool_input,
-            timeout_s=settings.python_job_timeout_s, read_outside=read_outside, from_mail=from_mail,
+            timeout_s=_in_turn_timeout_s(settings), read_outside=read_outside, from_mail=from_mail,
             turn_outside=turn_outside, sites=sites,
         )
     # A web chat with a job runner: a long job keeps going on its own after
@@ -1033,6 +1068,22 @@ async def handle_run_python_job(tool_input: dict[str, Any]) -> str:
         ),
         label=python_job_later.label_of(tool_input.get("label")),
     )
+
+
+def _in_turn_timeout_s(settings: Any) -> float:
+    """How long a job may run when its turn waits for it. Someone waiting on
+    a chat answer gets ``python_job_timeout_s``; background work and workflow
+    steps, which nobody watches, get the long limit
+    (``python_job_background_timeout_s``) when a job runner takes it."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+    from openexecutive.workflows import chat_tools
+
+    short = float(settings.python_job_timeout_s)
+    if not settings.python_job_runner_url:
+        return short
+    session = current_session.get(None)
+    unwatched = bool(chat_tools.running()[0]) or session is None or getattr(session, "unattended", False) is True
+    return max(short, float(settings.python_job_background_timeout_s)) if unwatched else short
 
 
 async def _run_approved(tool_input: dict[str, Any], sites: list[str], chat: str, person_id: int) -> str:
@@ -1120,9 +1171,13 @@ async def _run_and_reply(
     """Run the job and write the tool's reply: its result, kept files and
     links, and the saved tool. Never raises (cancellation aside)."""
     from openexecutive.config import get_settings
-    from openexecutive.workflows import saved_tools
+    from openexecutive.workflows import saved_tools, work_folder
 
     settings = get_settings()
+    # Whose folder the job keeps files in: read now, while this is still the
+    # turn (or the workflow step) that asked.
+    here = work_folder.here()
+    where = here if tool_input.get("keep_in_work_folder") else None
     started = time.monotonic()
     body = await run_job(
         code, files, timeout_s=timeout_s,
@@ -1164,11 +1219,14 @@ async def _run_and_reply(
             # Files sent after the result, with any that came inside it, are
             # kept together under one job.
             kept_bytes += sum([(await asyncio.to_thread(path.stat)).st_size for path in out_paths.values()])
-            reply.update(await _keep(decoded, out_paths, from_mail=from_mail))
+            reply.update(await _keep(decoded, out_paths, from_mail=from_mail, owner=here.own))
         elif decoded:
-            reply.update(await _keep(decoded, from_mail=from_mail))
+            reply.update(await _keep(decoded, from_mail=from_mail, owner=here.own))
     finally:
         await _drop(staged)
+    job_folder = reply.pop("_folder", None)
+    if where is not None:
+        reply.update(await asyncio.to_thread(_keep_in_work_folder, where, tool_input, job_folder))
     # After keeping, so the new files count toward the total.
     await asyncio.to_thread(_prune, jobs_dir())
     ok = "error" not in reply and "files_error" not in reply
@@ -1250,9 +1308,8 @@ def _read_outside_this_turn(turn_outside: Any = None) -> bool:
 
 
 def _save(name: str, description: str, code: str, ok: bool) -> dict[str, Any]:
-    """Keep a job that worked as a Custom tool of kind python. The tool is
-    principal-only (PRINCIPAL_ONLY_TOOLS), so this is the principal's own turn,
-    and a Python tool never runs in workflows."""
+    """Keep a job that worked as a Custom tool of kind python, for a later
+    job (in chat, background work or a workflow step) to run by name."""
     from openexecutive.config import get_settings
     from openexecutive.workflows import saved_tools
     from openexecutive.workflows.step_script import _audit_save
@@ -1318,6 +1375,7 @@ _IMAGE_NAME = re.compile(r"\.(png|jpe?g|gif|webp)$", re.I)
 
 async def _keep(
     files: dict[str, bytes], paths: dict[str, Path] | None = None, *, from_mail: bool,
+    owner: str | None = None,
 ) -> dict[str, Any]:
     """Store a job's result files and return their links for the reply. They
     are kept for the conversation too, so its later file tools find them by
@@ -1332,6 +1390,9 @@ async def _keep(
     job_id = uuid.uuid4().hex
     folder = jobs_dir() / job_id
     await asyncio.to_thread(folder.mkdir, parents=True, exist_ok=True)
+    # Whose files these are: the person the job ran for, or the company's
+    # for work that is nobody's (``job_owner``).
+    await asyncio.to_thread((folder / OWNER_FILE).write_text, owner or "")
     sizes: dict[str, int] = {}
     for name, data in files.items():
         await asyncio.to_thread((folder / name).write_bytes, data)
@@ -1371,6 +1432,7 @@ async def _keep(
         }
 
     return {
+        "_folder": folder,
         "files": [_entry(n, sizes[n]) for n in sorted(sizes)],
         "note": (
             "Put each file's `show` line in the answer exactly as it is: an image "
@@ -1382,6 +1444,45 @@ async def _keep(
             "big to attach: share its link instead."
         ),
     }
+
+
+def _keep_in_work_folder(where: Any, tool_input: dict[str, Any], job_folder: Path | None) -> dict[str, Any]:
+    """Copy the result files the call named in ``keep_in_work_folder`` into
+    the work folder (``work_folder.here``): what the reply says about it."""
+    from openexecutive.workflows import work_folder
+
+    asked = tool_input.get("keep_in_work_folder")
+    if not isinstance(asked, list):
+        return {"work_folder_error": "keep_in_work_folder must be a list of result file names"}
+    if where.own is None:
+        return {"work_folder_error": "there is no work folder on this turn, so nothing was kept there"}
+    made = {p.name: p for p in job_folder.iterdir()} if job_folder is not None and job_folder.is_dir() else {}
+    missing = [str(n)[:80] for n in asked if str(n) not in made]
+    if missing:
+        return {"work_folder_error": f"no result file named {missing[0]!r}; nothing was kept in the work folder"}
+    kept = work_folder.keep(
+        where.own, {str(n): made[str(n)] for n in asked}, made_by=where.by, made_in=where.where,
+    )
+    if isinstance(kept, str):
+        return {"work_folder_error": kept}
+    folder = "the company work folder" if where.own == work_folder.COMPANY else "their work folder"
+    return {"kept_in_work_folder": kept, "work_folder_note": f"Kept in {folder}: {', '.join(kept)}."}
+
+
+def job_owner(job_id: str) -> str | None:
+    """Whose a job's result files are (a ``work_folder`` owner key), or ""
+    for a job that was nobody's on the team (mail from someone not on People)
+    or None for one kept before owners were recorded: both the owner's, as
+    every job's files were before."""
+    if not _JOB_ID.match(job_id):
+        return None
+    try:
+        return (jobs_dir() / job_id / OWNER_FILE).read_text().strip()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        logger.warning("python job: couldn't read whose job %s is", job_id, exc_info=True)
+        return None
 
 
 def result_file(job_id: str, name: str) -> Path | None:

@@ -32,8 +32,8 @@ calls: a saved workflow is its creator's own instruction, approved tool by
 tool when they saved it, as for the gateway tools, whether the owner or a
 teammate made it.
 
-**Long and nested runs.** ``run_workflow`` and ``run_executive_research``
-get a longer timeout than other calls (``TIMEOUT_S``), and a workflow may not
+**Long and nested runs.** ``run_workflow``, ``run_executive_research`` and
+``run_python_job`` get a longer timeout than other calls (``TIMEOUT_S``), and a workflow may not
 start itself or one already running above it, nor go more than
 ``MAX_DEPTH`` workflows deep.
 
@@ -74,7 +74,7 @@ ACCESS: dict[str, tuple[str, str]] = {
     "list_workflows": (USE, "list workflows"),
     "run_workflow": (USE, "run another workflow"),
     "save_file": (CHAT_ONLY, "saves files into the company's Drive for the person who asked"),
-    "run_python_job": (CHAT_ONLY, "reads the principal's Knowledge files; unattended runs never get it"),
+    "run_python_job": (USE, "run a Python job on the workbench, with the work folder"),
     "draft_artifact": (USE, "publish a document, sheet or report"),
     "get_artifact": (USE, "read a past deliverable"),
     "list_artifacts": (USE, "list past deliverables"),
@@ -165,7 +165,11 @@ ACCESS: dict[str, tuple[str, str]] = {
 # now runs. Not offered for new steps.
 LEGACY_NAMES: dict[str, str] = {"oe__read_file": "read_document"}
 
-TIMEOUT_S: dict[str, float] = {"run_workflow": 900.0, "run_executive_research": 900.0}
+# A Python job may run up to PYTHON_JOB_BACKGROUND_TIMEOUT_S (at most 900 s)
+# on the job runner, plus the time to stream its files back.
+TIMEOUT_S: dict[str, float] = {
+    "run_workflow": 900.0, "run_executive_research": 900.0, "run_python_job": 1020.0,
+}
 MAX_DEPTH = 3
 
 

@@ -1,0 +1,108 @@
+"""The work folder (``workflows/work_folder.py``) on the Documents page.
+
+  GET    /work-folder                  — your files and the company's
+  GET    /work-folder/{scope}/{name}   — download one (scope: yours, company)
+  DELETE /work-folder/{scope}/{name}   — remove one
+  POST   /work-folder/yours            — add files of your own (multipart)
+
+"yours" is the caller's own folder, shown to them alone; "company" is the
+company's, shown to everyone on the team. Someone not on the team has no
+folder: they see two empty lists, and every file is not found. Downloads
+are served the way job results are: never rendered in the app's origin.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import Any
+
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse
+
+from openexecutive.workflows import work_folder
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+_MAX_UPLOAD_BYTES = 25 * 2**20
+_MAX_UPLOAD_FILES = 10
+
+
+def _owner(request: Request, scope: str) -> str | None:
+    """The folder ``scope`` names for the caller, or None (no such folder)."""
+    mine = work_folder.caller_owner(request)
+    if mine is None:
+        return None
+    if scope == "yours":
+        return mine
+    if scope == "company":
+        return work_folder.COMPANY
+    return None
+
+
+def _rows(owner: str | None) -> list[dict[str, Any]]:
+    return [work_folder.as_json(e) for e in work_folder.list_files(owner)] if owner else []
+
+
+@router.get("/work-folder")
+async def list_work_folder(request: Request) -> dict[str, Any]:
+    yours = await asyncio.to_thread(_owner, request, "yours")
+    company = await asyncio.to_thread(_owner, request, "company")
+    return {
+        "yours": await asyncio.to_thread(_rows, yours),
+        "company": await asyncio.to_thread(_rows, company),
+    }
+
+
+@router.get("/work-folder/{scope}/{name}")
+async def download_work_file(scope: str, name: str, request: Request) -> FileResponse:
+    owner = await asyncio.to_thread(_owner, request, scope)
+    path = work_folder.path_of(owner, name) if owner else None
+    if path is None:
+        raise HTTPException(status_code=404, detail="No such file.")
+    return FileResponse(
+        path,
+        filename=path.name,
+        media_type="application/octet-stream",
+        headers={"Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff",
+                 "Cache-Control": "no-store"},
+    )
+
+
+@router.delete("/work-folder/{scope}/{name}")
+async def remove_work_file(scope: str, name: str, request: Request) -> dict[str, bool]:
+    owner = await asyncio.to_thread(_owner, request, scope)
+    if not owner or not await asyncio.to_thread(work_folder.remove, owner, name):
+        raise HTTPException(status_code=404, detail="No such file.")
+    from openexecutive.audit import log_event
+
+    log_event("work_folder_remove", f"Removed {name} from the {scope} work folder")
+    return {"removed": True}
+
+
+@router.post("/work-folder/yours")
+async def add_work_files(
+    request: Request,
+    files: list[UploadFile] = File(...),  # noqa: B008 — FastAPI multipart marker, mirrors chat.py
+) -> dict[str, Any]:
+    owner = await asyncio.to_thread(_owner, request, "yours")
+    if owner is None:
+        raise HTTPException(status_code=404, detail="No work folder here.")
+    if len(files) > _MAX_UPLOAD_FILES:  # input-safety
+        raise HTTPException(status_code=400, detail=f"At most {_MAX_UPLOAD_FILES} files at a time.")
+    from openexecutive.workflows.turn_files import collect
+
+    uploads: list[tuple[str, bytes]] = []
+    for upload in files:
+        body = await upload.read(_MAX_UPLOAD_BYTES + 1)
+        if len(body) > _MAX_UPLOAD_BYTES:  # input-safety
+            raise HTTPException(status_code=400, detail=f"Each file can be at most {_MAX_UPLOAD_BYTES // 2**20} MB.")
+        uploads.append((upload.filename or "file", body))
+    # Two files of the same name in one go are both kept, the second as "name (2)".
+    kept = await asyncio.to_thread(
+        work_folder.keep, owner, collect(uploads), made_by="you", made_in="added by hand",
+    )
+    if isinstance(kept, str):  # input-safety
+        raise HTTPException(status_code=507 if "too full" in kept else 400, detail=kept)
+    return {"kept": kept}
