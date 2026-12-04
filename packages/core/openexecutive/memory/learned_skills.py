@@ -1021,6 +1021,11 @@ def keep_from_look_back(raw: Any, *, raw_calls: Any, session: Any, person_id: in
         steps_run = sum(1 for c in _recorded_calls(raw_calls) if c.get("tool") not in _OWN_TOOLS)
         if steps_run < MIN_STEPS and not any(same_subject(_key(draft.name), _key(n)) for n in opened_in(raw_calls)):
             return None, "not kept: that turn didn't do a job of several steps or follow this one"
+        if not private and any(s.get("private") and same_subject(_key(draft.name), _key(str(s["name"])))
+                               for s in list_skills(person_id, db_path=db_path)):
+            # One kept from their mailbox wasn't shown to this pass, so it
+            # can't be fixed from here; the chat that opens it can.
+            return None, "not kept: they already have a way of doing this job that this look-back can't see"
         sid = str(getattr(session, "session_id", "") or "")
         # The look-back read the chat's replies, which can quote outside text.
         outside = outside or private or chat_read_outside(sid, db_path=db_path)

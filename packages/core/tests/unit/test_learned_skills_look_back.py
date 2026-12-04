@@ -294,3 +294,13 @@ def test_a_long_accented_name_is_still_read_as_opened(db: Path, owner: Any) -> N
     raw = cr._calls_json([("open_skill", _opened_result(db, owner, skill_id))])
     assert ls.opened_in(raw) == [(ls.get_skill(skill_id, person_id=owner.id, db_path=db) or {})["name"]]
     assert ls.opened_in(cr._calls_json([("open_skill", _opened_result(db, owner, skill_id))], private=True))
+
+
+def test_a_hidden_mailbox_skill_is_not_overwritten(db: Path, owner: Any, provider: _Provider) -> None:
+    skill_id = _kept(db, owner, "Pay the power bill", private=True)
+    _record(owner, JOB_CALLS)
+    provider.keep_how = True
+    provider.script = [[("keep_skill", {"turn": 1, **SKILL, "steps": ["Use the app"]})]]
+    _review(db)
+    assert _results(provider)[0]["status"] == "not_kept"
+    assert (ls.get_skill(skill_id, person_id=owner.id, db_path=db) or {})["steps"] == SKILL["steps"]
