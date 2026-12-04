@@ -132,6 +132,18 @@ function shadow(host) {
   return root;
 }
 
+test("boxes a component shows through its slot come where the slot is", () => {
+  const html = el("HTML");
+  const host = el("LOGIN-CARD", el("BODY", html));
+  const user = el("INPUT", host); // the page's own box, given to the component
+  const inside = shadow(host);
+  const slot = el("SLOT", inside);
+  slot.assignedElements = () => [user];
+  const pass = el("INPUT", inside);
+  const found = OE.deepFind(html, (x) => x.tagName === "INPUT");
+  assert.ok(found.length === 2 && found[0] === user && found[1] === pass, "user box first, where the page shows it");
+});
+
 test("a closed component's boxes are found too, where the browser lets the extension in", () => {
   const html = el("HTML");
   const host = el("CARD-FIELD", el("BODY", html));

@@ -292,17 +292,28 @@
     return any || el.shadowRoot || null;
   }
 
-  /** Every element under `root` that `match` keeps, in page order, inside
-   * components (shadow roots) too, at most `max`. */
+  /** Every element under `root` that `match` keeps, in the order the page
+   * shows them, inside components (shadow roots) too, at most `max`. A
+   * component shows its own inside, with the page's elements it was given
+   * where its slots are. */
   function deepFind(root, match, max = 2000) {
     const out = [];
+    const visit = (el) => {
+      if (out.length >= max) return;
+      if (match(el)) out.push(el);
+      if (el.tagName === "SLOT" && typeof el.assignedElements === "function") {
+        const given = el.assignedElements({ flatten: true });
+        if (given.length) {
+          for (const g of given) visit(g);
+          return;
+        }
+      }
+      walk(shadowOf(el) || el);
+    };
     const walk = (node) => {
       for (const child of Array.from(node.children || [])) {
         if (out.length >= max) return;
-        if (match(child)) out.push(child);
-        const inside = shadowOf(child);
-        if (inside) walk(inside);
-        walk(child);
+        visit(child);
       }
     };
     if (root) walk(root);
