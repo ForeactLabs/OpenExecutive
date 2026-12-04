@@ -77,6 +77,7 @@ class NotesBlock:
 
 
 ASKED = "asked"
+_LINK_TARGET = re.compile(r"\]\([^)]*\)|https?://\S+")
 PENDING = "pending"
 
 
@@ -135,7 +136,10 @@ def asked_told(block: NotesBlock, told: dict[str, str] | None, said: str | None)
         # No block today (the notes switch off for a day, nothing due): what
         # was asked stays asked, or turning it back on asks it all again.
         return {k: v for k, v in before.items() if k.startswith(ASKED_PREFIX)}
-    lines = [line for line in (said or "").splitlines() if "?" in line]
+    # Without link targets and URLs: a card link ("[Review](/?card=82)")
+    # carries a "?" that isn't a question.
+    plain_lines = (_LINK_TARGET.sub("", line) for line in (said or "").splitlines())
+    lines = [line for line in plain_lines if "?" in line]
     out: dict[str, str] = {}
     for key, state in block.asked.items():
         if state == ASKED or key not in block.asking:
