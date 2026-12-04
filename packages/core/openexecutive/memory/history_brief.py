@@ -77,6 +77,12 @@ class NotesBlock:
 
 
 ASKED = "asked"
+# A sentence that opens with "Did", "Has", "Have", "Was" or "Were": a
+# question about whether it happened, not news with "was" in it ("the
+# review was moved to Friday: want me to update the invite?").
+_ASKS_IF_DONE = re.compile(
+    r"(?:^|[.:;!?]\s+|\d[.)]\s*|[-*•]\s+|\*\*\s*)(?:did|has|have|was|were)\b", re.IGNORECASE,
+)
 _LINK_TARGET = re.compile(r"\]\([^)]*\)|https?://\S+")
 PENDING = "pending"
 
@@ -114,7 +120,7 @@ def _asked_on(line: str, quote: str, summary: str, due: str) -> bool:
     # A question about whether it happened ("Did you ...?", "Has Dana
     # ...?") or one giving its due date: an offer about the same people
     # ("Dana sent a revised budget: want me to draft a reply?") isn't it.
-    past = re.search(r"\b(?:did|has|have|was|were)\b", line, re.IGNORECASE) is not None
+    past = _ASKS_IF_DONE.search(line) is not None
     for words in (quote, summary):
         if _content_words(words) >= 2 and mentioned(words, line) and (past or _names_day(line, due)):
             return True
