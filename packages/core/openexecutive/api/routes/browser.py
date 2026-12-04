@@ -341,7 +341,7 @@ async def hand_over_fill(handover_id: str, request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Send a JSON object.")
     given = body.get("fields")
     fields = _form_fields(given, values=True)
-    if isinstance(given, list) and len(fields) != min(len(given), SIGN_IN_FIELDS):
+    if not isinstance(given, list) or len(given) > SIGN_IN_FIELDS or len(fields) != len(given):
         # A partly filled sign-in is never sent: every box or none.
         raise HTTPException(status_code=422, detail="Fill in each box (at most 300 characters).")
     site = body.get("site")
