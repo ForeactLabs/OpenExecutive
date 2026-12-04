@@ -623,7 +623,8 @@
       if (r.top > innerHeight || r.left > innerWidth) return;
       out.push({ x: r.left - 2, y: r.top - 2, w: r.width + 4, h: r.height + 4 });
     };
-    for (const el of document.querySelectorAll("input, textarea")) {
+    // Inside components too, as the sign-in list finds them.
+    for (const el of OE.deepFind(document.documentElement, (x) => x.tagName === "INPUT" || x.tagName === "TEXTAREA")) {
       if (OE.sensitiveField(attrs(el))) add(el);
     }
     for (const el of document.querySelectorAll("iframe")) {
@@ -637,7 +638,8 @@
   /** Whether a sign-in form is on the page now (a password, a code, an
    * account name a sign-in asks for first). */
   function hasSignIn() {
-    for (const el of document.querySelectorAll("input:not([type=hidden])")) {
+    for (const el of OE.deepFind(document.documentElement, (x) => x.tagName === "INPUT")) {
+      if (String(el.getAttribute("type") || "").toLowerCase() === "hidden") continue;
       if (visible(el) && OE.signInField(attrs(el))) return true;
     }
     return false;
