@@ -453,3 +453,16 @@ def test_a_step_with_only_retired_lookups_does_not_save() -> None:
         ],
     })
     assert any("must name at least one tool" in e for e in validate_definition(defn))
+
+
+def test_a_removed_document_is_no_longer_followed(tmp_path: Path) -> None:
+    company = tmp_path / "company"
+    _write(company / "skills" / "general" / "weekly-review.md", "# Ours\n")
+    _write(company / "skills" / "general" / "our-own.md", "# Own\n")
+    rp.move_company_playbooks(company)
+    docs = company / "docs"
+    rp.forget_document(docs, "weekly-review.md")
+    assert rp.read_record(docs)["followed"] == {"our-own": "our-own.md"}
+    # Nothing recorded under that name: nothing to write.
+    rp.forget_document(docs, "never-followed.md")
+    assert rp.read_record(docs)["followed"] == {"our-own": "our-own.md"}

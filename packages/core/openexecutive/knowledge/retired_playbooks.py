@@ -59,6 +59,15 @@ def _write_record(docs_dir: Path, record: dict[str, Any]) -> None:
     os.replace(tmp, docs_dir / RECORD_NAME)
 
 
+def forget_document(docs_dir: Path, filename: str) -> None:
+    """Stop following `filename` once it is removed from the documents, so a
+    later upload that happens to share its name never becomes a guide."""
+    record = read_record(docs_dir)
+    kept = {k: v for k, v in record["followed"].items() if v != filename}
+    if kept != record["followed"]:
+        _write_record(docs_dir, {"followed": kept})
+
+
 _FRONTMATTER = re.compile(r"\A---\r?\n(.*?)\r?\n---\r?\n+", re.S)
 _TITLE = re.compile(r"^description:\s*(.+)$", re.M)
 
