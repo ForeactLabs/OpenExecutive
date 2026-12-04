@@ -2068,6 +2068,8 @@ UNATTENDED_WITHHELD_TOOLS: frozenset[str] = frozenset({
     # A figure kept for the person (orchestrator/figure_tools.py): their own
     # turn only, never stored text with nobody watching.
     "keep_figure",
+    "keep_skill",
+    "open_skill",
     # Answers a Needs you card as the person (orchestrator/card_answers.py).
     "answer_card",
     # App control (orchestrator/app_control.py) acts as the person asking, and
@@ -2143,6 +2145,8 @@ PRIVATE_TURN_WITHHELD_TOOLS: frozenset[str] = frozenset({
     "draft_artifact",
     "forget_fact",
     "keep_figure",
+    "keep_skill",
+    "open_skill",
     "load_mcp_server",
     "read_document",
     "remember_fact",
