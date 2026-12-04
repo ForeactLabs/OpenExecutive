@@ -733,3 +733,17 @@ def test_a_workflow_run_from_chat_keeps_another_matter_apart() -> None:
     lease = _run("Daily watch", "The lease came back signed", person=OWNER)
     assert _get(lease).superseded_by_alert_id is None
     assert "Then: " not in _get(blocked).body
+
+
+def test_a_restated_card_drops_the_answers_written_for_the_older_run() -> None:
+    from openexecutive.alerts import card_talk
+
+    first = _run("Vrbo check", "Kissimmee house Vrbo check: retry the sign-in?", needs="choice",
+                 question="Retry now?", choices=["Yes", "No"])
+    assert card_talk.keep_options(first, "", "Vrbo showed a bot check.", [card_talk.CardOption(label="Retry now")])
+    assert card_talk.read([_get(first)])[first].happened == "Vrbo showed a bot check."
+    _run("Vrbo check", "Kissimmee house Vrbo check: which dates to check?", needs="choice",
+         question="Which dates?", choices=["Dec 23", "Dec 24"])
+    assert _get(first).question == "Which dates?"
+    talk = card_talk.read([_get(first)])[first]
+    assert talk.happened == "" and talk.options == []

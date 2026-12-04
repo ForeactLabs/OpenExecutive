@@ -615,6 +615,10 @@ def _restate(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
         (newer["headline"], body, severity, newer["needs"], newer["question"],
          newer["choices"], newer["suggested_action"] or "", _now(), into.id),
     )
+    # The line and answers written for the older run's words no longer fit:
+    # they are written again for the newer ones (``alerts.card_talk``).
+    with contextlib.suppress(sqlite3.OperationalError):  # no card has any yet
+        conn.execute("DELETE FROM alert_card_options WHERE alert_id = ?", (into.id,))
     _close(conn, card.id, into.id)
 
 
