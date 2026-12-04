@@ -479,7 +479,11 @@
       const all = buttons(box);
       const go = all.find(sends) || all.find(says);
       if (go) {
-        click(go);
+        // A component may enable its button only once it re-renders with
+        // what was typed: wait a moment, and press Enter if it still can't.
+        const off = () => go.disabled === true || go.getAttribute("aria-disabled") === "true";
+        if (off()) setTimeout(() => (off() ? pressEnter(el) : click(go)), 300);
+        else click(go);
         return;
       }
       box = OE.composedParent(box);
