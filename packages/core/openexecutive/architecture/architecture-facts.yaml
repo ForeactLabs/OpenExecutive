@@ -6067,9 +6067,11 @@ chat:
     followed skill's step failed or was corrected). Only then does the
     fixing pass run for it (no new background run), with keep_skill (the
     chat schema plus the JOB turn), the person's skill names and the text of
-    the skills those turns opened (from_outside ones, names included, as
-    untrusted and queued as QUOTED, and a skill kept after seeing one is
-    from_outside too; private ones only on a mail chat's pass). keep_from_look_back applies the chat's checks (own private
+    the skills those turns opened. from_outside/private skills are counted,
+    never named, and not overwritten unless the turn opened them; an opened
+    one is shown untrusted and queued as QUOTED (private only on a mail
+    chat's pass) and a skill kept after that is from_outside. Changes are
+    recorded under chat-review:<chat>, apart from the chat's own Undo. keep_from_look_back applies the chat's checks (own private
     conversation, check_skill, a JOB turn or the same skill opened), notes
     "Learned by looking back at a chat." on the change, marks it private /
     from_outside like the chat would, and saves under the same name, so a fix

@@ -961,26 +961,26 @@ def _shown(skill: dict[str, Any], mail: bool) -> bool:
     return mail or not skill.get("private")
 
 
-def look_back_list(person_id: int | None, *, mail: bool = False,
-                   db_path: Path | None = None) -> tuple[str, str]:
+def look_back_list(person_id: int | None, *, db_path: Path | None = None) -> tuple[str, int]:
     """The person's skills as the chat look-back sees them, so it updates one
     under its own name rather than adding a second: one line each, name and
-    when it applies. As ``(plain, outside)``: the lines of the skills kept
-    from their own words, and those of the ones marked ``from_outside`` (or
-    ``private``), which the look-back shows as untrusted and checks as quoted
-    words, since even a name may be outside words (``_offer_line``)."""
+    when it applies, for the skills kept from their own words. As ``(lines,
+    hidden)``: ``hidden`` counts those marked ``from_outside`` or
+    ``private``, shown by number only, since even a name may be outside or
+    mail words (``_offer_line``); one the chat opened is shown whole, checked
+    (``opened_text``)."""
     from openexecutive.utils.prompt_blocks import no_tags
 
     if person_id is None or not _enabled():
-        return "", ""
-    plain: list[str] = []
-    outside: list[str] = []
+        return "", 0
+    lines: list[str] = []
+    hidden = 0
     for s in list_skills(person_id, db_path=db_path):
-        if not _shown(s, mail):
-            continue
-        line = no_tags(f"- {s['name']}: {s['when_to_use']}")
-        (outside if s.get("from_outside") or s.get("private") else plain).append(line)
-    return "\n".join(plain), "\n".join(outside)
+        if s.get("from_outside") or s.get("private"):
+            hidden += 1
+        else:
+            lines.append(no_tags(f"- {s['name']}: {s['when_to_use']}"))
+    return "\n".join(lines), hidden
 
 
 def opened_text(person_id: int | None, names: list[str], *, mail: bool = False,
@@ -999,6 +999,19 @@ def opened_text(person_id: int | None, names: list[str], *, mail: bool = False,
             if _shown(s, mail) and any(same_subject(k, _key(str(s["name"]))) for k in keys)]
 
 
+def _hidden_from(skill: dict[str, Any], private: bool, opened: list[str]) -> bool:
+    """Whether the look-back pass didn't see ``skill``: one marked from
+    outside, or kept from their mailbox, that this turn didn't open (or, from
+    their mailbox, on a chat that didn't touch it, ``_shown``)."""
+    from openexecutive.memory.worked_out import same_subject
+
+    if not (skill.get("from_outside") or skill.get("private")):
+        return False
+    if not _shown(skill, private):
+        return True
+    return not any(same_subject(_key(str(skill["name"])), _key(n)) for n in opened)
+
+
 def keep_from_look_back(raw: Any, *, raw_calls: Any, session: Any, person_id: int,
                         private: bool, outside: bool = False,
                         db_path: Path | None = None) -> tuple[int | None, str]:
@@ -1007,7 +1020,7 @@ def keep_from_look_back(raw: Any, *, raw_calls: Any, session: Any, person_id: in
     opened (same name; what it replaces is kept, so it can be undone). The
     same checks as a skill kept in the chat: the person's own private
     conversation, plain words, and a turn that did the job. ``outside``: the
-    look-back was shown skills marked from outside, so this one is too.
+    turn opened a skill marked from outside, so this one is too.
     Returns its id
     and "", or None and why, in words for the model. Blocking (SQLite).
     Never raises."""
@@ -1024,10 +1037,11 @@ def keep_from_look_back(raw: Any, *, raw_calls: Any, session: Any, person_id: in
         steps_run = sum(1 for c in _recorded_calls(raw_calls) if c.get("tool") not in _OWN_TOOLS)
         if steps_run < MIN_STEPS and not any(same_subject(_key(draft.name), _key(n)) for n in opened_in(raw_calls)):
             return None, "not kept: that turn didn't do a job of several steps or follow this one"
-        if not private and any(s.get("private") and same_subject(_key(draft.name), _key(str(s["name"])))
-                               for s in list_skills(person_id, db_path=db_path)):
-            # One kept from their mailbox wasn't shown to this pass, so it
-            # can't be fixed from here; the chat that opens it can.
+        opened = opened_in(raw_calls)
+        if any(_hidden_from(s, private, opened) and same_subject(_key(draft.name), _key(str(s["name"])))
+               for s in list_skills(person_id, db_path=db_path)):
+            # One kept from outside text or their mailbox, which this pass
+            # wasn't shown, is fixed only from a turn that opened it.
             return None, "not kept: they already have a way of doing this job that this look-back can't see"
         sid = str(getattr(session, "session_id", "") or "")
         # The look-back read the chat's replies, which can quote outside text.

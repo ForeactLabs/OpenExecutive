@@ -239,8 +239,8 @@ def _kept(db: Path, owner: Any, name: str, **flags: bool) -> int:
     return ls.save_skill(owner.id, draft, db_path=db, **flags)
 
 
-def test_a_skill_from_outside_is_shown_untrusted_checked_and_carried(db: Path, owner: Any, provider: _Provider,
-                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_skill_from_outside_is_counted_not_named_and_marks_nothing(db: Path, owner: Any, provider: _Provider,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
     from openexecutive.orchestrator import outside_content
 
     marked: list[str] = []
@@ -254,12 +254,41 @@ def test_a_skill_from_outside_is_shown_untrusted_checked_and_carried(db: Path, o
     provider.script = [[("keep_skill", {"turn": 1, **SKILL})]]
     _review(db)
     content = provider.calls[0]["messages"][0]["content"]
-    plain, _, rest = content.partition("THE CHAT:")[0].partition("<untrusted_content")
-    assert "- Book the team lunch:" in plain and "Renew the domain" not in plain
-    assert "Renew the domain" in rest
-    assert any("Renew the domain" in text for text in marked)
+    assert "- Book the team lunch:" in content and "and 1 more learned while reading outside text" in content
+    assert "Renew the domain" not in content and not any("Renew the domain" in text for text in marked)
     kept = next(s for s in ls.list_skills(owner.id, db_path=db) if s["name"] == "Pay the power bill")
-    assert kept["from_outside"]
+    assert not kept["from_outside"]
+
+
+def test_an_outside_skill_the_chat_followed_is_shown_checked_and_carried(db: Path, owner: Any, provider: _Provider,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import outside_content
+
+    marked: list[str] = []
+    real = outside_content.mark_pending
+    monkeypatch.setattr(outside_content, "mark_pending",
+                        lambda kind, text, *a, **k: (marked.append(text), real(kind, text, *a, **k))[1])
+    skill_id = _kept(db, owner, "Pay the power bill", from_outside=True)
+    _record(owner, [("open_skill", _opened_result(db, owner, skill_id))])
+    provider.keep_how = True
+    provider.script = [[("keep_skill", {"turn": 1, **SKILL, "steps": ["Use the app"]})]]
+    _review(db)
+    content = provider.calls[0]["messages"][0]["content"]
+    assert "SKILLS THE CHAT FOLLOWED" in content and "<untrusted_content" in content.split("THE CHAT:")[0]
+    assert any("Go to Billing, not Account" in text for text in marked)
+    [skill] = ls.list_skills(owner.id, db_path=db)
+    assert skill["steps"] == ["Use the app"] and skill["from_outside"]
+
+
+def test_an_outside_skill_the_chat_did_not_open_is_not_overwritten(db: Path, owner: Any,
+                                                                  provider: _Provider) -> None:
+    skill_id = _kept(db, owner, "Pay the power bill", from_outside=True)
+    _record(owner, JOB_CALLS)
+    provider.keep_how = True
+    provider.script = [[("keep_skill", {"turn": 1, **SKILL, "steps": ["Use the app"]})]]
+    _review(db)
+    assert _results(provider)[0]["status"] == "not_kept"
+    assert (ls.get_skill(skill_id, person_id=owner.id, db_path=db) or {})["steps"] == SKILL["steps"]
 
 
 def test_a_skill_from_their_mailbox_is_left_out_of_a_chat_without_mail(db: Path, owner: Any,

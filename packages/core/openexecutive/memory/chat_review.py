@@ -801,9 +801,10 @@ def _job_turns(turns: list[sqlite3.Row], session: Any, person_id: int) -> set[in
 def _skills_block(
     person: Any, turns: list[sqlite3.Row], jobs: set[int], *, mail: bool, db_path: Path | None
 ) -> tuple[str, str]:
-    """The person's skills for the review, when it may keep one: their names,
-    and the text of the ones the JOB turns opened, so a fix starts from what
-    is kept. Those marked from outside (or kept from their mailbox, shown
+    """The person's skills for the review, when it may keep one: the names of
+    those kept from their own words (the others by number only), and the
+    text of the ones the JOB turns opened, so a fix starts from what is kept.
+    The opened ones marked from outside (or kept from their mailbox, shown
     only when this chat touched it too) are shown as untrusted, and their
     words are returned too, for the review to check like the replies'
     quoted words. ("", "") when none."""
@@ -813,17 +814,17 @@ def _skills_block(
     from openexecutive.orchestrator.content_trust import wrap_untrusted
 
     names = [n for i in sorted(jobs) for n in learned_skills.opened_in(turns[i - 1]["calls"])]
-    plain, outside_list = learned_skills.look_back_list(int(person.id), mail=mail, db_path=db_path)
+    lines, hidden = learned_skills.look_back_list(int(person.id), db_path=db_path)
     opened = learned_skills.opened_text(int(person.id), names, mail=mail, db_path=db_path)
-    block = f"THEIR SKILLS:\n{plain or ('none yet' if not outside_list else '')}"
-    if outside_list:
-        block += ("\n" if plain else "") + wrap_untrusted(outside_list, source="kept_skill")
+    block = f"THEIR SKILLS:\n{lines or ('none yet' if not hidden else '')}"
+    if hidden:
+        block += (("\n" if lines else "") + f"(and {hidden} more learned while reading outside text, "
+                  "not shown here; keep none of those again)")
     block += "\n\n"
     if opened:
         block += "SKILLS THE CHAT FOLLOWED, AS KEPT NOW:\n" + "\n\n".join(
             wrap_untrusted(text, source="kept_skill") if outside else text for text, outside in opened) + "\n\n"
-    outside_text = (f"\n{outside_list}" if outside_list else "") + "".join(
-        f"\n{text}" for text, outside in opened if outside)
+    outside_text = "".join(f"\n{text}" for text, outside in opened if outside)
     return block, outside_text
 
 
