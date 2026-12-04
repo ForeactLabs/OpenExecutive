@@ -60,39 +60,43 @@ export default function FoldCard({
   const number = count?.split(" ")[0];
   return (
     <section id={id} className="rounded-2xl border border-line bg-surface-elevated min-w-0 scroll-mt-20 overflow-hidden">
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={bodyId}
-        onClick={onToggle}
-        className="flex w-full items-center gap-3 sm:gap-4 px-4 sm:px-5 py-3.5 sm:py-4 text-left hover:bg-surface-overlay/60 transition-colors"
-      >
-        <span className={`flex h-9 w-9 flex-none items-center justify-center rounded-xl ${ICON_TONE[tone]}`} aria-hidden="true">
-          <Icon name={icon} size="w-5 h-5" />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-base font-semibold text-fg">{title}</span>
-          {summary && <span className="mt-0.5 block truncate text-sm text-fg-muted">{summary}</span>}
-        </span>
-        {flag && (
-          <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap ${FLAG_TONE[flag.tone ?? "amber"]}`}>
-            {flag.text}
+      {/* The disclosure pattern: the button sits in a heading, so the page
+          can still be read heading by heading. */}
+      <h2 className="m-0 text-base font-normal">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={bodyId}
+          onClick={onToggle}
+          className="flex w-full items-center gap-3 sm:gap-4 px-4 sm:px-5 py-3.5 sm:py-4 text-left hover:bg-surface-overlay/60 transition-colors"
+        >
+          <span className={`flex h-9 w-9 flex-none items-center justify-center rounded-xl ${ICON_TONE[tone]}`} aria-hidden="true">
+            <Icon name={icon} size="w-5 h-5" />
           </span>
-        )}
-        {count && (
-          <span
-            className={`shrink-0 rounded-full bg-surface-overlay px-2.5 py-0.5 text-xs font-semibold text-fg-muted whitespace-nowrap ${flag ? "hidden sm:inline" : ""}`}
-          >
-            <span className="sm:hidden">{number}</span>
-            <span className="hidden sm:inline">{count}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-base font-semibold text-fg">{title}</span>
+            {summary && <span className="mt-0.5 block truncate text-sm text-fg-muted">{summary}</span>}
           </span>
-        )}
-        <Icon
-          name="chevron-right"
-          size="w-4 h-4"
-          className={`flex-none text-fg-subtle transition-transform ${open ? "rotate-90" : ""}`}
-        />
-      </button>
+          {flag && (
+            <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap ${FLAG_TONE[flag.tone ?? "amber"]}`}>
+              {flag.text}
+            </span>
+          )}
+          {count && (
+            <span
+              className={`shrink-0 rounded-full bg-surface-overlay px-2.5 py-0.5 text-xs font-semibold text-fg-muted whitespace-nowrap ${flag ? "hidden sm:inline" : ""}`}
+            >
+              <span className="sm:hidden">{number}</span>
+              <span className="hidden sm:inline">{count}</span>
+            </span>
+          )}
+          <Icon
+            name="chevron-right"
+            size="w-4 h-4"
+            className={`flex-none text-fg-subtle transition-transform ${open ? "rotate-90" : ""}`}
+          />
+        </button>
+      </h2>
       {/* Kept mounted while folded: what it loaded (and anything opened
           inside it) stays, and aria-controls always names an element. */}
       <div id={bodyId} hidden={!open} className="border-t border-line px-4 sm:px-6 pb-5 pt-1">
