@@ -139,6 +139,8 @@ class _Card:
     person: str
     turn: str
     created_at: str
+    # The workflow run that passed it on (:func:`in_run`), "" otherwise.
+    run: str = ""
 
     @property
     def approve(self) -> bool:
@@ -313,6 +315,21 @@ def delivering_for(workflow: str) -> Iterator[None]:
         _delivering_for.reset(token)
 
 
+# The workflow run whose cards are being written (``scheduler.runner``,
+# ``workflows.resumer``): only a later run restates a card.
+_run: ContextVar[str] = ContextVar("one_card_workflow_run", default="")
+
+
+@contextlib.contextmanager
+def in_run(run_id: str) -> Iterator[None]:
+    """Cards written in the block come from workflow run ``run_id``."""
+    token = _run.set(str(run_id or ""))
+    try:
+        yield
+    finally:
+        _run.reset(token)
+
+
 def _running_workflow() -> str:
     """The outermost workflow this task is a step of, or whose run's message
     is being delivered; "" off a workflow."""
@@ -452,6 +469,10 @@ def _conn(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path), timeout=30)
     conn.row_factory = sqlite3.Row
     conn.executescript(_CREATE)
+    # Added later: the workflow run a card came from (:func:`in_run`).
+    if "run" not in {str(r["name"]) for r in conn.execute("PRAGMA table_info(card_topics)").fetchall()}:
+        with contextlib.suppress(sqlite3.OperationalError):  # another connection added it first
+            conn.execute("ALTER TABLE card_topics ADD COLUMN run TEXT NOT NULL DEFAULT ''")
     return conn
 
 
@@ -465,13 +486,13 @@ def _card(row: sqlite3.Row) -> _Card:
         headline=str(row["headline"] or ""), body=str(row["body"] or ""), needs=str(row["needs"] or ""),
         reader=str(row["reader"]), decision_id=row["decision_id"], step=str(row["step"] or ""),
         thread=str(row["thread"] or ""), person=str(row["person"] or ""), turn=str(row["turn"] or ""),
-        created_at=str(row["created_at"]),
+        created_at=str(row["created_at"]), run=str(row["run"] or ""),
     )
 
 
 _SELECT = (
     "SELECT a.id, a.source, a.status, a.headline, a.body, a.needs, t.reader, t.decision_id, t.step, "
-    "t.thread, t.person, t.turn, t.created_at FROM alerts a JOIN card_topics t ON t.alert_id = a.id "
+    "t.thread, t.person, t.turn, t.run, t.created_at FROM alerts a JOIN card_topics t ON t.alert_id = a.id "
 )
 
 
@@ -506,6 +527,9 @@ def _join(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
     if (
         not into.approve and _from_a_workflow(card) and card.thread == into.thread
         and not (card.turn and card.turn == into.turn)
+        # A later run: both runs known and different. A run's steps have no
+        # turn, so this is what keeps two messages of one run apart.
+        and bool(card.run) and bool(into.run) and card.run != into.run
         and _same_subject(card, into)
         and not (into.needs in asks and card.needs not in asks)
     ):
@@ -720,14 +744,15 @@ def _place(alert_id: int, db_path: Path | None) -> int:
     with contextlib.closing(_conn(path)) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
         conn.execute(
-            "INSERT OR REPLACE INTO card_topics (alert_id, reader, person, turn, thread, step, decision_id, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO card_topics "
+            "(alert_id, reader, person, turn, thread, step, decision_id, created_at, run) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 alert_id, _card_reader(row, tags), str(given.get("person") or "") or person_key(session),
                 "" if given.get("own_words") else _turn_id(),
                 _conversation(conn, str(given.get("thread") or "") or _turn_thread(session)),
                 str(given.get("step") or ""),
-                _decision_of(tags), _now(),
+                _decision_of(tags), _now(), _run.get(),
             ),
         )
         mine = conn.execute(_SELECT + "WHERE a.id = ?", (alert_id,)).fetchone()

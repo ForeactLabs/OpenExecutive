@@ -604,13 +604,16 @@ def test_an_email_watch_card_joins_the_card_of_its_mail_thread(mail_turn: Sessio
         current_session.reset(token)
 
 
-def _run(workflow: str, headline: str, *, severity: str = "medium", joins: int | None = None, **kw: Any) -> int:
-    """A message passed on by a run of ``workflow`` (a new session each run)."""
+def _run(
+    workflow: str, headline: str, *, severity: str = "medium", joins: int | None = None, run: str = "", **kw: Any,
+) -> int:
+    """A message passed on by a run of ``workflow`` (a new session each run;
+    its own run unless ``run`` names one)."""
     from openexecutive.workflows.chat_tools import in_workflow
 
     token = current_session.set(Session())
     try:
-        with in_workflow(workflow, None):
+        with one_card.in_run(run or f"run-{headline}"), in_workflow(workflow, None):
             thread = one_card.chat_conversation()
             with one_card.about(thread=thread, raised=True, joins=joins):
                 alert_id = alerts_store.insert_alert(
@@ -710,3 +713,13 @@ def test_a_later_run_keeps_what_joined_the_card_below_then() -> None:
     assert card.body.startswith("Kissimmee house Vrbo check blocked again body")
     assert "Then: " in card.body and "parking" in card.body
     assert one_card.restated(_get(later), card)
+
+
+def test_two_messages_from_one_scheduled_run_both_stay() -> None:
+    """A scheduled run's steps have no turn: the run keeps its two messages
+    apart from a restate."""
+    first = _run("Vrbo check", "Kissimmee house Vrbo booking confirmed for Dec 23", run="r1")
+    _run("Vrbo check", "Kissimmee house Vrbo booking: guest asks about parking", run="r1")
+    card = _get(first)
+    assert card.headline == "Kissimmee house Vrbo booking confirmed for Dec 23"
+    assert "Then: " in card.body and "parking" in card.body

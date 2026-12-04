@@ -1002,7 +1002,6 @@ def test_a_workflows_later_run_restates_its_card_without_telling_them_again(monk
     joins the card its last run left: an FYI shows as new without another
     notification; a run that asks something is told."""
     from openexecutive.alerts import dispatcher, one_card, pipeline
-    from openexecutive.audit.context import set_turn
 
     sent: list[int] = []
 
@@ -1016,7 +1015,7 @@ def test_a_workflows_later_run_restates_its_card_without_telling_them_again(monk
             source="executive", external_id=f"m-{turn}", subject=subject, body=f"{subject}.",
             routed_to_person_id=1, user="person:1", as_written=True, **kw,
         )
-        with set_turn(session_id=turn, turn_id=turn), one_card.delivering_for("Vrbo check"):
+        with one_card.in_run(turn), one_card.delivering_for("Vrbo check"):
             return asyncio.run(pipeline.evaluate_and_dispatch(event, db_path=db))[1]
 
     first = run("t1", "Kissimmee house Vrbo check blocked by a bot page")
