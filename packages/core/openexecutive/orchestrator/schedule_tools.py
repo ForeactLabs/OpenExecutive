@@ -17,6 +17,7 @@ wrapper here.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import contextlib
 import contextvars
@@ -2926,21 +2927,31 @@ async def handle_find_alerts(tool_input: dict[str, Any]) -> str:
         own = own_chat.readers(page)  # once for the page, not once per card
         return [a for a in page if visible_alert(a, viewer, own_chat_readers=own)]
 
+    def _pages() -> list[Any]:
+        found: list[Any] = []
+        seen: set[Any] = set()
+        for page_no in range(_FIND_ALERTS_MAX_PAGES):
+            page = alert_store.search_alerts(
+                query, limit=_FIND_ALERTS_PAGE, offset=page_no * _FIND_ALERTS_PAGE,
+                exclude_source=_ROSTER_SOURCE,
+            )
+            # A row written or removed between pages shifts the next page by
+            # one: never the same item twice.
+            for a in _theirs(page):
+                if a.id not in seen:
+                    seen.add(a.id)
+                    found.append(a)
+            if len(found) >= limit or len(page) < _FIND_ALERTS_PAGE:
+                break
+        return found
+
     matches: list[Any] = []
     if asking:
         # Paged: what this person may not see is filtered out, and must not
-        # push out older items they may. Bounded by _FIND_ALERTS_MAX_PAGES.
+        # push out older items they may. Bounded by _FIND_ALERTS_MAX_PAGES,
+        # and off the event loop (the reads are synchronous).
         try:
-            for page_no in range(_FIND_ALERTS_MAX_PAGES):
-                page = alert_store.search_alerts(
-                    query, limit=_FIND_ALERTS_PAGE, offset=page_no * _FIND_ALERTS_PAGE,
-                    exclude_source=_ROSTER_SOURCE,
-                )
-                # A row written or removed between pages shifts the next
-                # page by one: never the same item twice.
-                matches.extend(a for a in _theirs(page) if a.id not in {m.id for m in matches})
-                if len(matches) >= limit or len(page) < _FIND_ALERTS_PAGE:
-                    break
+            matches = await asyncio.to_thread(_pages)
         except Exception:
             logger.exception("find_alerts: search_alerts failed")
             return json.dumps({"error": "could not read the alerts store"})
