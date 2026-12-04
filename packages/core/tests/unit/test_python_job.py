@@ -170,7 +170,7 @@ def test_the_team_and_their_background_work_get_the_tool() -> None:
     for driven in ({"shared_chat": True}, {"others_spoke_last": True}, {"sender_off_team": True}):
         assert python_job.TOOL_NAME in principal_only_withheld(SimpleNamespace(unattended=True, **driven))
     assert chat_tools.label(python_job.TOOL_NAME) == chat_tools.USE
-    assert chat_tools.TIMEOUT_S[python_job.TOOL_NAME] > 900
+    assert chat_tools.TIMEOUT_S[python_job.TOOL_NAME] > python_job._runner_deadline_s(900)
     # No network, so a turn that read the owner's mail still works on its files.
     assert python_job.TOOL_NAME in MAIL_TOUCHED_ALLOWED_TOOLS
 

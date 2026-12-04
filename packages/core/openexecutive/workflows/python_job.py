@@ -901,6 +901,9 @@ async def _gather_files(
         )
         if isinstance(taken, str):
             return _err(taken)
+        clash = sorted(set(taken) & set(files))
+        if clash:  # input-safety
+            return _err(f"a work file and another input are both named {clash[0][:80]!r}; take one of them")
         files.update(taken)
     text_files = tool_input.get("text_files") or {}
     if not isinstance(text_files, dict):

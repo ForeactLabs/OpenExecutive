@@ -205,6 +205,8 @@ def take(owners: list[str], names: list[str], *, used_by: str, used_in: str) -> 
                 f"no file named {plain[:80]!r} in {where}"
                 + (f"; it has: {', '.join(here)}" if here else "; it is empty")
             )
+        if plain in out:  # input-safety
+            return f"two work files are both named {plain[:80]!r}; take one of them per job"
         out[plain] = path.read_bytes()
         used.setdefault(owner, []).append(plain)
     now = _now()

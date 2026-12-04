@@ -165,10 +165,12 @@ ACCESS: dict[str, tuple[str, str]] = {
 # now runs. Not offered for new steps.
 LEGACY_NAMES: dict[str, str] = {"oe__read_file": "read_document"}
 
-# A Python job may run up to PYTHON_JOB_BACKGROUND_TIMEOUT_S (at most 900 s)
-# on the job runner, plus the time to stream its files back.
+# A Python job may take as long as the job runner path allows it
+# (python_job._runner_deadline_s at the 900 s most a job runs: 900 + 180 s
+# margin + 800 s to stream 200 MB back on a slow link), plus a minute to keep
+# its files.
 TIMEOUT_S: dict[str, float] = {
-    "run_workflow": 900.0, "run_executive_research": 900.0, "run_python_job": 1020.0,
+    "run_workflow": 900.0, "run_executive_research": 900.0, "run_python_job": 1940.0,
 }
 MAX_DEPTH = 3
 

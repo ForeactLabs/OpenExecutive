@@ -67,6 +67,9 @@ def test_a_job_takes_only_from_the_folders_open_to_it() -> None:
     assert "no file named" in str(work_folder.take(["p2", "company"], ["company/../p1/secret.csv"], used_by="", used_in=""))
     assert "no file named" in str(work_folder.take(["p2", "company"], ["secret.csv"], used_by="", used_in=""))
     assert "no work folder" in str(work_folder.take([], ["secret.csv"], used_by="", used_in=""))
+    work_folder.keep("p2", {"data.csv": b"mine"}, made_by="", made_in="")
+    work_folder.keep("company", {"data.csv": b"team"}, made_by="", made_in="")
+    assert "both named" in str(work_folder.take(["p2", "company"], ["data.csv", "company/data.csv"], used_by="", used_in=""))
     assert "isn't open" in str(work_folder.take(["p2"], ["company/x"], used_by="", used_in=""))
     assert work_folder.path_of("p2", "../p1/secret.csv") is None
     assert "plain file name" in str(work_folder.keep("p2", {"../x": b""}, made_by="", made_in=""))
