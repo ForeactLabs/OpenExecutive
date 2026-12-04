@@ -297,7 +297,7 @@ def save_skill(person_id: int, draft: Draft, *, session_id: str = "", private: b
             _record(conn, skill_id, person_id, by=by, note=draft.note or "Learned how to do this.", before=None,
                     session_id=session_id)
         stale = [int(r["id"]) for r in conn.execute(
-            f"SELECT id FROM {TABLE} WHERE person_id = ? ORDER BY COALESCE(last_used_at, updated_at) DESC, "  # noqa: S608
+            f"SELECT id FROM {TABLE} WHERE person_id = ? ORDER BY MAX(COALESCE(last_used_at, ''), updated_at) DESC, "  # noqa: S608
             "id DESC LIMIT -1 OFFSET ?", (person_id, MAX_PER_PERSON))]
         for old in stale:
             conn.execute(f"DELETE FROM {TABLE} WHERE id = ?", (old,))  # noqa: S608
@@ -316,7 +316,7 @@ def list_skills(person_id: int, *, db_path: Path | None = None) -> list[dict[str
         try:
             rows = conn.execute(
                 f"SELECT * FROM {TABLE} WHERE person_id = ? "  # noqa: S608
-                "ORDER BY COALESCE(last_used_at, updated_at) DESC, id DESC LIMIT ?",
+                "ORDER BY MAX(COALESCE(last_used_at, ''), updated_at) DESC, id DESC LIMIT ?",
                 (person_id, MAX_PER_PERSON),
             ).fetchall()
         finally:
@@ -477,7 +477,7 @@ def skills_for(person_id: int | None, message: str, *, db_path: Path | None = No
         name = _stems(skill["name"])
         hits = len((name | _stems(skill["when_to_use"])) & asked)
         if hits >= need and (name & asked or hits >= 2):
-            scored.append((hits, str(skill["last_used_at"] or skill["updated_at"]), skill))
+            scored.append((hits, max(str(skill["last_used_at"] or ""), str(skill["updated_at"])), skill))
     scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
     return [s for _, _, s in scored[:MAX_SHOWN]]
 
@@ -485,10 +485,11 @@ def skills_for(person_id: int | None, message: str, *, db_path: Path | None = No
 def _offer_line(skill: dict[str, Any]) -> str:
     from openexecutive.utils.prompt_blocks import no_tags
 
-    # One learned on a turn that read outside text shows its name only: the
-    # rest is checked when it is opened (open_skill).
+    # One learned on a turn that read outside text shows a fixed label, since
+    # even its name may be outside words; all of it is checked when it is
+    # opened (open_skill).
     if skill.get("from_outside"):
-        return no_tags(f"{skill['name']} (id {skill['id']})")
+        return f"A way of doing this job, learned while reading outside text (id {skill['id']})"
     return no_tags(f"{skill['name']} (id {skill['id']}): {skill['when_to_use']}")
 
 
@@ -533,8 +534,9 @@ def _slug(name: str) -> str:
 
 def to_skill_md(skill: dict[str, Any]) -> str:
     """A skill as a ``SKILL.md`` in the open Agent Skills format."""
-    desc = skill["when_to_use"].replace('"', "'")
-    lines = ["---", f"name: {_slug(skill['name'])}", f'description: "{desc}"', "---", "",
+    # A JSON string is a valid YAML double-quoted scalar, escapes included.
+    desc = json.dumps(skill["when_to_use"], ensure_ascii=False)
+    lines = ["---", f"name: {_slug(skill['name'])}", f"description: {desc}", "---", "",
              f"# {skill['name']}", "", "## Steps", ""]
     lines += [f"{i}. {step}" for i, step in enumerate(skill["steps"], 1)]
     if skill["watch_out"]:

@@ -114,12 +114,32 @@ def test_dates_and_phone_numbers_are_not_secrets(step: str) -> None:
     assert ls.check_skill(_raw(steps=[step, "Then pay it"])) is not None, step
 
 
-def test_a_skill_from_outside_text_is_offered_by_name_only(own_turn: None) -> None:
+def test_a_skill_from_outside_text_is_offered_under_a_fixed_label(own_turn: None) -> None:
     draft = ls.check_skill(_raw(name="Pay the water bill", when_to_use="When the water bill comes in"))
     assert draft is not None
-    ls.save_skill(1, draft, from_outside=True)
+    sid = ls.save_skill(1, draft, from_outside=True)
     block = ls.build_skills_block(1, "pay the water bill", session=_session())
-    assert "Pay the water bill (id " in block and "When the water bill comes in" not in block
+    assert f"learned while reading outside text (id {sid})" in block
+    assert "Pay the water bill" not in block and "When the water bill comes in" not in block
+
+
+def test_a_skill_changed_lately_outranks_one_only_used_earlier() -> None:
+    a = _save(name="Pay the power bill")
+    ls.record_use(a, person_id=1)
+    b = _save(name="Book the team lunch")
+    edited = ls.edit_skill(a, person_id=1, changes={"check": "Nothing is due"})
+    assert edited is not None
+    # A's edit is newer than B's save, so A is listed first.
+    assert [s["id"] for s in ls.list_skills(1)][:2] == [a, b]
+
+
+def test_the_skill_md_description_survives_a_backslash() -> None:
+    import yaml
+
+    md = ls.to_skill_md({"name": "Save reports", "when_to_use": 'When asked to save to the shared\\reports "folder"',
+                         "steps": ["Open the share"], "watch_out": [], "check": ""})
+    front = yaml.safe_load(md.split("---")[1])
+    assert front["description"] == 'When asked to save to the shared\\reports "folder"'
 
 
 def test_editing_a_removed_skill_finds_nothing() -> None:
