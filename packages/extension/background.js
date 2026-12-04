@@ -8,7 +8,7 @@
 // its buttons); never acts on the browser's own pages or the extension
 // stores.
 
-importScripts("site-rules.js", "shared.js");
+importScripts("site-rules.js", "shared.js", "psl.js");
 const OE = globalThis.OE;
 
 // The popup's sites and any set by the browser's administrator (``OE.connectedOrigins``).
@@ -1096,46 +1096,43 @@ function hostOf(url) {
   }
 }
 
-// Hosts where anyone gets their own subdomain: under these, each subdomain
-// is its own site ("myapp.github.io" and "other.github.io" are two owners).
-const SHARED_HOSTS = [
-  "github.io", "gitlab.io", "bitbucket.io", "vercel.app", "now.sh", "netlify.app", "pages.dev", "workers.dev",
-  "web.app", "firebaseapp.com", "appspot.com", "cloudfunctions.net", "run.app", "herokuapp.com", "onrender.com",
-  "fly.dev", "railway.app", "deno.dev", "glitch.me", "repl.co", "replit.app", "surge.sh", "blogspot.com",
-  "wordpress.com", "tumblr.com", "substack.com", "wixsite.com", "weebly.com", "squarespace.com", "webflow.io",
-  "framer.app", "carrd.co", "notion.site", "myshopify.com", "godaddysites.com", "azurewebsites.net",
-  "azurestaticapps.net", "cloudapp.net", "trafficmanager.net", "blob.core.windows.net", "cloudfront.net",
-  "s3.amazonaws.com", "amazonaws.com", "amplifyapp.com", "elasticbeanstalk.com", "ondigitalocean.app",
-  "digitaloceanspaces.com", "ngrok.io", "ngrok-free.app", "ngrok.app", "loca.lt", "translate.goog",
-  "googleusercontent.com", "sharepoint.com", "my.salesforce.com", "force.com", "zendesk.com", "freshdesk.com",
-  "readthedocs.io", "gitbook.io", "statuspage.io", "typeform.com", "jotform.com", "hubspotpagebuilder.com",
-  "pantheonsite.io", "wpengine.com", "wpenginepowered.com", "azureedge.net", "azurefd.net", "kinsta.cloud",
-  "pythonanywhere.com", "us.com", "eu.org", "uk.com", "eu.com", "cn.com", "de.com", "jpn.com", "br.com", "ru.com",
-  "sa.com", "za.com", "gb.com", "gb.net", "uk.net", "us.org", "jp.net", "hf.space", "streamlit.app", "github.dev", "neocities.org",
-  "trycloudflare.com", "lovable.app", "replit.dev", "fastly.net", "edgekey.net", "akamaized.net", "b-cdn.net", "netlify.com", "web.core.windows.net",
-];
+// The Public Suffix List (psl.js): endings anyone can register a name under,
+// country ones ("co.uk", "gob.mx") and hosts where anyone gets their own
+// subdomain ("github.io", "s3.amazonaws.com").
+const PSL = (() => {
+  const plain = new Set();
+  const wild = new Set();
+  const except = new Set();
+  for (const rule of String(globalThis.OE_PSL || "").split(" ")) {
+    if (rule.startsWith("!")) except.add(rule.slice(1));
+    else if (rule.startsWith("*.")) wild.add(rule.slice(2));
+    else if (rule) plain.add(rule);
+  }
+  return { plain, wild, except };
+})();
 
-/** A host's own site: its last two labels, three under a country's
- * "co.", "com." and the like ("disney.go.com" -> "go.com",
- * "shop.example.co.uk" -> "example.co.uk"), and one label past a host where
- * anyone gets a subdomain ("myapp.github.io"). */
+/** How many of a host's last labels are a public ending (at least one). */
+function suffixLabels(parts) {
+  for (let i = 0; i < parts.length; i++) {
+    const rest = parts.slice(i).join(".");
+    if (PSL.except.has(rest)) return parts.length - i - 1;
+    if (i > 0 && PSL.wild.has(rest)) return parts.length - i + 1;
+    if (PSL.plain.has(rest)) return parts.length - i;
+  }
+  return 1;
+}
+
+/** A host's own site: its public ending and one label more
+ * ("disney.go.com" -> "go.com", "shop.example.co.uk" -> "example.co.uk",
+ * "login.myapp.github.io" -> "myapp.github.io"); "" for an ending itself. */
 function siteOf(host) {
   const h = String(host || "").toLowerCase().replace(/\.$/, "");
   // An address, not a name (192.168.0.5, [::1]): only the very same one.
   if (h.includes(":") || /^[0-9.]+$/.test(h)) return h;
   const parts = h.split(".").filter(Boolean);
-  const shared = SHARED_HOSTS.filter((x) => h === x || h.endsWith(`.${x}`)).sort((a, b) => b.length - a.length)[0];
-  if (shared) {
-    const keep = shared.split(".").length + 1;
-    return parts.length < keep ? "" : parts.slice(-keep).join(".");
-  }
-  if (parts.length <= 2) return parts.join(".");
-  // Under a country's ending, a short second label is taken as the
-  // country's own (co.uk, me.uk, ltd.uk, nhs.uk, gob.mx, go.jp, ind.in):
-  // when unsure, two hosts count as two owners, never one.
-  const sld = parts[parts.length - 2];
-  const cc = parts[parts.length - 1].length === 2 && sld.length <= 4;
-  return parts.slice(cc ? -3 : -2).join(".");
+  if (parts.length < 2) return parts.join(".");
+  const keep = suffixLabels(parts) + 1;
+  return parts.length < keep ? "" : parts.slice(-keep).join(".");
 }
 
 /** Whether a frame is the page's own site's (a sign-in box Disney embeds

@@ -493,6 +493,7 @@ function fakeBrowser() {
   const sandbox = { URL, chrome, setTimeout, clearTimeout, console, importScripts: () => {
     vm.runInContext(rules, sandbox);
     vm.runInContext(src, sandbox);
+    vm.runInContext(readFileSync(new URL("../../extension/psl.js", import.meta.url), "utf8"), sandbox);
   } };
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
@@ -664,7 +665,7 @@ test("every script list loads site-rules.js before shared.js", () => {
   const read = (f) => readFileSync(new URL(`../../extension/${f}`, import.meta.url), "utf8");
   const manifest = JSON.parse(read("manifest.json"));
   assert.deepEqual(manifest.content_scripts[0].js, ["site-rules.js", "shared.js", "content.js"]);
-  assert.match(read("background.js"), /importScripts\("site-rules\.js", "shared\.js"\)/);
+  assert.match(read("background.js"), /importScripts\("site-rules\.js", "shared\.js", "psl\.js"\)/);
   for (const f of ["background.js", "popup.js"]) {
     assert.doesNotMatch(read(f), /files: \["shared\.js"/, f);
   }
@@ -694,7 +695,7 @@ test("the build stamps your name and version and ships every file", async () => 
   const done = build({ ...options(["--out", out, "--zip"], {}), version: "9.9.9" });
   const shipped = readdirSync(out).sort();
   const source = readdirSync(new URL("../../extension/", import.meta.url))
-    .filter((f) => !["build.mjs", ".gitignore", "README.md"].includes(f))
+    .filter((f) => !["build.mjs", "make-psl.mjs", ".gitignore", "README.md"].includes(f))
     .sort();
   assert.deepEqual(shipped, source);
   assert.equal(JSON.parse(readFileSync(join(out, "manifest.json"), "utf8")).version, "9.9.9");
@@ -1500,7 +1501,11 @@ test("a frame inside the page is read and acted on through its own numbers, neve
   assert.equal((background.match(/const got = await Promise.all\(/g) || []).length, 3, "frames are asked all at once");
   const formFn = background.slice(background.indexOf("async function handoverForm"), background.indexOf("async function finishHandover"));
   assert.ok(formFn.indexOf("!sameOwner(frame.url, tab.url)") > 0 && formFn.indexOf("!sameOwner(frame.url, tab.url)") < formFn.indexOf("sendToFrame("));
-  const siteOf = new Function(`${background.slice(background.indexOf("const SHARED_HOSTS"), background.indexOf("/** Whether a frame is"))}; return siteOf;`)();
+  const psl = readFileSync(new URL("../../extension/psl.js", import.meta.url), "utf8");
+  const siteBox = { globalThis: {} };
+  siteBox.globalThis = siteBox;
+  vm.runInNewContext(`${psl}; ${background.slice(background.indexOf("const PSL = "), background.indexOf("/** Whether a frame is"))}; globalThis.siteOf = siteOf;`, siteBox);
+  const { siteOf } = siteBox;
   // Where anyone gets a subdomain, each subdomain is its own owner.
   assert.notEqual(siteOf("myapp.github.io"), siteOf("attacker.github.io"));
   assert.notEqual(siteOf("a.vercel.app"), siteOf("b.vercel.app"));
@@ -1510,7 +1515,7 @@ test("a frame inside the page is read and acted on through its own numbers, neve
   // An address is only ever the very same address.
   assert.notEqual(siteOf("192.168.0.5"), siteOf("10.20.0.5"));
   assert.equal(siteOf("10.20.0.5"), "10.20.0.5");
-  assert.notEqual(siteOf("a.wpengine.com"), siteOf("b.wpengine.com"));
+  assert.notEqual(siteOf("a.wpenginepowered.com"), siteOf("b.wpenginepowered.com"));
   assert.notEqual(siteOf("victim.me.uk"), siteOf("evil.me.uk"));
   assert.notEqual(siteOf("trust-a.nhs.uk"), siteOf("trust-b.nhs.uk"));
   assert.notEqual(siteOf("x.gob.mx"), siteOf("y.gob.mx"));
@@ -1521,6 +1526,16 @@ test("a frame inside the page is read and acted on through its own numbers, neve
   assert.equal(siteOf("shop.example.co.uk"), "example.co.uk");
   assert.notEqual(siteOf("a.co.uk"), siteOf("b.co.uk"));
   assert.notEqual(siteOf("shop.example.com"), siteOf("widget.example.net"));
+  // The whole Public Suffix List, not a guess: long country endings,
+  // wildcards and their exceptions.
+  assert.notEqual(siteOf("a.school.nz"), siteOf("b.school.nz"));
+  assert.notEqual(siteOf("a.tokyo.jp"), siteOf("b.tokyo.jp"));
+  assert.equal(siteOf("www.city.kawasaki.jp"), "city.kawasaki.jp");
+  assert.equal(siteOf("x.y.ck"), "x.y.ck");
+  assert.equal(siteOf("a.www.ck"), "www.ck");
+  assert.equal(siteOf("shop.example.com.au"), "example.com.au");
+  assert.equal(siteOf("bücher.example.de"), "example.de");
+  assert.equal(siteOf("login.shop.localhost"), "shop.localhost");
   // Injected now, not once a page that keeps loading is idle.
   assert.ok(!/executeScript\(\{ target: \{ tabId \}, files: PAGE_FILES \}\)/.test(background));
 });
