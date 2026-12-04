@@ -257,7 +257,11 @@ def take(
         if plain in found:  # input-safety
             return f"two work files are both named {plain[:80]!r}; take one of them per job"
         found[plain] = (owner, path)
-    if max_bytes is not None and sum(p.stat().st_size for _, p in found.values()) > max_bytes:  # input-safety
+    try:
+        total = sum(p.stat().st_size for _, p in found.values())
+    except OSError:
+        return "a work file was removed just now; check the work folder and try again"
+    if max_bytes is not None and total > max_bytes:  # input-safety
         return (
             f"those work files come to more than a job can take in ({max_bytes // 2**20} MB left); "
             "take fewer or smaller ones"
