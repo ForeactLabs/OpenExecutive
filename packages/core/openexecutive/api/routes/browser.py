@@ -237,6 +237,9 @@ async def hand_over(handover_id: str, request: Request) -> dict[str, bool]:
 # The chat's sign-in form: at most this many boxes, each answer this long.
 SIGN_IN_FIELDS = 6
 SIGN_IN_VALUE_CHARS = 300
+# The page sends labels squeezed to 60 characters plus "…"; kept whole, so
+# the fill matches them again.
+SIGN_IN_LABEL_CHARS = 80
 SIGN_IN_KINDS = frozenset({"email", "phone", "password", "code", "text"})
 MAX_FILL_BODY = 8_000
 FORM_TIMEOUT_S = 15.0
@@ -252,7 +255,7 @@ def _form_fields(raw: Any, *, values: bool) -> list[dict[str, Any]]:
         ref, kind, label = item.get("ref"), item.get("kind"), item.get("label")
         if not isinstance(ref, int) or isinstance(ref, bool) or kind not in SIGN_IN_KINDS:
             continue
-        field: dict[str, Any] = {"ref": ref, "kind": kind, "label": label[:60] if isinstance(label, str) else ""}
+        field: dict[str, Any] = {"ref": ref, "kind": kind, "label": label[:SIGN_IN_LABEL_CHARS] if isinstance(label, str) else ""}
         if values:
             value = item.get("value")
             if not isinstance(value, str) or not value or len(value) > SIGN_IN_VALUE_CHARS:

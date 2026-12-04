@@ -733,6 +733,27 @@ def test_the_chats_sign_in_form_reads_and_fills_only_its_own_open_hand_over(
     # What was typed is never in the answer.
     assert "dana@example.com" not in filled.text
 
+
+def test_a_long_sign_in_label_comes_back_whole_so_the_fill_matches_it(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid = client.pid  # type: ignore[attr-defined]
+    long_label = "Email address or mobile phone number associated with your a" + "\u2026"
+    sent: list[dict[str, Any]] = []
+
+    async def extension(person_id: int, action: str, args: dict[str, Any], **_: Any) -> dict[str, Any]:
+        sent.append(args)
+        if action == "signin_fields":
+            return {"ok": True, "url": "https://example.com/", "fields": [{"ref": 1, "label": long_label, "kind": "email"}]}
+        return {"ok": True, "done": True, "filled": 1}
+
+    monkeypatch.setattr(browser_relay, "run", extension)
+    handover = browser_handover.start(pid, "sign in")
+    field = client.get(f"/browser/hand-over/{handover.id}/fields").json()["fields"][0]
+    assert field["label"] == long_label
+    client.post(f"/browser/hand-over/{handover.id}/fill", json={"site": "example.com", "fields": [{**field, "value": "x@y.z"}]})
+    assert sent[-1]["fields"][0]["label"] == long_label
+
     # Nothing to type, or someone else's, or one that finished: nothing is sent.
     before = len(sent)
     assert client.post(f"/browser/hand-over/{handover.id}/fill", json={"site": "vrbo.com", "fields": []}).status_code == 422
