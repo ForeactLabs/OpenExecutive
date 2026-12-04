@@ -752,6 +752,9 @@ def test_another_matter_keeps_its_card(older: str, newer: str) -> None:
         ("Rental watch: invoice 1042 overdue", "Rental watch: invoice 1043 overdue"),
         ("Rent payment overdue for Unit 4B", "Rent payment overdue for Unit 7C"),
         ("Rent payment overdue for unit 4b", "Rent payment overdue for unit 7c"),
+        ("Room 12 heater broken", "Room 14 heater broken"),
+        ("Shipment for order 88 delayed", "Shipment for order 92 delayed"),
+        ("Tenant at 12 Oak St late on rent", "Tenant at 14 Oak St late on rent"),
     ],
 )
 @pytest.mark.parametrize("opened", [True, False])
@@ -828,6 +831,9 @@ def test_a_new_number_on_the_same_matter_tells_them() -> None:
         ("Kissimmee house inbox check blocked at 3/5 attempts", "Kissimmee house inbox check blocked at 4/5 attempts"),
         ("Vrbo check: booking declined 3 times overnight", "Vrbo check: booking declined 4 times overnight"),
         ("Kissimmee house Vrbo check blocked at 3pm", "Kissimmee house Vrbo check blocked at 4pm"),
+        ("Kissimmee house Vrbo check blocked at 10:30", "Kissimmee house Vrbo check blocked at 11:30"),
+        ("Kissimmee house Vrbo check blocked, 2 attempts", "Kissimmee house Vrbo check blocked, 3 attempts"),
+        ("Kissimmee house Vrbo check 80% blocked", "Kissimmee house Vrbo check 90% blocked"),
         ("Kissimmee house Vrbo check blocked on the 3rd try", "Kissimmee house Vrbo check blocked on the 4th try"),
     ],
 )

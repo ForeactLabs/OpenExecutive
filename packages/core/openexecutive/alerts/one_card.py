@@ -382,15 +382,23 @@ _NEGATIONS = frozenset({"no", "not", "never", "none", "nor", "off", "cannot", "w
 _NT = re.compile(r"n[\'\u2019]t\b")
 
 
-# Letters and digits together name a thing ("Unit 4B", "SKU A12"), however
-# short; a time ("3pm") or an ordinal ("4th attempt") changes run to run.
-_LABEL = re.compile(r"(?=.*[a-z])(?=.*\d)(?!\d+(?:am|pm|st|nd|rd|th)$)[a-z0-9]+")
+# A number names a thing ("Room 12", "order 88", "Unit 4B", "Invoice 1042"),
+# except where it is a time, a count or a share, which change run to run
+# ("at 3 PM", "10:30", "blocked 4 times", "4/5 attempts", "3rd try", "80%");
+# a date is weighed on its own (:func:`_dates`).
+_NOT_A_NAME = re.compile(
+    r"\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b|\b\d{1,2}:\d{2}\b|\b\d+\s*/\s*\d+\b|\b\d+\s*%"
+    r"|\b\d+(?:st|nd|rd|th)\b"
+    r"|\b\d+\s+(?:x|times?|attempts?|tries|try|retries|errors?|failures?|seconds?|secs?|minutes?|mins?"
+    r"|hours?|hrs?|days?|weeks?|months?|years?|runs?|checks?)\b"
+)
 
 
 def _subject_words(text: str, workflow: set[str]) -> set[str]:
+    text = _NOT_A_NAME.sub(" ", _DATE.sub(" ", _NT.sub(" not", text.lower())))
     return {
-        w for w in _WORD.findall(_NT.sub(" not", text.lower()))
-        if w in _NEGATIONS or _LABEL.fullmatch(w) or (len(w) > 3 and w not in _FILLER and w not in workflow)
+        w for w in _WORD.findall(text)
+        if w in _NEGATIONS or any(c.isdigit() for c in w) or (len(w) > 3 and w not in _FILLER and w not in workflow)
     }
 
 
