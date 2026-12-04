@@ -68,8 +68,15 @@ def _as_document(name: str, text: str) -> str:
     description = ""
     match = _FRONTMATTER.match(text)
     if match:
-        found = _TITLE.search(match.group(1))
-        description = found.group(1).strip().strip("'\"") if found else ""
+        try:
+            meta = yaml.safe_load(match.group(1))
+        except yaml.YAMLError:
+            meta = None
+        if isinstance(meta, dict) and isinstance(meta.get("description"), str):
+            description = " ".join(meta["description"].split())
+        else:
+            found = _TITLE.search(match.group(1))
+            description = found.group(1).strip().strip("'\"") if found else ""
         text = text[match.end():]
     text = text.strip()
     if not text.startswith("# "):
@@ -111,8 +118,6 @@ def move_company_playbooks(company_dir: Path) -> list[Path]:
     docs_dir = company_dir / "docs"
     docs_dir.mkdir(parents=True, exist_ok=True)
 
-    from openexecutive.workflows.guides import guide_path
-
     record = read_record(docs_dir)
     record["hidden"] = sorted(set(record["hidden"]) | set(_hidden_names(skills_dir)))
     written: list[Path] = []
@@ -126,10 +131,9 @@ def move_company_playbooks(company_dir: Path) -> list[Path]:
             target, already = _target(docs_dir, path.stem, document)
             if not already:
                 target.write_text(document, encoding="utf-8")
-            if guide_path(path.stem) is not None:
-                # The company's own version of a shipped guide: its workflows
-                # keep following this one.
-                record["followed"][path.stem] = target.name
+            # Workflows that followed it (a built-in's guide the company had
+            # changed, or a custom step naming its own) keep following this.
+            record["followed"][path.stem] = target.name
             path.unlink()
             written.append(target)
         except Exception:

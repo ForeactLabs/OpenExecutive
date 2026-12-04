@@ -319,8 +319,12 @@ def test_a_company_keeps_following_its_own_or_hidden_playbook(
     assert guides.load_guide("weekly-review") == ""
     # A shipped guide the company never touched is still the shipped one.
     assert guides.load_guide("role-scorecard").startswith("# Role Scorecard")
-    # Its own playbook is a document, not a guide.
-    assert rp.read_record(company / "docs")["followed"] == {"board-prep-deck": "board-prep-deck.md"}
+    # Every moved playbook is recorded, so a saved step naming it still follows it.
+    assert rp.read_record(company / "docs")["followed"] == {
+        "board-prep-deck": "board-prep-deck.md",
+        "our-own": "our-own.md",
+    }
+    assert guides.load_guide("our-own") == "# Ours"
 
     # Deleting the moved document brings the shipped guide back.
     (company / "docs" / "board-prep-deck.md").unlink()
@@ -339,4 +343,34 @@ def test_a_playbook_that_cannot_be_removed_is_not_copied_again(
     monkeypatch.setattr(Path, "unlink", stuck)
     for _ in range(3):
         rp.move_company_playbooks(company)
-    assert sorted(p.name for p in (company / "docs").iterdir()) == ["a.md"]
+    assert sorted(p.name for p in (company / "docs").iterdir()) == [rp.RECORD_NAME, "a.md"]
+
+
+def test_a_wrapped_description_is_kept_whole() -> None:
+    text = (
+        "---\nname: sales-qbr\ndescription: 'How we run the quarterly business review with enterprise customers:\n"
+        "  pre-read, exec sponsor prep'\nwhen_to_use: w\ncategory: sales\n---\n\nSteps.\n"
+    )
+    assert rp._as_document("sales-qbr", text) == (
+        "# Sales qbr\n\nHow we run the quarterly business review with enterprise customers: "
+        "pre-read, exec sponsor prep\n\nSteps.\n"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_saved_step_keeps_following_the_companys_own_playbook(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    import openexecutive.config as config
+
+    company = tmp_path / "company"
+    monkeypatch.setattr(
+        config, "get_settings", lambda: SimpleNamespace(company_profile_path=company / "profile.yaml")
+    )
+    _write(company / "skills" / "sales" / "our-own-thing.md", "# Our QBR\n\nPre-read first.\n")
+    rp.move_company_playbooks(company)
+    calls, events = await _run_dyn(monkeypatch, "our-own-thing")
+    assert calls[0]["query"] == "Analyze pricing.\n\nFollow this guide:\n\n# Our QBR\n\nPre-read first."
+    assert not [e for e in events if e.type == "progress"]

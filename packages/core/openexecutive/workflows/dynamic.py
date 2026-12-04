@@ -68,7 +68,7 @@ from openexecutive.workflows.dynamic_models import (
     SpecialistStepSpec,
     SynthesisStepSpec,
 )
-from openexecutive.workflows.guides import guide_clause, guide_path, load_guide
+from openexecutive.workflows.guides import guide_clause, load_guide
 from openexecutive.workflows.tool_catalog import unavailable_step_tools
 from openexecutive.workflows.wait_for_human import (
     CONTINUE_DECISIONS,
@@ -707,9 +707,10 @@ class DynamicWorkflow(Workflow):
                 try:
                     goal = _render(step.goal, values)
                     # Only a definition saved before playbooks were retired
-                    # names one; a shipped guide of that name is still followed.
-                    guide = step.playbook if guide_path(step.playbook) else ""
-                    goal += guide_clause(load_guide(guide) if guide else "", "Follow this guide")
+                    # names one: a shipped guide, or the company's own playbook
+                    # (moved into its documents), is still followed.
+                    guide = load_guide(step.playbook) if step.playbook else ""
+                    goal += guide_clause(guide, "Follow this guide")
                     rag = ""
                     if step.rag_query:
                         rag = retrieve(

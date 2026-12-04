@@ -1929,8 +1929,9 @@ knowledge:
 
     Custom workflows saved before the retirement keep
     SpecialistStepSpec.playbook (no longer offered or validated): a name that
-    is a shipped guide is still followed (appended AFTER {field} rendering);
-    any other name emits a `progress` event and the step runs on its goal.
+    is a shipped guide or one of the company's moved playbooks is still
+    followed through load_guide (appended AFTER {field} rendering); any other
+    name emits a `progress` event and the step runs on its goal.
 
     A company's own playbooks (company/skills/**.md, customized copies
     included) move once into company/docs/ as ordinary documents
@@ -1940,8 +1941,8 @@ knowledge:
     restore. company/skills/ is removed once empty and the old `skills`
     Chroma collection is dropped; a file that can't move is retried next boot.
     The move also writes company/docs/.retired-playbooks.json: {followed:
-    {guide name: moved document} for the company's own copies of shipped
-    guides, hidden: the built-ins it had hidden}. load_guide reads it first,
+    {playbook name: moved document} for every moved playbook, hidden: the
+    built-ins it had hidden}. load_guide reads it first,
     so a workflow keeps following the company's version ("" for a hidden
     one) and falls back to the shipped guide once that document is deleted.
   collections:

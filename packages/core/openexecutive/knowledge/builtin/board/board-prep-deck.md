@@ -2,7 +2,7 @@
 
 A board deck is not a status update. It is a structured artifact that lets the board efficiently exercise oversight, contribute strategic input, and make required decisions. Most decks fail because they substitute information density for clarity.
 
-(See also `board/board_communication.md` for general principles and `skills/board/board-update-memo.md` for the monthly written update.)
+(See also `board/board_communication.md` for general principles and `board/board-update-memo.md` for the monthly written update.)
 
 ## Inputs to gather first
 
