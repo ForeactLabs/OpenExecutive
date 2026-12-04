@@ -26,8 +26,11 @@ from openexecutive.orchestrator.session import Session
 from openexecutive.people import registry as people_registry
 from openexecutive.people import store as people_store
 
-# The turn runs after the skill was kept, as it would.
-NOW = datetime.now(UTC) + timedelta(minutes=1)
+
+def _turn_time() -> datetime:
+    """When a test's turn runs: just after its skill was kept, as it would
+    (taken when the test runs, not at import, which can be minutes earlier)."""
+    return datetime.now(UTC) + timedelta(seconds=1)
 SKILL = {"name": "Pay the power bill", "when_to_use": "When asked to pay the power bill",
          "steps": ["Open the power company site", "Go to Billing", "Pay from checking"]}
 
@@ -178,9 +181,10 @@ def test_the_look_back_counts_a_turn_that_opened_the_skill(db: Path, owner: Any,
     skill = _skill(db, owner.id, skill_id)
     opened = json.dumps({"status": "ok", "name": skill["name"], "skill": ls.render_skill(skill)})
     session = Session(session_id="s-1", from_web_chat=True, caller_person_id=owner.id, web_caller_signed_in=True)
+    turn = _turn_time()
     assert cr.record_turn("Can you pay the power bill for me please", "Done, it is paid.", session=session,
-                          person_id=owner.id, calls=[("open_skill", opened)], now=NOW) is not None
-    asyncio.run(cr.run_scheduled("s-1", NOW + timedelta(hours=1), db_path=db))
+                          person_id=owner.id, calls=[("open_skill", opened)], now=turn) is not None
+    asyncio.run(cr.run_scheduled("s-1", turn + timedelta(hours=1), db_path=db))
     import sqlite3
 
     conn = sqlite3.connect(db)
@@ -222,9 +226,10 @@ def test_the_miss_that_sets_it_aside_can_still_fix_it(db: Path, owner: Any, monk
     skill = _skill(db, owner.id, skill_id)
     opened = json.dumps({"status": "ok", "name": skill["name"], "skill": ls.render_skill(skill)})
     session = Session(session_id="s-1", from_web_chat=True, caller_person_id=owner.id, web_caller_signed_in=True)
+    turn = _turn_time()
     assert cr.record_turn("Can you pay the power bill for me please", "I couldn't find the pay button.",
-                          session=session, person_id=owner.id, calls=[("open_skill", opened)], now=NOW) is not None
-    asyncio.run(cr.run_scheduled("s-1", NOW + timedelta(hours=1), db_path=db))
+                          session=session, person_id=owner.id, calls=[("open_skill", opened)], now=turn) is not None
+    asyncio.run(cr.run_scheduled("s-1", turn + timedelta(hours=1), db_path=db))
     # The grade set it aside (the fifth, three misses); the fixing pass still
     # saw the steps it followed, and its fix brought it back.
     assert fake.fix_prompts and "Go to Billing" in fake.fix_prompts[0]
