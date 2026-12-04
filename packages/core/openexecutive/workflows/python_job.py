@@ -902,6 +902,7 @@ async def _gather_files(
         where = work_folder.here()
         taken = await asyncio.to_thread(
             work_folder.take, list(where.readable), [str(n) for n in work_names], used_by=where.by, used_in=where.where,
+            max_bytes=max(0, _MAX_INPUT_BYTES - sum(map(len, files.values()))),
         )
         if isinstance(taken, str):
             return _err(taken)

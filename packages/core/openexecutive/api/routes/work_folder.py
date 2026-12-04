@@ -41,6 +41,23 @@ def _plain(name: str) -> str:
     return f"{stem[: 110 - len(ext)]}{dot}{ext}"
 
 
+def _plain_names(files: dict[str, bytes]) -> dict[str, bytes]:
+    """``files`` under work folder names (``_plain``), two that shorten to
+    the same name kept apart as "name (2)"."""
+    out: dict[str, bytes] = {}
+    for raw, data in files.items():
+        name = _plain(raw)
+        stem, dot, ext = name.rpartition(".")
+        if not dot:
+            stem, ext = name, ""
+        n = 2
+        while name in out:
+            name = f"{stem[:100]} ({n}){dot}{ext}"
+            n += 1
+        out[name] = data
+    return out
+
+
 def _owner(request: Request, scope: str) -> str | None:
     """The folder ``scope`` names for the caller, or None (no such folder)."""
     mine = work_folder.caller_owner(request)
@@ -84,14 +101,15 @@ async def download_work_file(scope: str, name: str, request: Request) -> FileRes
 
 @router.delete("/work-folder/{scope}/{name}")
 async def remove_work_file(scope: str, name: str, request: Request) -> dict[str, bool]:
-    owner = await asyncio.to_thread(_owner, request, scope)
+    by = await asyncio.to_thread(work_folder.caller_owner, request)
+    owner = by if scope == "yours" else work_folder.COMPANY if scope == "company" and by else None
     if not owner or not await asyncio.to_thread(work_folder.remove, owner, name):
         raise HTTPException(status_code=404, detail="No such file.")
     from openexecutive.audit import log_event
 
     await asyncio.to_thread(
         log_event, "work_folder_remove", f"Removed {name} from the {scope} work folder",
-        details={"scope": scope, "name": name, "by": owner if scope == "yours" else work_folder.caller_owner(request)},
+        details={"scope": scope, "name": name, "by": by},
     )
     return {"removed": True}
 
@@ -117,7 +135,7 @@ async def add_work_files(
         uploads.append((upload.filename or "file", body))
     # Two files of the same name in one go are both kept, the second as "name (2)".
     kept = await asyncio.to_thread(
-        work_folder.keep, owner, {_plain(n): b for n, b in collect(uploads).items()},
+        work_folder.keep, owner, _plain_names(collect(uploads)),
         made_by="you", made_in="added by hand",
     )
     if isinstance(kept, str):  # input-safety

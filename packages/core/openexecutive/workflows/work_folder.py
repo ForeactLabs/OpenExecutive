@@ -209,14 +209,16 @@ def keep(
     return sorted(files)
 
 
-def take(owners: list[str], names: list[str], *, used_by: str, used_in: str) -> Taken | str:
+def take(
+    owners: list[str], names: list[str], *, used_by: str, used_in: str, max_bytes: int | None = None,
+) -> Taken | str:
     """Read ``names`` for a job: a plain name from the first of ``owners`` (the
     person's own folder), ``company/<name>`` from the company folder. Marks
-    each as used. Returns the files with where they came from, or an error
-    for the model."""
-    out: dict[str, bytes] = {}
+    each as used. ``max_bytes``: the room left for the job's inputs, checked
+    before anything is read. Returns the files with where they came from, or
+    an error for the model."""
+    found: dict[str, tuple[str, Path]] = {}
     from_mail = from_outside = False
-    used: dict[str, list[str]] = {}
     for raw in names:
         name = str(raw)
         if name.startswith(COMPANY_PREFIX):
@@ -236,8 +238,17 @@ def take(owners: list[str], names: list[str], *, used_by: str, used_in: str) -> 
                 f"no file named {plain[:80]!r} in {where}"
                 + (f"; it has: {', '.join(here)}" if here else "; it is empty")
             )
-        if plain in out:  # input-safety
+        if plain in found:  # input-safety
             return f"two work files are both named {plain[:80]!r}; take one of them per job"
+        found[plain] = (owner, path)
+    if max_bytes is not None and sum(p.stat().st_size for _, p in found.values()) > max_bytes:  # input-safety
+        return (
+            f"those work files come to more than a job can take in ({max_bytes // 2**20} MB left); "
+            "take fewer or smaller ones"
+        )
+    out: dict[str, bytes] = {}
+    used: dict[str, list[str]] = {}
+    for plain, (owner, path) in found.items():
         out[plain] = path.read_bytes()
         used.setdefault(owner, []).append(plain)
     now = _now()

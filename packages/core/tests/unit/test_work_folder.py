@@ -71,6 +71,9 @@ def test_a_job_takes_only_from_the_folders_open_to_it() -> None:
     work_folder.keep("company", {"data.csv": b"team"}, made_by="", made_in="")
     assert "both named" in str(work_folder.take(["p2", "company"], ["data.csv", "company/data.csv"], used_by="", used_in=""))
     assert "isn't open" in str(work_folder.take(["p2"], ["company/x"], used_by="", used_in=""))
+    # Too big for a job: refused before anything is read or marked used.
+    assert "more than a job can take" in str(work_folder.take(["p2"], ["data.csv"], used_by="x", used_in="", max_bytes=1))
+    assert all(e.used_by != "x" for e in work_folder.list_files("p2"))
     assert work_folder.path_of("p2", "../p1/secret.csv") is None
     assert "plain file name" in str(work_folder.keep("p2", {"../x": b""}, made_by="", made_in=""))
     with pytest.raises(ValueError):
@@ -261,6 +264,12 @@ def test_the_routes_show_your_folder_to_you_alone(monkeypatch: pytest.MonkeyPatc
     assert client.get("/work-folder").json() == {"yours": [], "company": []}
     assert client.get("/work-folder/company/team.md").status_code == 404
     assert client.post("/work-folder/yours", files={"files": ("a.txt", b"x")}).status_code == 404
+
+
+def test_long_upload_names_that_shorten_alike_are_both_kept() -> None:
+    long = "A" * 115 + ".pdf"
+    named = route._plain_names({long: b"1", "A" * 115 + " (2).pdf": b"2"})
+    assert len(named) == 2 and all(work_folder._SAFE_NAME.match(n) for n in named)
 
 
 def test_adding_and_removing_your_own_files(monkeypatch: pytest.MonkeyPatch) -> None:
