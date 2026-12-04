@@ -136,6 +136,8 @@ async def undo_learned_skill(request: Request, skill_id: int, change_id: int | N
             row = learned_skills.undo_chat_changes(skill_id, person_id=person.id, back_to=change_id)
     except learned_skills.ChangedSince:
         raise _refuse(409, "changed_since", "It has changed since. Undo it from How I do things in Memory.") from None
+    except learned_skills.NameTaken as exc:
+        raise _refuse(409, "name_taken", str(exc)) from None
     if row is None:
         raise _refuse(404, "not_found", "There's nothing to undo on that skill.")
     _audit("learned_skill_undone", f"Person {person.id} undid a change to one of their skills",

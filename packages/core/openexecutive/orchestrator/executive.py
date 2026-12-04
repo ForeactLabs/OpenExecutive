@@ -879,11 +879,18 @@ def _note_outside_chat(session: Session, outside_turn: Any) -> None:
     """Mark the chat when its turn read outside text, so a skill kept later in
     it is marked too (``memory.learned_skills.note_outside_chat``). Called as
     the turn's outside record closes, before its history is saved, so a turn
-    that is cut off still marks it. Never raises."""
+    that is cut off still marks it. The SQLite write runs on a worker thread,
+    handed off without awaiting, so it never blocks the event loop and a
+    cancelled turn still makes it. Never raises."""
     from openexecutive.memory.learned_skills import note_outside_chat, read_outside
 
-    if read_outside(outside_turn):
-        note_outside_chat(getattr(session, "session_id", None))
+    if not read_outside(outside_turn):
+        return
+    session_id = getattr(session, "session_id", None)
+    try:
+        asyncio.get_running_loop().run_in_executor(None, note_outside_chat, session_id)
+    except RuntimeError:  # no running loop (a sync caller): write it here
+        note_outside_chat(session_id)
 
 
 def _speaker_text(memory_text: str | None, user_message: str) -> str:

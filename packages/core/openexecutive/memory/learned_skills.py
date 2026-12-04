@@ -418,6 +418,25 @@ def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any],
     return get_skill(skill_id, person_id=person_id, db_path=db_path)
 
 
+class NameTaken(ValueError):
+    """Undo would bring back a name another of the person's skills now has."""
+
+
+_NAME_TAKEN = "Another of these now has that name. Rename or remove that one first, then undo."
+
+
+def _name_free(conn: sqlite3.Connection, skill_id: int, person_id: int, name: str) -> None:
+    """Raise ``NameTaken`` when another of the person's skills has the same
+    subject as ``name``, so two skills never share one."""
+    from openexecutive.memory.worked_out import same_subject
+
+    key = _key(name)
+    others = conn.execute(f"SELECT name_key FROM {TABLE} WHERE person_id = ? AND id != ?",  # noqa: S608
+                          (int(person_id), int(skill_id))).fetchall()
+    if any(same_subject(key, str(r["name_key"])) for r in others):
+        raise NameTaken(_NAME_TAKEN)
+
+
 def _undo_one(conn: sqlite3.Connection, skill_id: int, person_id: int, expected: int | None) -> bool | None:
     """Undo the skill's newest change on ``conn``, uncommitted: True when that
     removed the skill, False when it put back what the change replaced, None
@@ -437,6 +456,7 @@ def _undo_one(conn: sqlite3.Connection, skill_id: int, person_id: int, expected:
         conn.execute(f"DELETE FROM {CHANGES} WHERE skill_id = ?", (int(skill_id),))  # noqa: S608
         return True
     before = json.loads(last["before"])
+    _name_free(conn, skill_id, person_id, str(before["name"]))
     conn.execute(
         f"UPDATE {TABLE} SET name = ?, name_key = ?, when_to_use = ?, steps = ?, watch_out = ?, "  # noqa: S608
         "check_text = ?, updated_at = ? WHERE id = ? AND person_id = ?",

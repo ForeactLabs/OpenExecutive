@@ -461,6 +461,18 @@ def test_the_memory_page_undo_names_the_change_it_showed(client: TestClient, ids
     assert res.status_code == 200 and res.json()["skill"]["check"].startswith("Billing shows")
 
 
+def test_undo_never_brings_back_a_name_another_skill_has_now(client: TestClient, ids: dict[str, int]) -> None:
+    me = ids["principal"]
+    first = _save(me)
+    ls.edit_skill(first, person_id=me, changes={"name": "Pay the water bill"})
+    second = _save(me)  # The Executive keeps the old name again: a new skill.
+    assert second != first
+    res = client.post(f"/memories/skills/{first}/undo", headers=OWNER)
+    assert res.status_code == 409 and res.json()["detail"]["code"] == "name_taken"
+    kept = ls.get_skill(first, person_id=me)
+    assert kept is not None and kept["name"] == "Pay the water bill"
+
+
 def test_a_request_without_a_sign_in_is_refused(client: TestClient, ids: dict[str, int]) -> None:
     assert client.get("/memories/skills").status_code == 403
 
