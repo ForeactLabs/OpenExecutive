@@ -48,11 +48,15 @@ def _sees(request: Request, owner: str | None) -> bool:
 
 @router.get("/python-jobs/{job_id}/{name}")
 def download_job_file(job_id: str, name: str, request: Request) -> FileResponse:
-    from openexecutive.workflows.python_job import job_owner, result_file
+    from openexecutive.workflows.python_job import job_owner, job_viewer, result_file
 
     # Privacy: a job's files show only to the person it ran for (the
     # company's to anyone on the team); to anyone else they don't exist.
-    path = result_file(job_id, name) if _sees(request, job_owner(job_id)) else None
+    # The reply showing them may be someone else's (the person who started
+    # another's workflow): they see them too.
+    viewer = job_viewer(job_id)
+    shown = _sees(request, job_owner(job_id)) or (viewer is not None and _sees(request, viewer))
+    path = result_file(job_id, name) if shown else None
     if path is None:
         raise HTTPException(status_code=404, detail="No such file, or it has expired.")
     return FileResponse(

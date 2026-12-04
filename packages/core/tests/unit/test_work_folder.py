@@ -246,3 +246,29 @@ def test_job_files_download_for_the_person_they_ran_for(monkeypatch: pytest.Monk
     assert client.get(f"/python-jobs/{link}").status_code == 200
     caller["owner"] = "p1"
     assert client.get(f"/python-jobs/{link}").status_code == 404
+
+
+def test_someone_who_starts_anothers_workflow_sees_its_job_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A workflow runs as its maker (p2), but its reply goes to whoever
+    started it (p1), who can open the links in it too."""
+    from openexecutive.orchestrator import artifact_records
+
+    _fake_runner(monkeypatch)
+    monkeypatch.setattr(artifact_records, "current_viewer", lambda: artifact_records.Viewer(person_id=1))
+    with chat_tools.in_workflow("Weekly report", 2):
+        out = _run({"code": "1"})
+    link = out["files"][0]["link"].split("/python-jobs/")[1]
+    caller: dict[str, str | None] = {"owner": "p1"}
+    client = _client(monkeypatch, caller)
+    assert client.get(f"/python-jobs/{link}").status_code == 200
+    caller["owner"] = "p2"
+    assert client.get(f"/python-jobs/{link}").status_code == 200
+    caller["owner"] = "p3"
+    assert client.get(f"/python-jobs/{link}").status_code == 404
+
+
+def test_the_executives_own_passes_are_not_offered_jobs() -> None:
+    from openexecutive.orchestrator.schedule_tools import unattended_toolkit
+
+    tools, _ = unattended_toolkit([{"name": "run_python_job"}, {"name": "create_alert"}], {}, "team")
+    assert [t["name"] for t in tools] == ["create_alert"]

@@ -2026,6 +2026,13 @@ SOLO_UNATTENDED_WITHHELD_TOOLS: frozenset[str] = frozenset({
 })
 
 
+# What the Executive's own passes (reflection, research) never get, though
+# other unattended runs (a scheduled run, a workflow step) do: Python jobs.
+# Those passes build from the full list and read mail with nobody's run
+# behind them, as before jobs left chat.
+PASS_WITHHELD_TOOLS: frozenset[str] = frozenset({"run_python_job"})
+
+
 # What NO unattended run gets, in either mode: the scheduler's proactive
 # trigger (a chat-loop run on a Session with `unattended=True`), reflection and
 # research. These are the principal's own decisions, and those runs have
@@ -2518,7 +2525,7 @@ def unattended_toolkit(
 
     leading = take_the_lead.executive_on()
     tools = filter_tools_for_workspace_mode(tools, mode)
-    tools = [t for t in tools if t.get("name", "") not in UNATTENDED_WITHHELD_TOOLS]
+    tools = [t for t in tools if t.get("name", "") not in UNATTENDED_WITHHELD_TOOLS | PASS_WITHHELD_TOOLS]
     if mode == "solo" and not leading:
         tools = [t for t in tools if t.get("name", "") not in SOLO_UNATTENDED_WITHHELD_TOOLS]
     offered = handlers_for_offered_tools(tools, handlers)

@@ -116,6 +116,9 @@ _SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,120}\Z")
 _JOB_ID = re.compile(r"^[0-9a-f]{32}\Z")
 # Beside a job's result files: whose they are (``job_owner``).
 OWNER_FILE = ".owner"
+# And who the reply showing them is for (``job_viewer``), when that is
+# someone else: the person who started another's workflow.
+VIEWER_FILE = ".viewer"
 
 _MAX_INPUTS_CHARS = 20_000
 # Sites one job may name: each one host ("api.shopify.com"), never every
@@ -1181,6 +1184,7 @@ async def _run_and_reply(
     # turn (or the workflow step) that asked.
     here = work_folder.here()
     where = here if tool_input.get("keep_in_work_folder") else None
+    viewer = _viewer_key()
     started = time.monotonic()
     body = await run_job(
         code, files, timeout_s=timeout_s,
@@ -1222,9 +1226,9 @@ async def _run_and_reply(
             # Files sent after the result, with any that came inside it, are
             # kept together under one job.
             kept_bytes += sum([(await asyncio.to_thread(path.stat)).st_size for path in out_paths.values()])
-            reply.update(await _keep(decoded, out_paths, from_mail=from_mail, owner=here.own))
+            reply.update(await _keep(decoded, out_paths, from_mail=from_mail, owner=here.own, viewer=viewer))
         elif decoded:
-            reply.update(await _keep(decoded, from_mail=from_mail, owner=here.own))
+            reply.update(await _keep(decoded, from_mail=from_mail, owner=here.own, viewer=viewer))
     finally:
         await _drop(staged)
     job_folder = reply.pop("_folder", None)
@@ -1378,7 +1382,7 @@ _IMAGE_NAME = re.compile(r"\.(png|jpe?g|gif|webp)$", re.I)
 
 async def _keep(
     files: dict[str, bytes], paths: dict[str, Path] | None = None, *, from_mail: bool,
-    owner: str | None = None,
+    owner: str | None = None, viewer: str | None = None,
 ) -> dict[str, Any]:
     """Store a job's result files and return their links for the reply. They
     are kept for the conversation too, so its later file tools find them by
@@ -1396,6 +1400,8 @@ async def _keep(
     # Whose files these are: the person the job ran for, or the company's
     # for work that is nobody's (``job_owner``).
     await asyncio.to_thread((folder / OWNER_FILE).write_text, owner or "")
+    if viewer and viewer != owner:
+        await asyncio.to_thread((folder / VIEWER_FILE).write_text, viewer)
     sizes: dict[str, int] = {}
     for name, data in files.items():
         await asyncio.to_thread((folder / name).write_bytes, data)
@@ -1470,6 +1476,30 @@ def _keep_in_work_folder(where: Any, tool_input: dict[str, Any], job_folder: Pat
         return {"work_folder_error": kept}
     folder = "the company work folder" if where.own == work_folder.COMPANY else "their work folder"
     return {"kept_in_work_folder": kept, "work_folder_note": f"Kept in {folder}: {', '.join(kept)}."}
+
+
+def _viewer_key() -> str | None:
+    """The work folder key of the person the turn's reply is for
+    (``artifact_records.current_viewer``), or None."""
+    from openexecutive.orchestrator.artifact_records import current_viewer
+    from openexecutive.workflows import work_folder
+
+    try:
+        pid = current_viewer().person_id
+    except Exception:
+        logger.warning("python job: couldn't tell who the reply is for", exc_info=True)
+        return None
+    return work_folder.owner_key(pid) if isinstance(pid, int) else None
+
+
+def job_viewer(job_id: str) -> str | None:
+    """Who else a job's files show to (``VIEWER_FILE``), or None."""
+    if not _JOB_ID.match(job_id):
+        return None
+    try:
+        return (jobs_dir() / job_id / VIEWER_FILE).read_text().strip() or None
+    except OSError:
+        return None
 
 
 def job_owner(job_id: str) -> str | None:
