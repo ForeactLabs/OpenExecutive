@@ -256,7 +256,8 @@ def _open_handover(handover_id: str, person_id: int) -> Any:
 
 def _origin_of(url: object) -> str:
     """A page's exact origin (scheme, host and any port), as the chat's form
-    shows it and the fill must find it again; "" for anything but http(s)."""
+    shows it and the fill must find it again; "" for a page the extension
+    never fills (plain http other than localhost)."""
     from urllib.parse import urlsplit
 
     if not isinstance(url, str):
@@ -267,7 +268,8 @@ def _origin_of(url: object) -> str:
         port = parts.port
     except ValueError:
         return ""
-    if parts.scheme not in ("http", "https") or not host:
+    # As the extension takes it (``OE.originOf``): https, or http on localhost.
+    if not host or not (parts.scheme == "https" or (parts.scheme == "http" and host == "localhost")):
         return ""
     return f"{parts.scheme}://{host.lower()}" + (f":{port}" if port else "")
 
@@ -280,7 +282,9 @@ def _clean_fields(raw: object) -> list[dict[str, Any]]:
         ref, label, kind = field.get("ref"), field.get("label"), field.get("kind")
         if isinstance(ref, bool) or not isinstance(ref, int) or not 0 < ref < 100_000 or kind not in FIELD_KINDS:
             continue
-        out.append({"ref": ref, "label": (label if isinstance(label, str) else "")[:60], "kind": kind})
+        # The extension cuts a label at 60 characters plus "…": kept whole, so
+        # the fill matches it again.
+        out.append({"ref": ref, "label": (label if isinstance(label, str) else "")[:80], "kind": kind})
         if len(out) >= MAX_FILL_FIELDS:
             break
     return out

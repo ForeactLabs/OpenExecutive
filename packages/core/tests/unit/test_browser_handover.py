@@ -745,6 +745,10 @@ def test_the_form_reads_and_fills_only_their_own_open_hand_over(
         "fields": [{"ref": 3, "label": "Email", "kind": "email", "value": "dana@example.com"}],
     }).status_code == 400  # no site
     assert client.post(f"/browser/hand-over/{handover.id}/fill", json={
+        "site": "http://shop.example.com",
+        "fields": [{"ref": 3, "label": "Email", "kind": "email", "value": "dana@example.com"}],
+    }).status_code == 400  # plain http: the extension never fills it
+    assert client.post(f"/browser/hand-over/{handover.id}/fill", json={
         "site": "javascript:alert(1)",
         "fields": [{"ref": 3, "label": "Email", "kind": "email", "value": "dana@example.com"}],
     }).status_code == 400

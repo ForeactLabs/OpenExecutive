@@ -34,6 +34,9 @@ function placeholder(field: HandOverField): string {
 /** How often it looks for the page's sign-in boxes while it has none (the
  *  page may show a "Sign in" button first, or not be handed over yet). */
 const RECHECK_MS = 4000;
+/** How many times it looks before it stops: a step with no sign-in boxes
+ *  (approve on your phone, a "prove you're human" check) never gets any. */
+const RECHECKS = 15;
 
 export default function HandOverSignIn({ id }: { id: string }) {
   const [site, setSite] = useState("");
@@ -59,10 +62,10 @@ export default function HandOverSignIn({ id }: { id: string }) {
   }, [id, again]);
 
   useEffect(() => {
-    if (filled || fields === null || fields.length) return;
+    if (filled || fields === null || fields.length || again >= RECHECKS) return;
     const t = setTimeout(() => setAgain((n) => n + 1), RECHECK_MS);
     return () => clearTimeout(t);
-  }, [filled, fields]);
+  }, [filled, fields, again]);
 
   async function fill(event: FormEvent) {
     event.preventDefault();
