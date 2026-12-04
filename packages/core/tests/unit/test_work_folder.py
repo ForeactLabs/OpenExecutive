@@ -30,10 +30,6 @@ def company(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **k: None)
     monkeypatch.setattr(saved_tools, "DB_PATH", tmp_path / "tools.db")
     monkeypatch.setattr(python_job, "available", lambda: True)
-    # A workflow run is its maker's unless a test says otherwise.
-    from openexecutive.orchestrator import artifact_records
-
-    monkeypatch.setattr(artifact_records, "turn_owner", lambda: chat_tools.running()[1])
     return tmp_path
 
 
@@ -103,10 +99,11 @@ def test_whose_folder_a_job_uses(people: dict[int, Any]) -> None:
             mp.setattr(levels, "asking", lambda s: levels._on_people(s.caller_person_id))
             here = work_folder.here()
         assert (here.own, here.readable, here.by) == ("p2", ("p2", "company"), "chat")
-        # A workflow step: the folder of the person the run is for.
+        # A workflow step: the folder of the person the run is for. Started
+        # in p2's chat, the owner's workflow works in p2's folder.
         with chat_tools.in_workflow("Weekly report", 1):
             here = work_folder.here()
-        assert (here.own, here.readable, here.by, here.where) == ("p1", ("p1", "company"), "workflow", "Weekly report")
+        assert (here.own, here.readable, here.by, here.where) == ("p2", ("p2", "company"), "workflow", "Weekly report")
         from openexecutive.orchestrator import artifact_records
 
         with pytest.MonkeyPatch.context() as mp:
@@ -116,10 +113,14 @@ def test_whose_folder_a_job_uses(people: dict[int, Any]) -> None:
             mp.setattr(artifact_records, "turn_owner", lambda: 2)
             with chat_tools.in_workflow("Weekly report", 1):
                 assert work_folder.here().readable == ("p2", "company")
-            # Nobody's run: the company folder to read, nowhere to keep.
+            # Nobody started it by hand (its schedule): its maker's; one saved
+            # before makers were recorded, the owner's.
             mp.setattr(artifact_records, "turn_owner", lambda: None)
-            with chat_tools.in_workflow("Weekly report", 1):
-                assert (work_folder.here().own, work_folder.here().readable) == (None, ("company",))
+            with chat_tools.in_workflow("Weekly report", 2):
+                assert work_folder.here().own == "p2"
+            mp.setattr("openexecutive.people.store.find_principal_person", lambda: people[1])
+            with chat_tools.in_workflow("Old report", None):
+                assert work_folder.here().own == "p1"
             # Started by one of the Executive's passes: no folder.
             mp.setattr(artifact_records, "turn_owner", lambda: 1)
             mp.setattr(chat_tools, "started_by_a_pass", lambda: True)
@@ -296,6 +297,15 @@ def test_an_upload_never_replaces_a_teammates_company_file(monkeypatch: pytest.M
     assert logged == [{"scope": "company", "names": kept, "by": "p2"}]
     # Your own you can replace.
     assert client.post("/work-folder/company", files={"files": ("forecast (2).xlsx", b"C")}).json()["kept"] == ["forecast (2).xlsx"]
+
+
+def test_a_jobs_company_keep_never_replaces_a_teammates_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    _fake_runner(monkeypatch)
+    work_folder.keep("company", {"clean.csv": b"theirs"}, made_by="you", made_in="added by hand", made_for="p1")
+    with chat_tools.in_workflow("Sales check-in", 2):
+        out = _run({"code": "1", "keep_in_work_folder": ["company/clean.csv"]})
+    assert out["kept_in_work_folder"] == ["company/clean (2).csv"]
+    assert work_folder.take(["company"], ["company/clean.csv"], used_by="", used_in="").files == {"clean.csv": b"theirs"}
 
 
 def test_unwatched_jobs_get_the_long_limit_on_a_runner(monkeypatch: pytest.MonkeyPatch) -> None:

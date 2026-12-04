@@ -328,15 +328,24 @@ def here() -> Here:
         # The folder of the person the run is for (``turn_owner``): its maker
         # on their own or scheduled runs, whoever started it otherwise, so
         # nobody's run reads someone else's private files. A run one of the
-        # Executive's passes started has no folder; a run that is nobody's
-        # reads the company folder only.
+        # Executive's passes started has no folder.
         from openexecutive.orchestrator.artifact_records import turn_owner
 
         if chat_tools.started_by_a_pass():
             return Here(None, (), "workflow", chain[-1])
         runner = turn_owner()
         if runner is None:
-            return Here(None, (COMPANY,), "workflow", chain[-1])
+            # Nobody started it by hand: its schedule, which runs it as its
+            # maker (a workflow saved before makers were recorded: the
+            # owner's, as all were then).
+            runner = _creator
+            if runner is None:
+                from openexecutive.people.store import find_principal_person
+
+                principal = find_principal_person()
+                if principal is None:
+                    return Here(None, (), "workflow", chain[-1])
+                runner = principal.id
         who = levels.turn_for(SimpleNamespace(caller_person_id=runner))
         if who.who not in (levels.OWNER, levels.TEAMMATE) or who.person is None:
             return Here(None, (), "workflow", chain[-1])
@@ -410,6 +419,28 @@ def caller_sees(request: Any, owner: str) -> bool:
     company's for anyone on the team."""
     mine = caller_owner(request)
     return mine is not None and owner in (mine, COMPANY)
+
+
+def beside_others(owner: str, names: list[str], by: str | None) -> dict[str, str]:
+    """For a keep in a folder others share (the company's): each of
+    ``names`` under the name it is kept as, "name (2)" when someone else's
+    file already has it, so nobody's file is replaced by another person."""
+    if owner != COMPANY:
+        return {n: n for n in names}
+    with _lock:
+        entries = _read_index(owner)
+    taken = {n for n, e in entries.items() if e.made_for != (by or "")}
+    out: dict[str, str] = {}
+    for name in names:
+        stem, dot, ext = name.rpartition(".")
+        if not dot:
+            stem, ext = name, ""
+        chosen, n = name, 2
+        while chosen in taken or chosen in out.values():
+            chosen = f"{stem[:100]} ({n}){dot}{ext}"
+            n += 1
+        out[name] = chosen
+    return out
 
 
 def as_json(entry: Entry, viewer: str | None = None) -> dict[str, Any]:
