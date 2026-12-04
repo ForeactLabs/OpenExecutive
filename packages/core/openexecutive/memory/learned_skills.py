@@ -57,7 +57,7 @@ import json
 import logging
 import re
 import sqlite3
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -904,3 +904,112 @@ def keep_turn_skills(calls: list[tuple[str, str]] | None, *, session: Any, perso
                   details={"person_id": person_id, "count": len(ids)},
                   private=True, private_to_person=person_id)
     return ids
+
+
+# --------------------------------------------------------------------------- #
+# Keeping and fixing skills when looking back at a chat
+# --------------------------------------------------------------------------- #
+
+LOOK_BACK_NOTE = "Learned by looking back at a chat."
+# The start of an open_skill result as the chat look-back records it (the
+# result is cut short there, so it is read by its first fields, not parsed).
+_OPENED_RE = re.compile(r'"status":\s*"ok",\s*"name":\s*"((?:[^"\\]|\\.)*)"')
+
+
+def _recorded_calls(raw: Any) -> list[dict[str, Any]]:
+    """A recorded turn's calls (``chat_review`` keeps each as ``{"tool",
+    "result"}``), or empty."""
+    try:
+        calls = json.loads(raw or "[]")
+    except (TypeError, ValueError):
+        return []
+    return [c for c in calls if isinstance(c, dict)] if isinstance(calls, list) else []
+
+
+def opened_in(raw_calls: Any) -> list[str]:
+    """The names of the skills a recorded turn opened."""
+    out: list[str] = []
+    for call in _recorded_calls(raw_calls):
+        if call.get("tool") != OPEN_TOOL:
+            continue
+        match = _OPENED_RE.search(str(call.get("result") or ""))
+        if match:
+            try:
+                out.append(json.loads(f'"{match.group(1)}"'))
+            except ValueError:
+                continue
+    return out
+
+
+def job_turn(raw_calls: Any) -> bool:
+    """Whether a recorded turn did enough to learn a skill from, by the same
+    rule as in the chat (``_did_the_job``): ``MIN_STEPS`` other tools, or it
+    opened a skill (and so may show it needs fixing)."""
+    calls = _recorded_calls(raw_calls)
+    if sum(1 for c in calls if c.get("tool") not in _OWN_TOOLS) >= MIN_STEPS:
+        return True
+    return bool(opened_in(raw_calls))
+
+
+def look_back_list(person_id: int | None, *, db_path: Path | None = None) -> str:
+    """The person's skills as the chat look-back sees them: one line each,
+    name and when it applies, so it updates one under its own name rather
+    than adding a second. "" when they have none."""
+    if person_id is None or not _enabled():
+        return ""
+    skills = list_skills(person_id, db_path=db_path)
+    return "\n".join(f"- {s['name']}: {s['when_to_use']}" for s in skills)
+
+
+def opened_text(person_id: int | None, names: list[str], *,
+                db_path: Path | None = None) -> list[tuple[str, bool]]:
+    """The current text of the person's skills named ``names`` (the ones the
+    chat opened), each with whether it is marked ``from_outside``."""
+    from openexecutive.memory.worked_out import same_subject
+
+    if person_id is None or not names or not _enabled():
+        return []
+    keys = [_key(n) for n in names]
+    return [(render_skill(s), bool(s.get("from_outside")))
+            for s in list_skills(person_id, db_path=db_path)
+            if any(same_subject(k, _key(str(s["name"]))) for k in keys)]
+
+
+def keep_from_look_back(raw: Any, *, raw_calls: Any, session: Any, person_id: int,
+                        private: bool, db_path: Path | None = None) -> tuple[int | None, str]:
+    """Keep a skill the chat look-back wrote from one turn of the chat
+    (``raw_calls``, that turn's recorded calls), or fix the one that turn
+    opened (same name; what it replaces is kept, so it can be undone). The
+    same checks as a skill kept in the chat: the person's own private
+    conversation, plain words, and a turn that did the job. Returns its id
+    and "", or None and why, in words for the model. Blocking (SQLite).
+    Never raises."""
+    try:
+        reason = why_not_kept(session)
+        if reason is not None:
+            return None, reason
+        draft = check_skill(raw)
+        if draft is None:
+            return None, ("not kept: give a short name, one line on when it applies and at least one step, "
+                          "in plain words, with no links, addresses, tool names, record ids, passwords or codes")
+        from openexecutive.memory.worked_out import same_subject
+
+        steps_run = sum(1 for c in _recorded_calls(raw_calls) if c.get("tool") not in _OWN_TOOLS)
+        if steps_run < MIN_STEPS and not any(same_subject(_key(draft.name), _key(n)) for n in opened_in(raw_calls)):
+            return None, "not kept: that turn didn't do a job of several steps or follow this one"
+        sid = str(getattr(session, "session_id", "") or "")
+        # The look-back read the chat's replies, which can quote outside text.
+        outside = private or chat_read_outside(sid, db_path=db_path)
+        note = f"{LOOK_BACK_NOTE} {draft.note}" if draft.note else LOOK_BACK_NOTE
+        draft = replace(draft, note=note[:_LINE_MAX])
+        skill_id = save_skill(person_id, draft, session_id=sid, private=private, from_outside=outside,
+                              db_path=db_path)
+    except Exception:
+        logger.warning("learned_skills: keeping a skill from the look-back failed", exc_info=True)
+        return None, "not kept: it couldn't be saved"
+    from openexecutive.audit import log_event
+
+    log_event("learned_skill_kept", f"Kept 1 skill for person {person_id} looking back at a chat",
+              details={"person_id": person_id, "count": 1, "look_back": True},
+              private=True, private_to_person=person_id)
+    return skill_id, ""
