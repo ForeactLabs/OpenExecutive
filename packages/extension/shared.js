@@ -354,16 +354,18 @@
 
   // The person's answers matched to the page's sign-in boxes now: each by
   // kind and label (its number first if that still fits), each box at most
-  // once, so a page that changed gets nothing. [{ ref, value }]
+  // once. All or none: if any answer no longer has its box (the page
+  // changed), nothing is typed, so a sign-in is never sent half filled.
+  // [{ ref, value }]
   function matchSignInFields(given, now, max) {
     const used = new Set();
     const out = [];
     for (const g of (given || []).slice(0, max)) {
       const value = g && typeof g.value === "string" ? g.value : "";
-      if (!value || value.length > 300) continue;
+      if (!value || value.length > 300) return [];
       const same = (now || []).filter((f) => f.kind === g.kind && f.label === g.label && !used.has(f.ref));
       const field = same.find((f) => f.ref === g.ref) || same[0];
-      if (!field) continue;
+      if (!field) return [];
       used.add(field.ref);
       out.push({ ref: field.ref, value });
     }

@@ -436,11 +436,16 @@
     if (!OE.sameSite(location.href, args.site)) {
       return { now: { ok: false, error: "The page moved to another site. Look at it again." } };
     }
+    const given = Array.isArray(args.fields) ? args.fields : [];
+    const pairs = OE.matchSignInFields(given, signInFields().fields, MAX_FIELDS)
+      .map((p) => ({ el: element(p.ref), value: p.value }));
+    // Every box or none: a sign-in is never sent half filled.
+    if (!given.length || given.length > MAX_FIELDS || pairs.length !== given.length || pairs.some((p) => !p.el)) {
+      return { now: { ok: false, error: "The sign-in boxes on the page changed. Look at it again." } };
+    }
     let last = null;
     let filled = 0;
-    for (const { ref, value } of OE.matchSignInFields(args.fields, signInFields().fields, MAX_FIELDS)) {
-      const el = element(ref);
-      if (!el) continue;
+    for (const { el, value } of pairs) {
       el.focus();
       setValue(el, value);
       last = el;

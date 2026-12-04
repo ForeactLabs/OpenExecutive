@@ -240,8 +240,11 @@ test("the chat's sign-in form types only on the site it showed, into the boxes i
   assert.deepEqual(match([{ ref: 4, kind: "text", label: "Email", value: "a@b.c" }]), []);
   assert.deepEqual(match([{ ref: 4, kind: "email", label: "Email", value: "" }]), []);
   assert.deepEqual(match([{ ref: 4, kind: "email", label: "Email", value: "x".repeat(301) }]), []);
-  // Each box at most once.
-  assert.deepEqual(match([{ ref: 4, kind: "email", label: "Email", value: "a" }, { ref: 4, kind: "email", label: "Email", value: "b" }]), ["4:a"]);
+  // Each box at most once, and all or none: one box that no longer matches
+  // (the password box re-rendered) and nothing is typed, not even the email.
+  assert.deepEqual(match([{ ref: 4, kind: "email", label: "Email", value: "a" }, { ref: 4, kind: "email", label: "Email", value: "b" }]), []);
+  assert.deepEqual(match([{ ref: 4, kind: "email", label: "Email", value: "a@b.c" }, { ref: 5, kind: "password", label: "Enter your password", value: "pw" }]), []);
+  assert.deepEqual(match([{ ref: 4, kind: "email", label: "Email", value: "a@b.c" }, { ref: 5, kind: "password", label: "Password", value: "" }]), []);
 
   const background = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
   const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
@@ -252,6 +255,7 @@ test("the chat's sign-in form types only on the site it showed, into the boxes i
   assert.ok(fill.indexOf("OE.sameSite(location.href, args.site)") >= 0, "the page checks its own site again");
   assert.ok(fill.indexOf("OE.sameSite") < fill.indexOf("setValue("), "before it types");
   assert.ok(fill.includes("OE.matchSignInFields("), "and types only into boxes that still match");
+  assert.ok(fill.indexOf("pairs.length !== given.length") >= 0 && fill.indexOf("pairs.length !== given.length") < fill.indexOf("setValue("), "every box or none");
   // A plain step (the Executive's) can never ask the page to fill.
   const run = background.slice(background.indexOf("async function run("));
   const guard = run.indexOf('if (action === "fill") return { ok: false');
