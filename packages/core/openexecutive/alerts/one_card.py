@@ -366,7 +366,8 @@ _FILLER = frozenset({
 # other numbers change from run to run on one matter ("at 3 PM", "blocked 4
 # times", "4/5 attempts"), so "12/23" is not read as a date either.
 _DATE = re.compile(
-    r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:\s*[-\u2013]\s*\d{1,2})?"
+    r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?"
+    r"|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?\s+\d{1,2}(?:\s*[-\u2013]\s*\d{1,2})?"
     r"|\b\d{4}-\d{2}-\d{2}\b"
 )
 _NUMBER = re.compile(r"\d+")

@@ -749,6 +749,7 @@ def test_another_matter_keeps_its_card(older: str, newer: str) -> None:
         ("Vrbo check blocked by bot check", "Vrbo check still blocked by bot check"),
         ("Kissimmee house: Vrbo check blocked", "Kissimmee house: Vrbo check blocked again"),
         ("Kissimmee house inbox check blocked at 3/5 attempts", "Kissimmee house inbox check blocked at 4/5 attempts"),
+        ("Vrbo check: booking declined 3 times overnight", "Vrbo check: booking declined 4 times overnight"),
     ],
 )
 def test_wording_that_changes_each_run_is_not_another_matter(older: str, newer: str) -> None:
