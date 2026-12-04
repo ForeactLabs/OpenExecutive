@@ -512,13 +512,16 @@
     // with a button that sends it, else Enter for the component to hear.
     // A submit button first; else one that says it signs in, never one
     // that signs in another way ("Continue with Google", "Use a passkey").
-    const other = /\bwith\b|google|apple|microsoft|facebook|passkey|sso|single sign/i;
+    // A <button> with no type counts as submit in HTML, so only a written
+    // type="submit" does here: a bare one may be a "Show password" eye.
+    const other = /\bwith\b|google|apple|microsoft|facebook|passkey|sso|single sign|show|hide|forgot|reset|back|cancel/i;
     const says = (b) => /sign in|log ?in|continue|next|submit|verify/i.test(labelOf(b)) && !other.test(labelOf(b));
+    const sends = (b) => b.getAttribute("type") === "submit" && !other.test(labelOf(b));
     const buttons = (box) => OE.deepFind(box, (x) => x.matches("button, input[type=submit], [role=button]") && visible(x), 50);
     let box = OE.composedParent(el);
     for (let depth = 0; box && box !== document.body && depth < 6; depth += 1) {
       const all = buttons(box);
-      const go = all.find((b) => b.type === "submit" && !other.test(labelOf(b))) || all.find(says);
+      const go = all.find(sends) || all.find(says);
       if (go) {
         click(go);
         return;
