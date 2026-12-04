@@ -779,6 +779,32 @@ def test_a_later_run_with_news_tells_them(older: str, newer: str, opened: bool) 
     assert not one_card.quiet(_get(later), _get(first))
 
 
+@pytest.mark.parametrize("acted", ["replied", "changed the plan"])
+def test_a_later_run_never_writes_over_what_they_worked_on(acted: str) -> None:
+    """A card they replied on or replanned keeps their words and plan; a
+    later run joins it as "Then:" (or, once the plan waits on their OK,
+    keeps a card of its own)."""
+    from openexecutive.alerts import card_talk, replan
+
+    first = _run(
+        "Vrbo check", "Kissimmee house Vrbo check blocked by a bot page", suggested_action="Retry with the backup login",
+    )
+    _seen(first)
+    if acted == "replied":
+        card_talk.add_turn(first, "you", "use the office login instead")
+    else:
+        assert replan.apply_change(
+            first, expected="Retry with the backup login", plan="Retry with the office login", person_id=OWNER,
+        )
+    _run("Vrbo check", "Kissimmee house Vrbo check blocked again this hour")
+    card = _get(first)
+    assert card.headline == "Kissimmee house Vrbo check blocked by a bot page"
+    if acted == "replied":
+        assert "Then: " in card.body and card.suggested_action == "Retry with the backup login"
+    else:
+        assert card.suggested_action == "Retry with the office login"
+
+
 def test_a_later_run_takes_its_own_plan() -> None:
     first = _run(
         "Vrbo check", "Kissimmee house Vrbo check blocked by a bot page", suggested_action="Sign in on Vrbo",

@@ -574,8 +574,10 @@ def _join(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
         and bool(card.run) and bool(into.run) and card.run != into.run
         and _same_subject(card, into)
         and not (into.needs in asks and card.needs not in asks)
-        # Only what its reader has seen is written over.
+        # Only what its reader has seen is written over, and never what
+        # they have answered, changed or approved there: that stays theirs.
         and into.status == "read"
+        and not _acted_on(conn, into.id)
     ):
         # Only a later run on the same matter restates, whatever matched the
         # two cards: two messages from one turn are two things to say, and a question still waiting is never written over
@@ -626,6 +628,19 @@ def _join(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
              into.id),
         )
     _close(conn, card.id, into.id)
+
+
+def _acted_on(conn: sqlite3.Connection, alert_id: int) -> bool:
+    """Whether the reader did something on the card: replied to it, changed
+    its plan (``alerts.replan``) or approved it. A later run then joins as
+    "Then:" rather than writing over what they worked from."""
+    for table in ("alert_card_turns", "alert_plan_changes", "alert_approvals"):
+        try:
+            if conn.execute(f"SELECT 1 FROM {table} WHERE alert_id = ? LIMIT 1", (alert_id,)).fetchone():
+                return True
+        except sqlite3.OperationalError:  # no card has any yet
+            continue
+    return False
 
 
 def _restate(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
