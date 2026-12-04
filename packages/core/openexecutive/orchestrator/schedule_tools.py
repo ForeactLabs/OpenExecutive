@@ -3034,10 +3034,25 @@ async def _send_found_privately(person_id: int, query: str, matches: list[Any]) 
         # Never the card fallback: a card is read by more people than them.
         result = await message_person({"person_id": person_id, "text": "\n".join(lines)}, alert_fallback=False)
     try:
-        sent = json.loads(result).get("status")
+        outcome = json.loads(result)
+        sent = outcome.get("status")
+        why = str(outcome.get("reason") or "")
     except (ValueError, TypeError, AttributeError):
-        sent = None
-    if sent in ("sent", "held"):
+        sent, why = None, ""
+    if sent in ("held", "suppressed"):
+        # Saved for later (their quiet hours) or not sent again (the same
+        # message just went): say which, never what it holds.
+        return json.dumps({
+            "query": query,
+            "matches": [],
+            "sent_privately": sent == "held",
+            "note": (
+                "Others can read this conversation, so the answer goes to the "
+                f"person asking privately. It was {sent}: {why} Tell them that, "
+                "and don't name any of it here."
+            ),
+        })
+    if sent == "sent":
         # No count: everyone here would read it.
         return json.dumps({
             "query": query,

@@ -131,7 +131,7 @@ def _capture_private_sends(monkeypatch: pytest.MonkeyPatch, status: str | None =
         if status is None:
             return json.dumps({"error": "no channel"})
         sent.append((int(tool_input["person_id"]), str(tool_input["text"])))
-        return json.dumps({"status": status})
+        return json.dumps({"status": status, "reason": f"{status} for a reason"})
 
     monkeypatch.setattr(schedule_tools, "message_person", fake)
     return sent
@@ -351,6 +351,17 @@ class TestTheWideningIsNotAHole:
             assert _find("wire transfer")["sent_privately"] is True
         assert [person_id for person_id, _ in sent] == [people.teammate]
         assert sends_rows_owner == [people.teammate]
+
+    @pytest.mark.parametrize("status", ["held", "suppressed"])
+    def test_a_held_or_repeated_send_says_why_and_names_nothing(self, db, people, monkeypatch, status):
+        _capture_private_sends(monkeypatch, status=status)
+        _alert(db, "Wire transfer approval")
+        s = Session(from_web_chat=True, shared_chat=True, caller_person_id=people.teammate)
+        with _bind(s):
+            found = _find("wire transfer")
+        assert found["matches"] == []
+        assert f"{status} for a reason" in found["note"]
+        assert "Wire transfer" not in json.dumps(found).replace('"wire transfer"', "")
 
     def test_a_card_in_place_of_a_direct_message_is_no_private_send(self, db, people, monkeypatch):
         _capture_private_sends(monkeypatch, status="alerted")
