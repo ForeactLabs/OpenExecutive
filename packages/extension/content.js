@@ -469,7 +469,7 @@
       pressEnter(el);
       return;
     }
-    const other = /\bwith\b|google|apple|microsoft|facebook|passkey|sso|single sign|show|hide|forgot|reset|back|cancel/i;
+    const other = /\bwith\b|google|apple|microsoft|facebook|passkey|sso|single sign|show|hide|forgot|reset|back|cancel|shop|cart|checkout/i;
     const says = (b) => /sign in|log ?in|continue|next|submit|verify/i.test(labelOf(b)) && !other.test(labelOf(b));
     const sends = (b) => b.getAttribute("type") === "submit" && !other.test(labelOf(b));
     // Never a button of some other form on the page (a search box, a newsletter).
@@ -477,7 +477,8 @@
     let box = OE.composedParent(el);
     for (let depth = 0; box && box !== document.body && depth < 6; depth += 1) {
       const all = buttons(box);
-      const go = all.find(sends) || all.find(says);
+      // A button that only says it signs in counts near the box (four levels).
+      const go = all.find(sends) || (depth < 4 ? all.find(says) : undefined);
       if (go) {
         // A component may enable its button only once it re-renders with
         // what was typed: wait a moment, and press Enter if it still can't.

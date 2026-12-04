@@ -1316,7 +1316,7 @@ test("a sign-in box with no form is sent by its own button, never another way to
   assert.ok(fill.includes("after: () => sendForm(last)"), "the chat's fill sends what was typed");
   const send = content.slice(content.indexOf("function sendForm"), content.indexOf("function setValue"));
   assert.ok(send.includes("if (el.form) {"), "Enter for a box its form owns");
-  assert.ok(send.includes("all.find(sends) || all.find(says)"), "a submit button first");
+  assert.ok(send.includes("all.find(sends) || (depth < 4 ? all.find(says) : undefined)"), "a submit button first; one that only says so near the box");
   assert.ok(send.includes('b.getAttribute("type") === "submit"'), "only a written submit type, not a bare <button>");
   assert.ok(!send.includes('b.type === "submit"'), "a bare <button> (an eye toggle) is not a submit button");
   assert.ok(send.includes("google|apple|microsoft|facebook|passkey"), "never Continue with Google and the like");
