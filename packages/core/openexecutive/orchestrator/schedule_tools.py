@@ -2936,7 +2936,9 @@ async def handle_find_alerts(tool_input: dict[str, Any]) -> str:
                     query, limit=_FIND_ALERTS_PAGE, offset=page_no * _FIND_ALERTS_PAGE,
                     exclude_source=_ROSTER_SOURCE,
                 )
-                matches.extend(_theirs(page))
+                # A row written or removed between pages shifts the next
+                # page by one: never the same item twice.
+                matches.extend(a for a in _theirs(page) if a.id not in {m.id for m in matches})
                 if len(matches) >= limit or len(page) < _FIND_ALERTS_PAGE:
                     break
         except Exception:
