@@ -104,3 +104,33 @@ def test_the_principal_opening_today_settles_drafts_at_most_every_two_minutes(
     assert today._maybe_settle_on_view(tasks, t0 + timedelta(seconds=90)) is False
     assert today._maybe_settle_on_view(tasks, t0 + timedelta(minutes=2)) is True
     assert [t.func for t in tasks.tasks] == [today.refresh_principal_reads] * 2
+
+
+async def test_the_refresh_only_reads_and_never_writes_a_header_or_pings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Right now is gone: the tick refreshes what Home reads and nothing else,
+    so no model call and no Right now chat message, whatever moved."""
+    from types import SimpleNamespace
+
+    from openexecutive.api.routes import today
+    from openexecutive.briefing import live_signals, narrative, right_now_ping, waiting_on
+
+    ran: list[str] = []
+
+    async def _read(name: str) -> None:
+        ran.append(name)
+
+    async def _never(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("Right now is no longer written or pinged")
+
+    monkeypatch.setattr(live_signals, "refresh_calendar", lambda *a, **k: _read("calendar"))
+    monkeypatch.setattr(live_signals, "settle_principal_drafts", lambda *a, **k: _read("drafts"))
+    monkeypatch.setattr(waiting_on, "refresh", lambda *a, **k: _read("waiting"))
+    monkeypatch.setattr(right_now_ping, "maybe_ping", _never)
+    monkeypatch.setattr(narrative, "synthesize_briefing_narrative", _never)
+    monkeypatch.setattr(
+        "openexecutive.people.store.find_principal_person", lambda *a, **k: SimpleNamespace(id=1)
+    )
+    assert await today.refresh_principal_reads() is None
+    assert sorted(ran) == ["calendar", "drafts", "waiting"]

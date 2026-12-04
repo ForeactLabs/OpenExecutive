@@ -42,8 +42,10 @@ class NotificationsOut(BaseModel):
     quiet_hours: QuietHours
     delivery: Delivery
     urgent_through: bool
-    # A chat message when Right now changes (the principal's alone).
-    right_now: RightNowPings
+    # Right now's chat messages are gone with the header they followed, so
+    # this is always null and the page leaves the choice out. Kept in the
+    # shape for older pages.
+    right_now: RightNowPings | None = None
     # A teammate's own morning brief (the owner's always comes).
     morning_brief: bool
     # The zone they chose ("" for the workspace's), and the one in effect.
@@ -107,7 +109,6 @@ def _out(person: Person, settings: NotificationSettings) -> NotificationsOut:
         quiet_hours=settings.quiet_hours,
         delivery=settings.delivery,
         urgent_through=settings.urgent_through,
-        right_now=settings.right_now,
         morning_brief=settings.morning_brief,
         timezone=settings.timezone,
         effective_timezone=str(zone_for(settings)),
