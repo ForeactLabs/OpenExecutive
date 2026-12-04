@@ -204,9 +204,9 @@ def test_turning_down_every_kind_leaves_the_oldest_ones_on_offer(monkeypatch: py
     for i, kind in enumerate(take_on.KINDS):
         _turn_down(monkeypatch, kind, start + timedelta(hours=i))
     rested = take_on.turned_down_kinds(ME, now=start + timedelta(days=1))
-    assert len(rested) == len(take_on.KINDS) - take_on.KEEP_OPEN
-    # Watch (never quieted anyway) and the kind turned down first stay open.
-    assert set(take_on.KINDS) - rested == {"watch", take_on.KINDS[0]}
+    made = [k for k in take_on.KINDS if k != "watch"]
+    # Watch (never quieted anyway) and the two made kinds turned down first stay open.
+    assert set(take_on.KINDS) - rested == {"watch", *made[: take_on.KEEP_OPEN]}
 
 
 def test_kinds_never_offered_dont_count_as_the_ones_kept_open(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -216,7 +216,8 @@ def test_kinds_never_offered_dont_count_as_the_ones_kept_open(monkeypatch: pytes
     for i, kind in enumerate(kinds):
         _turn_down(monkeypatch, kind, start + timedelta(hours=i))
     rested = take_on.turned_down_kinds(ME, now=start + timedelta(days=1))
-    assert set(kinds) - rested == {"watch", kinds[0]}
+    made = [k for k in kinds if k != "watch"]
+    assert set(kinds) - rested == {"watch", *made[: take_on.KEEP_OPEN]}
 
 
 def test_a_kind_offered_weeks_ago_doesnt_count_as_kept_open(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -230,7 +231,8 @@ def test_a_kind_offered_weeks_ago_doesnt_count_as_kept_open(monkeypatch: pytest.
 
 def test_watch_never_takes_the_rest_from_another_kind(monkeypatch: pytest.MonkeyPatch) -> None:
     start = datetime(2026, 11, 28, 12, tzinfo=UTC)
-    _turn_down(monkeypatch, "doc", start, times=1)
+    for kind in ("doc", "followup"):
+        _turn_down(monkeypatch, kind, start, times=1)
     _turn_down(monkeypatch, "email", start)
     _turn_down(monkeypatch, "watch", start + timedelta(days=1))
     assert take_on.turned_down_kinds(ME, now=start + timedelta(days=2)) == {"email"}
@@ -242,8 +244,8 @@ def test_watch_suggestions_still_show_after_two_watches_were_not_useful(monkeypa
     monkeypatch.setattr(take_on, "_watch", lambda _pid, _p: list(watches))
     for o in _list()[:2]:
         take_on.hide(ME, o, "not_useful")
-    # Two other kinds were offered too, so one can rest.
-    for kind in ("doc", "followup"):
+    # Three other kinds were offered too, so one can rest.
+    for kind in ("doc", "followup", "email"):
         other = _offer(f"I can do a {kind}", kind)
         take_on.put_made(ME, [other])
         take_on.hide(ME, other, "not_useful")

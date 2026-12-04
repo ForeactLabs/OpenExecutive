@@ -98,8 +98,9 @@ LEARN_DAYS = 30
 # kind until those marks are older than that.
 MUTE_DAYS = 7
 LEARN_AFTER = 2
-# However many kinds were turned down, this many stay on offer: the ones
-# turned down longest ago. Resting every kind would leave the list empty
+# However many kinds were turned down, this many of the kinds the daily pass
+# writes (not watch, whose suggestions are never quieted) stay on offer: the
+# ones turned down longest ago. Resting every kind would leave the list empty
 # with nothing to learn from.
 KEEP_OPEN = 2
 # A run still "working" past ``config.background_turn_limit`` lost its turn
@@ -592,7 +593,8 @@ def turned_down_kinds(email: str, *, db_path: Path | None = None, now: datetime 
                     "WHERE person = ? AND (first_seen >= ? OR hidden_at >= ?)",
                     (who(email), since, since),
                 ).fetchall()
-                if r["kind"] in KINDS
+                # Watch suggestions are never quieted, so watch keeps no place open.
+                if r["kind"] in KINDS and r["kind"] != "watch"
             }
     except (sqlite3.Error, OSError):
         logger.warning("take_on: couldn't read what was turned down", exc_info=True)
