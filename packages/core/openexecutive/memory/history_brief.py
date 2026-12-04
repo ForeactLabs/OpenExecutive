@@ -82,14 +82,17 @@ PENDING = "pending"
 
 def _names_day(line: str, due: str) -> bool:
     """Whether ``line`` gives the date ``due``: "30 Nov", "Nov 30", "30th
-    November", the ISO date or its weekday; a day next to its month, so a
-    list number ("1.") isn't taken for it."""
+    November", the ISO date or "last <its weekday>"; a day next to its
+    month, so a list number ("1.") isn't taken for it."""
     try:
         day_ = date.fromisoformat(due)
     except ValueError:
         return False
     day, month = str(day_.day), day_.strftime("%b")
-    return due in line or day_.strftime("%A").lower() in line.lower() or re.search(
+    # A weekday only as a past day ("last Friday"): "before Friday's
+    # meeting" is about what is coming.
+    weekday = day_.strftime("%A")
+    return due in line or re.search(rf"\blast\s+{weekday}\b", line, re.IGNORECASE) is not None or re.search(
         rf"(?<!\d){day}(?:st|nd|rd|th)?\s+(?:of\s+)?{month}|{month}[a-z]*\.?\s+{day}(?!\d)",
         line, re.IGNORECASE,
     ) is not None

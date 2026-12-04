@@ -194,6 +194,9 @@ def test_an_offer_sharing_a_word_is_not_the_question(roster: SimpleNamespace) ->
     _note(roster.owner, "I'll send it Monday", due=TODAY - timedelta(days=3))
     block = hb.due_soon_block(roster.owner, TODAY)
     assert set(hb.asked_told(block, {}, "2. Want me to send Sam the renewal draft?").values()) == {hb.PENDING}
+    weekday = (TODAY - timedelta(days=3)).strftime("%A")
+    upcoming = f"2. Can you send the board pack before {weekday}'s meeting?"
+    assert set(hb.asked_told(block, {}, upcoming).values()) == {hb.PENDING}
 
 
 def test_a_past_due_ask_of_someone_else_is_not_the_readers_to_do(roster: SimpleNamespace) -> None:
