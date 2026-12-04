@@ -776,25 +776,31 @@ def _job_turns(turns: list[sqlite3.Row], session: Any, person_id: int) -> set[in
 
 
 def _skills_block(
-    person: Any, turns: list[sqlite3.Row], jobs: set[int], *, db_path: Path | None
+    person: Any, turns: list[sqlite3.Row], jobs: set[int], *, mail: bool, db_path: Path | None
 ) -> tuple[str, str]:
     """The person's skills for the review, when it may keep one: their names,
     and the text of the ones the JOB turns opened, so a fix starts from what
-    is kept. With the text of those marked as from outside, which the review
-    checks like the replies' quoted words. ("", "") when none."""
+    is kept. Those marked from outside (or kept from their mailbox, shown
+    only when this chat touched it too) are shown as untrusted, and their
+    words are returned too, for the review to check like the replies'
+    quoted words. ("", "") when none."""
     if not jobs:
         return "", ""
     from openexecutive.memory import learned_skills
     from openexecutive.orchestrator.content_trust import wrap_untrusted
 
     names = [n for i in sorted(jobs) for n in learned_skills.opened_in(turns[i - 1]["calls"])]
-    listed = learned_skills.look_back_list(int(person.id), db_path=db_path)
-    opened = learned_skills.opened_text(int(person.id), names, db_path=db_path)
-    block = f"THEIR SKILLS:\n{listed or 'none yet'}\n\n"
+    plain, outside_list = learned_skills.look_back_list(int(person.id), mail=mail, db_path=db_path)
+    opened = learned_skills.opened_text(int(person.id), names, mail=mail, db_path=db_path)
+    block = f"THEIR SKILLS:\n{plain or ('none yet' if not outside_list else '')}"
+    if outside_list:
+        block += ("\n" if plain else "") + wrap_untrusted(outside_list, source="kept_skill")
+    block += "\n\n"
     if opened:
         block += "SKILLS THE CHAT FOLLOWED, AS KEPT NOW:\n" + "\n\n".join(
             wrap_untrusted(text, source="kept_skill") if outside else text for text, outside in opened) + "\n\n"
-    outside_text = "".join(f"\n{text}" for text, outside in opened if outside)
+    outside_text = (f"\n{outside_list}" if outside_list else "") + "".join(
+        f"\n{text}" for text, outside in opened if outside)
     return block, outside_text
 
 
@@ -1902,7 +1908,7 @@ async def _run_loop(
         f"{' (the principal)' if person.is_principal else ' (a teammate)'}.\n"
         f"{since or _since_block(str(session.session_id), person, turns)}\n\n"
     )
-    skills, skills_outside = _skills_block(person, turns, jobs, db_path=db_path)
+    skills, skills_outside = _skills_block(person, turns, jobs, mail=mail, db_path=db_path)
     content = (intro + (f"{facts}\n\n" if facts else "") + skills + "THE CHAT:\n\n"
                + _render_turns(turns, misses, jobs))
     kept_skills = [0]
@@ -1962,7 +1968,7 @@ async def _run_loop(
         target = _target_text(name, tool_input) if name in _CHANGES_FROM_THEIR_WORDS else ""
         out = await _apply(name, tool_input, person, session, words, handlers,
                            turns=turns, db_path=db_path, made=" ".join(made),
-                           not_made=" ".join(not_made))
+                           not_made=" ".join(not_made), skills_outside=bool(skills_outside))
         if name in _CHANGES_FROM_THEIR_WORDS and not _went_through(out):
             not_made.append(target)
         if _went_through(out):
@@ -2240,11 +2246,13 @@ async def _apply(
     db_path: Path | None = None,
     made: str = "",
     not_made: str = "",
+    skills_outside: bool = False,
 ) -> str:
     """Make one change. ``made``: the words of the changes that already went
     through in this pass, which a line saying what was put right names;
     ``not_made``: those of the changes refused or failed, which it never
-    tells as done."""
+    tells as done; ``skills_outside``: the pass was shown skills marked from
+    outside, so a skill it keeps is marked too."""
     quote = str(tool_input.get("source_quote") or "")
     if name == "keep_skill":
         from openexecutive.memory import learned_skills
@@ -2255,7 +2263,8 @@ async def _apply(
         skill_id, why = await asyncio.to_thread(
             learned_skills.keep_from_look_back, tool_input, raw_calls=turns[number - 1]["calls"],
             session=session, person_id=int(person.id),
-            private=mail_private_turns(list(turns), db_path=db_path), db_path=db_path,
+            private=mail_private_turns(list(turns), db_path=db_path), outside=skills_outside,
+            db_path=db_path,
         )
         return json.dumps({"status": "kept"} if skill_id is not None else {"status": "not_kept", "detail": why})
     if name == "learn_lesson":

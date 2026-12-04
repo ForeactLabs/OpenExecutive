@@ -231,3 +231,41 @@ def test_opened_names_read_a_cut_short_result() -> None:
     assert ls.opened_in(calls) == ['Pay the "power" bill']
     assert ls.job_turn(calls)
     assert not ls.job_turn(json.dumps([{"tool": "keep_skill", "result": ""}, {"tool": "list_events"}]))
+
+
+def _kept(db: Path, owner: Any, name: str, **flags: bool) -> int:
+    draft = ls.check_skill({**SKILL, "name": name, "when_to_use": f"When asked about {name.lower()}"})
+    assert draft is not None
+    return ls.save_skill(owner.id, draft, db_path=db, **flags)
+
+
+def test_a_skill_from_outside_is_shown_untrusted_checked_and_carried(db: Path, owner: Any, provider: _Provider,
+                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import outside_content
+
+    marked: list[str] = []
+    real = outside_content.mark_pending
+    monkeypatch.setattr(outside_content, "mark_pending",
+                        lambda kind, text, *a, **k: (marked.append(text), real(kind, text, *a, **k))[1])
+    _kept(db, owner, "Renew the domain", from_outside=True)
+    _kept(db, owner, "Book the team lunch")
+    _record(owner, JOB_CALLS)
+    provider.keep_how = True
+    provider.script = [[("keep_skill", {"turn": 1, **SKILL})]]
+    _review(db)
+    content = provider.calls[0]["messages"][0]["content"]
+    plain, _, rest = content.partition("THE CHAT:")[0].partition("<untrusted_content")
+    assert "- Book the team lunch:" in plain and "Renew the domain" not in plain
+    assert "Renew the domain" in rest
+    assert any("Renew the domain" in text for text in marked)
+    kept = next(s for s in ls.list_skills(owner.id, db_path=db) if s["name"] == "Pay the power bill")
+    assert kept["from_outside"]
+
+
+def test_a_skill_from_their_mailbox_is_left_out_of_a_chat_without_mail(db: Path, owner: Any,
+                                                                       provider: _Provider) -> None:
+    _kept(db, owner, "Answer the landlord", private=True)
+    _record(owner, JOB_CALLS)
+    provider.keep_how = True
+    _review(db)
+    assert "Answer the landlord" not in provider.calls[0]["messages"][0]["content"]
