@@ -115,7 +115,9 @@ def test_a_past_due_note_is_asked_about_once(roster: SimpleNamespace) -> None:
     later = hb.due_soon_block(roster.owner, TODAY, dict(first.asked))
     assert "deck" not in later.text and "price list" in later.text
     assert later.asked == first.asked
-    assert [state for _id, state in later.keys] == ["today"]
+    # The asked note keeps its place in the fingerprint, so the day after
+    # the ask isn't news by itself.
+    assert later.keys == first.keys
 
 
 def test_a_past_due_note_counts_as_asked_only_when_the_brief_asked_it(roster: SimpleNamespace) -> None:
@@ -143,7 +145,7 @@ def test_an_asked_note_alone_makes_no_block_and_stays_asked(roster: SimpleNamesp
     _note(roster.owner, "the deck goes over Monday", due=TODAY - timedelta(days=3))
     first = hb.due_soon_block(roster.owner, TODAY)
     later = hb.due_soon_block(roster.owner, TODAY, dict(first.asked))
-    assert later.text == "" and later.keys == []
+    assert later.text == "" and later.keys == first.keys
     assert later.asked == first.asked
 
 
@@ -283,6 +285,10 @@ def test_the_delivered_brief_asks_a_past_due_note_once(
     assert len(asked) == 1
     # What the scheduler records once the brief is delivered.
     brief_items.record("principal_brief_morning", told)
+    fingerprint = [e.data for e in first if e.type == "result"][-1]["brief_fingerprint"]
+    brief_state.record_delivered("principal_brief_morning", fingerprint, "FULL BRIEF")
+    # The next quiet morning stays quiet: the ask alone is not news.
+    assert _result(asyncio.run(_brief(delivered=True)))["suppressed"] is True
 
     second = asyncio.run(_brief(delivered=True, force=True))
     assert "walk through the costs" not in str(calls[-1]["rendered_context"])

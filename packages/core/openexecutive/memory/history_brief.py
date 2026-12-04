@@ -171,6 +171,7 @@ def due_soon_block(person_id: int, today: date, told: dict[str, str] | None = No
     keys: list[Any] = []
     asked: dict[str, str] = {}
     asking: dict[str, str] = {}
+    shown = 0
     for note in notes:
         due = str(note.due_date)
         state = _due_state(due, today)
@@ -182,20 +183,24 @@ def due_soon_block(person_id: int, today: date, told: dict[str, str] | None = No
             # today's meeting, then "Ask Rufus whether..." every morning).
             key = asked_key(note.id)
             if key in told:
+                # Asked before: not shown again, but still in the
+                # fingerprint, so a quiet day after the ask stays quiet.
                 asked[key] = "asked"
+                keys.append((note.id, "ask"))
                 continue
-            if len(keys) >= MAX_LINES:
+            if shown >= MAX_LINES:
                 continue
             asked[key] = "asked"
             asking[key] = note.corrected if note.correction else note.quote
             state = "ask"
             lead = f"past its date ({due}), ask the reader if they did it: "
-        if len(keys) >= MAX_LINES:
+        if shown >= MAX_LINES:
             continue
         lines.append(_marked_line(note, lead))
         keys.append((note.id, state))
-    if not keys:
-        return NotesBlock(asked=asked)
+        shown += 1
+    if not shown:
+        return NotesBlock(keys=sorted(keys), asked=asked)
     return NotesBlock("\n".join(lines), sorted(keys), asked, asking)
 
 
