@@ -187,6 +187,7 @@ test("a page's sign-in fields are listed by number, label and kind, never by wha
   assert.ok(content.includes('if (action === "fields") return { now: { ok: true, url: location.href, ...signInFields() } };'));
   assert.ok(listing.includes("document.hasFocus() ? OE.deepActive(document) : null"), "says where the keyboard really types");
   assert.ok(listing.includes('OE.deepFind(document.documentElement, (x) => x.tagName === "INPUT")'), "finds boxes inside components");
+  assert.ok(!content.includes("document.activeElement"), "every key goes to the box the keyboard is in, inside components too");
   const masking = content.slice(content.indexOf("function masks()"), content.indexOf("let handBar"));
   assert.ok(!masking.includes("document.querySelectorAll(\"input"), "masks and the sign-in check look inside components too");
   assert.equal((masking.match(/OE\.deepFind\(document\.documentElement[^\n]*, Infinity\)\)/g) || []).length, 2, "with no cap on a mask");

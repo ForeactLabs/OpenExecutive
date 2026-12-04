@@ -387,7 +387,7 @@
   // What a step acts on: the focused element for a key, the element at a
   // point of the screenshot for click_at, else the one with that number.
   function targetOf(action, args) {
-    if (action === "key") return document.activeElement;
+    if (action === "key") return OE.deepActive(document);
     if (action === "click_at") return elementAt(args.cx, args.cy);
     return element(args.ref);
   }
@@ -478,7 +478,7 @@
       return { now: { ok: true, done: true } };
     }
     if (action === "key") {
-      const el = document.activeElement || document.body;
+      const el = OE.deepActive(document) || document.body;
       if (args.key === "Enter") return { now: { ok: true, done: true }, after: () => pressEnter(el) };
       if (args.key === "Backspace" && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) {
         if (OE.sensitiveField(attrs(el))) return { now: { ok: false, error: "That's a sensitive field. Ask them to do it." } };
