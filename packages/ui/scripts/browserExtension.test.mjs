@@ -1321,6 +1321,7 @@ test("a sign-in box with no form is sent by its own button, never another way to
   assert.ok(!send.includes('b.type === "submit"'), "a bare <button> (an eye toggle) is not a submit button");
   assert.ok(send.includes("google|apple|microsoft|facebook|passkey"), "never Continue with Google and the like");
   assert.ok(send.includes("show|hide|forgot"), "never Show password or Forgot password");
+  assert.ok(send.includes("&& !x.form &&"), "never another form's button");
 });
 
 test("a hand-over asked in the chat stays in the background until they ask to see it", () => {

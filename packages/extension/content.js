@@ -472,7 +472,8 @@
     const other = /\bwith\b|google|apple|microsoft|facebook|passkey|sso|single sign|show|hide|forgot|reset|back|cancel/i;
     const says = (b) => /sign in|log ?in|continue|next|submit|verify/i.test(labelOf(b)) && !other.test(labelOf(b));
     const sends = (b) => b.getAttribute("type") === "submit" && !other.test(labelOf(b));
-    const buttons = (box) => OE.deepFind(box, (x) => x.matches("button, input[type=submit], [role=button]") && visible(x), 50);
+    // Never a button of some other form on the page (a search box, a newsletter).
+    const buttons = (box) => OE.deepFind(box, (x) => x.matches("button, input[type=submit], [role=button]") && !x.form && visible(x), 50);
     let box = OE.composedParent(el);
     for (let depth = 0; box && box !== document.body && depth < 6; depth += 1) {
       const all = buttons(box);
