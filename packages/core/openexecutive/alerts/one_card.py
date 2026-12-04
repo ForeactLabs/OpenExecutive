@@ -536,8 +536,9 @@ def _restate(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
     """A workflow's newer run on the same matter says how things stand now:
     its words take the place of the open card's, rather than adding a
     "Then:" for every run (an hourly check blocked all night stays one short
-    card). The graver severity stays. The card shows as new again; a card
-    that joined is never sent on its own."""
+    card). The graver severity stays. The card shows as new again on Home,
+    and the person is told again only when the run is grave
+    (``alerts.pipeline``, :func:`restated`)."""
     from openexecutive.alerts.models import SEVERITY_RANK
 
     newer = conn.execute(
@@ -556,6 +557,24 @@ def _restate(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
          newer["choices"], _now(), into.id),
     )
     _close(conn, card.id, into.id)
+
+
+def restated(joined: Any, survivor: Any, *, db_path: Path | None = None) -> bool:
+    """Whether ``joined`` (a card that joined ``survivor``) took its place as a
+    workflow's later run on the same matter (:func:`_restate`), rather than
+    being added below it. Never raises."""
+    from openexecutive.alerts import store
+
+    try:
+        with contextlib.closing(_conn(store._resolve_db_path(db_path))) as conn:
+            row = conn.execute("SELECT thread FROM card_topics WHERE alert_id = ?", (joined.id,)).fetchone()
+    except Exception:  # noqa: BLE001
+        return False
+    thread = str(row["thread"]) if row is not None else ""
+    return (
+        thread.startswith((_MESSAGE + _WORKFLOW, _OWN_MESSAGE + _WORKFLOW))
+        and str(survivor.body or "") == str(joined.body or "")
+    )
 
 
 def _close(conn: sqlite3.Connection, card_id: int, into_id: int) -> None:

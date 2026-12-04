@@ -634,6 +634,8 @@ def test_a_workflows_runs_are_one_card_saying_where_it_stands_now() -> None:
     card = _get(first)
     assert card.headline == "Vrbo showed a bot check at 5 AM" and card.body == "Vrbo showed a bot check at 5 AM body"
     assert "Then: " not in card.body
+    # Restated, so the pipeline doesn't tell them again for this run.
+    assert one_card.restated(_get(second), card)
     assert _get(other).status == "unread" and _get(other).superseded_by_alert_id is None
 
 
@@ -649,10 +651,11 @@ def test_a_later_run_never_writes_over_a_waiting_question() -> None:
         "Vrbo check", "Kissimmee house Vrbo check: renew the booking?", severity="high",
         needs="choice", question="Renew it?", choices=["Yes", "No"],
     )
-    _run("Vrbo check", "Kissimmee house Vrbo check was blocked again", severity="low")
+    blocked_again = _run("Vrbo check", "Kissimmee house Vrbo check was blocked again", severity="low")
     card = _get(asked)
     assert card.needs == "choice" and card.question == "Renew it?"
     assert "Then: " in card.body
+    assert not one_card.restated(_get(blocked_again), card)
 
 
 def test_a_later_run_keeps_the_graver_severity() -> None:
