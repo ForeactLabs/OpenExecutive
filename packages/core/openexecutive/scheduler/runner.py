@@ -108,7 +108,7 @@ _last_alert_sweep_at: datetime | None = None
 # narrative). Throttled inside the tick loop like the sweep; the regeneration
 # itself runs as its own task so a slow model call never holds the tick.
 _last_narrative_refresh_at: datetime | None = None
-_narrative_task: asyncio.Task[bool] | None = None
+_narrative_task: asyncio.Task[None] | None = None
 
 
 def _maybe_refresh_narrative(now: datetime) -> bool:
@@ -138,10 +138,10 @@ def _maybe_refresh_narrative(now: datetime) -> bool:
         ):
             return False
         _last_narrative_refresh_at = now
-        from openexecutive.api.routes.today import refresh_principal_narrative
+        from openexecutive.api.routes.today import refresh_principal_reads
 
         with unscoped_audit_rows():
-            _narrative_task = asyncio.create_task(refresh_principal_narrative())
+            _narrative_task = asyncio.create_task(refresh_principal_reads())
         return True
     except Exception:
         logger.exception("scheduler: narrative refresh failed to start")

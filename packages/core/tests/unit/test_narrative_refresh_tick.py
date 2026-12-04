@@ -1,4 +1,4 @@
-"""scheduler.runner._maybe_refresh_narrative: the /today header's precompute."""
+"""scheduler.runner._maybe_refresh_narrative: the scheduler's refresh of what Home reads (calendar, waiting mail, drafts)."""
 from __future__ import annotations
 
 import asyncio
@@ -15,13 +15,13 @@ from openexecutive.scheduler import runner
 def started(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     calls: list[int] = []
 
-    async def _refresh() -> bool:
+    async def _refresh() -> None:
         calls.append(1)
-        return True
+        return None
 
     from openexecutive.api.routes import today
 
-    monkeypatch.setattr(today, "refresh_principal_narrative", _refresh)
+    monkeypatch.setattr(today, "refresh_principal_reads", _refresh)
     monkeypatch.setattr(runner, "_last_narrative_refresh_at", None)
     monkeypatch.setattr(runner, "_narrative_task", None)
     monkeypatch.setattr(
@@ -71,13 +71,13 @@ async def test_a_running_refresh_is_not_doubled(
     _settings(monkeypatch, minutes=1)
     gate = asyncio.Event()
 
-    async def _slow() -> bool:
+    async def _slow() -> None:
         await gate.wait()
-        return True
+        return None
 
     from openexecutive.api.routes import today
 
-    monkeypatch.setattr(today, "refresh_principal_narrative", _slow)
+    monkeypatch.setattr(today, "refresh_principal_reads", _slow)
     noon = datetime(2026, 9, 28, 12, 0, tzinfo=UTC)
     assert runner._maybe_refresh_narrative(noon) is True
     assert runner._maybe_refresh_narrative(noon + timedelta(minutes=5)) is False
@@ -103,4 +103,4 @@ def test_the_principal_opening_today_settles_drafts_at_most_every_two_minutes(
     assert today._maybe_settle_on_view(tasks, t0) is True
     assert today._maybe_settle_on_view(tasks, t0 + timedelta(seconds=90)) is False
     assert today._maybe_settle_on_view(tasks, t0 + timedelta(minutes=2)) is True
-    assert [t.func for t in tasks.tasks] == [today.refresh_principal_narrative] * 2
+    assert [t.func for t in tasks.tasks] == [today.refresh_principal_reads] * 2
