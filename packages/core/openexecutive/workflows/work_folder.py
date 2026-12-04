@@ -27,7 +27,7 @@ and finds nothing there.
 
 Files live on the company volume under ``work_folder/<owner>/``, next to an
 ``.index.json`` that records where each file came from and what used it last.
-Nothing is cleared on a timer: a person removes their own files. A save that
+Nothing is cleared on a timer: people remove files themselves (anyone on the team, in the company folder). A save that
 would leave the company volume nearly full keeps nothing and says so.
 """
 from __future__ import annotations
