@@ -117,7 +117,9 @@ def _capture_private_sends(monkeypatch: pytest.MonkeyPatch, status: str | None =
     """Stand in for ``message_person``: what was sent privately, to whom."""
     sent: list[tuple[int, str]] = []
 
-    async def fake(tool_input: dict, **_kw) -> str:
+    async def fake(tool_input: dict, *, alert_fallback: bool = True) -> str:
+        # A card fallback is read by more people than the asker.
+        assert alert_fallback is False
         if status is None:
             return json.dumps({"error": "no channel"})
         sent.append((int(tool_input["person_id"]), str(tool_input["text"])))
@@ -301,6 +303,13 @@ class TestTheWideningIsNotAHole:
             found = _find("wire transfer")
         assert found["matches"] == []
         assert found["sent_privately"] is False
+
+    def test_a_card_in_place_of_a_direct_message_is_no_private_send(self, db, people, monkeypatch):
+        _capture_private_sends(monkeypatch, status="alerted")
+        _alert(db, "Wire transfer approval")
+        s = Session(from_web_chat=True, shared_chat=True, caller_person_id=people.teammate)
+        with _bind(s):
+            assert _find("wire transfer")["sent_privately"] is False
 
     def test_in_their_own_direct_messages_the_answer_comes_back_there(self, db, people, monkeypatch):
         sent = _capture_private_sends(monkeypatch)

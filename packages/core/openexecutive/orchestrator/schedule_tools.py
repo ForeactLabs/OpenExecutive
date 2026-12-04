@@ -3000,12 +3000,13 @@ async def _send_found_privately(person_id: int, query: str, matches: list[Any]) 
     # Like a brief to its reader: the send is no news for the activity feed,
     # which others read.
     with recorded_as(BRIEF_DELIVERY_KIND):
-        result = await message_person({"person_id": person_id, "text": "\n".join(lines)})
+        # Never the card fallback: a card is read by more people than them.
+        result = await message_person({"person_id": person_id, "text": "\n".join(lines)}, alert_fallback=False)
     try:
         sent = json.loads(result).get("status")
     except (ValueError, TypeError, AttributeError):
         sent = None
-    if sent in ("sent", "held", "alerted"):
+    if sent in ("sent", "held"):
         return json.dumps({
             "query": query,
             "count": len(matches),
