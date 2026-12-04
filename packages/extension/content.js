@@ -469,7 +469,7 @@
       pressEnter(el);
       return;
     }
-    const other = /\bwith\b|google|apple|microsoft|facebook|passkey|sso|single sign|show|hide|forgot|reset|back|cancel|shop|cart|checkout|resend|send (a )?new|sign ?up|register|create/i;
+    const other = /\b(with|google|apple|microsoft|facebook|passkey|sso|single sign|show|hide|forgot|reset|back|cancel|shop|shopping|cart|checkout|resend|send (a )?new|sign ?up|register|create)\b/i;
     const says = (b) => /sign in|log ?in|continue|next|submit|verify/i.test(labelOf(b)) && !other.test(labelOf(b));
     const sends = (b) => b.getAttribute("type") === "submit" && !other.test(labelOf(b));
     // Never a button of some other form on the page (a search box, a newsletter).

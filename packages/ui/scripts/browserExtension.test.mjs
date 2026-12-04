@@ -1320,6 +1320,9 @@ test("a sign-in box with no form is sent by its own button, never another way to
   assert.ok(send.includes('b.getAttribute("type") === "submit"'), "only a written submit type, not a bare <button>");
   assert.ok(!send.includes('b.type === "submit"'), "a bare <button> (an eye toggle) is not a submit button");
   assert.ok(send.includes("google|apple|microsoft|facebook|passkey"), "never Continue with Google and the like");
+  const other = new RegExp(send.match(/const other = \/(.+)\/i;/)[1], "i");
+  for (const ok of ["Sign in to Shopify", "Log in to Lessons", "Continue", "Verify"]) assert.ok(!other.test(ok), ok);
+  for (const no of ["Continue with Google", "Show password", "Resend code", "Sign up", "Continue shopping", "Forgot password?"]) assert.ok(other.test(no), no);
   assert.ok(send.includes("show|hide|forgot"), "never Show password or Forgot password");
   assert.ok(send.includes("&& !x.form &&"), "never another form's button");
   assert.ok(send.includes("off() ? pressEnter(el) : click(go)"), "a button still disabled gets Enter instead");
