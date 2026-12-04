@@ -652,7 +652,10 @@ async def _deliver_artifact(run_id: str, name: str, person_id: int, artifact: st
             artifact=artifact, person_id=person_id,
         )
         if message:
-            await handle_message_person({"person_id": person_id, "text": message})
+            from openexecutive.alerts import one_card
+
+            with one_card.delivering_for(name):
+                await handle_message_person({"person_id": person_id, "text": message})
     except Exception:
         logger.exception("resumer: run %s artifact delivery failed (run still done)", run_id)
 

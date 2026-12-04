@@ -297,8 +297,27 @@ _OWN_MESSAGE = "message:own:"
 _WORKFLOW = "workflow:"
 
 
+# The workflow whose run's own message is being delivered after the run
+# (``scheduler.runner``, ``workflows.resumer``), outside its steps.
+_delivering_for: ContextVar[str] = ContextVar("one_card_delivering_for", default="")
+
+
+@contextlib.contextmanager
+def delivering_for(workflow: str) -> Iterator[None]:
+    """Messages passed on in the block are ``workflow``'s, as its steps' are:
+    the message a run sends when it ends joins the card its last run left."""
+    token = _delivering_for.set(workflow)
+    try:
+        yield
+    finally:
+        _delivering_for.reset(token)
+
+
 def _running_workflow() -> str:
-    """The outermost workflow this task is a step of, "" off a workflow."""
+    """The outermost workflow this task is a step of, or whose run's message
+    is being delivered; "" off a workflow."""
+    if _delivering_for.get():
+        return _delivering_for.get()
     try:
         from openexecutive.workflows.chat_tools import running
 
@@ -588,7 +607,9 @@ def restated(joined: Any, survivor: Any, *, db_path: Path | None = None) -> bool
         return False
     thread = str(row["thread"]) if row is not None else ""
     return (
-        thread.startswith((_MESSAGE + _WORKFLOW, _OWN_MESSAGE + _WORKFLOW))
+        # A run that asks something is told: a question waits on them.
+        str(getattr(joined, "needs", "") or "") not in ("answer", "choice")
+        and thread.startswith((_MESSAGE + _WORKFLOW, _OWN_MESSAGE + _WORKFLOW))
         and str(survivor.headline or "") == str(joined.headline or "")
         and str(survivor.body or "").split(_THEN)[0] == str(joined.body or "").split(_THEN)[0]
     )
