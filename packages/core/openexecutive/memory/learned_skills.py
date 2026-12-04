@@ -44,6 +44,14 @@ same content check as quoted mail (``outside_content.mark_pending``), so the
 steps that follow run or wait by the Approvals level as if the turn had read
 that text again. The skill itself never decides.
 
+**When one keeps going wrong.** The chat look-back grades each turn; a
+turn that opened a skill counts toward it, fine or miss (``note_outcome``,
+the turn's own person's skills only). After ``RETIRE_AFTER`` graded turns
+with more misses than fine ones, the skill is set aside: no longer offered or
+opened, listed apart on the screen, where the person can bring it back. New
+steps for it (an edit, an undo, a keep) start the count again, and a keep
+under its name brings it back. The counts are not shown.
+
 **Format.** ``to_skill_md`` writes a skill in the open Agent Skills format (a
 ``SKILL.md``: front matter with ``name`` and ``description``, then the body),
 so skills can later move in and out of this app.
@@ -78,6 +86,10 @@ MAX_WATCH = 6
 # Other tools a turn must have run for what it did to be a job worth a skill.
 MIN_STEPS = 2
 MAX_CHANGES_KEPT = 20
+# Graded turns that followed a skill before it can stop being offered, as for
+# lessons (``lessons.RETIRE_AFTER_SHOWN``): with more misses than fine turns
+# among them, it is set aside (``note_outcome``).
+RETIRE_AFTER = 5
 _NAME_MAX = 80
 _WHEN_MAX = 200
 _LINE_MAX = 240
@@ -186,6 +198,11 @@ def _make_tables(conn: sqlite3.Connection) -> None:
         ")"
     )
     conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{TABLE}_person ON {TABLE}(person_id, updated_at DESC)")
+    have = {str(r[1]) for r in conn.execute(f"PRAGMA table_info({TABLE})")}
+    for column, kind in (("fine_after", "INTEGER NOT NULL DEFAULT 0"), ("miss_after", "INTEGER NOT NULL DEFAULT 0"),
+                         ("retired_at", "TEXT")):
+        if column not in have:
+            conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN {column} {kind}")
     conn.execute(
         f"CREATE TABLE IF NOT EXISTS {CHANGES} ("
         "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -280,6 +297,7 @@ def _out(row: sqlite3.Row) -> dict[str, Any]:
         "private": bool(row["private"]), "from_outside": bool(row["from_outside"]),
         "created_at": row["created_at"], "updated_at": row["updated_at"],
         "uses": int(row["uses"]), "last_used_at": row["last_used_at"],
+        "retired_at": row["retired_at"],
     }
 
 
@@ -325,8 +343,10 @@ def save_skill(person_id: int, draft: Draft, *, session_id: str = "", private: b
             skill_id = int(same["id"])
             conn.execute(
                 f"UPDATE {TABLE} SET name = ?, name_key = ?, when_to_use = ?, steps = ?, watch_out = ?, "  # noqa: S608
-                "check_text = ?, private = MAX(private, ?), from_outside = MAX(from_outside, ?), updated_at = ? "
-                "WHERE id = ?",
+                "check_text = ?, private = MAX(private, ?), from_outside = MAX(from_outside, ?), updated_at = ?, "
+                # New steps start a new count, and a set-aside skill comes back
+                # with them.
+                "fine_after = 0, miss_after = 0, retired_at = NULL WHERE id = ?",
                 (*values, 1 if private else 0, 1 if from_outside else 0, now, skill_id),
             )
             _record(conn, skill_id, person_id, by=by, note=draft.note or "Updated the steps.",
@@ -355,14 +375,16 @@ def save_skill(person_id: int, draft: Draft, *, session_id: str = "", private: b
     return skill_id
 
 
-def list_skills(person_id: int, *, db_path: Path | None = None) -> list[dict[str, Any]]:
-    """``person_id``'s skills, most recently used or changed first. Empty on
-    any read error."""
+def list_skills(person_id: int, *, set_aside: bool = False, db_path: Path | None = None) -> list[dict[str, Any]]:
+    """``person_id``'s skills in use, most recently used or changed first;
+    with ``set_aside``, the ones ``note_outcome`` set aside too (the screen
+    lists them, to bring back). Empty on any read error."""
     try:
         conn = _connect(db_path)
         try:
             rows = conn.execute(
                 f"SELECT * FROM {TABLE} WHERE person_id = ? "  # noqa: S608
+                + ("" if set_aside else "AND retired_at IS NULL ") +
                 "ORDER BY MAX(COALESCE(last_used_at, ''), updated_at) DESC, id DESC LIMIT ?",
                 (person_id, MAX_PER_PERSON),
             ).fetchall()
@@ -473,7 +495,7 @@ def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any], expect
                                      "or remove that one first.") from None
             conn.execute(
                 f"UPDATE {TABLE} SET name = ?, name_key = ?, when_to_use = ?, steps = ?, watch_out = ?, "  # noqa: S608
-                "check_text = ?, updated_at = ? WHERE id = ? AND person_id = ?",
+                "check_text = ?, updated_at = ?, fine_after = 0, miss_after = 0, retired_at = NULL WHERE id = ? AND person_id = ?",
                 (draft.name, _key(draft.name), draft.when, json.dumps(list(draft.steps)),
                  json.dumps(list(draft.watch_out)), draft.check, _now().isoformat(), int(skill_id),
                  int(person_id)),
@@ -529,7 +551,7 @@ def _undo_one(conn: sqlite3.Connection, skill_id: int, person_id: int, expected:
     _name_free(conn, skill_id, person_id, str(before["name"]))
     conn.execute(
         f"UPDATE {TABLE} SET name = ?, name_key = ?, when_to_use = ?, steps = ?, watch_out = ?, "  # noqa: S608
-        "check_text = ?, updated_at = ? WHERE id = ? AND person_id = ?",
+        "check_text = ?, updated_at = ?, fine_after = 0, miss_after = 0, retired_at = NULL WHERE id = ? AND person_id = ?",
         (before["name"], _key(before["name"]), before["when_to_use"], json.dumps(before["steps"]),
          json.dumps(before["watch_out"]), before["check"], _now().isoformat(), int(skill_id), int(person_id)),
     )
@@ -638,6 +660,72 @@ def record_use(skill_id: int, *, person_id: int, db_path: Path | None = None) ->
             conn.close()
     except Exception:
         logger.warning("learned_skills: couldn't count a use", exc_info=True)
+
+
+def note_outcome(person_id: int | None, names: list[str], verdict: str, *,
+                 db_path: Path | None = None) -> list[int]:
+    """The chat look-back graded ``verdict`` a turn of ``person_id``'s that
+    opened the skills ``names``: count it for each, and set aside the ones
+    that, after ``RETIRE_AFTER`` graded turns, led to more misses than fine
+    turns, as lessons are retired. A set-aside skill is no longer offered or
+    opened; the person can bring it back (``bring_back``), and new steps for
+    it bring it back too (``save_skill``). The ids set aside. Never raises."""
+    if person_id is None or not names or verdict not in ("fine", "miss") or not _enabled():
+        return []
+    from openexecutive.memory.worked_out import same_subject
+
+    column = "fine_after" if verdict == "fine" else "miss_after"
+    keys = [_key(n) for n in names]
+    set_aside: list[int] = []
+    try:
+        conn = _connect(db_path)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            for row in conn.execute(f"SELECT * FROM {TABLE} WHERE person_id = ? AND retired_at IS NULL",  # noqa: S608
+                                    (int(person_id),)).fetchall():
+                if not any(same_subject(k, str(row["name_key"])) for k in keys):
+                    continue
+                fine = int(row["fine_after"]) + (verdict == "fine")
+                miss = int(row["miss_after"]) + (verdict == "miss")
+                retire = fine + miss >= RETIRE_AFTER and miss > fine
+                conn.execute(
+                    f"UPDATE {TABLE} SET {column} = {column} + 1, retired_at = ? WHERE id = ?",  # noqa: S608
+                    (_now().isoformat() if retire else None, int(row["id"])),
+                )
+                if retire:
+                    set_aside.append(int(row["id"]))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        logger.warning("learned_skills: couldn't count how a skill went", exc_info=True)
+        return []
+    if set_aside:
+        from openexecutive.audit import log_event
+
+        log_event("learned_skill_set_aside",
+                  f"Set aside {len(set_aside)} skill(s) for person {person_id}: the jobs that followed them "
+                  "kept going wrong",
+                  details={"person_id": int(person_id), "skill_ids": set_aside},
+                  private=True, private_to_person=int(person_id))
+    return set_aside
+
+
+def bring_back(skill_id: int, *, person_id: int, db_path: Path | None = None) -> dict[str, Any] | None:
+    """Offer one of ``person_id``'s set-aside skills again, with a fresh
+    count. The skill as it is now, or None when it isn't theirs."""
+    conn = _connect(db_path)
+    try:
+        cur = conn.execute(
+            f"UPDATE {TABLE} SET retired_at = NULL, fine_after = 0, miss_after = 0 "  # noqa: S608
+            "WHERE id = ? AND person_id = ?", (int(skill_id), int(person_id)),
+        )
+        conn.commit()
+        if not cur.rowcount:
+            return None
+    finally:
+        conn.close()
+    return get_skill(skill_id, person_id=person_id, db_path=db_path)
 
 
 # --------------------------------------------------------------------------- #
@@ -1045,7 +1133,7 @@ def keep_from_look_back(raw: Any, *, raw_calls: Any, session: Any, person_id: in
                 return None, "not kept: that skill is no longer kept"
         opened = opened_in(raw_calls)
         if any(_hidden_from(s, private, opened) and same_subject(_key(draft.name), _key(str(s["name"])))
-               for s in list_skills(person_id, db_path=db_path)):
+               for s in list_skills(person_id, set_aside=True, db_path=db_path)):
             # One kept from outside text or their mailbox, which this pass
             # wasn't shown, is fixed only from a turn that opened it.
             return None, "not kept: they already have a way of doing this job that this look-back can't see"
