@@ -385,6 +385,10 @@ def test_saved_and_updated_skills_show_in_memory_changes() -> None:
     ls.save_skill(1, again, session_id="chat-2")
     got = changes.changes_since(1, principal=True, since=since, session_id="chat-2")
     assert [c["source"] for c in got] == ["Updated how I do this"]
+    # chat-1's save is no longer the newest change, so its chip offers no Undo.
+    first = changes.changes_since(1, principal=True, since=since, session_id="chat-1")
+    assert first[0]["can_undo"] is False and got[0]["can_undo"] is True
     ls.edit_skill(sid, person_id=1, changes={"check": "Nothing is due"})
-    assert len(changes.changes_since(1, principal=True, since=since)) == 1
+    after_edit = changes.changes_since(1, principal=True, since=since)
+    assert len(after_edit) == 1 and after_edit[0]["can_undo"] is False
     assert changes.changes_since(2, principal=True, since=since) == []

@@ -164,9 +164,11 @@ def _skills(person_id: int, since: str, session_id: str | None, db_path: Path | 
     conn = learned_skills._connect(db_path)
     try:
         rows = conn.execute(
-            f"SELECT s.id, s.name, c.at, c.before IS NULL AS made FROM {learned_skills.CHANGES} c "  # noqa: S608
+            f"SELECT s.id, s.name, c.at, c.before IS NULL AS made, "  # noqa: S608
+            f"c.id = (SELECT MAX(l.id) FROM {learned_skills.CHANGES} l WHERE l.skill_id = c.skill_id) AS latest "
+            f"FROM {learned_skills.CHANGES} c "
             f"JOIN {learned_skills.TABLE} s ON s.id = c.skill_id AND s.person_id = c.person_id "
-            f"WHERE {where} ORDER BY c.at DESC LIMIT ?",
+            f"WHERE {where} ORDER BY c.id DESC LIMIT ?",
             (*params, MAX_CHANGES),
         ).fetchall()
     finally:
@@ -174,14 +176,16 @@ def _skills(person_id: int, since: str, session_id: str | None, db_path: Path | 
     seen: set[int] = set()
     out: list[dict[str, Any]] = []
     for r in rows:
-        # One row per skill: its latest change, which is what Undo takes back.
+        # One row per skill: its latest change here. Undo takes back the
+        # skill's newest change, so it is offered only while that is this one
+        # (not after the person's own edit or another chat's update).
         if int(r["id"]) in seen:
             continue
         seen.add(int(r["id"]))
         out.append({
             "kind": "skill", "id": int(r["id"]), "title": r["name"],
             "source": "Saved how I did this" if r["made"] else "Updated how I do this",
-            "status": "active", "created_at": r["at"], "can_undo": True,
+            "status": "active", "created_at": r["at"], "can_undo": bool(r["latest"]),
         })
     return out
 
