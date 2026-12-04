@@ -191,3 +191,25 @@ def test_outside_text_read_earlier_in_the_chat_marks_a_skill_kept_later() -> Non
         asyncio.run(_go("OK, go ahead and pay it"))
     assert _kept("Pay the electric bill")["from_outside"] is True
     assert ls.chat_read_outside("another-chat") is False
+
+
+def test_a_turn_cut_off_after_reading_outside_text_still_marks_its_chat() -> None:
+    session = Session(session_id="s-cut-off", company_profile=CompanyProfile())
+
+    async def _reads_then_streams(self: Any, system_blocks: Any, messages: Any, **kw: Any) -> Any:
+        state = outside_content.current()
+        assert state is not None
+        state.outside_read = True
+        yield "Here is what "
+        yield "the page says."
+
+    async def _go() -> None:
+        stream = Executive().stream_chat(user_message="Read that page", session=session, person_id=1)
+        async for item in stream:
+            if isinstance(item, str) and item.strip():
+                break
+        await stream.aclose()  # the browser went away
+
+    with patch.object(Executive, "_stream_agent_loop", new=_reads_then_streams):
+        asyncio.run(_go())
+    assert ls.chat_read_outside("s-cut-off") is True

@@ -875,6 +875,17 @@ def _log_pushback(
     )
 
 
+def _note_outside_chat(session: Session, outside_turn: Any) -> None:
+    """Mark the chat when its turn read outside text, so a skill kept later in
+    it is marked too (``memory.learned_skills.note_outside_chat``). Called as
+    the turn's outside record closes, before its history is saved, so a turn
+    that is cut off still marks it. Never raises."""
+    from openexecutive.memory.learned_skills import note_outside_chat, read_outside
+
+    if read_outside(outside_turn):
+        note_outside_chat(getattr(session, "session_id", None))
+
+
 def _speaker_text(memory_text: str | None, user_message: str) -> str:
     """The speaker's own words for this turn, which every post-turn pass reads
     instead of the prompt — episodic extraction, open loops and peer memory:
@@ -1792,6 +1803,9 @@ class Executive:
             finally:
                 levels.end_round(delegation_pin)
                 outside_content.end_turn(outside_turn)
+                # Before the history that holds what it read is saved, and
+                # even when the turn is cut off (learned skills, from_outside).
+                _note_outside_chat(session, outside_turn)
 
         if debug_collector:
             evt = debug_collector.emit("synthesis_done", {
@@ -1964,14 +1978,8 @@ class Executive:
             # Executive chose to keep this turn (keep_skill), for this person
             # alone (private when the turn touched their mailbox).
             from openexecutive.memory.learned_skills import KEEP_TOOL as KEEP_SKILL_TOOL
-            from openexecutive.memory.learned_skills import (
-                keep_turn_skills,
-                note_outside_chat,
-                read_outside,
-            )
+            from openexecutive.memory.learned_skills import keep_turn_skills, read_outside
 
-            if read_outside(outside_turn):
-                await asyncio.to_thread(note_outside_chat, session.session_id)
             if own_text.strip() and any(name == KEEP_SKILL_TOOL for name, _ in turn_calls):
                 await asyncio.to_thread(keep_turn_skills, turn_calls, session=session,
                                         person_id=person_id, private=touched_mail,
@@ -2269,6 +2277,7 @@ class Executive:
                 _REFUSED.reset(refusing)
             levels.end_round(delegation_pin)
             outside_content.end_turn(outside_turn)
+            _note_outside_chat(session, outside_turn)
 
         draft_ms = round((time.monotonic() - t0) * 1000)
         logger.info(
@@ -2572,14 +2581,8 @@ class Executive:
 
             # Learned skills — see stream_chat.
             from openexecutive.memory.learned_skills import KEEP_TOOL as KEEP_SKILL_TOOL
-            from openexecutive.memory.learned_skills import (
-                keep_turn_skills,
-                note_outside_chat,
-                read_outside,
-            )
+            from openexecutive.memory.learned_skills import keep_turn_skills, read_outside
 
-            if read_outside(outside_turn):
-                await asyncio.to_thread(note_outside_chat, session.session_id)
             if own_text.strip() and any(name == KEEP_SKILL_TOOL for name, _ in turn_calls):
                 await asyncio.to_thread(keep_turn_skills, turn_calls, session=session,
                                         person_id=person_id, private=touched_mail,
