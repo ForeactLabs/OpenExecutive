@@ -1054,28 +1054,66 @@ function within(promise, ms) {
   );
 }
 
-/** The page's frames worth reading: big enough for a box, on the web, not a
- * payment provider's. [{ frameId, url }] */
+/** Whether a frame's page may be read and acted on: on the web, not a
+ * payment provider's, a page it never touches, an email or chat site's (a
+ * comments or chat box that posts as the person, which waits for their OK
+ * on its own page) or a connected Open Executive's. */
+function readableFrame(url, origins) {
+  if (typeof url !== "string" || !/^https?:/i.test(url)) return false;
+  if (OE.paymentFrame(url, "") || OE.blockedUrl(url) || OE.sendingSite(url)) return false;
+  return !OE.onConnected(url, origins);
+}
+
+/** The page's frames worth reading: big enough for a box, and readable
+ * (above), nor a frame the page itself titles as card fields. [{ frameId, url }] */
 async function pageFrames(tabId) {
   const got = await within(
     chrome.scripting
       .executeScript({
         target: { tabId, allFrames: true },
         injectImmediately: true,
-        func: () => ({ url: location.href, w: innerWidth, h: innerHeight }),
+        func: () => {
+          const me = { url: location.href, w: innerWidth, h: innerHeight, cardHosts: [] };
+          const OE = globalThis.OE;
+          if (window.top !== window || !OE) return me;
+          const frames = OE.deepFind(document.documentElement, (x) => x.tagName === "IFRAME" || x.tagName === "FRAME", Infinity);
+          for (const el of frames) {
+            if (!OE.paymentFrame(el.src, el.title || el.name)) continue;
+            try {
+              me.cardHosts.push(new URL(el.src).host);
+            } catch {
+              // A frame with no address of its own: nothing to match.
+            }
+          }
+          return me;
+        },
       })
       .catch(() => []),
     FRAME_MS,
   );
+  const origins = await connectedOrigins();
+  const top = (got || []).find((r) => r && r.frameId === 0);
+  const cardHosts = new Set((top && top.result && top.result.cardHosts) || []);
   const out = [];
   for (const r of got || []) {
     const v = r && r.result;
-    if (!v || r.frameId === 0 || typeof v.url !== "string" || !/^https?:/i.test(v.url)) continue;
-    if (v.w < 80 || v.h < 40 || OE.paymentFrame(v.url, "") || OE.blockedUrl(v.url)) continue;
+    if (!v || r.frameId === 0 || !readableFrame(v.url, origins)) continue;
+    if (v.w < 80 || v.h < 40 || cardHosts.has(new URL(v.url).host)) continue;
     out.push({ frameId: r.frameId, url: v.url });
     if (out.length >= MAX_FRAMES) break;
   }
   return out;
+}
+
+/** Where a frame's page is now, or "" when it is gone. */
+async function frameUrl(tabId, frameId) {
+  const got = await within(
+    chrome.scripting
+      .executeScript({ target: { tabId, frameIds: [frameId] }, injectImmediately: true, func: () => location.href })
+      .catch(() => null),
+    FRAME_MS,
+  );
+  return (Array.isArray(got) && got[0] && typeof got[0].result === "string" && got[0].result) || "";
 }
 
 async function sendToFrame(tabId, frameId, msg) {
@@ -1209,12 +1247,19 @@ async function actOnPage(tabId, action, args) {
   if (action === "fields") return await pageFields(tabId);
   const frame = args && args.ref != null ? await frameOfRef(tabId, args.ref) : null;
   if (frame) {
+    // The frame may have gone to another page since it was numbered.
+    if (!readableFrame(await frameUrl(tabId, frame.frameId), await connectedOrigins())) {
+      return { ok: false, error: "That part of the page changed. Look at the page again." };
+    }
     return await sendToFrame(tabId, frame.frameId, { type: "act", action, args });
   }
   const out = await sendToPage(tabId, { type: "act", action, args });
   if (action === "key" && out && out.in_frame) {
     const focus = await focusedFrame(tabId, out.frame_src);
     if (focus == null) return { ok: false, error: "The cursor is in an embedded part of the page: click the box first, then press the key." };
+    if (!readableFrame(await frameUrl(tabId, focus), await connectedOrigins())) {
+      return { ok: false, error: "That part of the page changed. Look at the page again." };
+    }
     return await sendToFrame(tabId, focus, { type: "act", action, args });
   }
   return out;

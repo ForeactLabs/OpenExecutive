@@ -1444,8 +1444,8 @@ test("a frame inside the page is read and acted on through its own numbers, neve
   assert.ok(content.includes("if (TOP) void textsLoop();"));
   // A message to the whole tab goes to the page itself, not to its frames.
   assert.ok(background.includes("chrome.tabs.sendMessage(tabId, msg, { frameId: 0 })"));
-  const frames = background.slice(background.indexOf("async function pageFrames"), background.indexOf("async function sendToFrame"));
-  assert.ok(frames.includes("OE.paymentFrame(v.url"), "card frames are never read");
+  const frames = background.slice(background.indexOf("function readableFrame"), background.indexOf("async function sendToFrame"));
+  assert.ok(frames.includes("OE.paymentFrame(url, \"\")") && frames.includes("!readableFrame(v.url, origins)"), "card frames are never read");
   assert.ok(frames.includes("r.frameId === 0"), "the page itself isn't one of its frames");
   // Numbers run on from the page's: one number names one element.
   assert.ok(content.includes("let n = refBase;"));
@@ -1576,4 +1576,31 @@ test("a screenshot blacks out a frame whose page shows a password, card or code 
   assert.ok(shot.includes("if (!frames) return null;"));
   assert.ok(shot.indexOf("if (!frames) return null;") < shot.indexOf("captureVisibleTab"));
   assert.ok(shot.includes("OE.scaledMasks(masks,"));
+});
+
+test("a frame on an email or chat site, a connected Open Executive or titled as card fields is never read or acted on", () => {
+  const background = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
+  const box = { URL };
+  box.globalThis = box;
+  vm.createContext(box);
+  vm.runInContext(rules, box);
+  vm.runInContext(src, box);
+  vm.runInContext(`const OE = globalThis.OE; ${background.slice(background.indexOf("function readableFrame("), background.indexOf("/** The page's frames worth reading"))}; globalThis.readableFrame = readableFrame;`, box);
+  const origins = ["https://exec.example.com"];
+  assert.equal(box.readableFrame("https://login.shop.example/sign-in", origins), true);
+  // A comments box that posts as the person.
+  assert.equal(box.readableFrame("https://www.facebook.com/plugins/comments.php", origins), false);
+  assert.equal(box.readableFrame("https://acme.slack.com/embed", origins), false);
+  // Another Open Executive the page frames: its cards are never pressed.
+  assert.equal(box.readableFrame("https://exec.example.com/chat", origins), false);
+  assert.equal(box.readableFrame("https://js.stripe.com/v3/elements", origins), false);
+  assert.equal(box.readableFrame("about:blank", origins), false);
+  // The list skips them, and a frame the page titles as card fields.
+  const frames = background.slice(background.indexOf("async function pageFrames("), background.indexOf("/** Where a frame's page is now"));
+  assert.ok(frames.includes("!readableFrame(v.url, origins)"));
+  assert.ok(frames.includes("OE.paymentFrame(el.src, el.title || el.name)") && frames.includes("cardHosts.has(new URL(v.url).host)"));
+  // A step on a numbered frame checks where that frame is now, not where it was.
+  const act = background.slice(background.indexOf("async function actOnPage("), background.indexOf("/** The frame the cursor is really in"));
+  assert.equal((act.match(/!readableFrame\(await frameUrl\(tabId, /g) || []).length, 2);
+  assert.ok(act.indexOf("!readableFrame(await frameUrl(tabId, frame.frameId)") < act.indexOf("sendToFrame(tabId, frame.frameId"));
 });
