@@ -1190,24 +1190,36 @@ async function actOnPage(tabId, action, args) {
   }
   const out = await sendToPage(tabId, { type: "act", action, args });
   if (action === "key" && out && out.in_frame) {
-    // Only the frame the cursor is really in (in a frame inside a frame, the
-    // innermost answers last); never a guess, which could send a form.
-    const frames = await pageFrames(tabId);
-    const asked = await Promise.all(
-      frames.map((f) => within(sendToFrame(tabId, f.frameId, { type: "focus" }).catch(() => null), 2000)),
-    );
-    const focused = frames.filter((f, i) => asked[i] && asked[i].focused === true);
-    const focus = focused.length ? focused[focused.length - 1].frameId : null;
+    const focus = await focusedFrame(tabId);
     if (focus == null) return { ok: false, error: "The cursor is in an embedded part of the page: click the box first, then press the key." };
     return await sendToFrame(tabId, focus, { type: "act", action, args });
   }
   return out;
 }
 
+/** The frame the cursor is really in, or null: in a frame inside a frame,
+ * the innermost (it answers last); never a guess, which could send a form. */
+async function focusedFrame(tabId) {
+  const frames = await pageFrames(tabId);
+  const asked = await Promise.all(
+    frames.map((f) => within(sendToFrame(tabId, f.frameId, { type: "focus" }).catch(() => null), 2000)),
+  );
+  const focused = frames.filter((f, i) => asked[i] && asked[i].focused === true);
+  return focused.length ? focused[focused.length - 1].frameId : null;
+}
+
+/** What a held step would act on, named where it would act: a key in the
+ * frame the cursor is in, so the card and the check after the OK both see
+ * the box, not the frame around it. */
 async function nameOnPage(tabId, action, args) {
   const frame = args && args.ref != null ? await frameOfRef(tabId, args.ref) : null;
   if (frame) return await sendToFrame(tabId, frame.frameId, { type: "name", action, args });
-  return await sendToPage(tabId, { type: "name", action, args });
+  const top = await sendToPage(tabId, { type: "name", action, args });
+  if (action === "key" && top && top.in_frame) {
+    const focus = await focusedFrame(tabId);
+    if (focus != null) return await sendToFrame(tabId, focus, { type: "name", action, args });
+  }
+  return top;
 }
 
 // A page that loads anew numbers its frames anew.

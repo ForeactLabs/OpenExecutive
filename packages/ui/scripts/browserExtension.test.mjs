@@ -1449,6 +1449,9 @@ test("a frame inside the page is read and acted on through its own numbers, neve
   // Numbers run on from the page's: one number names one element.
   assert.ok(content.includes("let n = refBase;"));
   assert.ok(content.includes("if (!TOP && refBase !== base) {"), "a frame numbers in the block it was given");
+  // A held key for a box in a frame is named, and checked after the OK, in that frame.
+  const naming = background.slice(background.indexOf("async function nameOnPage"), background.indexOf("// A page that loads anew"));
+  assert.ok(naming.includes('if (action === "key" && top && top.in_frame)') && naming.includes("await focusedFrame(tabId)"));
   assert.ok(background.includes('sendToFrame(tab.id, frame.frameId, { type: "act", action: "fill"'));
   // The person's sign-in goes only to the page's own site's frames, never a
   // widget another site put on the page: listed, checked and filled.

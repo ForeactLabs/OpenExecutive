@@ -940,6 +940,11 @@
       // Only the background asks: what a held step would act on, by name.
       if (_sender.id !== chrome.runtime.id || _sender.tab) return false;
       const target = targetOf(msg.action, msg.args || {});
+      // The cursor is in an embedded frame: the background names it there.
+      if (TOP && msg.action === "key" && target && (target.tagName === "IFRAME" || target.tagName === "FRAME")) {
+        reply({ element: null, in_frame: true });
+        return false;
+      }
       reply({ element: target && target !== document.body ? nameOf(target) : null });
       return false;
     }
@@ -961,6 +966,10 @@
         const expected = (msg.args || {}).element;
         if (typeof expected === "string" && expected) {
           const target = targetOf(msg.action, msg.args || {});
+          // A key for a box in a frame: that frame checks it.
+          if (TOP && msg.action === "key" && target && (target.tagName === "IFRAME" || target.tagName === "FRAME")) {
+            return { now: { ok: false, in_frame: true } };
+          }
           if (!target || nameOf(target) !== expected) {
             return { now: { ok: false, error: "The page changed since this was approved. Look again." } };
           }
