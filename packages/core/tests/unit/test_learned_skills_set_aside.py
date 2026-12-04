@@ -279,3 +279,12 @@ def test_a_turn_from_before_bring_back_does_not_count(db: Path) -> None:
     for _ in range(ls.RETIRE_AFTER):
         ls.note_outcome(1, [SKILL["name"]], "miss", turn_at=turn_at, db_path=db)
     assert _skill(db, 1, skill_id)["retired_at"] is None
+
+
+def test_bring_back_leaves_one_in_use_as_it_is(db: Path) -> None:
+    skill_id = _kept(db, 1)
+    _grade(db, 1, ["miss"] * (ls.RETIRE_AFTER - 1))
+    before = _skill(db, 1, skill_id)["updated_at"]
+    again = ls.bring_back(skill_id, person_id=1, db_path=db)
+    assert again is not None and again["updated_at"] == before
+    assert _grade(db, 1, ["miss"]) == [skill_id]

@@ -727,15 +727,15 @@ def bring_back(skill_id: int, *, person_id: int, db_path: Path | None = None) ->
     count. The skill as it is now, or None when it isn't theirs."""
     conn = _connect(db_path)
     try:
-        cur = conn.execute(
+        conn.execute(
             # updated_at moves too, so a turn from before it was brought back
             # (graded later) doesn't count toward the fresh tally.
             f"UPDATE {TABLE} SET retired_at = NULL, fine_after = 0, miss_after = 0, updated_at = ? "  # noqa: S608
-            "WHERE id = ? AND person_id = ?", (_now().isoformat(), int(skill_id), int(person_id)),
+            # Only one set aside: a stale screen's click leaves one in use as it is.
+            "WHERE id = ? AND person_id = ? AND retired_at IS NOT NULL",
+            (_now().isoformat(), int(skill_id), int(person_id)),
         )
         conn.commit()
-        if not cur.rowcount:
-            return None
     finally:
         conn.close()
     return get_skill(skill_id, person_id=person_id, db_path=db_path)
