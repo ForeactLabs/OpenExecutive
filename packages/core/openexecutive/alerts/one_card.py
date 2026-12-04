@@ -639,6 +639,9 @@ def _restate(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
     # they are written again for the newer ones (``alerts.card_talk``).
     with contextlib.suppress(sqlite3.OperationalError):  # no card has any yet
         conn.execute("DELETE FROM alert_card_options WHERE alert_id = ?", (into.id,))
+    # The card now holds this run's words: only a run after it writes over
+    # them, not this one after a pause (``wait_for_human``).
+    conn.execute("UPDATE card_topics SET run = ? WHERE alert_id = ?", (card.run, into.id))
     _close(conn, card.id, into.id)
 
 
@@ -665,12 +668,13 @@ def quiet(joined: Any, survivor: Any, *, db_path: Path | None = None) -> bool:
     mine, theirs = rows.get(int(joined.id)), rows.get(int(survivor.id))
     if mine is None or theirs is None:
         return False
-    thread, run, earlier = str(mine["thread"]), str(mine["run"] or ""), str(theirs["run"] or "")
+    thread, run = str(mine["thread"]), str(mine["run"] or "")
     return (
         thread.startswith((_MESSAGE + _WORKFLOW, _OWN_MESSAGE + _WORKFLOW))
         and thread == str(theirs["thread"])
-        and bool(run) and bool(earlier) and run != earlier
-        # Restated: the card now says what this run said.
+        # Restated: the card took this run's id and now says what it said
+        # (a "Then:" from the same run keeps the older text above).
+        and bool(run) and str(theirs["run"] or "") == run
         and str(survivor.headline or "") == str(joined.headline or "")
         and str(survivor.body or "") == str(joined.body or "")
     )

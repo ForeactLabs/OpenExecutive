@@ -737,6 +737,19 @@ def test_a_card_named_as_the_same_matter_is_added_not_written_over() -> None:
     assert card.headline == "Kissimmee house: lease signed" and "Then: " in card.body
 
 
+def test_a_run_back_from_a_pause_never_writes_over_its_own_words() -> None:
+    """A restated card takes the run's id, so the same run after a pause
+    adds "Then:" instead of writing over what it said before."""
+    first = _run("Vrbo check", "Kissimmee house Vrbo check blocked by a bot page", run="r1")
+    _seen(first)
+    _run("Vrbo check", "Kissimmee house Vrbo check blocked: waiting for you to sign in", run="r2")
+    _seen(first)
+    _run("Vrbo check", "Kissimmee house Vrbo check blocked: sign in did not take", run="r2")
+    card = _get(first)
+    assert card.headline == "Kissimmee house Vrbo check blocked: waiting for you to sign in"
+    assert "sign in did not take" in card.body
+
+
 def test_a_later_run_writes_over_only_what_its_reader_has_seen() -> None:
     """Two matters a guess took for one, from different runs: on a card not
     yet opened the later run joins below "Then:" and is told; nothing unseen
