@@ -219,6 +219,15 @@ def test_kinds_never_offered_dont_count_as_the_ones_kept_open(monkeypatch: pytes
     assert set(kinds) - rested == set(kinds[: take_on.KEEP_OPEN])
 
 
+def test_a_kind_offered_weeks_ago_doesnt_count_as_kept_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    start = datetime(2026, 11, 28, 12, tzinfo=UTC)
+    for kind in ("meeting", "app"):
+        _turn_down(monkeypatch, kind, start - timedelta(days=20), times=1)
+    _turn_down(monkeypatch, "email", start)
+    _turn_down(monkeypatch, "doc", start + timedelta(hours=1))
+    assert take_on.turned_down_kinds(ME, now=start + timedelta(days=1)) == set()
+
+
 def test_watch_suggestions_still_show_after_two_watches_were_not_useful(monkeypatch: pytest.MonkeyPatch) -> None:
     watches = [take_on.Offer(key=f"watch:w{i}", origin="watch", kind="watch", title=f"I can watch {name}",
                              source="News I watch") for i, name in enumerate(("diesel prices", "Acme hiring", "rates"))]

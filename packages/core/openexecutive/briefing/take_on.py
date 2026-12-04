@@ -573,8 +573,8 @@ def _ensure(conn: sqlite3.Connection, person: str, key: str, kind: str, now: dat
 def turned_down_kinds(email: str, *, db_path: Path | None = None, now: datetime | None = None) -> set[str]:
     """Kinds of step this person called not useful ``LEARN_AFTER`` times in
     the last ``MUTE_DAYS``: none of that kind is offered for now. Of the
-    kinds this person has been offered (some, like a meeting or an app step,
-    only come with a calendar or a connected app), the ``KEEP_OPEN`` turned
+    kinds this person was offered in that time (some, like a meeting or an
+    app step, only come with a calendar or a connected app), the ``KEEP_OPEN`` turned
     down longest ago (or never) stay out of it."""
     now = now or _now()
     since = (now - timedelta(days=MUTE_DAYS)).isoformat()
@@ -588,8 +588,9 @@ def turned_down_kinds(email: str, *, db_path: Path | None = None, now: datetime 
             offered = {
                 r["kind"]
                 for r in conn.execute(
-                    f"SELECT DISTINCT kind FROM {STATE_TABLE} WHERE person = ?",  # noqa: S608 — constant table name
-                    (who(email),),
+                    f"SELECT DISTINCT kind FROM {STATE_TABLE} "  # noqa: S608 — constant table name
+                    "WHERE person = ? AND (first_seen >= ? OR hidden_at >= ?)",
+                    (who(email), since, since),
                 ).fetchall()
                 if r["kind"] in KINDS
             }
