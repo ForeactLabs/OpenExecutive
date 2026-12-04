@@ -572,8 +572,10 @@ def _ensure(conn: sqlite3.Connection, person: str, key: str, kind: str, now: dat
 
 def turned_down_kinds(email: str, *, db_path: Path | None = None, now: datetime | None = None) -> set[str]:
     """Kinds of step this person called not useful ``LEARN_AFTER`` times in
-    the last ``MUTE_DAYS``: none of that kind is offered for now. The
-    ``KEEP_OPEN`` kinds turned down longest ago (or never) stay out of it."""
+    the last ``MUTE_DAYS``: none of that kind is offered for now. Of the
+    kinds this person has been offered (some, like a meeting or an app step,
+    only come with a calendar or a connected app), the ``KEEP_OPEN`` turned
+    down longest ago (or never) stay out of it."""
     now = now or _now()
     since = (now - timedelta(days=MUTE_DAYS)).isoformat()
     try:
@@ -583,6 +585,14 @@ def turned_down_kinds(email: str, *, db_path: Path | None = None, now: datetime 
                 "WHERE person = ? AND hidden_reason = 'not_useful' AND hidden_at >= ? GROUP BY kind",
                 (who(email), since),
             ).fetchall()
+            offered = {
+                r["kind"]
+                for r in conn.execute(
+                    f"SELECT DISTINCT kind FROM {STATE_TABLE} WHERE person = ?",  # noqa: S608 — constant table name
+                    (who(email),),
+                ).fetchall()
+                if r["kind"] in KINDS
+            }
     except (sqlite3.Error, OSError):
         logger.warning("take_on: couldn't read what was turned down", exc_info=True)
         return set()
@@ -591,7 +601,9 @@ def turned_down_kinds(email: str, *, db_path: Path | None = None, now: datetime 
         ((str(r["last"]), r["kind"]) for r in rows if int(r["n"]) >= LEARN_AFTER and r["kind"] in KINDS),
         reverse=True,
     )
-    return {kind for _, kind in rested[: max(0, len(KINDS) - KEEP_OPEN)]}
+    # Fewer kinds than that offered so far: too early to keep any open.
+    most = len(offered) - KEEP_OPEN if len(offered) > KEEP_OPEN else len(offered)
+    return {kind for _, kind in rested[:most]}
 
 
 def recent_titles(email: str, *, db_path: Path | None = None, days: int = LEARN_DAYS) -> dict[str, list[str]]:

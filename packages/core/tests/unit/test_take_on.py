@@ -201,6 +201,16 @@ def test_turning_down_every_kind_leaves_the_oldest_ones_on_offer(monkeypatch: py
     assert set(take_on.KINDS) - rested == set(take_on.KINDS[: take_on.KEEP_OPEN])
 
 
+def test_kinds_never_offered_dont_count_as_the_ones_kept_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    # No calendar and no app connected: meeting and app steps never come.
+    start = datetime(2026, 11, 28, 12, tzinfo=UTC)
+    kinds = [k for k in take_on.KINDS if k not in ("meeting", "app")]
+    for i, kind in enumerate(kinds):
+        _turn_down(monkeypatch, kind, start + timedelta(hours=i))
+    rested = take_on.turned_down_kinds(ME, now=start + timedelta(days=1))
+    assert set(kinds) - rested == set(kinds[: take_on.KEEP_OPEN])
+
+
 def test_watch_suggestions_still_show_after_two_watches_were_not_useful(monkeypatch: pytest.MonkeyPatch) -> None:
     watches = [take_on.Offer(key=f"watch:w{i}", origin="watch", kind="watch", title=f"I can watch {name}",
                              source="News I watch") for i, name in enumerate(("diesel prices", "Acme hiring", "rates"))]
