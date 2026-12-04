@@ -1941,10 +1941,11 @@ knowledge:
     restore. company/skills/ is removed once empty and the old `skills`
     Chroma collection is dropped; a file that can't move is retried next boot.
     The move also writes company/docs/.retired-playbooks.json: {followed:
-    {playbook name: moved document} for every moved playbook, hidden: the
-    built-ins it had hidden}. load_guide reads it first,
-    so a workflow keeps following the company's version ("" for a hidden
-    one) and falls back to the shipped guide once that document is deleted.
+    {playbook name: moved document} for every moved playbook}. Built-ins the
+    company had hidden are not carried over (nothing could turn them back
+    on), so they are followed again. load_guide reads the record first, so a
+    workflow keeps following the company's version and falls back to the
+    shipped guide once that document is deleted.
   collections:
     - name: BUILTIN
       what: |

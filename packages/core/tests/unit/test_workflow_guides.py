@@ -260,16 +260,23 @@ def test_a_link_in_the_playbooks_folder_is_never_read(tmp_path: Path) -> None:
     assert secret.read_text() == "not a playbook\n"
 
 
-def test_a_saved_action_step_drops_the_retired_playbook_lookups() -> None:
-    defn = DynamicWorkflowDef.model_validate({
+def test_a_saved_action_step_runs_without_the_retired_playbook_lookups() -> None:
+    from openexecutive.workflows.dynamic import _steps_fingerprint
+
+    raw = {
         "name": "weekly_watch",
         "title": "Weekly Watch",
         "steps": [
             {"kind": "action", "id": "act", "title": "Act", "goal": "Do it.",
              "tools": ["oe__load_skill", "oe__search_skills", "oe__draft_artifact"]},
         ],
-    })
-    assert defn.steps[0].tools == ["oe__draft_artifact"]  # type: ignore[union-attr]
+    }
+    defn = DynamicWorkflowDef.model_validate(raw)
+    step = defn.steps[0]
+    assert step.usable_tools == ["oe__draft_artifact"]  # type: ignore[union-attr]
+    # The saved list is kept, so a run parked before the upgrade still matches.
+    assert step.tools == raw["steps"][0]["tools"]  # type: ignore[union-attr,index]
+    assert _steps_fingerprint(defn) == _steps_fingerprint(DynamicWorkflowDef.model_validate(raw))
 
 
 @pytest.mark.asyncio
@@ -295,7 +302,7 @@ async def test_a_run_no_longer_fails_over_a_retired_lookup(monkeypatch: pytest.M
     assert seen == [["oe__draft_artifact"]]
 
 
-def test_a_company_keeps_following_its_own_or_hidden_playbook(
+def test_a_company_keeps_following_its_own_playbook(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from types import SimpleNamespace
@@ -316,7 +323,9 @@ def test_a_company_keeps_following_its_own_or_hidden_playbook(
     rp.move_company_playbooks(company)
 
     assert guides.load_guide("board-prep-deck") == "# Our board deck\n\nTen slides."
-    assert guides.load_guide("weekly-review") == ""
+    # A shipped one it had hidden is followed again: nothing could turn it back on.
+    assert guides.load_guide("weekly-review").startswith("#")
+    assert "hidden" not in rp.read_record(company / "docs")
     # A shipped guide the company never touched is still the shipped one.
     assert guides.load_guide("role-scorecard").startswith("# Role Scorecard")
     # Every moved playbook is recorded, so a saved step naming it still follows it.

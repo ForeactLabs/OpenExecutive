@@ -24,7 +24,7 @@ import re
 import string
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 from openexecutive.workflows.base import WorkflowSection
 
@@ -178,13 +178,15 @@ class ActionStepSpec(BaseModel):
     tools: list[str] = Field(default_factory=list)
     max_tool_calls: int = DEFAULT_MAX_TOOL_CALLS
 
-    @field_validator("tools")
-    @classmethod
-    def _drop_retired_tools(cls, tools: list[str]) -> list[str]:
-        # A step saved before playbooks were retired may list their two
-        # read-only lookups. They no longer exist, so the step runs without
-        # them rather than the whole workflow failing on a missing tool.
-        return [t for t in tools if t not in RETIRED_STEP_TOOLS]
+    @property
+    def usable_tools(self) -> list[str]:
+        """The tools the step runs with. A step saved before playbooks were
+        retired may list their two read-only lookups; they no longer exist, so
+        the step runs without them rather than the whole workflow failing on a
+        missing tool. The saved list itself stays as it was, so a run parked
+        before the upgrade still matches its workflow and the step saves again
+        unchanged."""
+        return [t for t in self.tools if t not in RETIRED_STEP_TOOLS]
 
 
 StepSpec = Annotated[

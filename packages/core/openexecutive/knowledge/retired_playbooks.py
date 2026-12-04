@@ -29,35 +29,27 @@ logger = logging.getLogger(__name__)
 # The search index the playbook tools read.
 OLD_COLLECTION = "skills"
 
-# In company/docs/: which documents came from the company's own copies of
-# shipped playbooks, and which shipped ones it had hidden, so the workflows
-# that follow them keep following what the company had (workflows/guides.py).
+# In company/docs/: which documents came from the company's own playbooks, so
+# the workflows that follow them keep following what the company had
+# (workflows/guides.py). Shipped playbooks a company had hidden are not
+# carried over: the screen that hid them is gone, so nothing could turn them
+# back on, and every built-in guide is followed again.
 RECORD_NAME = ".retired-playbooks.json"
 
 
 def read_record(docs_dir: Path) -> dict[str, Any]:
-    """``{"followed": {name: document}, "hidden": [name, ...]}``; empty when none."""
+    """``{"followed": {name: document}}``; empty when none."""
     try:
         data = json.loads((docs_dir / RECORD_NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {"followed": {}, "hidden": []}
+        return {"followed": {}}
     followed = data.get("followed") if isinstance(data, dict) else None
-    hidden = data.get("hidden") if isinstance(data, dict) else None
     return {
         "followed": {
             str(k): str(v) for k, v in (followed or {}).items() if isinstance(v, str)
         },
-        "hidden": [str(h) for h in (hidden or []) if isinstance(h, str)],
     }
 
-
-def _hidden_names(skills_dir: Path) -> list[str]:
-    try:
-        data = yaml.safe_load((skills_dir / ".hidden.yaml").read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError):
-        return []
-    names = data.get("hidden") if isinstance(data, dict) else None
-    return [str(n) for n in names or [] if isinstance(n, str)]
 
 _FRONTMATTER = re.compile(r"\A---\r?\n(.*?)\r?\n---\r?\n+", re.S)
 _TITLE = re.compile(r"^description:\s*(.+)$", re.M)
@@ -119,7 +111,6 @@ def move_company_playbooks(company_dir: Path) -> list[Path]:
     docs_dir.mkdir(parents=True, exist_ok=True)
 
     record = read_record(docs_dir)
-    record["hidden"] = sorted(set(record["hidden"]) | set(_hidden_names(skills_dir)))
     written: list[Path] = []
     left = 0
     for path in sorted(skills_dir.rglob("*.md")):
@@ -139,10 +130,10 @@ def move_company_playbooks(company_dir: Path) -> list[Path]:
         except Exception:
             left += 1
             logger.exception("Could not move playbook %s into documents; will retry", path)
-    if record["followed"] or record["hidden"]:
+    if record["followed"]:
         (docs_dir / RECORD_NAME).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     if left == 0:
-        # What is left is the list of hidden built-ins and empty folders.
+        # What is left is the old hidden list and empty folders.
         shutil.rmtree(skills_dir, ignore_errors=True)
     return written
 
