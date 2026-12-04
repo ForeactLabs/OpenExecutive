@@ -384,17 +384,24 @@ def _same_subject(card: _Card, other: _Card) -> bool:
 
 
 def _same_headline(headline: str, other_headline: str, *, thread: str = "") -> bool:
+    if _WORD.findall(headline.lower()) == _WORD.findall(other_headline.lower()):
+        return bool(headline.strip())
     workflow = set(_WORD.findall(thread.partition(_WORKFLOW)[2].lower()))
+    mine, theirs = _subject_words(headline, workflow), _subject_words(other_headline, workflow)
     lead, colon, rest = headline.partition(":")
     other_lead, other_colon, other_rest = other_headline.partition(":")
-    mine_text, theirs_text = headline, other_headline
-    if colon and other_colon and " ".join(lead.lower().split()) == " ".join(other_lead.lower().split()):
-        mine_text, theirs_text = rest, other_rest
-    mine, theirs = _subject_words(mine_text, workflow), _subject_words(theirs_text, workflow)
-    if not mine or not theirs:
-        return False
-    shared = len(mine & theirs)
-    if shared < _SAME_SUBJECT_WORDS or shared / max(len(mine), len(theirs)) < _SAME_SUBJECT:
+    if colon and other_colon and _WORD.findall(lead.lower()) == _WORD.findall(other_lead.lower()):
+        after, other_after = _subject_words(rest, workflow), _subject_words(other_rest, workflow)
+        # Unless that leaves too little to tell anything by.
+        if min(len(after), len(other_after)) >= _SAME_SUBJECT_WORDS:
+            mine, theirs = after, other_after
+    if min(len(mine), len(theirs)) < _SAME_SUBJECT_WORDS:
+        # A short headline ("Vrbo check: blocked") matches only its like.
+        same = bool(mine) and mine == theirs
+    else:
+        shared = len(mine & theirs)
+        same = shared >= _SAME_SUBJECT_WORDS and shared / max(len(mine), len(theirs)) >= _SAME_SUBJECT
+    if not same:
         return False
     my_dates, their_dates = _dates(headline), _dates(other_headline)
     return not (my_dates and their_dates and my_dates != their_dates)

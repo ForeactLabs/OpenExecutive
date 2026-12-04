@@ -728,6 +728,7 @@ def test_a_shared_place_alone_is_not_the_same_matter() -> None:
         ("Kissimmee house Vrbo check: payout of 1200 failed", "Kissimmee house Vrbo check blocked by a bot page"),
         ("Kissimmee house Vrbo check: renewal is due", "Kissimmee house Vrbo check blocked by a bot page"),
         ("Daily sales report: Acme deal closed", "Daily sales report: pipeline is down"),
+        ("Vrbo check: payout failed", "Vrbo check: blocked"),
     ],
 )
 def test_another_matter_keeps_its_card(older: str, newer: str) -> None:
@@ -744,6 +745,9 @@ def test_another_matter_keeps_its_card(older: str, newer: str) -> None:
         ("Kissimmee house Vrbo check blocked 3 times in a row", "Kissimmee house Vrbo check blocked 4 times in a row"),
         ("Vrbo check (Kissimmee, Dec 23-26) blocked 3 times", "Vrbo check (Kissimmee, Dec 23-26) blocked 4 times"),
         ("Kissimmee House Vrbo Check Blocked By Captcha", "Kissimmee House Vrbo Check Still Blocked By Captcha"),
+        ("Vrbo check: blocked by bot check", "Vrbo check:  Blocked by bot check."),
+        ("Vrbo check blocked by bot check", "Vrbo check still blocked by bot check"),
+        ("Kissimmee house: Vrbo check blocked", "Kissimmee house: Vrbo check blocked again"),
     ],
 )
 def test_wording_that_changes_each_run_is_not_another_matter(older: str, newer: str) -> None:
