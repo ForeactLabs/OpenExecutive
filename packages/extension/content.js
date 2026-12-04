@@ -425,16 +425,27 @@
     const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
     if (setter) setter.call(el, text);
     else el.value = text;
-    el.dispatchEvent(new Event("input", { bubbles: true }));
+    // composed: a box inside a component is heard outside it, as typing is.
+    el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
+  // The form a box sends, also when the box sits inside a component in it.
+  function formOf(el) {
+    if (el.form) return el.form;
+    for (let up = OE.composedParent(el); up; up = OE.composedParent(up)) {
+      if (up.tagName === "FORM") return up;
+    }
+    return null;
+  }
+
   function pressEnter(el) {
-    const opts = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true };
+    const opts = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true };
     const go = el.dispatchEvent(new KeyboardEvent("keydown", opts));
     el.dispatchEvent(new KeyboardEvent("keypress", opts));
     el.dispatchEvent(new KeyboardEvent("keyup", opts));
-    if (go && el.form && el.tagName === "INPUT") el.form.requestSubmit();
+    const form = el.tagName === "INPUT" ? formOf(el) : null;
+    if (go && form) form.requestSubmit();
   }
 
   function click(el) {
@@ -491,7 +502,7 @@
         all[(i + 1) % Math.max(1, all.length)]?.focus();
         return { now: { ok: true, done: true } };
       }
-      const opts = { key: args.key, code: args.key, bubbles: true, cancelable: true };
+      const opts = { key: args.key, code: args.key, bubbles: true, cancelable: true, composed: true };
       el.dispatchEvent(new KeyboardEvent("keydown", opts));
       el.dispatchEvent(new KeyboardEvent("keyup", opts));
       return { now: { ok: true, done: true } };
