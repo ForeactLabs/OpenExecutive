@@ -301,6 +301,11 @@ def test_a_chat_with_turns_from_before_chats_were_marked_counts_as_outside(own_t
     "Check the token is still valid",
     "Make sure the password is still valid",
     "Enter password then press Pay",
+    "Type the password twice",
+    "Enter your password again",
+    "Enter the PIN number on the card reader",
+    "Order 250000 units in March",
+    "Pay the invoice total of 1500000 yen",
     "Call +44 20 7946 0958 if it fails",
     "Pay by 12/04/2026 10.30",
 ])

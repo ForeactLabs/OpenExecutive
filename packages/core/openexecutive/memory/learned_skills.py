@@ -100,7 +100,7 @@ BY_PERSON = "person"
 _STRONG_WORD = r"(?:passwords?|passcodes?|passphrases?|pins?|security answers?)"
 _SECRET_WORD = (rf"(?:{_STRONG_WORD}|one[- ]time codes?|api[- ]?keys?|access keys?|tokens?|secrets?)")
 # Words that follow "password is" / "enter password" without being one.
-_NOT_A_VALUE = (r"(?!(?:still|not|now|the|then|and|field|box|page|reset|correct|wrong|expired|changed"
+_NOT_A_VALUE = (r"(?!(?:still|not|now|the|then|and|again|twice|once|number|code|field|box|page|reset|correct|wrong|expired|changed"
                 r"|valid|invalid|required|needed|saved|stored|kept|manager|prompt|screen)\b)")
 _VALUE_MARK = r"(?=\S*[\d!@#$%^&*_])"
 _SECRET = re.compile(
@@ -108,16 +108,21 @@ _SECRET = re.compile(
     rf"|\b{_STRONG_WORD}\s+(?:is|was|are)\s+{_NOT_A_VALUE}\S{{4,}}"
     rf"|\b{_SECRET_WORD}\s+(?:is|was|are)\s+{_VALUE_MARK}\S{{4,}}"
     rf"|\b{_SECRET_WORD}\s+{_VALUE_MARK}\S{{4,}}"
-    rf"|\b(?:with|using|enter|type)\s+(?:the\s+|your\s+|my\s+)?{_STRONG_WORD}\s+{_NOT_A_VALUE}\S{{4,}}"
+    rf"|\b(?:with|using)\s+(?:the\s+|your\s+|my\s+)?{_STRONG_WORD}\s+{_NOT_A_VALUE}\S{{4,}}"
     r"|\b(?:log ?in|sign ?in) (?:with|using) (?=\S*\d)\S{4,}"
     r"|\b\d{6,}\b"
     r"|\d(?:[\s./-]?\d){11,}",
     re.IGNORECASE,
 )
-# Phone numbers (starting with +), dates and times are taken out before the
-# digit checks, so "Call +44 20 7946 0958" or "by 12/04/2026 10.30" pass.
+# Phone numbers (starting with +), dates, times, amounts and quantities are
+# taken out before the digit checks, so "Call +44 20 7946 0958", "by
+# 12/04/2026 10.30", "a total of 1500000 yen" or "order 250000 units" pass.
+_AMOUNT_WORD = (r"(?:units?|items?|pieces?|boxes|cases|people|users|copies|yen|dollars?|euros?|pounds?"
+                r"|usd|eur|gbp|jpy|cad|aud)")
 _NOT_SECRET = re.compile(
     r"\+\d[\d\s().-]{6,}\d"
+    rf"|\b\d{{6,11}}\s*{_AMOUNT_WORD}\b"
+    r"|(?:[$€£¥]|\b(?:usd|eur|gbp|jpy|total of|amount of|price of)\s?)\d{6,11}\b"
     r"|\b\d{1,4}[/.-]\d{1,2}[/.-]\d{2,4}\b"
     r"|\b\d{1,2}[:.]\d{2}\b"
 )
