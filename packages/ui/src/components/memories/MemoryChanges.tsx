@@ -144,6 +144,7 @@ function chipCaption(c: MemoryChange): string {
   if (c.status === "proposed") return "Waiting for your OK";
   if (c.kind === "worked_out") return c.source ? `Worked out from ${c.source}` : "Worked out from what it read";
   if (c.kind === "lesson") return "Learned from this chat";
+  if (c.kind === "skill") return c.source || "Saved how I did this";
   return "From what you just said";
 }
 

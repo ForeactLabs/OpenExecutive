@@ -12,6 +12,9 @@ after ``since`` (optionally in one conversation):
   (``memory.lessons``).
 - ``note``: their own Always in the loop notes, still live
   (``memory.history``).
+- ``skill``: skills it learned or updated for them, still there
+  (``memory.learned_skills``); ``source`` says which ("Saved how I did
+  this" or "Updated how I do this"), and Undo puts back the latest change.
 
 Only the person's own rows are read, so narrowing by conversation needs no
 access check: a conversation id that isn't theirs simply matches nothing.
@@ -151,6 +154,38 @@ def _notes(person_id: int, since: str, session_id: str | None, db_path: Path | N
     } for r in rows]
 
 
+def _skills(person_id: int, since: str, session_id: str | None, db_path: Path | None) -> list[dict[str, Any]]:
+    from openexecutive.memory import learned_skills
+
+    where, params = "c.person_id = ? AND c.at > ? AND c.by = ?", [person_id, since, learned_skills.BY_EXECUTIVE]
+    if session_id:
+        where += " AND c.session_id = ?"
+        params.append(session_id)
+    conn = learned_skills._connect(db_path)
+    try:
+        rows = conn.execute(
+            f"SELECT s.id, s.name, c.at, c.before IS NULL AS made FROM {learned_skills.CHANGES} c "  # noqa: S608
+            f"JOIN {learned_skills.TABLE} s ON s.id = c.skill_id AND s.person_id = c.person_id "
+            f"WHERE {where} ORDER BY c.at DESC LIMIT ?",
+            (*params, MAX_CHANGES),
+        ).fetchall()
+    finally:
+        conn.close()
+    seen: set[int] = set()
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        # One row per skill: its latest change, which is what Undo takes back.
+        if int(r["id"]) in seen:
+            continue
+        seen.add(int(r["id"]))
+        out.append({
+            "kind": "skill", "id": int(r["id"]), "title": r["name"],
+            "source": "Saved how I did this" if r["made"] else "Updated how I do this",
+            "status": "active", "created_at": r["at"], "can_undo": True,
+        })
+    return out
+
+
 def changes_since(
     person_id: int,
     *,
@@ -167,6 +202,7 @@ def changes_since(
         ("worked_out", lambda: _figures(person_id, since, session_id, db_path)),
         ("lessons", lambda: _lessons(person_id, since, session_id, db_path)),
         ("notes", lambda: _notes(person_id, since, session_id, db_path)),
+        ("skills", lambda: _skills(person_id, since, session_id, db_path)),
     ):
         try:
             found.extend(read())
