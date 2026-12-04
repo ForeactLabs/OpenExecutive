@@ -176,6 +176,31 @@ def test_not_useful_twice_on_one_kind_stops_that_kind() -> None:
     assert [o.kind for o in _list()] == ["doc"]
 
 
+def _turn_down(monkeypatch: pytest.MonkeyPatch, kind: str, at: datetime, times: int = 2) -> None:
+    for i in range(times):
+        o = _offer(f"I can do {kind} thing {i}", kind)
+        take_on.put_made(ME, [o])
+        monkeypatch.setattr(take_on, "_now", lambda at=at: at)
+        take_on.hide(ME, o, "not_useful")
+
+
+def test_a_kind_turned_down_rests_for_a_week_not_a_month(monkeypatch: pytest.MonkeyPatch) -> None:
+    start = datetime(2026, 11, 20, 12, tzinfo=UTC)
+    _turn_down(monkeypatch, "email", start)
+    assert take_on.turned_down_kinds(ME, now=start + timedelta(days=1)) == {"email"}
+    assert take_on.turned_down_kinds(ME, now=start + timedelta(days=take_on.MUTE_DAYS, hours=1)) == set()
+
+
+def test_turning_down_every_kind_leaves_the_oldest_ones_on_offer(monkeypatch: pytest.MonkeyPatch) -> None:
+    start = datetime(2026, 11, 28, 12, tzinfo=UTC)
+    for i, kind in enumerate(take_on.KINDS):
+        _turn_down(monkeypatch, kind, start + timedelta(hours=i))
+    rested = take_on.turned_down_kinds(ME, now=start + timedelta(days=1))
+    assert len(rested) == len(take_on.KINDS) - take_on.KEEP_OPEN
+    # The two turned down first stay open.
+    assert set(take_on.KINDS) - rested == set(take_on.KINDS[: take_on.KEEP_OPEN])
+
+
 def test_watch_suggestions_still_show_after_two_watches_were_not_useful(monkeypatch: pytest.MonkeyPatch) -> None:
     watches = [take_on.Offer(key=f"watch:w{i}", origin="watch", kind="watch", title=f"I can watch {name}",
                              source="News I watch") for i, name in enumerate(("diesel prices", "Acme hiring", "rates"))]
