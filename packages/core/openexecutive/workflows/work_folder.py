@@ -249,7 +249,11 @@ def take(
     out: dict[str, bytes] = {}
     used: dict[str, list[str]] = {}
     for plain, (owner, path) in found.items():
-        out[plain] = path.read_bytes()
+        try:
+            out[plain] = path.read_bytes()
+        except OSError:
+            # Removed since it was found.
+            return f"no file named {plain[:80]!r} in the work folder any more"
         used.setdefault(owner, []).append(plain)
     now = _now()
     with _lock:
