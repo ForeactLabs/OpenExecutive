@@ -491,7 +491,8 @@
         return { now: { ok: true, done: true } };
       }
       if (args.key === "Tab") {
-        const all = Array.from(document.querySelectorAll(INTERACTIVE)).filter(visible);
+        // In page order, boxes inside components too, as a person's Tab goes.
+        const all = OE.deepFind(document.documentElement, (x) => x.matches(INTERACTIVE) && visible(x), Infinity);
         const i = all.indexOf(el);
         all[(i + 1) % Math.max(1, all.length)]?.focus();
         return { now: { ok: true, done: true } };
