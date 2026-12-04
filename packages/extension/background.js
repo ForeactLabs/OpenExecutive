@@ -1077,11 +1077,33 @@ function hostOf(url) {
   }
 }
 
+// Hosts where anyone gets their own subdomain: under these, each subdomain
+// is its own site ("myapp.github.io" and "other.github.io" are two owners).
+const SHARED_HOSTS = [
+  "github.io", "gitlab.io", "bitbucket.io", "vercel.app", "now.sh", "netlify.app", "pages.dev", "workers.dev",
+  "web.app", "firebaseapp.com", "appspot.com", "cloudfunctions.net", "run.app", "herokuapp.com", "onrender.com",
+  "fly.dev", "railway.app", "deno.dev", "glitch.me", "repl.co", "replit.app", "surge.sh", "blogspot.com",
+  "wordpress.com", "tumblr.com", "substack.com", "wixsite.com", "weebly.com", "squarespace.com", "webflow.io",
+  "framer.app", "carrd.co", "notion.site", "myshopify.com", "godaddysites.com", "azurewebsites.net",
+  "azurestaticapps.net", "cloudapp.net", "trafficmanager.net", "blob.core.windows.net", "cloudfront.net",
+  "s3.amazonaws.com", "amazonaws.com", "amplifyapp.com", "elasticbeanstalk.com", "ondigitalocean.app",
+  "digitaloceanspaces.com", "ngrok.io", "ngrok-free.app", "ngrok.app", "loca.lt", "translate.goog",
+  "googleusercontent.com", "sharepoint.com", "my.salesforce.com", "force.com", "zendesk.com", "freshdesk.com",
+  "readthedocs.io", "gitbook.io", "statuspage.io", "typeform.com", "jotform.com", "hubspotpagebuilder.com",
+];
+
 /** A host's own site: its last two labels, three under a country's
  * "co.", "com." and the like ("disney.go.com" -> "go.com",
- * "shop.example.co.uk" -> "example.co.uk"). */
+ * "shop.example.co.uk" -> "example.co.uk"), and one label past a host where
+ * anyone gets a subdomain ("myapp.github.io"). */
 function siteOf(host) {
-  const parts = String(host || "").toLowerCase().split(".").filter(Boolean);
+  const h = String(host || "").toLowerCase().replace(/\.$/, "");
+  const parts = h.split(".").filter(Boolean);
+  const shared = SHARED_HOSTS.filter((x) => h === x || h.endsWith(`.${x}`)).sort((a, b) => b.length - a.length)[0];
+  if (shared) {
+    const keep = shared.split(".").length + 1;
+    return parts.length < keep ? "" : parts.slice(-keep).join(".");
+  }
   if (parts.length <= 2) return parts.join(".");
   const sld = parts[parts.length - 2];
   const cc = parts[parts.length - 1].length === 2 && ["co", "com", "net", "org", "gov", "ac", "edu", "ne", "or"].includes(sld);

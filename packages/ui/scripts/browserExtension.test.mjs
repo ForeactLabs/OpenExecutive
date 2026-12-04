@@ -1465,7 +1465,13 @@ test("a frame inside the page is read and acted on through its own numbers, neve
   assert.ok(background.includes("const got = await Promise.all(asked);"));
   const formFn = background.slice(background.indexOf("async function handoverForm"), background.indexOf("async function finishHandover"));
   assert.ok(formFn.indexOf("!sameOwner(frame.url, tab.url)") > 0 && formFn.indexOf("!sameOwner(frame.url, tab.url)") < formFn.indexOf("sendToFrame("));
-  const siteOf = new Function(`${background.slice(background.indexOf("function siteOf"), background.indexOf("/** Whether a frame is"))}; return siteOf;`)();
+  const siteOf = new Function(`${background.slice(background.indexOf("const SHARED_HOSTS"), background.indexOf("/** Whether a frame is"))}; return siteOf;`)();
+  // Where anyone gets a subdomain, each subdomain is its own owner.
+  assert.notEqual(siteOf("myapp.github.io"), siteOf("attacker.github.io"));
+  assert.notEqual(siteOf("a.vercel.app"), siteOf("b.vercel.app"));
+  assert.notEqual(siteOf("x.s3.amazonaws.com"), siteOf("y.s3.amazonaws.com"));
+  assert.equal(siteOf("login.myapp.github.io"), siteOf("myapp.github.io"));
+  assert.equal(siteOf("github.io"), "");
   assert.equal(siteOf("disneyworld.disney.go.com"), siteOf("cdn.registerdisney.go.com"));
   assert.equal(siteOf("shop.example.co.uk"), "example.co.uk");
   assert.notEqual(siteOf("a.co.uk"), siteOf("b.co.uk"));
