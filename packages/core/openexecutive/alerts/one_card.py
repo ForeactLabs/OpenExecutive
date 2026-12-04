@@ -356,10 +356,27 @@ _WORD = re.compile(r"[a-z0-9]+")
 # "Kissimmee house: Vrbo blocked" share only the place, two words.
 _SAME_SUBJECT = 0.4
 _SAME_SUBJECT_WORDS = 3
+# Two headlines that each name something the other doesn't (a capitalized
+# word past the first, "Vrbo check for Kissimmee blocked" / "Vrbo check for
+# Orlando blocked") are about two things; a run's own wording ("again",
+# "sign in and retry") is not a name.
+_NAME = re.compile(r"(?<=\s)[A-Z][A-Za-z]{3,}")
+# A time of day changes each run ("at 3 PM", "09:00"), so it is no number
+# that tells two matters apart; a date or count is ("Dec 23-26" / "Jan 2-5").
+_TIME = re.compile(r"\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\b|\b\d{1,2}:\d{2}\b")
+_NUMBER = re.compile(r"\d+")
 
 
 def _subject_words(text: str) -> set[str]:
     return {w for w in _WORD.findall(text.lower()) if len(w) > 3}
+
+
+def _names(text: str) -> set[str]:
+    return {w.lower() for w in _NAME.findall(text)}
+
+
+def _numbers(text: str) -> set[str]:
+    return set(_NUMBER.findall(_TIME.sub(" ", text.lower())))
 
 
 def _same_subject(card: _Card, other: _Card) -> bool:
@@ -367,7 +384,12 @@ def _same_subject(card: _Card, other: _Card) -> bool:
     if not mine or not theirs:
         return False
     shared = len(mine & theirs)
-    return shared >= _SAME_SUBJECT_WORDS and shared / min(len(mine), len(theirs)) >= _SAME_SUBJECT
+    if shared < _SAME_SUBJECT_WORDS or shared / min(len(mine), len(theirs)) < _SAME_SUBJECT:
+        return False
+    if _names(card.headline) - theirs and _names(other.headline) - mine:
+        return False
+    my_numbers, their_numbers = _numbers(card.headline), _numbers(other.headline)
+    return not (my_numbers and their_numbers and my_numbers != their_numbers)
 
 
 def chat_conversation(session: Any = None, *, own_words: bool = False) -> str:

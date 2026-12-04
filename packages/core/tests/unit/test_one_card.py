@@ -699,6 +699,27 @@ def test_a_shared_place_alone_is_not_the_same_matter() -> None:
     assert _get(lease).headline == "Kissimmee house: lease signed"
 
 
+@pytest.mark.parametrize(
+    ("older", "newer"),
+    [
+        ("Vrbo booking for Dec 23-26 cancelled", "Vrbo booking for Jan 2-5 cancelled"),
+        ("Vrbo check for the Kissimmee house blocked", "Vrbo check for the Orlando condo blocked"),
+    ],
+)
+def test_another_date_or_place_is_another_matter(older: str, newer: str) -> None:
+    first = _run("Vrbo check", older)
+    _seen(first)
+    _run("Vrbo check", newer)
+    assert _get(first).headline == older
+
+
+def test_a_time_of_day_is_not_another_matter() -> None:
+    first = _run("Vrbo check", "Kissimmee house Vrbo check blocked at 3 PM")
+    _seen(first)
+    _run("Vrbo check", "Kissimmee house Vrbo check blocked at 4 PM")
+    assert _get(first).headline == "Kissimmee house Vrbo check blocked at 4 PM"
+
+
 def test_a_later_run_takes_its_own_plan() -> None:
     first = _run(
         "Vrbo check", "Kissimmee house Vrbo check: renewal is due", suggested_action="Renew it on Vrbo",
