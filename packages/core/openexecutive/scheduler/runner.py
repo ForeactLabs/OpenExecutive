@@ -105,7 +105,7 @@ _last_alert_sweep_at: datetime | None = None
 
 
 # The principal's background reads (api.routes.today.refresh_principal_reads:
-# calendar, waiting-on and chat drafts, for the morning brief). Throttled
+# calendar, waiting-on and chat drafts, for Home's Right now rows). Throttled
 # inside the tick loop like the sweep; it only reads, and runs as its own task
 # so a slow mailbox or calendar read never holds the tick.
 _last_narrative_refresh_at: datetime | None = None
