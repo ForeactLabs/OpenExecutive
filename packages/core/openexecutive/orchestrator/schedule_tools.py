@@ -2917,11 +2917,12 @@ async def handle_find_alerts(tool_input: dict[str, Any]) -> str:
 
     viewer = current_viewer()
     asker = getattr(viewer, "person_id", None)
-    if not board and (
-        asker is None
-        or getattr(session, "unattended", False) is True
-        or not _asker_proven(session, viewer)
-    ):
+    asking = board or (
+        asker is not None
+        and getattr(session, "unattended", False) is not True
+        and _asker_proven(session, viewer)
+    )
+    if not asking:
         # No one on the team is asking (an outside sender, a From line or
         # name nobody proved, a scheduled or workflow run whose output may
         # go to someone else): there is no one whose items these are, so
@@ -2935,10 +2936,11 @@ async def handle_find_alerts(tool_input: dict[str, Any]) -> str:
     own = own_chat.readers(matches)  # once for the list, not once per card
     matches = [a for a in matches if visible_alert(a, viewer, own_chat_readers=own)]
 
-    if matches and not board and asker is not None and not _conversation_is_theirs(session):
+    if asking and asker is not None and not board and not _conversation_is_theirs(session):
         # Others read this conversation (a shared thread or chat, a call, an
         # email with more people on it): what was found goes to the person
-        # asking alone, and the reply here only says so.
+        # asking alone, and the reply here only says so, whether or not
+        # anything matched (the reply would otherwise tell the room).
         return await _send_found_privately(int(asker), query, matches)
 
     found: set[int] = session.found_alert_ids if board else set()
@@ -3015,7 +3017,10 @@ def _conversation_is_theirs(session: Any) -> bool:
 async def _send_found_privately(person_id: int, query: str, matches: list[Any]) -> str:
     """Send what ``find_alerts`` found to ``person_id`` alone
     (``message_person``), and tell the model only that it went."""
-    lines = [f"What I found on your briefing list for \"{query}\":"]
+    if not matches:
+        lines = [f"Nothing on your briefing list matches \"{query}\"."]
+    else:
+        lines = [f"What I found on your briefing list for \"{query}\":"]
     for a in matches:
         status = "" if a.status in ("unread", "read") else f" ({a.status})"
         lines.append(f"- {' '.join(str(a.headline or '').split())}{status}")

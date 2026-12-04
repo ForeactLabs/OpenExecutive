@@ -305,6 +305,16 @@ class TestTheWideningIsNotAHole:
         assert "Wire transfer from Acme legal" in sent[0][1]
         assert alert_store.get_alert(aid).status == "read"
 
+    def test_in_a_shared_thread_no_match_looks_the_same_as_a_match(self, db, people, monkeypatch):
+        sent = _capture_private_sends(monkeypatch)
+        s = Session(origin_channel="slack", session_id="slack:C123:1700.1", caller_person_id=people.principal)
+        with _bind(s):
+            found = _find("acme acquisition")
+        assert found["sent_privately"] is True
+        assert "count" not in found
+        assert [person_id for person_id, _ in sent] == [people.principal]
+        assert "Nothing on your briefing list" in sent[0][1]
+
     def test_when_it_cannot_reach_them_privately_nothing_is_named(self, db, people, monkeypatch):
         _capture_private_sends(monkeypatch, status=None)
         _alert(db, "Wire transfer approval")
@@ -384,7 +394,7 @@ class TestTheWideningIsNotAHole:
         with _bind(s):
             assert _find("wire transfer")["matches"] == []
             assert "error" in _ack(aid, "dismissed")
-        assert sent == []
+        assert not any("Acme legal" in text for _, text in sent)
 
     def test_an_unattended_run_with_the_principals_identity_cannot_clear(self, db, people):
         s = Session(from_web_chat=True, caller_person_id=people.principal, unattended=True)
