@@ -312,6 +312,24 @@ def _from_a_workflow(card: _Card) -> bool:
     return card.thread.startswith((_MESSAGE + _WORKFLOW, _OWN_MESSAGE + _WORKFLOW))
 
 
+_WORD = re.compile(r"[a-z0-9]+")
+# How many of the shorter headline's words the other must share to be about
+# the same thing ("Vrbo check (Kissimmee, Dec 23-26): couldn't check" and
+# "Your Vrbo inbox check for the Kissimmee house couldn't run" share most).
+_SAME_SUBJECT = 0.4
+
+
+def _subject_words(text: str) -> set[str]:
+    return {w for w in _WORD.findall(text.lower()) if len(w) > 3}
+
+
+def _same_subject(card: _Card, other: _Card) -> bool:
+    mine, theirs = _subject_words(card.headline), _subject_words(other.headline)
+    if not mine or not theirs:
+        return False
+    return len(mine & theirs) / min(len(mine), len(theirs)) >= _SAME_SUBJECT
+
+
 def chat_conversation(session: Any = None, *, own_words: bool = False) -> str:
     """The conversation a message passed on from this turn belongs to: the
     chat (or mail thread's session) it was said in. Messages one person
@@ -461,7 +479,13 @@ def _join(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
     closes pointing at it."""
     from openexecutive.alerts.models import SEVERITY_RANK
 
-    if not into.approve and _from_a_workflow(card) and card.thread == into.thread:
+    asks = ("answer", "choice")
+    if (
+        not into.approve and _from_a_workflow(card) and card.thread == into.thread
+        and not (into.needs in asks and card.needs not in asks)
+    ):
+        # A question still waiting is never written over by a later FYI: that
+        # joins it as "Then: ..." below.
         _restate(conn, card, into)
         return
     survivor = conn.execute("SELECT body, needs, severity FROM alerts WHERE id = ?", (into.id,)).fetchone()
@@ -509,18 +533,26 @@ def _join(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
 
 
 def _restate(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
-    """A workflow's newer run says how things stand now: its words take the
-    place of the open card's, rather than adding a "Then:" for every run
-    (an hourly check blocked all night stays one short card). The card shows
-    as new again; a card that joined is never sent on its own."""
+    """A workflow's newer run on the same matter says how things stand now:
+    its words take the place of the open card's, rather than adding a
+    "Then:" for every run (an hourly check blocked all night stays one short
+    card). The graver severity stays. The card shows as new again; a card
+    that joined is never sent on its own."""
+    from openexecutive.alerts.models import SEVERITY_RANK
+
     newer = conn.execute(
         "SELECT headline, body, severity, needs, question, choices FROM alerts WHERE id = ?", (card.id,),
     ).fetchone()
+    older = conn.execute("SELECT severity FROM alerts WHERE id = ?", (into.id,)).fetchone()
+    # The graver of the two stays, as when any card joins another.
+    severity = max(
+        (str(older["severity"]), str(newer["severity"])), key=lambda sev: SEVERITY_RANK.get(sev, 0),
+    )
     conn.execute(
         "UPDATE alerts SET headline = ?, body = ?, severity = ?, needs = ?, question = ?, choices = ?, "
         "action_label = '', occurrence_count = COALESCE(occurrence_count, 1) + 1, last_seen_at = ?, "
         "status = CASE WHEN status = 'read' THEN 'unread' ELSE status END WHERE id = ?",
-        (newer["headline"], newer["body"], newer["severity"], newer["needs"], newer["question"],
+        (newer["headline"], newer["body"], severity, newer["needs"], newer["question"],
          newer["choices"], _now(), into.id),
     )
     _close(conn, card.id, into.id)
@@ -583,8 +615,11 @@ def _same_topic(card: _Card, other: _Card, joins: int | None) -> bool:
         return False
     if card.thread and card.thread == other.thread and card.person and card.person == other.person:
         return True
-    if _from_a_workflow(card) and card.thread == other.thread:
-        # A workflow's runs are no one's turn: its conversation is enough.
+    if _from_a_workflow(card) and card.thread == other.thread and _same_subject(card, other):
+        # A workflow's runs are no one's turn: its conversation and what the
+        # card is about say it is the same matter. Another matter from the
+        # same workflow (the lease came back, the site was blocked) keeps a
+        # card of its own.
         return True
     return joins is not None and joins == other.id
 
