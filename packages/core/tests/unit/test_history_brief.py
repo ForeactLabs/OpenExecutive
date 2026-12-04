@@ -127,6 +127,10 @@ def test_a_past_due_note_counts_as_asked_only_when_the_brief_asked_it(roster: Si
     assert asked == block.asked and asked
     # A busy brief that left it out: still to be asked.
     assert hb.asked_told(block, {}, "**Do today** 1. Sign the lease.") == {}
+    # Its words spread over lines that are about other things: not asked.
+    assert hb.asked_told(block, {}, "Costs are up.\nAlex is out on Monday.") == {}
+    # No block today (notes switched off): what was asked stays asked.
+    assert hb.asked_told(hb.NotesBlock(), dict(block.asked), "Sign the lease.") == block.asked
     # One asked before stays asked whatever today's brief says.
     assert hb.asked_told(block, dict(block.asked), "**Do today** 1. Sign the lease.") == block.asked
 

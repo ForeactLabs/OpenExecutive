@@ -73,9 +73,16 @@ def asked_told(block: NotesBlock, told: dict[str, str] | None, said: str | None)
     from openexecutive.briefing.brief_items import mentioned
 
     before = told or {}
+    if not block.asked and not block.keys:
+        # No block today (the notes switch off for a day, nothing due): what
+        # was asked stays asked, or turning it back on asks it all again.
+        return {k: v for k, v in before.items() if k.startswith(ASKED_PREFIX)}
+    # Within one line of the brief: two of a note's words spread across
+    # the whole brief ("goes", "Monday") would drop a note never asked.
+    lines = [line for line in (said or "").splitlines() if line.strip()]
     return {
         key: state for key, state in block.asked.items()
-        if key in before or mentioned(block.asking.get(key, ""), said)
+        if key in before or any(mentioned(block.asking.get(key, ""), line) for line in lines)
     }
 
 
