@@ -697,9 +697,19 @@ def _restate(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
 
 def _note_nothing_new(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
     """Notes on ``card`` that it says nothing ``into`` didn't: every word
-    of its headline (filler and numbers aside) is already in the card's.
+    of its headline (filler and numbers aside) is already in the card's,
+    and it is no graver.
     "Still blocked by a bot page" after "Blocked by a bot page" is nothing
     new; "Backup failed" after "Backup completed" is (:func:`quiet`)."""
+    from openexecutive.alerts.models import SEVERITY_RANK
+
+    rows = {
+        int(r["id"]): str(r["severity"] or "")
+        for r in conn.execute("SELECT id, severity FROM alerts WHERE id IN (?, ?)", (card.id, into.id)).fetchall()
+    }
+    # Graver than the card was is news, whatever the words.
+    if SEVERITY_RANK.get(rows.get(card.id, ""), 0) > SEVERITY_RANK.get(rows.get(into.id, ""), 0):
+        return
     workflow = set(_WORD.findall(into.thread.partition(_WORKFLOW)[2].lower()))
     said = {w for w in _subject_words(card.headline, workflow) if not w.isdigit()}
     if said <= _subject_words(into.headline, workflow):

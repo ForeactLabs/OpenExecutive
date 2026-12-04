@@ -816,6 +816,15 @@ def test_a_run_started_inside_a_run_is_part_of_it() -> None:
         assert one_card._run.get() == "alone"
 
 
+@pytest.mark.parametrize("opened", [True, False])
+def test_a_graver_later_run_tells_them(opened: bool) -> None:
+    first = _run("Vrbo check", "Kissimmee house Vrbo check blocked by a bot page", severity="low")
+    if opened:
+        _seen(first)
+    later = _run("Vrbo check", "Kissimmee house Vrbo check still blocked by a bot page", severity="medium")
+    assert not one_card.quiet(_get(later), _get(first))
+
+
 def test_a_later_run_takes_its_own_plan() -> None:
     first = _run(
         "Vrbo check", "Kissimmee house Vrbo check blocked by a bot page", suggested_action="Sign in on Vrbo",
