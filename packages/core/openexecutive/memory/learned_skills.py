@@ -66,6 +66,9 @@ logger = logging.getLogger(__name__)
 
 TABLE = "learned_skills"
 CHANGES = "learned_skill_changes"
+# Chats where a turn read outside text: the model's history still carries it,
+# so a skill kept later in the same chat is marked too.
+OUTSIDE_CHATS = "learned_skill_outside_chats"
 MAX_PER_PERSON = 100
 MAX_PER_TURN = 2
 MAX_SHOWN = 3
@@ -165,6 +168,7 @@ def _connect(db_path: Path | None) -> sqlite3.Connection:
         ")"
     )
     conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{CHANGES}_skill ON {CHANGES}(skill_id, id DESC)")
+    conn.execute(f"CREATE TABLE IF NOT EXISTS {OUTSIDE_CHATS} (session_id TEXT PRIMARY KEY, at TEXT NOT NULL)")
     conn.commit()
     return conn
 
@@ -660,12 +664,47 @@ def read_outside(state: Any) -> bool:
                 or getattr(state, "pending", None) or getattr(state, "flags", None))
 
 
+def note_outside_chat(session_id: str | None, *, db_path: Path | None = None) -> None:
+    """Remember that a turn of this chat read outside text (call it when
+    ``read_outside`` of the turn is true). Blocking (SQLite). Never raises."""
+    if not session_id:
+        return
+    try:
+        conn = _connect(db_path)
+        try:
+            conn.execute(f"INSERT OR REPLACE INTO {OUTSIDE_CHATS} (session_id, at) VALUES (?, ?)",  # noqa: S608
+                         (str(session_id), _now().isoformat()))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        logger.warning("learned_skills: couldn't note an outside read", exc_info=True)
+
+
+def chat_read_outside(session_id: str | None, *, db_path: Path | None = None) -> bool:
+    """Whether any turn of this chat read outside text. True when it can't
+    be told, so a skill is marked rather than trusted."""
+    if not session_id:
+        return False
+    try:
+        conn = _connect(db_path)
+        try:
+            return conn.execute(f"SELECT 1 FROM {OUTSIDE_CHATS} WHERE session_id = ?",  # noqa: S608
+                                (str(session_id),)).fetchone() is not None
+        finally:
+            conn.close()
+    except Exception:
+        logger.warning("learned_skills: couldn't tell whether the chat read outside text", exc_info=True)
+        return True
+
+
 def keep_turn_skills(calls: list[tuple[str, str]] | None, *, session: Any, person_id: int | None,
                      private: bool, outside: bool = False, db_path: Path | None = None) -> list[int]:
     """Keep the skills the Executive chose this turn (its ``keep_skill``
     calls), once the reply is written, for this person alone (private when
     the turn touched their mailbox; ``from_outside`` when it touched mail or
-    read anything from outside, ``outside``). Blocking (SQLite): call it off
+    read anything from outside, ``outside``, or an earlier turn of the chat
+    did, ``note_outside_chat``). Blocking (SQLite): call it off
     the event loop. Never raises."""
     try:
         from openexecutive.memory.worked_out import _their_own_turn
@@ -679,6 +718,8 @@ def keep_turn_skills(calls: list[tuple[str, str]] | None, *, session: Any, perso
         if not _their_own_turn(session, person_id):
             return []
         sid = str(getattr(session, "session_id", "") or "")
+        # Outside text read earlier in this chat is still in its history.
+        outside = outside or chat_read_outside(sid, db_path=db_path)
         ids = []
         for raw in noted[:MAX_PER_TURN]:
             draft = check_skill(raw)

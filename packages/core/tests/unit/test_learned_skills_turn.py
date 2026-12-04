@@ -167,3 +167,27 @@ def test_the_committee_path_does_the_same(mail: bool, outside: bool) -> None:
     assert "Pay the power bill (id " not in seen["system"]
     kept = _kept(name)
     assert kept["from_outside"] is outside
+
+
+def test_outside_text_read_earlier_in_the_chat_marks_a_skill_kept_later() -> None:
+    session = Session(session_id="s-two-turns", company_profile=CompanyProfile())
+    seen: dict[str, Any] = {"session": session}
+
+    async def _reads_mail(self: Any, system_blocks: Any, messages: Any, **kw: Any) -> Any:
+        state = outside_content.current()
+        assert state is not None
+        state.outside_read = True
+        yield "Here is what the email says."
+
+    async def _go(text: str) -> None:
+        async for _ in Executive().stream_chat(user_message=text, session=session, person_id=1):
+            pass
+
+    with patch.object(Executive, "_stream_agent_loop", new=_reads_mail):
+        asyncio.run(_go("What does the power company email say?"))
+    assert ls.chat_read_outside("s-two-turns") is True
+    with patch.object(Executive, "_stream_agent_loop",
+                      new=_loop(seen, name="Pay the electric bill", mail=False, outside=False)):
+        asyncio.run(_go("OK, go ahead and pay it"))
+    assert _kept("Pay the electric bill")["from_outside"] is True
+    assert ls.chat_read_outside("another-chat") is False

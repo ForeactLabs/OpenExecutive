@@ -1964,8 +1964,14 @@ class Executive:
             # Executive chose to keep this turn (keep_skill), for this person
             # alone (private when the turn touched their mailbox).
             from openexecutive.memory.learned_skills import KEEP_TOOL as KEEP_SKILL_TOOL
-            from openexecutive.memory.learned_skills import keep_turn_skills, read_outside
+            from openexecutive.memory.learned_skills import (
+                keep_turn_skills,
+                note_outside_chat,
+                read_outside,
+            )
 
+            if read_outside(outside_turn):
+                await asyncio.to_thread(note_outside_chat, session.session_id)
             if own_text.strip() and any(name == KEEP_SKILL_TOOL for name, _ in turn_calls):
                 await asyncio.to_thread(keep_turn_skills, turn_calls, session=session,
                                         person_id=person_id, private=touched_mail,
@@ -2566,8 +2572,14 @@ class Executive:
 
             # Learned skills — see stream_chat.
             from openexecutive.memory.learned_skills import KEEP_TOOL as KEEP_SKILL_TOOL
-            from openexecutive.memory.learned_skills import keep_turn_skills, read_outside
+            from openexecutive.memory.learned_skills import (
+                keep_turn_skills,
+                note_outside_chat,
+                read_outside,
+            )
 
+            if read_outside(outside_turn):
+                await asyncio.to_thread(note_outside_chat, session.session_id)
             if own_text.strip() and any(name == KEEP_SKILL_TOOL for name, _ in turn_calls):
                 await asyncio.to_thread(keep_turn_skills, turn_calls, session=session,
                                         person_id=person_id, private=touched_mail,
