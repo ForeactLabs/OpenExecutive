@@ -833,6 +833,17 @@ def test_a_later_run_with_no_words_to_go_by_tells_them() -> None:
     assert not one_card.quiet(_get(later), _get(failed))
 
 
+def test_a_restated_card_keeps_its_steps_button_words() -> None:
+    first = _run("Vrbo check", "Kissimmee house Vrbo check blocked by a bot page")
+    _seen(first)
+    _run(
+        "Vrbo check", "Kissimmee house Vrbo check blocked again this hour",
+        suggested_action="Sign in on Vrbo", action_label="Sign in on Vrbo",
+    )
+    card = _get(first)
+    assert card.suggested_action == "Sign in on Vrbo" and card.action_label == "Sign in on Vrbo"
+
+
 def test_a_later_run_takes_its_own_plan() -> None:
     first = _run(
         "Vrbo check", "Kissimmee house Vrbo check blocked by a bot page", suggested_action="Sign in on Vrbo",

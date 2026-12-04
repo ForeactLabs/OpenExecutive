@@ -668,7 +668,8 @@ def _restate(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
 
     _note_nothing_new(conn, card, into)
     newer = conn.execute(
-        "SELECT headline, body, severity, needs, question, choices, suggested_action FROM alerts WHERE id = ?",
+        "SELECT headline, body, severity, needs, question, choices, suggested_action, action_label "
+        "FROM alerts WHERE id = ?",
         (card.id,),
     ).fetchone()
     older = conn.execute("SELECT severity FROM alerts WHERE id = ?", (into.id,)).fetchone()
@@ -680,10 +681,12 @@ def _restate(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
     conn.execute(
         "UPDATE alerts SET headline = ?, body = ?, severity = ?, needs = ?, question = ?, choices = ?, "
         "suggested_action = ?, "
-        "action_label = '', occurrence_count = COALESCE(occurrence_count, 1) + 1, last_seen_at = ?, "
+        "action_label = ?, occurrence_count = COALESCE(occurrence_count, 1) + 1, last_seen_at = ?, "
         "status = CASE WHEN status = 'read' THEN 'unread' ELSE status END WHERE id = ?",
         (newer["headline"], body, severity, newer["needs"], newer["question"],
-         newer["choices"], newer["suggested_action"] or "", _now(), into.id),
+         newer["choices"], newer["suggested_action"] or "",
+         # Its own step's button words, as it holds only that step.
+         (newer["action_label"] or "") if newer["suggested_action"] else "", _now(), into.id),
     )
     # The line and answers written for the older run's words no longer fit:
     # they are written again for the newer ones (``alerts.card_talk``).
