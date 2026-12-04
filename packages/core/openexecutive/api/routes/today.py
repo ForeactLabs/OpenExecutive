@@ -4064,9 +4064,9 @@ async def dismiss_today_point(
 ) -> dict[str, bool]:
     """The reader dismissed a point of their Right now: ``GET /today`` leaves
     it out for the rest of the local day (by its subject, or a reworded point
-    about the same email or card), and the principal's next header is told
-    not to raise it again, so the header is rewritten after the response.
-    Stored per narrative scope, like ``/today/seen``; an unrostered caller's
+    about the same email or card). The header is no longer built, so no
+    rewrite is queued; this endpoint goes with the rest of the Right now code
+    in a follow-up. Stored per narrative scope, like ``/today/seen``; an unrostered caller's
     shared scope keeps none."""
     from openexecutive.api.routes.chat import _resolve_caller_person_id
     from openexecutive.briefing import narrative_cache, right_now
