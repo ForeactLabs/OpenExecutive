@@ -192,6 +192,10 @@ def keep(
         return f"can't keep {bad[0][:80]!r}: use a plain file name"
     with _lock:
         entries = _read_index(owner)
+        if owner == COMPANY:
+            # Chosen while the folder is held, so two keeps at once can't
+            # both take the free name.
+            files = _beside_others(entries, files, made_for)
         sizes = {n: (len(v) if isinstance(v, bytes) else v.stat().st_size) for n, v in files.items()}
         folder = _folder(owner)
         folder.mkdir(parents=True, exist_ok=True)
@@ -425,25 +429,23 @@ def caller_sees(request: Any, owner: str) -> bool:
     return mine is not None and owner in (mine, COMPANY)
 
 
-def beside_others(owner: str, names: list[str], by: str | None) -> dict[str, str]:
-    """For a keep in a folder others share (the company's): each of
-    ``names`` under the name it is kept as, "name (2)" when someone else's
-    file already has it, so nobody's file is replaced by another person."""
-    if owner != COMPANY:
-        return {n: n for n in names}
-    with _lock:
-        entries = _read_index(owner)
-    taken = {n for n, e in entries.items() if e.made_for != (by or "")}
-    out: dict[str, str] = {}
-    for name in names:
+def _beside_others(
+    entries: dict[str, Entry], files: Mapping[str, Path | bytes], made_for: str,
+) -> dict[str, Path | bytes]:
+    """``files`` for a folder others share (the company's), each one that
+    someone else's file already names kept as "name (2)" instead, so
+    nobody's file is replaced by another person."""
+    taken = {n for n, e in entries.items() if e.made_for != made_for}
+    out: dict[str, Path | bytes] = {}
+    for name, value in files.items():
         stem, dot, ext = name.rpartition(".")
         if not dot:
             stem, ext = name, ""
         chosen, n = name, 2
-        while chosen in taken or chosen in out.values():
+        while chosen in taken or chosen in out:
             chosen = f"{stem[:100]} ({n}){dot}{ext}"
             n += 1
-        out[name] = chosen
+        out[chosen] = value
     return out
 
 

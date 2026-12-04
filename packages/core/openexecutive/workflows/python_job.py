@@ -1547,8 +1547,6 @@ def _keep_in_work_folder(
         by_owner.setdefault(owner, {})[name] = made[name]
     kept_all: list[str] = []
     for owner, chosen in by_owner.items():
-        renamed = work_folder.beside_others(owner, list(chosen), where.own)
-        chosen = {renamed[n]: p for n, p in chosen.items()}
         try:
             kept = work_folder.keep(
                 owner, chosen, made_by=where.by, made_in=where.where, from_mail=from_mail,
