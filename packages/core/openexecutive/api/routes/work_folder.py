@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import Any
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
@@ -27,6 +28,17 @@ router = APIRouter()
 
 _MAX_UPLOAD_BYTES = 25 * 2**20
 _MAX_UPLOAD_FILES = 10
+
+
+def _plain(name: str) -> str:
+    """``name`` as a work folder name: starting with a letter or digit, and
+    short enough with its extension kept."""
+    stem, dot, ext = name.rpartition(".")
+    if not dot:
+        stem, ext = name, ""
+    stem = re.sub(r"^[^A-Za-z0-9]+", "", stem) or "file"
+    ext = ext[:12]
+    return f"{stem[: 110 - len(ext)]}{dot}{ext}"
 
 
 def _owner(request: Request, scope: str) -> str | None:
@@ -105,7 +117,8 @@ async def add_work_files(
         uploads.append((upload.filename or "file", body))
     # Two files of the same name in one go are both kept, the second as "name (2)".
     kept = await asyncio.to_thread(
-        work_folder.keep, owner, collect(uploads), made_by="you", made_in="added by hand",
+        work_folder.keep, owner, {_plain(n): b for n, b in collect(uploads).items()},
+        made_by="you", made_in="added by hand",
     )
     if isinstance(kept, str):  # input-safety
         raise HTTPException(status_code=507 if "too full" in kept else 400, detail=kept)

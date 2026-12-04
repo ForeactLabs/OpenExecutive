@@ -228,8 +228,9 @@ def test_the_routes_show_your_folder_to_you_alone(monkeypatch: pytest.MonkeyPatc
 def test_adding_and_removing_your_own_files(monkeypatch: pytest.MonkeyPatch) -> None:
     caller: dict[str, str | None] = {"owner": "p2"}
     client = _client(monkeypatch, caller)
-    resp = client.post("/work-folder/yours", files=[("files", ("../price list.csv", b"1")), ("files", ("b.txt", b"2"))])
-    assert resp.status_code == 200 and resp.json()["kept"] == ["b.txt", "price list.csv"]
+    resp = client.post("/work-folder/yours", files=[("files", ("../price list.csv", b"1")), ("files", ("b.txt", b"2")),
+                                                    ("files", ("(draft) plan.xlsx", b"3"))])
+    assert resp.status_code == 200 and resp.json()["kept"] == ["b.txt", "draft) plan.xlsx", "price list.csv"]
     assert work_folder.list_files("p2")[0].made_in == "added by hand"
     assert client.delete("/work-folder/yours/b.txt").json() == {"removed": True}
     assert client.delete("/work-folder/yours/b.txt").status_code == 404
