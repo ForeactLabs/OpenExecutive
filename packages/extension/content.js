@@ -236,7 +236,7 @@
     if (aria) return aria;
     const by = el.getAttribute("aria-labelledby");
     if (by) {
-      const t = by.split(/\s+/).map((id) => document.getElementById(id)?.innerText || "").join(" ").trim();
+      const t = by.split(/\s+/).map((id) => (el.getRootNode()?.getElementById?.(id) || document.getElementById(id))?.innerText || "").join(" ").trim();
       if (t) return t;
     }
     if (el.labels && el.labels.length) return Array.from(el.labels).map((l) => l.innerText).join(" ");
@@ -639,7 +639,7 @@
     for (const el of OE.deepFind(document.documentElement, (x) => x.tagName === "INPUT" || x.tagName === "TEXTAREA", Infinity)) {
       if (OE.sensitiveField(attrs(el))) add(el);
     }
-    for (const el of document.querySelectorAll("iframe")) {
+    for (const el of OE.deepFind(document.documentElement, (x) => x.tagName === "IFRAME", Infinity)) {
       if (OE.paymentFrame(el.src, el.title || el.name)) add(el);
     }
     return out.slice(0, 200);

@@ -194,7 +194,9 @@ test("a page's sign-in fields are listed by number, label and kind, never by wha
   assert.ok(content.includes("{ key: args.key, code: args.key, bubbles: true, cancelable: true, composed: true }"), "other keys too");
   const masking = content.slice(content.indexOf("function masks()"), content.indexOf("let handBar"));
   assert.ok(!masking.includes("document.querySelectorAll(\"input"), "masks and the sign-in check look inside components too");
-  assert.equal((masking.match(/OE\.deepFind\(document\.documentElement[^\n]*, Infinity\)\)/g) || []).length, 2, "with no cap on a mask");
+  assert.equal((masking.match(/OE\.deepFind\(document\.documentElement[^\n]*, Infinity\)\)/g) || []).length, 3, "with no cap on a mask");
+  assert.ok(!masking.includes('document.querySelectorAll("iframe")'), "card frames inside components are masked too");
+  assert.ok(content.includes("el.getRootNode()?.getElementById?.(id) || document.getElementById(id)"), "a label inside the component names its box");
   const background = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
   assert.ok(background.includes('const SHOWS = new Set(["look", "scroll", "point", "fields"]);'), "listing them changes nothing on the page");
 });
