@@ -268,13 +268,36 @@ def _verified_person(session: Any, person_id: int | None) -> Any:
 
 def _calls_json(calls: list[tuple[str, str]], *, private: bool = False) -> str:
     """The turn's tools and the start of each result. ``private`` (a chat
-    that read mail) keeps only whether a tool failed, never its output."""
-    def result(text: str) -> str:
+    that read mail) keeps only whether a tool failed, never its output. A
+    skill the turn opened keeps only its name, whole, either way: the row is
+    its person's alone, and the look-back needs it to fix that skill."""
+    def result(name: str, text: str) -> str:
+        opened = _opened_skill(name, text)
+        if opened:
+            return opened
         if private:
             return "error" if _FAILED_RE.search(str(text)) else ""
         return " ".join(str(text).split())[:CALL_RESULT_MAX]
 
-    return json.dumps([{"tool": name, "result": result(text)} for name, text in calls[:CALLS_MAX]])
+    return json.dumps([{"tool": name, "result": result(name, text)} for name, text in calls[:CALLS_MAX]])
+
+
+def _opened_skill(name: str, text: str) -> str:
+    """For a skill the turn opened, only its status and name (never its
+    steps), whole and unescaped, so the look-back can tell which skill a
+    turn followed (``learned_skills.opened_in``) on a mail chat and for a
+    long name too. "" for any other call."""
+    from openexecutive.memory import learned_skills
+
+    if name != learned_skills.OPEN_TOOL:
+        return ""
+    try:
+        data = json.loads(text)
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(data, dict) or data.get("status") != "ok" or not isinstance(data.get("name"), str):
+        return ""
+    return json.dumps({"status": "ok", "name": data["name"]}, ensure_ascii=False)
 
 
 def record_turn(

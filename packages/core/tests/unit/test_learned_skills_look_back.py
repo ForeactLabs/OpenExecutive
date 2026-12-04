@@ -269,3 +269,28 @@ def test_a_skill_from_their_mailbox_is_left_out_of_a_chat_without_mail(db: Path,
     provider.keep_how = True
     _review(db)
     assert "Answer the landlord" not in provider.calls[0]["messages"][0]["content"]
+
+
+def _opened_result(db: Path, owner: Any, skill_id: int) -> str:
+    return json.dumps({"status": "ok", "name": (ls.get_skill(skill_id, person_id=owner.id, db_path=db) or {})["name"],
+                       "skill": ls.render_skill(ls.get_skill(skill_id, person_id=owner.id, db_path=db) or {})})
+
+
+def test_a_skill_followed_in_a_mail_chat_can_be_fixed(db: Path, owner: Any, provider: _Provider) -> None:
+    skill_id = _kept(db, owner, "Pay the power bill", private=True)
+    _record(owner, [("open_skill", _opened_result(db, owner, skill_id))], mail=True)
+    provider.keep_how = True
+    provider.script = [[("keep_skill", {"turn": 1, **SKILL, "steps": ["Use the app", "Pay from checking"]})]]
+    _review(db)
+    assert "(JOB)" in provider.grade_calls[0]["messages"][0]["content"]
+    assert _results(provider)[0]["status"] == "kept"
+    [skill] = ls.list_skills(owner.id, db_path=db)
+    assert skill["id"] == skill_id and skill["steps"] == ["Use the app", "Pay from checking"]
+
+
+def test_a_long_accented_name_is_still_read_as_opened(db: Path, owner: Any) -> None:
+    name = "Préparer le récapitulatif trimestriel détaillé pour l'équipe financière élargie à Genève"[:80]
+    skill_id = _kept(db, owner, name)
+    raw = cr._calls_json([("open_skill", _opened_result(db, owner, skill_id))])
+    assert ls.opened_in(raw) == [(ls.get_skill(skill_id, person_id=owner.id, db_path=db) or {})["name"]]
+    assert ls.opened_in(cr._calls_json([("open_skill", _opened_result(db, owner, skill_id))], private=True))
