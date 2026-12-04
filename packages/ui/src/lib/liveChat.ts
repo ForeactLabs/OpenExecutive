@@ -79,6 +79,7 @@ export function applyLiveEvent(
               actions: t.actions,
               thinking: !t.reply,
               activity: null,
+              rewriting: Boolean(t.rewriting),
             }
           : null;
       return step({ state: { turn, typing }, reload: true });

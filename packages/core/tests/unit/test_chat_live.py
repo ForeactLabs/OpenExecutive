@@ -155,11 +155,12 @@ def test_a_reply_written_again_stays_until_the_new_words_come() -> None:
     # A page opening while the next round works still sees an answer.
     snap = chat_live.snapshot("s1")
     assert snap is not None and snap["reply"] == "First answer."
-    assert "rewriting" not in snap
+    assert snap["rewriting"] is True
     chat_live.turn_event("s1", "k1", {"type": "chunk", "content": "Better "})
     chat_live.turn_event("s1", "k1", {"type": "chunk", "content": "answer."})
     snap = chat_live.snapshot("s1")
     assert snap is not None and snap["reply"] == "Better answer."
+    assert snap["rewriting"] is False
 
 
 def test_a_page_that_falls_behind_is_told_to_read_the_chat_again(monkeypatch: pytest.MonkeyPatch) -> None:

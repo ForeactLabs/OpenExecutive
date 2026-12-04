@@ -188,10 +188,9 @@ def snapshot(session_id: str) -> dict[str, Any] | None:
     turn = _turns.get(session_id)
     if turn is None:
         return None
-    return {
-        **{k: v for k, v in turn.items() if k != "rewriting"},
-        "actions": list(turn["actions"]),
-    }
+    # ``rewriting``: the reply shown is being written again, so the page's
+    # first new chunk replaces it rather than trailing it.
+    return {**turn, "actions": list(turn["actions"]), "rewriting": bool(turn.get("rewriting"))}
 
 
 def typing(session_id: str, person_id: int, name: str) -> bool:

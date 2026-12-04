@@ -60,6 +60,20 @@ test("opening mid-turn picks up the reply so far and reads the chat", () => {
   assert.equal(step.state.turn?.thinking, false);
 });
 
+test("opening while the reply is written again replaces it with the new words", () => {
+  let step = applyLiveEvent(
+    EMPTY_LIVE,
+    {
+      type: "ready",
+      turn: { turn_key: "t1", sender_person_id: 2, sender_name: "Riya", content: "hi", reply: "First.", actions: [], rewriting: true },
+    },
+    opts(),
+  );
+  assert.equal(step.state.turn?.reply, "First.");
+  step = applyLiveEvent(step.state, { type: "chunk", turn_key: "t1", content: "Better." }, opts());
+  assert.equal(step.state.turn?.reply, "Better.");
+});
+
 test("typing shows for a while, never for the viewer, and stops when they send", () => {
   let step = applyLiveEvent(EMPTY_LIVE, { type: "typing", person_id: 1, name: "Me" }, opts());
   assert.equal(step.state.typing.length, 0);
