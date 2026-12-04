@@ -487,10 +487,11 @@ def _join(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
     if (
         not into.approve and _from_a_workflow(card) and card.thread == into.thread
         and not (card.turn and card.turn == into.turn)
+        and _same_subject(card, into)
         and not (into.needs in asks and card.needs not in asks)
     ):
-        # Only a later run restates: two messages from one turn are two
-        # things to say, and a question still waiting is never written over
+        # Only a later run on the same matter restates, whatever matched the
+        # two cards: two messages from one turn are two things to say, and a question still waiting is never written over
         # by a later FYI. Both join as "Then: ..." below.
         _restate(conn, card, into)
         return

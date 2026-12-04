@@ -604,7 +604,7 @@ def test_an_email_watch_card_joins_the_card_of_its_mail_thread(mail_turn: Sessio
         current_session.reset(token)
 
 
-def _run(workflow: str, headline: str, *, severity: str = "medium", **kw: Any) -> int:
+def _run(workflow: str, headline: str, *, severity: str = "medium", joins: int | None = None, **kw: Any) -> int:
     """A message passed on by a run of ``workflow`` (a new session each run)."""
     from openexecutive.workflows.chat_tools import in_workflow
 
@@ -612,7 +612,7 @@ def _run(workflow: str, headline: str, *, severity: str = "medium", **kw: Any) -
     try:
         with in_workflow(workflow, None):
             thread = one_card.chat_conversation()
-            with one_card.about(thread=thread, raised=True):
+            with one_card.about(thread=thread, raised=True, joins=joins):
                 alert_id = alerts_store.insert_alert(
                     source="message", external_id=f"{headline}-{severity}", severity=severity, headline=headline,
                     body=f"{headline} body", routed_to_person_id=OWNER, topic_tags=[], **kw,
@@ -689,3 +689,11 @@ def test_a_later_run_takes_its_own_plan() -> None:
     )
     _run("Vrbo check", "Kissimmee house Vrbo check blocked by a bot page")
     assert not _get(first).suggested_action
+
+
+def test_a_card_named_as_the_same_matter_is_added_not_written_over() -> None:
+    """Whatever matched them, a different subject joins as "Then:"."""
+    lease = _run("Daily watch", "Kissimmee house: lease signed")
+    _run("Daily watch", "Vrbo blocked the check this hour", joins=lease)
+    card = _get(lease)
+    assert card.headline == "Kissimmee house: lease signed" and "Then: " in card.body
