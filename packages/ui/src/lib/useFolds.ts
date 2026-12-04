@@ -27,6 +27,7 @@ function read(key: string): string | null {
 function write(key: string, value: string) {
   try {
     window.localStorage.setItem(key, value);
+    fallback.delete(key);
   } catch {
     fallback.set(key, value);
   }
