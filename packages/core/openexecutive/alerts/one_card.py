@@ -361,9 +361,12 @@ _SAME_SUBJECT_WORDS = 3
 # Orlando blocked") are about two things; a run's own wording ("again",
 # "sign in and retry") is not a name.
 _NAME = re.compile(r"(?<=\s)[A-Z][A-Za-z]{3,}")
-# A time of day changes each run ("at 3 PM", "09:00"), so it is no number
-# that tells two matters apart; a date or count is ("Dec 23-26" / "Jan 2-5").
-_TIME = re.compile(r"\b\d{1,2}(?::\d{2})?\s*[ap]\.?m\b|\b\d{1,2}:\d{2}\b")
+# A date tells two matters apart ("Dec 23-26" / "Jan 2-5", "12/23"); other
+# numbers change from run to run on one matter ("at 3 PM", "blocked 4 times").
+_DATE = re.compile(
+    r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:\s*[-\u2013]\s*\d{1,2})?"
+    r"|\b\d{1,4}[/-]\d{1,2}(?:[/-]\d{1,4})?\b"
+)
 _NUMBER = re.compile(r"\d+")
 
 
@@ -375,8 +378,8 @@ def _names(text: str) -> set[str]:
     return {w.lower() for w in _NAME.findall(text)}
 
 
-def _numbers(text: str) -> set[str]:
-    return set(_NUMBER.findall(_TIME.sub(" ", text.lower())))
+def _dates(text: str) -> set[str]:
+    return {n for date in _DATE.findall(text.lower()) for n in _NUMBER.findall(date)}
 
 
 def _same_subject(card: _Card, other: _Card) -> bool:
@@ -388,7 +391,7 @@ def _same_subject(card: _Card, other: _Card) -> bool:
         return False
     if _names(card.headline) - theirs and _names(other.headline) - mine:
         return False
-    my_numbers, their_numbers = _numbers(card.headline), _numbers(other.headline)
+    my_numbers, their_numbers = _dates(card.headline), _dates(other.headline)
     return not (my_numbers and their_numbers and my_numbers != their_numbers)
 
 

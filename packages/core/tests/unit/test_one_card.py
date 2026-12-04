@@ -703,6 +703,7 @@ def test_a_shared_place_alone_is_not_the_same_matter() -> None:
     ("older", "newer"),
     [
         ("Vrbo booking for Dec 23-26 cancelled", "Vrbo booking for Jan 2-5 cancelled"),
+        ("Vrbo booking for 12/23 cancelled again", "Vrbo booking for 1/2 cancelled again"),
         ("Vrbo check for the Kissimmee house blocked", "Vrbo check for the Orlando condo blocked"),
     ],
 )
@@ -713,11 +714,19 @@ def test_another_date_or_place_is_another_matter(older: str, newer: str) -> None
     assert _get(first).headline == older
 
 
-def test_a_time_of_day_is_not_another_matter() -> None:
-    first = _run("Vrbo check", "Kissimmee house Vrbo check blocked at 3 PM")
+@pytest.mark.parametrize(
+    ("older", "newer"),
+    [
+        ("Kissimmee house Vrbo check blocked at 3 PM", "Kissimmee house Vrbo check blocked at 4 PM"),
+        ("Kissimmee house Vrbo check blocked 3 times in a row", "Kissimmee house Vrbo check blocked 4 times in a row"),
+        ("Vrbo check (Kissimmee, Dec 23-26) blocked 3 times", "Vrbo check (Kissimmee, Dec 23-26) blocked 4 times"),
+    ],
+)
+def test_a_number_that_changes_each_run_is_not_another_matter(older: str, newer: str) -> None:
+    first = _run("Vrbo check", older)
     _seen(first)
-    _run("Vrbo check", "Kissimmee house Vrbo check blocked at 4 PM")
-    assert _get(first).headline == "Kissimmee house Vrbo check blocked at 4 PM"
+    _run("Vrbo check", newer)
+    assert _get(first).headline == newer
 
 
 def test_a_later_run_takes_its_own_plan() -> None:
