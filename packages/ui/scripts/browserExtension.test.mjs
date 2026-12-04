@@ -1449,6 +1449,17 @@ test("a frame inside the page is read and acted on through its own numbers, neve
   // Numbers run on from the page's: one number names one element.
   assert.ok(content.includes("let n = refBase;"));
   assert.ok(background.includes('sendToFrame(tab.id, frame.frameId, { type: "act", action: "fill"'));
+  // The person's sign-in goes only to the page's own site's frames, never a
+  // widget another site put on the page: listed, checked and filled.
+  const fieldsFn = background.slice(background.indexOf("async function pageFields"), background.indexOf("async function pageHasSignIn"));
+  assert.ok(fieldsFn.includes("if (!tab || !sameOwner(frame.url, tab.url)) continue;"));
+  const formFn = background.slice(background.indexOf("async function handoverForm"), background.indexOf("async function finishHandover"));
+  assert.ok(formFn.indexOf("!sameOwner(frame.url, tab.url)") > 0 && formFn.indexOf("!sameOwner(frame.url, tab.url)") < formFn.indexOf("sendToFrame("));
+  const siteOf = new Function(`${background.slice(background.indexOf("function siteOf"), background.indexOf("/** Whether a frame is"))}; return siteOf;`)();
+  assert.equal(siteOf("disneyworld.disney.go.com"), siteOf("cdn.registerdisney.go.com"));
+  assert.equal(siteOf("shop.example.co.uk"), "example.co.uk");
+  assert.notEqual(siteOf("a.co.uk"), siteOf("b.co.uk"));
+  assert.notEqual(siteOf("shop.example.com"), siteOf("widget.example.net"));
   // Injected now, not once a page that keeps loading is idle.
   assert.ok(!/executeScript\(\{ target: \{ tabId \}, files: PAGE_FILES \}\)/.test(background));
 });

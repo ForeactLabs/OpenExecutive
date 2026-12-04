@@ -1045,6 +1045,24 @@ function hostOf(url) {
   }
 }
 
+/** A host's own site: its last two labels, three under a country's
+ * "co.", "com." and the like ("disney.go.com" -> "go.com",
+ * "shop.example.co.uk" -> "example.co.uk"). */
+function siteOf(host) {
+  const parts = String(host || "").toLowerCase().split(".").filter(Boolean);
+  if (parts.length <= 2) return parts.join(".");
+  const sld = parts[parts.length - 2];
+  const cc = parts[parts.length - 1].length === 2 && ["co", "com", "net", "org", "gov", "ac", "edu", "ne", "or"].includes(sld);
+  return parts.slice(cc ? -3 : -2).join(".");
+}
+
+/** Whether a frame is the page's own site's (a sign-in box Disney embeds
+ * from another of its sites), never a widget from somebody else. */
+function sameOwner(frameUrl, pageUrl) {
+  const a = siteOf(hostOf(frameUrl));
+  return Boolean(a) && a === siteOf(hostOf(pageUrl));
+}
+
 /** The frame a number belongs to, or null for the page's own. */
 function frameOfRef(tabId, ref) {
   const n = Number(ref);
@@ -1091,7 +1109,11 @@ async function pageFields(tabId) {
   if (!top || !top.ok || (Array.isArray(top.fields) && top.fields.length)) return top;
   let last = Number(top.last) || 0;
   for (const f of frameRefs.get(tabId) || []) last = Math.max(last, f.to);
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
   for (const frame of await pageFrames(tabId)) {
+    // The person's password goes only to the page's own site, never to a
+    // widget another site put on the page.
+    if (!tab || !sameOwner(frame.url, tab.url)) continue;
     const known = (frameRefs.get(tabId) || []).find((f) => f.frameId === frame.frameId);
     const base = known ? known.from - 1 : last;
     const got = await within(sendToFrame(tabId, frame.frameId, { type: "act", action: "fields", args: { base } }).catch(() => null), FRAME_MS);
@@ -1147,7 +1169,9 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 async function pageHasSignIn(tabId) {
   const top = await sendToPage(tabId, { type: "signin" }).catch(() => null);
   if (!top || top.signIn) return top;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
   for (const frame of await pageFrames(tabId)) {
+    if (!tab || !sameOwner(frame.url, tab.url)) continue;
     const got = await within(sendToFrame(tabId, frame.frameId, { type: "signin" }).catch(() => null), FRAME_MS);
     if (got && got.signIn) return got;
   }
@@ -1424,6 +1448,9 @@ async function handoverForm(action, args, origins, late = { on: false }) {
   const frame = inFrame[0];
   if (inFrame.some((f) => (f && f.frameId) !== (frame && frame.frameId))) {
     return { ok: false, error: "The sign-in boxes on the page changed. Look at it again." };
+  }
+  if (frame && !sameOwner(frame.url, tab.url)) {
+    return { ok: false, error: "Those boxes aren't the page's own site's. Look at it again." };
   }
   const out = frame
     ? await sendToFrame(tab.id, frame.frameId, { type: "act", action: "fill", args: { ...fill, frame_site: hostOf(frame.url) } }).catch(() => null)
