@@ -101,9 +101,10 @@ def asked_told(block: NotesBlock, told: dict[str, str] | None, said: str | None)
         except ValueError:
             return False
         # "30 Nov", "Nov 30", "30th November", "2026-11-30": a day next to
-        # its month, so a list number ("1.") isn't taken for it.
+        # its month, so a list number ("1.") isn't taken for it; or its
+        # weekday ("last Friday").
         day, month = str(day_.day), day_.strftime("%b")
-        names_day = due in line or re.search(
+        names_day = due in line or day_.strftime("%A").lower() in line.lower() or re.search(
             rf"(?<!\d){day}(?:st|nd|rd|th)?\s+(?:of\s+)?{month}|{month}[a-z]*\.?\s+{day}(?!\d)",
             line, re.IGNORECASE,
         ) is not None

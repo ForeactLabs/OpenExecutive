@@ -135,6 +135,8 @@ def test_a_past_due_note_counts_as_asked_only_when_the_brief_asked_it(roster: Si
     assert hb.asked_told(block, {}, "**Do today** 1. Sign the lease.") == {}
     # Its words spread over lines that are about other things: not asked.
     assert hb.asked_told(block, {}, "Costs are up.\nAlex is out on Monday.") == {}
+    weekday = (TODAY - timedelta(days=3)).strftime("%A")
+    assert hb.asked_told(block, {}, f"1. Did you walk Alex through the costs? It was due last {weekday}.") == block.asked
     # The question without its due date is not taken as this note's.
     assert hb.asked_told(block, {}, "1. Did you walk Alex through the costs?") == {}
     # A line of news sharing its words is not the question.
