@@ -360,7 +360,7 @@
   function signInFields() {
     const inputs = [];
     // Inside components too: some sites keep their sign-in boxes in them.
-    for (const el of OE.deepFind(document.documentElement, (x) => x.tagName === "INPUT")) {
+    for (const el of OE.deepFind(document.documentElement, (x) => x.tagName === "INPUT", Infinity)) {
       if (el.disabled || el.readOnly || !visible(el)) continue;
       if (!TEXTLIKE.has(String(el.getAttribute("type") || "").toLowerCase())) continue;
       const kind = OE.signInFieldKind(attrs(el));

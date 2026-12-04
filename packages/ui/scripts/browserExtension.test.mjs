@@ -186,7 +186,7 @@ test("a page's sign-in fields are listed by number, label and kind, never by wha
   assert.ok(!/\.value\b/.test(listing), "never reads a field's value");
   assert.ok(content.includes('if (action === "fields") return { now: { ok: true, url: location.href, ...signInFields() } };'));
   assert.ok(listing.includes("document.hasFocus() ? OE.deepActive(document) : null"), "says where the keyboard really types");
-  assert.ok(listing.includes('OE.deepFind(document.documentElement, (x) => x.tagName === "INPUT")'), "finds boxes inside components");
+  assert.ok(listing.includes('OE.deepFind(document.documentElement, (x) => x.tagName === "INPUT", Infinity)'), "finds boxes inside components");
   assert.ok(!content.includes("document.activeElement"), "every key goes to the box the keyboard is in, inside components too");
   const keys = content.slice(content.indexOf("function setValue"), content.indexOf("function click("));
   assert.equal((keys.match(/composed: true/g) || []).length, 2, "typing and Enter are heard outside the component the box is in");
