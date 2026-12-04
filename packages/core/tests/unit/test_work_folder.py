@@ -50,12 +50,12 @@ def test_keep_take_list_and_remove() -> None:
     assert work_folder.keep("p2", {"clean.csv": b"a,b\n"}, made_by="chat", made_in="s1") == ["clean.csv"]
     work_folder.keep(work_folder.COMPANY, {"plan.md": b"# plan"}, made_by="background work", made_in="Sales")
     taken = work_folder.take(["p2", "company"], ["clean.csv", "company/plan.md"], used_by="workflow", used_in="Weekly")
-    assert taken == {"clean.csv": b"a,b\n", "plan.md": b"# plan"}
+    assert taken == work_folder.Taken({"clean.csv": b"a,b\n", "plan.md": b"# plan"})
     [entry] = work_folder.list_files("p2")
     assert (entry.name, entry.made_by, entry.used_by, entry.used_in) == ("clean.csv", "chat", "workflow", "Weekly")
     # Kept again under the same name: replaced.
     work_folder.keep("p2", {"clean.csv": b"new"}, made_by="chat", made_in="s2")
-    assert work_folder.take(["p2"], ["clean.csv"], used_by="chat", used_in="s3") == {"clean.csv": b"new"}
+    assert work_folder.take(["p2"], ["clean.csv"], used_by="chat", used_in="s3") == work_folder.Taken({"clean.csv": b"new"})
     assert work_folder.remove("p2", "clean.csv") is True
     assert work_folder.remove("p2", "clean.csv") is False
     assert work_folder.list_files("p2") == []
@@ -174,6 +174,44 @@ def test_a_workflow_job_keeps_files_that_a_later_job_takes(monkeypatch: pytest.M
     with chat_tools.in_workflow("Weekly report", 2):
         out = _run({"code": "1", "keep_in_work_folder": ["missing.csv"]})
     assert "no result file" in out["work_folder_error"]
+
+
+def test_a_file_made_from_mail_brings_that_into_the_job_that_takes_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import file_refs, outside_content
+
+    jobs = _fake_runner(monkeypatch)
+    # Made on a turn that read the owner's mail and an outsider's email.
+    monkeypatch.setattr(python_job, "_used_mail", lambda: True)
+    monkeypatch.setattr(python_job, "_read_anything_outside", lambda *_: True)
+    with chat_tools.in_workflow("Inbox digest", 2):
+        _run({"code": "1", "keep_in_work_folder": ["clean.csv", "chart.png"]})
+    entries = {e.name: e for e in work_folder.list_files("p2")}
+    assert all(e.from_mail and e.from_outside for e in entries.values())
+    # Taken on a clean turn: the turn counts as having read mail, and the
+    # file's text goes to the check like any outside read.
+    monkeypatch.setattr(python_job, "_used_mail", lambda: False)
+    monkeypatch.setattr(python_job, "_read_anything_outside", lambda *_: False)
+    seen: list[Any] = []
+    monkeypatch.setattr(file_refs, "note_mail_file_used", lambda: seen.append("mail"))
+    monkeypatch.setattr(outside_content, "mark_pending", lambda source, text: seen.append((source, text)))
+    monkeypatch.setattr(outside_content, "mark", lambda source: seen.append(source))
+    with chat_tools.in_workflow("Monday follow-up", 2):
+        _run({"code": "2", "work_files": ["clean.csv"]})
+    assert jobs[-1]["files"] == {"clean.csv": b"tidy"}
+    assert seen == ["mail", (outside_content.QUOTED, "tidy")]
+    # Not text: nothing can check it, so it marks the turn as unchecked.
+    seen.clear()
+    monkeypatch.setattr(work_folder.Path, "read_bytes", lambda self: b"\xff\xfe")
+    with chat_tools.in_workflow("Monday follow-up", 2):
+        _run({"code": "2", "work_files": ["chart.png"]})
+    assert seen == ["mail", outside_content.ATTACHMENT]
+    # A file kept on a clean turn carries nothing.
+    with chat_tools.in_workflow("Weekly report", 2):
+        _run({"code": "1", "keep_in_work_folder": ["clean.csv"]})
+    seen.clear()
+    with chat_tools.in_workflow("Monday follow-up", 2):
+        _run({"code": "2", "work_files": ["clean.csv"]})
+    assert seen == []
 
 
 def test_unwatched_jobs_get_the_long_limit_on_a_runner(monkeypatch: pytest.MonkeyPatch) -> None:

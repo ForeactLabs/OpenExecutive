@@ -67,6 +67,20 @@ class Entry:
     used_at: str | None = None
     used_by: str | None = None
     used_in: str | None = None
+    # Where the content came from: made on a turn that read mail, or that
+    # read anything from outside the team. A job that takes the file later
+    # carries the same marks into its own turn (``python_job._gather_files``).
+    from_mail: bool = False
+    from_outside: bool = False
+
+
+@dataclass
+class Taken:
+    """Work files read for a job, and whether any of them came from mail or
+    from outside the team."""
+    files: dict[str, bytes]
+    from_mail: bool = False
+    from_outside: bool = False
 
 
 def root() -> Path:
@@ -107,6 +121,7 @@ def _read_index(owner: str) -> dict[str, Entry]:
                     made_at=str(row.get("made_at") or ""), made_by=str(row.get("made_by") or ""),
                     made_in=str(row.get("made_in") or ""),
                     used_at=row.get("used_at"), used_by=row.get("used_by"), used_in=row.get("used_in"),
+                    from_mail=bool(row.get("from_mail")), from_outside=bool(row.get("from_outside")),
                 )
             except (TypeError, ValueError):
                 continue
@@ -117,7 +132,10 @@ def _read_index(owner: str) -> dict[str, Entry]:
             if child.is_file() and child.name != _INDEX and _SAFE_NAME.match(child.name) and child.name not in entries:
                 stat = child.stat()
                 made = datetime.fromtimestamp(stat.st_mtime, UTC).isoformat(timespec="seconds")
-                entries[child.name] = Entry(child.name, stat.st_size, made, "", "")
+                # Where it came from is unknown: counted as mail and outside.
+                entries[child.name] = Entry(
+                    child.name, stat.st_size, made, "", "", from_mail=True, from_outside=True,
+                )
     return {n: e for n, e in entries.items() if (folder / n).is_file()}
 
 
@@ -149,10 +167,15 @@ def path_of(owner: str, name: str) -> Path | None:
     return path if path.is_file() and path.is_relative_to(folder) else None
 
 
-def keep(owner: str, files: Mapping[str, Path | bytes], *, made_by: str, made_in: str) -> list[str] | str:
+def keep(
+    owner: str, files: Mapping[str, Path | bytes], *, made_by: str, made_in: str,
+    from_mail: bool = False, from_outside: bool = False,
+) -> list[str] | str:
     """Keep ``files`` (name → bytes, or a file on disk to copy) in ``owner``'s
-    folder, replacing any of the same name. Returns the names kept, or an
-    error for the model when they would not fit."""
+    folder, replacing any of the same name. ``from_mail`` / ``from_outside``:
+    the turn that made them read mail / anything from outside the team.
+    Returns the names kept, or an error for the model when they would not
+    fit."""
     import shutil
 
     bad = [n for n in files if not _SAFE_NAME.match(n) or n == _INDEX]
@@ -179,16 +202,20 @@ def keep(owner: str, files: Mapping[str, Path | bytes], *, made_by: str, made_in
             else:
                 shutil.copyfile(value, tmp)
             os.replace(tmp, folder / name)
-            entries[name] = Entry(name, sizes[name], now, made_by, made_in)
+            entries[name] = Entry(
+                name, sizes[name], now, made_by, made_in, from_mail=from_mail, from_outside=from_outside,
+            )
         _write_index(owner, entries)
     return sorted(files)
 
 
-def take(owners: list[str], names: list[str], *, used_by: str, used_in: str) -> dict[str, bytes] | str:
+def take(owners: list[str], names: list[str], *, used_by: str, used_in: str) -> Taken | str:
     """Read ``names`` for a job: a plain name from the first of ``owners`` (the
     person's own folder), ``company/<name>`` from the company folder. Marks
-    each as used. Returns name → bytes, or an error for the model."""
+    each as used. Returns the files with where they came from, or an error
+    for the model."""
     out: dict[str, bytes] = {}
+    from_mail = from_outside = False
     used: dict[str, list[str]] = {}
     for raw in names:
         name = str(raw)
@@ -218,13 +245,17 @@ def take(owners: list[str], names: list[str], *, used_by: str, used_in: str) -> 
         for owner, plain_names in used.items():
             entries = _read_index(owner)
             for plain in plain_names:
+                entry = entries.get(plain)
+                # Not in the index: where it came from is unknown.
+                from_mail = from_mail or entry is None or entry.from_mail
+                from_outside = from_outside or entry is None or entry.from_outside
                 if plain in entries:
                     entries[plain].used_at, entries[plain].used_by, entries[plain].used_in = now, used_by, used_in
             try:
                 _write_index(owner, entries)
             except OSError:
                 logger.warning("work folder: couldn't mark %s files used", owner, exc_info=True)
-    return out
+    return Taken(out, from_mail=from_mail, from_outside=from_outside)
 
 
 def remove(owner: str, name: str) -> bool:

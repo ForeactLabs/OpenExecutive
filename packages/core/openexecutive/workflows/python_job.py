@@ -905,10 +905,11 @@ async def _gather_files(
         )
         if isinstance(taken, str):
             return _err(taken)
-        clash = sorted(set(taken) & set(files))
+        clash = sorted(set(taken.files) & set(files))
         if clash:  # input-safety
             return _err(f"a work file and another input are both named {clash[0][:80]!r}; take one of them")
-        files.update(taken)
+        _carry_where_from(taken)
+        files.update(taken.files)
     text_files = tool_input.get("text_files") or {}
     if not isinstance(text_files, dict):
         return _err("text_files must map names to text")
@@ -919,6 +920,25 @@ async def _gather_files(
     if len(files) > _MAX_INPUT_FILES or sum(map(len, files.values())) > _MAX_INPUT_BYTES:
         return _err(_TOO_MUCH)
     return files, attached
+
+
+def _carry_where_from(taken: Any) -> None:
+    """Work files made on a turn that read mail or outside text bring that
+    into this turn, as a ``file:`` or ``mail:`` input would: the turn counts
+    as having read mail, and outside text goes to the check like any read,
+    so ``levels`` decides what follows."""
+    from openexecutive.orchestrator import file_refs, outside_content
+
+    if taken.from_mail:
+        file_refs.note_mail_file_used()
+    if not taken.from_outside:
+        return
+    for data in taken.files.values():
+        try:
+            outside_content.mark_pending(outside_content.QUOTED, data.decode("utf-8"))
+        except UnicodeDecodeError:
+            # Not text, so nothing can check it.
+            outside_content.mark(outside_content.ATTACHMENT)
 
 
 def site_name(value: Any) -> str | None:
@@ -1234,7 +1254,10 @@ async def _run_and_reply(
         await _drop(staged)
     job_folder = reply.pop("_folder", None)
     if where is not None:
-        reply.update(await asyncio.to_thread(_keep_in_work_folder, where, tool_input, job_folder))
+        reply.update(await asyncio.to_thread(
+            _keep_in_work_folder, where, tool_input, job_folder,
+            from_mail=from_mail, from_outside=read_outside or _read_anything_outside(turn_outside),
+        ))
     # After keeping, so the new files count toward the total.
     await asyncio.to_thread(_prune, jobs_dir())
     ok = "error" not in reply and "files_error" not in reply
@@ -1311,6 +1334,23 @@ def _read_outside_this_turn(turn_outside: Any = None) -> bool:
         if bool(getattr(pinned, "read_mail", False)) or outside_content.read_outside():
             return True
         return turn_outside is not None and (turn_outside.read or bool(turn_outside.pending))
+    except Exception:
+        return True
+
+
+def _read_anything_outside(turn_outside: Any = None) -> bool:
+    """Whether this turn read anything from outside the team at all, even
+    what the check passed as clean (``TurnOutside.outside_read``): a file
+    made from it keeps that. Fails closed."""
+    from openexecutive.orchestrator import outside_content
+
+    try:
+        if _read_outside_this_turn(turn_outside):
+            return True
+        state = outside_content.current()
+        return any(
+            s is not None and (bool(s.outside_read) or bool(s.pending)) for s in (state, turn_outside)
+        )
     except Exception:
         return True
 
@@ -1456,10 +1496,14 @@ async def _keep(
     }
 
 
-def _keep_in_work_folder(where: Any, tool_input: dict[str, Any], job_folder: Path | None) -> dict[str, Any]:
+def _keep_in_work_folder(
+    where: Any, tool_input: dict[str, Any], job_folder: Path | None, *, from_mail: bool, from_outside: bool,
+) -> dict[str, Any]:
     """Copy the result files the call named in ``keep_in_work_folder`` into
     the work folder (``work_folder.here``), or the company's for a name
-    given as ``company/<name>``: what the reply says about it."""
+    given as ``company/<name>``: what the reply says about it. The files
+    keep whether the turn read mail or anything from outside the team, for
+    the job that takes them later."""
     from openexecutive.workflows import work_folder
 
     asked = tool_input.get("keep_in_work_folder")
@@ -1479,7 +1523,9 @@ def _keep_in_work_folder(where: Any, tool_input: dict[str, Any], job_folder: Pat
         by_owner.setdefault(owner, {})[name] = made[name]
     kept_all: list[str] = []
     for owner, chosen in by_owner.items():
-        kept = work_folder.keep(owner, chosen, made_by=where.by, made_in=where.where)
+        kept = work_folder.keep(
+            owner, chosen, made_by=where.by, made_in=where.where, from_mail=from_mail, from_outside=from_outside,
+        )
         if isinstance(kept, str):
             return {"work_folder_error": kept, "kept_in_work_folder": kept_all}
         kept_all += [f"{work_folder.COMPANY_PREFIX}{n}" if owner == work_folder.COMPANY else n for n in kept]
