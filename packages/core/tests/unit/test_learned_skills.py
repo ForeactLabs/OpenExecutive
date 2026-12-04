@@ -527,3 +527,11 @@ def test_a_keep_past_the_turns_limit_hears_it_is_not_kept(own_turn: None) -> Non
         third = _run(tools.handle_keep_skill, _raw(name="Pay the gas bill"), _session())
     assert [first["status"], second["status"], third["status"]] == ["noted", "noted", "not_kept"]
     assert "Don't tell them it is saved" in first["message"]
+
+
+def test_renaming_a_skill_to_another_ones_name_says_so() -> None:
+    _save(name="Pay the power bill")
+    water = _save(name="Check the water bill", when_to_use="When asked about the water bill")
+    with pytest.raises(ValueError, match="already have one by that name"):
+        ls.edit_skill(water, person_id=1, changes={"name": "Pay the power bill"})
+    assert ls.edit_skill(water, person_id=1, changes={"name": "Check the water bill online"}) is not None

@@ -392,6 +392,12 @@ def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any],
     if draft is None:
         raise ValueError("Write each part in plain words, without links, addresses, codes or passwords, "
                          "and keep at least one step.")
+    if _key(draft.name) != _key(current["name"]):
+        from openexecutive.memory.worked_out import same_subject
+
+        if any(other["id"] != current["id"] and same_subject(_key(draft.name), _key(other["name"]))
+               for other in list_skills(person_id, db_path=db_path)):
+            raise ValueError("You already have one by that name. Pick another name, or remove that one first.")
     conn = _connect(db_path)
     try:
         row = conn.execute(f"SELECT * FROM {TABLE} WHERE id = ? AND person_id = ?",  # noqa: S608
