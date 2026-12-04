@@ -864,10 +864,10 @@ export async function removeWorkFile(scope: WorkFolderScope, name: string): Prom
   if (!res.ok && res.status !== 404) throw new Error(`Couldn't remove ${name}`);
 }
 
-export async function addWorkFiles(files: File[]): Promise<string[]> {
+export async function addWorkFiles(files: File[], scope: WorkFolderScope = "yours"): Promise<string[]> {
   const form = new FormData();
   for (const f of files) form.append("files", f);
-  const res = await fetch(`${API_BASE}/work-folder/yours`, { method: "POST", body: form });
+  const res = await fetch(`${API_BASE}/work-folder/${scope}`, { method: "POST", body: form });
   if (!res.ok) {
     let detail = "";
     try {

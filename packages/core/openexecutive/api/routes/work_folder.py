@@ -3,7 +3,7 @@
   GET    /work-folder                  — your files and the company's
   GET    /work-folder/{scope}/{name}   — download one (scope: yours, company)
   DELETE /work-folder/{scope}/{name}   — remove one
-  POST   /work-folder/yours            — add files of your own (multipart)
+  POST   /work-folder/{scope}          — add files (multipart)
 
 "yours" is the caller's own folder, shown to them alone; "company" is the
 company's, shown to everyone on the team. Someone not on the team has no
@@ -84,12 +84,13 @@ async def remove_work_file(scope: str, name: str, request: Request) -> dict[str,
     return {"removed": True}
 
 
-@router.post("/work-folder/yours")
+@router.post("/work-folder/{scope}")
 async def add_work_files(
+    scope: str,
     request: Request,
     files: list[UploadFile] = File(...),  # noqa: B008 — FastAPI multipart marker, mirrors chat.py
 ) -> dict[str, Any]:
-    owner = await asyncio.to_thread(_owner, request, "yours")
+    owner = await asyncio.to_thread(_owner, request, scope)
     if owner is None:
         raise HTTPException(status_code=404, detail="No work folder here.")
     if len(files) > _MAX_UPLOAD_FILES:  # input-safety

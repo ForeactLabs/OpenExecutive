@@ -93,7 +93,7 @@ EVERYONE: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/chat/hand-over"), ("POST", "/chat/add"), ("POST", "/chat/upload"),
     ("POST", "/chat/transcribe"),
     # Each person's own work folder; the company's is the team's.
-    ("DELETE", "/work-folder/{scope}/{name}"), ("POST", "/work-folder/yours"),
+    ("DELETE", "/work-folder/{scope}/{name}"), ("POST", "/work-folder/{scope}"),
     ("PATCH", "/sessions/topics/{topic_id}"), ("POST", "/sessions/topic-areas/rename"),
     ("POST", "/sessions/topic-areas/ungroup"), ("POST", "/sessions/topics/{topic_id}/merge"),
     ("DELETE", "/sessions/topics/{topic_id}"), ("POST", "/sessions/{session_id:session}/typing"),

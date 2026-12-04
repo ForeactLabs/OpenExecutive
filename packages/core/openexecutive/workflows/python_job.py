@@ -224,7 +224,8 @@ TOOL_DEFINITION: dict[str, Any] = {
                 "items": {"type": "string"},
                 "description": (
                     "Names of result files (written to /out) to keep in the work folder too, so a later "
-                    "job in any chat, workflow or background work can take them back with work_files."
+                    "job in any chat, workflow or background work can take them back with work_files. "
+                    "company/<name> keeps one in the company's folder, which everyone on the team sees."
                 ),
             },
             "save_as": {
@@ -1457,7 +1458,8 @@ async def _keep(
 
 def _keep_in_work_folder(where: Any, tool_input: dict[str, Any], job_folder: Path | None) -> dict[str, Any]:
     """Copy the result files the call named in ``keep_in_work_folder`` into
-    the work folder (``work_folder.here``): what the reply says about it."""
+    the work folder (``work_folder.here``), or the company's for a name
+    given as ``company/<name>``: what the reply says about it."""
     from openexecutive.workflows import work_folder
 
     asked = tool_input.get("keep_in_work_folder")
@@ -1466,16 +1468,23 @@ def _keep_in_work_folder(where: Any, tool_input: dict[str, Any], job_folder: Pat
     if where.own is None:
         return {"work_folder_error": "there is no work folder on this turn, so nothing was kept there"}
     made = {p.name: p for p in job_folder.iterdir()} if job_folder is not None and job_folder.is_dir() else {}
-    missing = [str(n)[:80] for n in asked if str(n) not in made]
-    if missing:
-        return {"work_folder_error": f"no result file named {missing[0]!r}; nothing was kept in the work folder"}
-    kept = work_folder.keep(
-        where.own, {str(n): made[str(n)] for n in asked}, made_by=where.by, made_in=where.where,
-    )
-    if isinstance(kept, str):
-        return {"work_folder_error": kept}
-    folder = "the company work folder" if where.own == work_folder.COMPANY else "their work folder"
-    return {"kept_in_work_folder": kept, "work_folder_note": f"Kept in {folder}: {', '.join(kept)}."}
+    by_owner: dict[str, dict[str, Path]] = {}
+    for raw in asked:
+        name = str(raw)
+        owner = where.own
+        if name.startswith(work_folder.COMPANY_PREFIX):
+            owner, name = work_folder.COMPANY, name[len(work_folder.COMPANY_PREFIX):]
+        if name not in made:
+            return {"work_folder_error": f"no result file named {name[:80]!r}; nothing was kept in the work folder"}
+        by_owner.setdefault(owner, {})[name] = made[name]
+    kept_all: list[str] = []
+    for owner, chosen in by_owner.items():
+        kept = work_folder.keep(owner, chosen, made_by=where.by, made_in=where.where)
+        if isinstance(kept, str):
+            return {"work_folder_error": kept, "kept_in_work_folder": kept_all}
+        kept_all += [f"{work_folder.COMPANY_PREFIX}{n}" if owner == work_folder.COMPANY else n for n in kept]
+    note = ", ".join(kept_all)
+    return {"kept_in_work_folder": kept_all, "work_folder_note": f"Kept in the work folder: {note}."}
 
 
 def _viewer_key() -> str | None:

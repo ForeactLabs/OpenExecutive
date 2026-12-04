@@ -272,3 +272,14 @@ def test_the_executives_own_passes_are_not_offered_jobs() -> None:
 
     tools, _ = unattended_toolkit([{"name": "run_python_job"}, {"name": "create_alert"}], {}, "team")
     assert [t["name"] for t in tools] == ["create_alert"]
+
+
+def test_a_job_and_a_person_can_keep_files_for_the_whole_company(monkeypatch: pytest.MonkeyPatch) -> None:
+    _fake_runner(monkeypatch)
+    with chat_tools.in_workflow("Sales check-in", 2):
+        out = _run({"code": "1", "keep_in_work_folder": ["clean.csv", "company/chart.png"]})
+    assert out["kept_in_work_folder"] == ["clean.csv", "company/chart.png"]
+    assert [e.name for e in work_folder.list_files("company")] == ["chart.png"]
+    client = _client(monkeypatch, {"owner": "p1"})
+    assert client.post("/work-folder/company", files={"files": ("plan.md", b"x")}).json()["kept"] == ["plan.md"]
+    assert {r["name"] for r in client.get("/work-folder").json()["company"]} == {"chart.png", "plan.md"}

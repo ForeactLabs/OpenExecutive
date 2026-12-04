@@ -18,7 +18,7 @@ const INTRO: Record<WorkFolderScope, string> = {
   yours:
     "Files the Executive keeps while it works for you, in chats, workflows and background work, so the next job can pick them up. Only you can see them.",
   company:
-    "Files kept by work that is the whole company's, such as department work. Everyone on the team can see them.",
+    "Files the whole team shares, kept by people or by the Executive's work. Everyone on the team can see them.",
 };
 
 export function sizeLabel(bytes: number): string {
@@ -94,7 +94,7 @@ export default function WorkFolderPanel() {
       if (!list || list.length === 0) return;
       setBusy(true);
       try {
-        await addWorkFiles(Array.from(list));
+        await addWorkFiles(Array.from(list), scope);
         await load();
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
@@ -103,7 +103,7 @@ export default function WorkFolderPanel() {
         if (picker.current) picker.current.value = "";
       }
     },
-    [load]
+    [load, scope]
   );
 
   if (files === null && !error) return <PageSpinner />;
@@ -178,20 +178,18 @@ export default function WorkFolderPanel() {
             })}
           </ul>
         )}
-        {scope === "yours" && (
-          <div className="mt-5">
-            <input
-              ref={picker}
-              type="file"
-              multiple
-              className="hidden"
-              onChange={(e) => void add(e.target.files)}
-            />
-            <Button variant="secondary" disabled={busy} onClick={() => picker.current?.click()}>
-              + Add a file
-            </Button>
-          </div>
-        )}
+        <div className="mt-5">
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(e) => void add(e.target.files)}
+          />
+          <Button variant="secondary" disabled={busy} onClick={() => picker.current?.click()}>
+            + Add a file
+          </Button>
+        </div>
       </div>
     </section>
   );
