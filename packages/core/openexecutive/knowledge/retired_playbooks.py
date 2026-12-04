@@ -79,17 +79,24 @@ def _as_document(name: str, text: str) -> str:
     return text + "\n"
 
 
-def _free_name(docs_dir: Path, stem: str) -> Path:
-    """`stem`.md in `docs_dir`, or the first `stem`-playbook[-N].md that is free."""
-    target = docs_dir / f"{stem}.md"
-    if not target.exists():
-        return target
-    target = docs_dir / f"{stem}-playbook.md"
-    n = 2
-    while target.exists():
-        target = docs_dir / f"{stem}-playbook-{n}.md"
+def _target(docs_dir: Path, stem: str, text: str) -> tuple[Path, bool]:
+    """Where `stem`'s document goes: `stem`.md, or the first free
+    `stem`-playbook[-N].md. True when one of those already holds `text` (an
+    earlier boot wrote it but could not remove the playbook), so nothing is
+    written twice."""
+    n = 1
+    while True:
+        target = docs_dir / (
+            f"{stem}.md" if n == 1 else f"{stem}-playbook.md" if n == 2 else f"{stem}-playbook-{n - 1}.md"
+        )
+        if not target.exists():
+            return target, False
+        try:
+            if not target.is_symlink() and target.read_text(encoding="utf-8") == text:
+                return target, True
+        except (OSError, UnicodeDecodeError):
+            pass
         n += 1
-    return target
 
 
 def move_company_playbooks(company_dir: Path) -> list[Path]:
@@ -115,9 +122,10 @@ def move_company_playbooks(company_dir: Path) -> list[Path]:
         if path.name.startswith(".") or path.is_symlink():
             continue
         try:
-            text = path.read_text(encoding="utf-8")
-            target = _free_name(docs_dir, path.stem)
-            target.write_text(_as_document(path.stem, text), encoding="utf-8")
+            document = _as_document(path.stem, path.read_text(encoding="utf-8"))
+            target, already = _target(docs_dir, path.stem, document)
+            if not already:
+                target.write_text(document, encoding="utf-8")
             if guide_path(path.stem) is not None:
                 # The company's own version of a shipped guide: its workflows
                 # keep following this one.

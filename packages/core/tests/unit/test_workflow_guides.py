@@ -325,3 +325,18 @@ def test_a_company_keeps_following_its_own_or_hidden_playbook(
     # Deleting the moved document brings the shipped guide back.
     (company / "docs" / "board-prep-deck.md").unlink()
     assert guides.load_guide("board-prep-deck").startswith("# Board Prep Deck")
+
+
+def test_a_playbook_that_cannot_be_removed_is_not_copied_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    company = tmp_path / "company"
+    _write(company / "skills" / "general" / "a.md", "# A\n")
+
+    def stuck(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(Path, "unlink", stuck)
+    for _ in range(3):
+        rp.move_company_playbooks(company)
+    assert sorted(p.name for p in (company / "docs").iterdir()) == ["a.md"]
