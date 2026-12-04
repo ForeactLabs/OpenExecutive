@@ -167,13 +167,19 @@ def test_the_places_offers_come_from_take_turns_at_the_top(monkeypatch: pytest.M
 
 def test_not_useful_twice_on_one_kind_stops_that_kind() -> None:
     offers = [_apart(i) for i in range(3)]
-    take_on.put_made(ME, offers)
-    for o in _list()[:2]:
+    others = [_offer("I can write the launch plan", "doc"), _offer("I can chase Lee on the lease", "followup")]
+    take_on.put_made(ME, offers + others)
+    for o in [o for o in _list() if o.kind == "email"][:2]:
         take_on.hide(ME, o, "not_useful")
     assert take_on.turned_down_kinds(ME) == {"email"}
-    assert _list() == []
-    take_on.put_made(ME, [_offer("I can write the launch plan", "doc")])
-    assert [o.kind for o in _list()] == ["doc"]
+    assert sorted(o.kind for o in _list()) == ["doc", "followup"]
+
+
+def test_with_two_kinds_offered_neither_rests(monkeypatch: pytest.MonkeyPatch) -> None:
+    start = datetime(2026, 11, 28, 12, tzinfo=UTC)
+    _turn_down(monkeypatch, "email", start)
+    _turn_down(monkeypatch, "followup", start + timedelta(hours=1))
+    assert take_on.turned_down_kinds(ME, now=start + timedelta(days=1)) == set()
 
 
 def _turn_down(monkeypatch: pytest.MonkeyPatch, kind: str, at: datetime, times: int = 2) -> None:
@@ -186,6 +192,8 @@ def _turn_down(monkeypatch: pytest.MonkeyPatch, kind: str, at: datetime, times: 
 
 def test_a_kind_turned_down_rests_for_a_week_not_a_month(monkeypatch: pytest.MonkeyPatch) -> None:
     start = datetime(2026, 11, 20, 12, tzinfo=UTC)
+    for kind in ("doc", "followup"):
+        _turn_down(monkeypatch, kind, start, times=1)
     _turn_down(monkeypatch, "email", start)
     assert take_on.turned_down_kinds(ME, now=start + timedelta(days=1)) == {"email"}
     assert take_on.turned_down_kinds(ME, now=start + timedelta(days=take_on.MUTE_DAYS, hours=1)) == set()
@@ -217,6 +225,11 @@ def test_watch_suggestions_still_show_after_two_watches_were_not_useful(monkeypa
     monkeypatch.setattr(take_on, "_watch", lambda _pid, _p: list(watches))
     for o in _list()[:2]:
         take_on.hide(ME, o, "not_useful")
+    # Two other kinds were offered too, so one can rest.
+    for kind in ("doc", "followup"):
+        other = _offer(f"I can do a {kind}", kind)
+        take_on.put_made(ME, [other])
+        take_on.hide(ME, other, "not_useful")
     assert take_on.turned_down_kinds(ME) == {"watch"}
     # Each was declined on its own; the one still waiting on the Watch list shows.
     assert [o.key for o in _list()] == ["watch:w2"]

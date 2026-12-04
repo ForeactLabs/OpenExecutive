@@ -601,8 +601,8 @@ def turned_down_kinds(email: str, *, db_path: Path | None = None, now: datetime 
         ((str(r["last"]), r["kind"]) for r in rows if int(r["n"]) >= LEARN_AFTER and r["kind"] in KINDS),
         reverse=True,
     )
-    # Fewer kinds than that offered so far: too early to keep any open.
-    most = len(offered) - KEEP_OPEN if len(offered) > KEEP_OPEN else len(offered)
+    # With ``KEEP_OPEN`` kinds or fewer offered so far, none rests.
+    most = max(len(offered) - KEEP_OPEN, 0)
     return {kind for _, kind in rested[:most]}
 
 
