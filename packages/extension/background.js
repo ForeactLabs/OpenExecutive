@@ -1460,6 +1460,8 @@ async function run(step, relayTab, late = { on: false }) {
       // Asked for, or no window of theirs is open.
       tabId = await newWindowTab(args.url.trim());
       await noteStep(key, tabId);
+      // In its group like any tab it opens, so tidying can tell it from one they took over.
+      await intoGroup(await chrome.tabs.get(tabId)).catch(() => undefined);
     } else if (action === "open_tab") {
       // A new tab in the window they are in, in its Open Executive group.
       const made = await chrome.tabs.create({ url: args.url.trim(), active: true, windowId: current.windowId });
