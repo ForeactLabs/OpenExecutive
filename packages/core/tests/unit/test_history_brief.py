@@ -96,12 +96,34 @@ def test_due_soon_block_lists_overdue_today_and_soon_with_their_words(roster: Si
     block = hb.due_soon_block(roster.owner, TODAY)
     lines = block.text.splitlines()
     assert lines[0].startswith("FROM YOUR NOTES — DUE SOON")
-    assert lines[1].startswith(f"- overdue since {(TODAY - timedelta(days=2)).isoformat()}, ask if it happened: you promised, email")
+    assert lines[1].startswith(f"- past its date ({(TODAY - timedelta(days=2)).isoformat()}), ask the reader if they did it: you promised, email")
     assert lines[2].startswith("- due today: you promised, email, with Dana Lee (dana@acme.example)")
     assert 'their words: "the price list goes to Dana on Friday"' in lines[2]
     assert lines[3].startswith(f"- due {(TODAY + timedelta(days=3)).isoformat()}: you asked")
     assert "memo" not in block.text and "venue" not in block.text
-    assert sorted(state for _id, state in block.keys) == ["overdue", "soon", "today"]
+    assert sorted(state for _id, state in block.keys) == ["ask", "soon", "today"]
+
+
+def test_a_past_due_note_is_asked_about_once(roster: SimpleNamespace) -> None:
+    _note(roster.owner, "the deck goes over Monday", due=TODAY - timedelta(days=2))
+    _note(roster.owner, "the price list goes to Dana on Friday", due=TODAY)
+    first = hb.due_soon_block(roster.owner, TODAY)
+    assert "ask the reader if they did it" in first.text
+    assert list(first.asked.values()) == ["asked"]
+    # The brief that asked was delivered: the next one leaves it out, and
+    # keeps it as asked while it is still in the window.
+    later = hb.due_soon_block(roster.owner, TODAY, dict(first.asked))
+    assert "deck" not in later.text and "price list" in later.text
+    assert later.asked == first.asked
+    assert [state for _id, state in later.keys] == ["today"]
+
+
+def test_an_asked_note_alone_makes_no_block_and_stays_asked(roster: SimpleNamespace) -> None:
+    _note(roster.owner, "the deck goes over Monday", due=TODAY - timedelta(days=3))
+    first = hb.due_soon_block(roster.owner, TODAY)
+    later = hb.due_soon_block(roster.owner, TODAY, dict(first.asked))
+    assert later.text == "" and later.keys == []
+    assert later.asked == first.asked
 
 
 def test_a_note_cannot_open_or_close_a_block(roster: SimpleNamespace) -> None:
