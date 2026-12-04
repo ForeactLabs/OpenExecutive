@@ -258,3 +258,38 @@ def test_a_link_in_the_playbooks_folder_is_never_read(tmp_path: Path) -> None:
     assert rp.move_company_playbooks(company) == []
     assert not (company / "docs" / "linked.md").exists()
     assert secret.read_text() == "not a playbook\n"
+
+
+def test_a_saved_action_step_drops_the_retired_playbook_lookups() -> None:
+    defn = DynamicWorkflowDef.model_validate({
+        "name": "weekly_watch",
+        "title": "Weekly Watch",
+        "steps": [
+            {"kind": "action", "id": "act", "title": "Act", "goal": "Do it.",
+             "tools": ["oe__load_skill", "oe__search_skills", "oe__draft_artifact"]},
+        ],
+    })
+    assert defn.steps[0].tools == ["oe__draft_artifact"]  # type: ignore[union-attr]
+
+
+@pytest.mark.asyncio
+async def test_a_run_no_longer_fails_over_a_retired_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.workflows import tool_catalog
+
+    seen: list[list[str]] = []
+
+    async def fake_resolve(names: list[str]) -> dict[str, Any]:
+        seen.append(list(names))
+        return {n: object() for n in names}
+
+    monkeypatch.setattr(tool_catalog, "resolve", fake_resolve)
+    defn = DynamicWorkflowDef.model_validate({
+        "name": "weekly_watch",
+        "title": "Weekly Watch",
+        "steps": [
+            {"kind": "action", "id": "act", "title": "Act", "goal": "Do it.",
+             "tools": ["oe__load_skill", "oe__draft_artifact"]},
+        ],
+    })
+    assert await tool_catalog.unavailable_step_tools(defn) == []
+    assert seen == [["oe__draft_artifact"]]
