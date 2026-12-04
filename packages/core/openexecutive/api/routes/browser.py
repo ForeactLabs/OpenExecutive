@@ -271,7 +271,9 @@ def _origin_of(url: object) -> str:
     # As the extension takes it (``OE.originOf``): https, or http on localhost.
     if not host or not (parts.scheme == "https" or (parts.scheme == "http" and host == "localhost")):
         return ""
-    return f"{parts.scheme}://{host.lower()}" + (f":{port}" if port else "")
+    # As a browser writes it: an IPv6 address in brackets.
+    shown = f"[{host.lower()}]" if ":" in host else host.lower()
+    return f"{parts.scheme}://{shown}" + (f":{port}" if port else "")
 
 
 def _clean_fields(raw: object) -> list[dict[str, Any]]:

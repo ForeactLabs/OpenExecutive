@@ -1030,12 +1030,14 @@ async function handOver(args, relayTab, own, side, origins, chat = "") {
     return { ok: false, error: "That's Open Executive itself: tell them in chat what to do there." };
   }
   if (OE.blockedUrl(tab.url)) return { ok: false, error: "That page can't be used by the extension." };
-  await chrome.tabs.update(tab.id, { active: true });
   // In front of them (a workflow's own window, un-minimized, focused),
   // unless the chat asks it (`front: false`): there they fill the page's
   // sign-in form in the chat (`fill`), and bring the page up themselves only
-  // if they want to (`show`).
+  // if they want to (`show`). The page is still the one showing in its own
+  // window, for a look, but never made the tab in front of them in the
+  // window they are typing in.
   if (args.front !== false) await bringUp(tab);
+  else if (!(await chrome.windows.get(tab.windowId)).focused) await chrome.tabs.update(tab.id, { active: true });
   const form = await sendToPage(tab.id, { type: "signin" }).catch(() => null);
   const all = await handovers();
   all[tab.id] = {

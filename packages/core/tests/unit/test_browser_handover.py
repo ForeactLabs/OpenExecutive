@@ -792,3 +792,12 @@ def test_the_form_says_so_when_their_browser_does_not_answer(
         "site": "https://shop.example.com", "fields": [{"ref": 3, "label": "Email", "kind": "email", "value": "a@b.c"}],
     }).json()
     assert got["ok"] is False and "browser" in got["error"]
+
+
+def test_an_ipv6_page_is_named_as_the_browser_names_it() -> None:
+    from openexecutive.api.routes.browser import _origin_of
+
+    assert _origin_of("https://[::1]:8443/login") == "https://[::1]:8443"
+    assert _origin_of("https://Shop.Example.com/x") == "https://shop.example.com"
+    assert _origin_of("http://localhost:3000/") == "http://localhost:3000"
+    assert _origin_of("http://shop.example.com/") == ""

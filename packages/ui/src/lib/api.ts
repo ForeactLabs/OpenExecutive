@@ -572,15 +572,18 @@ export async function fillHandOver(
   }
 }
 
-/** Bring a hand-over's page up in front of them in their browser. */
-export async function showHandOver(id: string): Promise<boolean> {
+/** Bring a hand-over's page up in front of them in their browser: the
+ *  server's words when it couldn't. */
+export async function showHandOver(id: string): Promise<{ ok: boolean; error?: string }> {
+  const failed = { ok: false, error: "Your browser didn't answer. Open the page there to do it." };
   try {
     const res = await fetch(`${API_BASE}/browser/hand-over/${encodeURIComponent(id)}/show`, { method: "POST" });
-    if (!res.ok) return false;
+    if (res.status === 404) return { ok: false, error: "That one already finished." };
+    if (!res.ok) return failed;
     const body = await res.json().catch(() => ({}));
-    return body.ok === true;
+    return body.ok === true ? { ok: true } : { ok: false, error: typeof body.error === "string" ? body.error : failed.error };
   } catch {
-    return false;
+    return failed;
   }
 }
 
