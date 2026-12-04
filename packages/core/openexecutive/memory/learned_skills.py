@@ -405,18 +405,12 @@ def forget_skill(skill_id: int, *, person_id: int, db_path: Path | None = None) 
         conn.close()
 
 
-def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any], expected: int | None = None,
-               db_path: Path | None = None) -> dict[str, Any] | None:
-    """Change one of ``person_id``'s own skills to their wording. None when
-    it isn't theirs; ``ValueError`` when the result isn't a skill that could
-    be kept (``check_skill``). Kept as a change, so it can be undone.
-    ``expected``: the newest change the editor showed, else ``ChangedSince``,
-    so an edit never overwrites an update it didn't see."""
-    current = get_skill(skill_id, person_id=person_id, db_path=db_path)
-    if current is None:
-        return None
-    merged = {"name": current["name"], "when_to_use": current["when_to_use"], "steps": current["steps"],
-              "watch_out": current["watch_out"], "check": current["check"]}
+def _edited(row: sqlite3.Row, changes: dict[str, Any]) -> Draft:
+    """The skill in ``row`` with the person's ``changes`` laid over it, or
+    ``ValueError`` saying what is wrong with it."""
+    merged: dict[str, Any] = {"name": row["name"], "when_to_use": row["when_to_use"],
+                              "steps": json.loads(row["steps"]), "watch_out": json.loads(row["watch_out"]),
+                              "check": row["check_text"]}
     merged.update({k: v for k, v in changes.items() if k in merged and v is not None})
     merged["change"] = "You edited it."
     for key, limit, what in (("steps", MAX_STEPS, "steps"), ("watch_out", MAX_WATCH, "things to watch out for")):
@@ -433,35 +427,52 @@ def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any], expect
     if draft is None:
         raise ValueError("Write each part in plain words, without links, addresses, codes or passwords, "
                          "and keep at least one step.")
+    return draft
+
+
+def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any], expected: int | None = None,
+               db_path: Path | None = None) -> dict[str, Any] | None:
+    """Change one of ``person_id``'s own skills to their wording. None when
+    it isn't theirs; ``ValueError`` when the result isn't a skill that could
+    be kept (``check_skill``). Kept as a change, so it can be undone. The
+    fields it doesn't change are read in the same transaction it writes in,
+    so an update that lands meanwhile is never written over.
+    ``expected``: the newest change the editor showed, else ``ChangedSince``,
+    so an edit never overwrites an update it didn't see."""
     conn = _connect(db_path)
     try:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(f"SELECT * FROM {TABLE} WHERE id = ? AND person_id = ?",  # noqa: S608
-                           (int(skill_id), int(person_id))).fetchone()
-        if row is None:
-            # Removed since it was read (another tab, an undo, the limit).
+        try:
+            row = conn.execute(f"SELECT * FROM {TABLE} WHERE id = ? AND person_id = ?",  # noqa: S608
+                               (int(skill_id), int(person_id))).fetchone()
+            if row is None:
+                # Not theirs, or removed since it was read (another tab, an
+                # undo, the limit).
+                conn.rollback()
+                return None
+            if expected is not None:
+                last = conn.execute(f"SELECT MAX(id) AS id FROM {CHANGES} WHERE skill_id = ?",  # noqa: S608
+                                    (int(skill_id),)).fetchone()
+                if last is None or last["id"] is None or int(last["id"]) != int(expected):
+                    raise ChangedSince(skill_id)
+            draft = _edited(row, changes)
+            if _key(draft.name) != _key(str(row["name"])):
+                try:
+                    _name_free(conn, skill_id, person_id, draft.name)
+                except NameTaken:
+                    raise ValueError("You already have one by that name. Pick another name, "
+                                     "or remove that one first.") from None
+            conn.execute(
+                f"UPDATE {TABLE} SET name = ?, name_key = ?, when_to_use = ?, steps = ?, watch_out = ?, "  # noqa: S608
+                "check_text = ?, updated_at = ? WHERE id = ? AND person_id = ?",
+                (draft.name, _key(draft.name), draft.when, json.dumps(list(draft.steps)),
+                 json.dumps(list(draft.watch_out)), draft.check, _now().isoformat(), int(skill_id),
+                 int(person_id)),
+            )
+            _record(conn, int(skill_id), int(person_id), by=BY_PERSON, note=draft.note, before=_snapshot(row))
+        except BaseException:
             conn.rollback()
-            return None
-        if expected is not None:
-            last = conn.execute(f"SELECT MAX(id) AS id FROM {CHANGES} WHERE skill_id = ?",  # noqa: S608
-                                (int(skill_id),)).fetchone()
-            if last is None or last["id"] is None or int(last["id"]) != int(expected):
-                conn.rollback()
-                raise ChangedSince(skill_id)
-        if _key(draft.name) != _key(str(row["name"])):
-            try:
-                _name_free(conn, skill_id, person_id, draft.name)
-            except NameTaken:
-                conn.rollback()
-                raise ValueError("You already have one by that name. Pick another name, "
-                                 "or remove that one first.") from None
-        conn.execute(
-            f"UPDATE {TABLE} SET name = ?, name_key = ?, when_to_use = ?, steps = ?, watch_out = ?, "  # noqa: S608
-            "check_text = ?, updated_at = ? WHERE id = ? AND person_id = ?",
-            (draft.name, _key(draft.name), draft.when, json.dumps(list(draft.steps)),
-             json.dumps(list(draft.watch_out)), draft.check, _now().isoformat(), int(skill_id), int(person_id)),
-        )
-        _record(conn, int(skill_id), int(person_id), by=BY_PERSON, note=draft.note, before=_snapshot(row))
+            raise
         conn.commit()
     finally:
         conn.close()
