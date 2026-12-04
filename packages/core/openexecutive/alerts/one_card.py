@@ -382,10 +382,15 @@ _NEGATIONS = frozenset({"no", "not", "never", "none", "nor", "off", "cannot", "w
 _NT = re.compile(r"n[\'\u2019]t\b")
 
 
+# Letters and digits together name a thing ("Unit 4B", "SKU A12"), however
+# short; a time ("3pm") or an ordinal ("4th attempt") changes run to run.
+_LABEL = re.compile(r"(?=.*[a-z])(?=.*\d)(?!\d+(?:am|pm|st|nd|rd|th)$)[a-z0-9]+")
+
+
 def _subject_words(text: str, workflow: set[str]) -> set[str]:
     return {
         w for w in _WORD.findall(_NT.sub(" not", text.lower()))
-        if w in _NEGATIONS or (len(w) > 3 and w not in _FILLER and w not in workflow)
+        if w in _NEGATIONS or _LABEL.fullmatch(w) or (len(w) > 3 and w not in _FILLER and w not in workflow)
     }
 
 
