@@ -1253,3 +1253,17 @@ test("a click at a point reaches the control inside a page's components", () => 
   // Its click is heard outside the component, as a person's is.
   assert.ok(content.includes("{ bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, view: window }"));
 });
+
+test("the chat's sign-in form fills only a hand-over's listed sign-in fields, on the site it showed", () => {
+  const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
+  const background = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
+  const fill = content.slice(content.indexOf("function fillSignIn"), content.indexOf("function sendForm"));
+  assert.ok(fill.includes("const now = signInFields().fields;"), "only the fields the page lists as its sign-in");
+  assert.ok(fill.includes("x.kind === f.kind && x.label === f.label"), "same label and kind, the number preferred");
+  assert.ok(!/return \{[^}]*value/.test(fill), "never answers with what was typed");
+  assert.ok(content.includes('if (msg.type === "fill") {'), "only the background asks");
+  const handover = background.slice(background.indexOf("async function forHandover"), background.indexOf("// Done or Stop: the bar comes down"));
+  assert.ok(handover.includes("const tab = await handoverTab(args.id);"), "only on a page that is handed over");
+  assert.ok(handover.includes("if (!site || host !== site)"), "only while it is still on the site the form showed");
+  assert.ok(background.includes("if (args.front !== false) await bringUp(tab);"), "asked in the chat, the page stays where it is");
+});

@@ -26,6 +26,16 @@ as that person, through the UI's backend proxy:
                                  (``browser.handover``), or
                                  it saw the sign-in form go ("auto"): {ok, carried_on, kept?,
                                  on_card?}; 404 when it is already finished
+  GET  /browser/hand-over/{id}/fields
+                               — the sign-in fields on that hand-over's page, for the chat's ask
+                                 to show as its own form: {ok, site, fields: [{ref, label, kind}]},
+                                 never what is in them ({ok: false} until the page is handed over)
+  POST /browser/hand-over/{id}/fill
+                               — {fields: [{ref, label, kind, value}], site, submit?}: what they
+                                 typed in that form, put in those fields, only while the page is
+                                 still on ``site`` (the one the form showed). Never kept or logged
+  POST /browser/hand-over/{id}/show
+                               — bring that page up in front of them, to do it there
 
 Only someone on the team, for their own steps. While the browser is off here
 (``OE_BROWSER_OFF=1``), all but status and starters answer 404.
@@ -54,6 +64,14 @@ PROTOCOL = 1
 MAX_BODY = tool_images.MAX_DATA_CHARS + 200_000
 # {"outcome": "done"} and nothing more.
 MAX_HAND_OVER_BODY = 2_000
+# The chat's sign-in form: a few fields, each a few hundred characters.
+MAX_FILL_BODY = 8_000
+MAX_FILL_FIELDS = 6
+MAX_FIELD_CHARS = 300
+# The sign-in field kinds the extension lists (``signInFieldKind``).
+FIELD_KINDS = frozenset({"email", "username", "password", "code", "phone", "text"})
+# Asking the page for its fields or filling them is quick: never hold the chat's form long.
+FORM_TIMEOUT_S = 15.0
 # Done or Stop on a workflow's bar looks for its waiting run this many times.
 WORKFLOW_TRIES = 4
 WORKFLOW_RETRY_S = 1.5
@@ -223,3 +241,105 @@ async def hand_over(handover_id: str, request: Request) -> dict[str, bool]:
     # Its card closed with it (``browser_handover.finish``). The turn
     # ended: Done on the card carries the work on.
     return {"ok": True, "carried_on": False, "on_card": outcome == "done" and handover.card_id is not None}
+
+
+def _open_handover(handover_id: str, person_id: int) -> Any:
+    """The person's own open hand-over, or 404."""
+    from openexecutive.browser import handover as browser_handover
+
+    open_one = browser_handover.get(handover_id)
+    if open_one is None or open_one.person_id != person_id or open_one.outcome:
+        raise HTTPException(status_code=404, detail="That's already finished.")
+    return open_one
+
+
+def _site_of(url: object) -> str:
+    from urllib.parse import urlsplit
+
+    if not isinstance(url, str):
+        return ""
+    try:
+        host = urlsplit(url).hostname or ""
+    except ValueError:
+        return ""
+    return host.lower().removeprefix("www.")
+
+
+def _clean_fields(raw: object) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for field in raw if isinstance(raw, list) else []:
+        if not isinstance(field, dict):
+            continue
+        ref, label, kind = field.get("ref"), field.get("label"), field.get("kind")
+        if isinstance(ref, bool) or not isinstance(ref, int) or not 0 < ref < 100_000 or kind not in FIELD_KINDS:
+            continue
+        out.append({"ref": ref, "label": (label if isinstance(label, str) else "")[:60], "kind": kind})
+        if len(out) >= MAX_FILL_FIELDS:
+            break
+    return out
+
+
+async def _on_page(person_id: int, action: str, args: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return await browser_relay.run(person_id, action, args, timeout=FORM_TIMEOUT_S)
+    except (browser_relay.NotConnected, browser_relay.Busy, TimeoutError):
+        return {"ok": False, "error": "Your browser didn't answer. Open the page there to do it."}
+
+
+@router.get("/hand-over/{handover_id}/fields")
+async def hand_over_fields(handover_id: str, request: Request) -> dict[str, Any]:
+    """The sign-in fields on the hand-over's page, so the chat's ask can
+    show them as its own form. Never what is in them."""
+    _on()
+    person = _caller(request)
+    _open_handover(handover_id, person.id)
+    result = await _on_page(person.id, "fields", {"id": handover_id})
+    if not result.get("ok"):
+        return {"ok": False, "site": "", "fields": []}
+    return {"ok": True, "site": _site_of(result.get("url")), "fields": _clean_fields(result.get("fields"))}
+
+
+@router.post("/hand-over/{handover_id}/fill")
+async def hand_over_fill(handover_id: str, request: Request) -> dict[str, Any]:
+    """What they typed in the chat's sign-in form, put in the page's fields
+    by their extension. It goes straight there: never logged, kept, or
+    shown to the Executive."""
+    _on()
+    person = _caller(request)
+    _open_handover(handover_id, person.id)
+    try:
+        body = json.loads(await _read_capped(request, MAX_FILL_BODY) or b"{}")
+    except (ValueError, RecursionError) as exc:
+        raise HTTPException(status_code=400, detail="Send JSON.") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Send a JSON object.")
+    raw = body.get("fields")
+    if not isinstance(raw, list) or not raw or len(raw) > MAX_FILL_FIELDS:
+        raise HTTPException(status_code=400, detail="Send the fields you filled in.")
+    answers: list[dict[str, Any]] = []
+    for item in raw:
+        field = _clean_fields([item])
+        value = item.get("value") if isinstance(item, dict) else None
+        if field and isinstance(value, str) and value and len(value) <= MAX_FIELD_CHARS:
+            answers.append({**field[0], "value": value})
+    site = _site_of(f"https://{body.get('site')}/") if isinstance(body.get("site"), str) else ""
+    if not answers or not site:
+        raise HTTPException(status_code=400, detail="Fill in at least one field.")
+    result = await _on_page(
+        person.id, "fill", {"id": handover_id, "fields": answers, "site": site, "submit": body.get("submit") is not False}
+    )
+    if not result.get("ok"):
+        return {"ok": False, "error": str(result.get("error") or "That didn't work. Open the page in your browser.")[:300]}
+    return {"ok": True}
+
+
+@router.post("/hand-over/{handover_id}/show")
+async def hand_over_show(handover_id: str, request: Request) -> dict[str, Any]:
+    """Bring the hand-over's page up in front of them, to do it there."""
+    _on()
+    person = _caller(request)
+    _open_handover(handover_id, person.id)
+    result = await _on_page(person.id, "show", {"id": handover_id})
+    if not result.get("ok"):
+        return {"ok": False, "error": str(result.get("error") or "Your browser didn't answer.")[:300]}
+    return {"ok": True}

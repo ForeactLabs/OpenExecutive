@@ -469,6 +469,60 @@
     el.dispatchEvent(new MouseEvent("click", at));
   }
 
+  // What the person typed in the chat's sign-in form, put in the page's
+  // sign-in fields (only those `signInFields` lists: never a card or bank
+  // field): each answer goes in the listed field with the same number,
+  // label and kind, or else the same label and kind (the page numbered its
+  // fields again). Then, if asked, the form is sent as Enter would.
+  function fillSignIn(given, submit) {
+    const now = signInFields().fields;
+    if (!now.length) return { ok: false, error: "The sign-in fields aren't on the page any more. Open it in Chrome to see it." };
+    const used = new Set();
+    let last = null;
+    let filled = 0;
+    for (const f of given) {
+      if (!f || typeof f !== "object" || typeof f.value !== "string" || !f.value || f.value.length > 300) continue;
+      const same = now.filter((x) => x.kind === f.kind && x.label === f.label && !used.has(x.ref));
+      const hit = same.find((x) => x.ref === f.ref) || same[0];
+      if (!hit) continue;
+      used.add(hit.ref);
+      const el = element(hit.ref);
+      if (!el) continue;
+      el.focus();
+      setValue(el, f.value);
+      last = el;
+      filled += 1;
+    }
+    if (!filled) return { ok: false, error: "The sign-in fields aren't on the page any more. Open it in Chrome to see it." };
+    if (submit && last) {
+      const el = last;
+      setTimeout(() => sendForm(el), 150);
+    }
+    return { ok: true, filled };
+  }
+
+  // A form sent as a person's Enter would: Enter in the box, and for a box
+  // with no form of its own (inside a component), the area's own button.
+  function sendForm(el) {
+    if (el.form) {
+      pressEnter(el);
+      return;
+    }
+    // A box inside a component: the nearest box around it (a few levels up)
+    // with a button that sends it, else Enter for the component to hear.
+    const sends = (b) => /sign in|log ?in|continue|next|submit|verify/i.test(labelOf(b)) || b.type === "submit";
+    let box = OE.composedParent(el);
+    for (let depth = 0; box && box !== document.body && depth < 6; depth += 1) {
+      const go = OE.deepFind(box, (x) => x.matches("button, input[type=submit], [role=button]") && visible(x) && sends(x), 1)[0];
+      if (go) {
+        click(go);
+        return;
+      }
+      box = OE.composedParent(box);
+    }
+    pressEnter(el);
+  }
+
   // Steps that may leave the page answer first, then act: the page may be
   // gone before an answer could be sent.
   function act(msg) {
@@ -761,6 +815,13 @@
       // Only the background asks: whether a sign-in form is on the page.
       if (_sender.id !== chrome.runtime.id || _sender.tab) return false;
       reply({ signIn: hasSignIn() });
+      return false;
+    }
+    if (msg.type === "fill") {
+      // Only the background asks, with what the person typed in the chat's
+      // sign-in form for a hand-over on this page. Never kept or sent back.
+      if (_sender.id !== chrome.runtime.id || _sender.tab) return false;
+      reply(fillSignIn(Array.isArray(msg.fields) ? msg.fields : [], msg.submit !== false));
       return false;
     }
     if (msg.type === "handover_show" || msg.type === "handover_hide") {

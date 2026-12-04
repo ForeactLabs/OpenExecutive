@@ -58,6 +58,10 @@ ACTIONS = frozenset({
     # Hand the task over to the person (``browser.handover``), and
     # take the bar down when they said Done somewhere else.
     "hand_over", "hand_over_end",
+    # The chat's sign-in form for a hand-over's page: its sign-in fields,
+    # what the person typed in that form put in them, and the page brought
+    # up in front of them (``api.routes.browser``).
+    "fields", "fill", "show",
 })
 
 

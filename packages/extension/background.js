@@ -1030,11 +1030,12 @@ async function handOver(args, relayTab, own, side, origins, chat = "") {
     return { ok: false, error: "That's Open Executive itself: tell them in chat what to do there." };
   }
   if (OE.blockedUrl(tab.url)) return { ok: false, error: "That page can't be used by the extension." };
-  // In front of them: un-minimized (a workflow's own window), focused.
-  const win = await chrome.windows.get(tab.windowId);
-  if (win.state === "minimized") await chrome.windows.update(win.id, { state: "normal" });
   await chrome.tabs.update(tab.id, { active: true });
-  await chrome.windows.update(tab.windowId, { focused: true });
+  // In front of them (a workflow's own window, un-minimized, focused),
+  // unless the chat asks it (`front: false`): there they fill the page's
+  // sign-in form in the chat (`fill`), and bring the page up themselves only
+  // if they want to (`show`).
+  if (args.front !== false) await bringUp(tab);
   const form = await sendToPage(tab.id, { type: "signin" }).catch(() => null);
   const all = await handovers();
   all[tab.id] = {
@@ -1048,6 +1049,55 @@ async function handOver(args, relayTab, own, side, origins, chat = "") {
   await sendToPage(tab.id, { type: "handover_show", id, need }).catch(() => undefined);
   // The server takes the page's own Done only for a sign-in hand-over.
   return { ok: true, done: true, url: tab.url, title: tab.title, sign_in: all[tab.id].signIn };
+}
+
+async function bringUp(tab) {
+  const win = await chrome.windows.get(tab.windowId);
+  if (win.state === "minimized") await chrome.windows.update(win.id, { state: "normal" });
+  await chrome.tabs.update(tab.id, { active: true });
+  await chrome.windows.update(tab.windowId, { focused: true });
+}
+
+// The tab a hand-over (by its id) is open in, or null.
+async function handoverTab(id) {
+  const key = String(id || "").slice(0, 64);
+  if (!/^[0-9a-f]{8,64}$/.test(key)) return null;
+  const all = await handovers();
+  const tabId = Object.keys(all).find((k) => all[k].id === key);
+  if (tabId === undefined) return null;
+  return await chrome.tabs.get(Number(tabId)).catch(() => null);
+}
+
+// A hand-over's page, from the chat that asks it: its sign-in fields (never
+// what is in them), what the person typed in the chat's form put in them
+// (only while the page is still on the site that form showed), or the page
+// brought up in front of them.
+async function forHandover(action, args) {
+  const tab = await handoverTab(args.id);
+  if (!tab) return { ok: false, error: "That's already finished." };
+  if (OE.blockedUrl(tab.url)) return { ok: false, error: "That page can't be used by the extension." };
+  if (action === "show") {
+    await bringUp(tab);
+    return { ok: true, done: true };
+  }
+  if (action === "fields") {
+    const out = await sendToPage(tab.id, { type: "act", action: "fields", args: {} }).catch(() => null);
+    if (!out || !out.ok) return { ok: false, error: "The page didn't answer." };
+    return { ok: true, url: tab.url, fields: out.fields || [] };
+  }
+  const site = String(args.site || "").toLowerCase().replace(/^www\./, "");
+  const host = (() => {
+    try {
+      return new URL(tab.url).hostname.toLowerCase().replace(/^www\./, "");
+    } catch {
+      return "";
+    }
+  })();
+  if (!site || host !== site) return { ok: false, error: "The page moved to another site. Open it in Chrome to see it." };
+  const fields = Array.isArray(args.fields) ? args.fields.slice(0, 6) : [];
+  const out = await sendToPage(tab.id, { type: "fill", fields, submit: args.submit !== false }).catch(() => null);
+  if (!out || typeof out !== "object") return { ok: false, error: "The page didn't answer. Open it in Chrome to see it." };
+  return out;
 }
 
 // Done or Stop: the bar comes down and the Open Executive site hears it,
@@ -1132,6 +1182,7 @@ async function run(step, relayTab, late = { on: false }) {
   const NO_PAGE = "Nothing is open in its own window yet. Open a page first (browser_open_tab).";
   if (action === "hand_over") return await handOver(args, relayTab, own, side, origins, chat);
   if (action === "hand_over_end") return await endHandover(String(args.id || ""));
+  if (action === "fields" || action === "fill" || action === "show") return await forHandover(action, args);
   if (action === "tabs") {
     const tab = await targetTab(own, side, chat);
     // From a chat: every window, so a page it opened (or one they point to)

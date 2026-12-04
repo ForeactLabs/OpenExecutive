@@ -532,6 +532,58 @@ export async function answerHandOver(id: string, outcome: "done" | "stop"): Prom
   }
 }
 
+/** A sign-in box on a hand-over's page: its number there, label and kind,
+ *  never what is in it. */
+export interface HandOverField {
+  ref: number;
+  label: string;
+  kind: string;
+}
+
+/** The sign-in fields on a hand-over's page in the person's browser
+ *  (GET /browser/hand-over/{id}/fields), for the chat's ask to show as its
+ *  own form. ok is false until the page is handed over. */
+export async function getHandOverFields(
+  id: string,
+  signal?: AbortSignal,
+): Promise<{ ok: boolean; site: string; fields: HandOverField[] }> {
+  const res = await fetch(`${API_BASE}/browser/hand-over/${encodeURIComponent(id)}/fields`, { cache: "no-store", signal });
+  if (!res.ok) return { ok: false, site: "", fields: [] };
+  return res.json();
+}
+
+/** What they typed in the chat's sign-in form, put in the page's fields by
+ *  their extension, only while it is still on `site`. Never kept. */
+export async function fillHandOver(
+  id: string,
+  fields: (HandOverField & { value: string })[],
+  site: string,
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/browser/hand-over/${encodeURIComponent(id)}/fill`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fields, site, submit: true }),
+    });
+    if (!res.ok) return { ok: false, error: "That didn't go in. Try again." };
+    return res.json();
+  } catch {
+    return { ok: false, error: "That didn't go in. Try again." };
+  }
+}
+
+/** Bring a hand-over's page up in front of them in their browser. */
+export async function showHandOver(id: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${API_BASE}/browser/hand-over/${encodeURIComponent(id)}/show`, { method: "POST" });
+    if (!res.ok) return false;
+    const body = await res.json().catch(() => ({}));
+    return body.ok === true;
+  } catch {
+    return false;
+  }
+}
+
 // Hand a message to the turn that is still running, so its answer takes it
 // into account. False when the turn won't take it (finished, stopped, full):
 // the caller then sends it as the next turn.

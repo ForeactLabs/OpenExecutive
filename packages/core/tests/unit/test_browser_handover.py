@@ -84,6 +84,8 @@ async def test_done_carries_the_turn_on_and_closes_its_card(alerts_db: Path, cha
     run, step = await _handed({"need": "sign in to Shop", "task": "buy the blue hat"})
     assert step["action"] == "hand_over"
     assert step["args"]["need"] == "sign in to Shop" and step["args"]["window"] == "side"
+    # Not asked in the chat (its card goes first): the page comes up in front of them.
+    assert "front" not in step["args"]
     handover = browser_handover.get(step["args"]["id"])
     assert handover is not None and handover.card_id is not None
     card = alert_store.get_alert(handover.card_id)
@@ -544,6 +546,8 @@ async def test_the_chat_asks_first_and_the_card_waits(
     run, step = await _start_in_chat("enter the code from your phone")
     # The hand-over took the id the chat was shown, so the chat's Done answers it.
     assert step["args"]["id"] == ask["id"]
+    # Asked in the chat: the page stays where it is in their browser.
+    assert step["args"]["front"] is False
     handover = browser_handover.get(ask["id"])
     assert handover is not None and handover.in_chat
     await asyncio.sleep(0.05)
@@ -698,3 +702,85 @@ def test_no_chat_ask_while_the_browser_isnt_connected(chat_turn: None, monkeypat
     assert browser_tools.hand_over_asks(
         [{"id": "t1", "name": "browser_hand_over", "input": {"need": "sign in"}}], "s1"
     ) == []
+
+
+# ---- The chat's sign-in form (GET/POST /browser/hand-over/{id}/fields|fill|show) ----
+
+
+def test_the_form_reads_and_fills_only_their_own_open_hand_over(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid = client.pid  # type: ignore[attr-defined]
+    monkeypatch.setattr(browser_relay, "on", lambda: True)
+    sent: list[tuple[str, dict[str, Any]]] = []
+
+    async def fake_run(person_id: int, action: str, args: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+        assert person_id == pid
+        sent.append((action, args))
+        if action == "fields":
+            return {"ok": True, "url": "https://www.shop.example.com/login", "fields": [
+                {"ref": 3, "label": "Email", "kind": "email"},
+                {"ref": 4, "label": "Password", "kind": "password"},
+                {"ref": "x", "label": "Bad", "kind": "email"},
+                {"ref": 5, "label": "Card", "kind": "card"},
+            ]}
+        return {"ok": True, "done": True}
+
+    monkeypatch.setattr(browser_relay, "run", fake_run)
+    assert client.get("/browser/hand-over/nope/fields").status_code == 404
+    other = browser_handover.start(pid + 1, "sign in")
+    assert client.get(f"/browser/hand-over/{other.id}/fields").status_code == 404
+    assert client.post(f"/browser/hand-over/{other.id}/show").status_code == 404
+
+    handover = browser_handover.start(pid, "sign in to Shop")
+    got = client.get(f"/browser/hand-over/{handover.id}/fields").json()
+    assert got == {"ok": True, "site": "shop.example.com", "fields": [
+        {"ref": 3, "label": "Email", "kind": "email"},
+        {"ref": 4, "label": "Password", "kind": "password"},
+    ]}
+    assert sent[-1] == ("fields", {"id": handover.id})
+
+    assert client.post(f"/browser/hand-over/{handover.id}/fill", json={"fields": []}).status_code == 400
+    assert client.post(f"/browser/hand-over/{handover.id}/fill", json={
+        "fields": [{"ref": 3, "label": "Email", "kind": "email", "value": "dana@example.com"}],
+    }).status_code == 400  # no site
+    filled = client.post(f"/browser/hand-over/{handover.id}/fill", json={
+        "site": "shop.example.com",
+        "fields": [
+            {"ref": 3, "label": "Email", "kind": "email", "value": "dana@example.com"},
+            {"ref": 9, "label": "Card", "kind": "card", "value": "4111"},
+            {"ref": 4, "label": "Password", "kind": "password", "value": "pw-123"},
+        ],
+    })
+    assert filled.json() == {"ok": True}
+    action, args = sent[-1]
+    assert action == "fill" and args["site"] == "shop.example.com" and args["submit"] is True
+    # Only sign-in fields go: never a card field.
+    assert args["fields"] == [
+        {"ref": 3, "label": "Email", "kind": "email", "value": "dana@example.com"},
+        {"ref": 4, "label": "Password", "kind": "password", "value": "pw-123"},
+    ]
+
+    assert client.post(f"/browser/hand-over/{handover.id}/show").json() == {"ok": True}
+    assert sent[-1] == ("show", {"id": handover.id})
+
+    browser_handover.finish(handover.id, pid, "done")
+    assert client.get(f"/browser/hand-over/{handover.id}/fields").status_code == 404
+
+
+def test_the_form_says_so_when_their_browser_does_not_answer(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid = client.pid  # type: ignore[attr-defined]
+    monkeypatch.setattr(browser_relay, "on", lambda: True)
+
+    async def gone(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        raise browser_relay.NotConnected
+
+    monkeypatch.setattr(browser_relay, "run", gone)
+    handover = browser_handover.start(pid, "sign in to Shop")
+    assert client.get(f"/browser/hand-over/{handover.id}/fields").json() == {"ok": False, "site": "", "fields": []}
+    got = client.post(f"/browser/hand-over/{handover.id}/fill", json={
+        "site": "shop.example.com", "fields": [{"ref": 3, "label": "Email", "kind": "email", "value": "a@b.c"}],
+    }).json()
+    assert got["ok"] is False and "browser" in got["error"]
