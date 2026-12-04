@@ -419,3 +419,23 @@ async def test_a_restored_slot_indexes_its_moved_playbooks(
     )
     assert await slots._rebuild_vector_state(settings, None) == 1
     assert indexed == ["x.md"]
+
+
+def test_the_record_is_written_before_a_playbook_goes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    company = tmp_path / "company"
+    _write(company / "skills" / "board" / "board-prep-deck.md", "# Our board deck\n")
+    real_unlink = Path.unlink
+
+    def stopped(self: Path, missing_ok: bool = False) -> None:
+        if self.name == "board-prep-deck.md" and "skills" in self.parts:
+            # What the record holds when the boot stops right here.
+            assert rp.read_record(company / "docs")["followed"] == {
+                "board-prep-deck": "board-prep-deck.md"
+            }
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", stopped)
+    assert [p.name for p in rp.move_company_playbooks(company)] == ["board-prep-deck.md"]
+    assert not (company / "docs" / f"{rp.RECORD_NAME}.tmp").exists()

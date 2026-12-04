@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 from pathlib import Path
@@ -49,6 +50,13 @@ def read_record(docs_dir: Path) -> dict[str, Any]:
             str(k): str(v) for k, v in (followed or {}).items() if isinstance(v, str)
         },
     }
+
+
+def _write_record(docs_dir: Path, record: dict[str, Any]) -> None:
+    """Write the record whole or not at all (a stopped boot never leaves half)."""
+    tmp = docs_dir / f"{RECORD_NAME}.tmp"
+    tmp.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, docs_dir / RECORD_NAME)
 
 
 _FRONTMATTER = re.compile(r"\A---\r?\n(.*?)\r?\n---\r?\n+", re.S)
@@ -124,14 +132,15 @@ def move_company_playbooks(company_dir: Path) -> list[Path]:
                 target.write_text(document, encoding="utf-8")
             # Workflows that followed it (a built-in's guide the company had
             # changed, or a custom step naming its own) keep following this.
+            # Recorded before the playbook goes, so a boot stopped right
+            # here still follows the company's version next time.
             record["followed"][path.stem] = target.name
+            _write_record(docs_dir, record)
             path.unlink()
             written.append(target)
         except Exception:
             left += 1
             logger.exception("Could not move playbook %s into documents; will retry", path)
-    if record["followed"]:
-        (docs_dir / RECORD_NAME).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     if left == 0:
         # What is left is the old hidden list and empty folders.
         shutil.rmtree(skills_dir, ignore_errors=True)
