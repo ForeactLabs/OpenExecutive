@@ -338,7 +338,9 @@ def _private_to_others(run: dict[str, Any], viewer: Viewer) -> bool:
     return run.get("artifact") == PRIVATE_RUN_ARTIFACT and not viewer.is_principal
 
 
-def _require_run(native_id: str, composite_id: str, viewer: Viewer) -> dict[str, Any]:
+def _require_run(
+    native_id: str, composite_id: str, viewer: Viewer, *, private_text: bool = False,
+) -> dict[str, Any]:
     run = get_run(native_id)
     # An empty body counts as no artifact.
     if (
@@ -348,18 +350,24 @@ def _require_run(native_id: str, composite_id: str, viewer: Viewer) -> dict[str,
         or _private_to_others(run, viewer)
     ):
         raise ArtifactNotFound(f"Artifact {composite_id!r} not found")
-    if run.get("artifact") == PRIVATE_RUN_ARTIFACT:
-        # The principal reads the text itself (a run from before it was
-        # kept shows the stand-in).
+    if private_text and run.get("artifact") == PRIVATE_RUN_ARTIFACT:
+        # The principal reads the text itself on their own Documents page (a
+        # run from before it was kept shows the stand-in).
         run = {**run, "artifact": private_artifact(native_id) or PRIVATE_RUN_ARTIFACT}
     return run
 
 
-def load_artifact(composite_id: str, *, viewer: Viewer) -> ArtifactRecord:
+def load_artifact(composite_id: str, *, viewer: Viewer, private_text: bool = False) -> ArtifactRecord:
+    """One artifact as ``viewer`` may see it. ``private_text``: the principal's
+    own Documents page (``api/routes/artifacts.py``), where a run that drew on
+    what is private to them opens as its text. Every other read (the
+    Executive's tools, which can answer where others read along, and share
+    links) gets ``PRIVATE_RUN_ARTIFACT`` in its place."""
     kind, native_id = parse_artifact_id(composite_id)
     if kind == "alert":
         return _record_from_alert(_require_alert(native_id, composite_id, viewer))
-    return _record_from_run(_require_run(native_id, composite_id, viewer), with_body=True)
+    run = _require_run(native_id, composite_id, viewer, private_text=private_text)
+    return _record_from_run(run, with_body=True)
 
 
 def list_artifacts(

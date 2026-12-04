@@ -707,7 +707,8 @@ def test_workflow_label_for_switched_off_and_deleted_workflows(
 
 def test_a_private_brief_is_the_principals_to_read_and_nobody_elses(db: Path) -> None:
     """A brief that drew on what is private to the principal opens as its
-    full text for them on the Documents page; anyone else doesn't find it.
+    full text for them on the Documents page, and only there; anyone else
+    doesn't find it.
     A run from before the text was kept still shows the stand-in."""
     from openexecutive.orchestrator import artifact_records
 
@@ -721,10 +722,14 @@ def test_a_private_brief_is_the_principals_to_read_and_nobody_elses(db: Path) ->
                 run_id, "**Do today** Sign it", private_to_principal=True, db_path=db,
             )
 
-    mine = artifact_records.load_artifact("run:run-brief", viewer=PRINCIPAL)
+    mine = artifact_records.load_artifact("run:run-brief", viewer=PRINCIPAL, private_text=True)
     assert mine.stored == "**Do today** Sign it"
-    old = artifact_records.load_artifact("run:run-old", viewer=PRINCIPAL)
+    old = artifact_records.load_artifact("run:run-old", viewer=PRINCIPAL, private_text=True)
     assert old.stored == wf_persistence.PRIVATE_RUN_ARTIFACT
+    # Every other read, the Executive's tools and share links included (they
+    # can answer where others read along), still gets the stand-in.
+    told = artifact_records.load_artifact("run:run-brief", viewer=PRINCIPAL)
+    assert told.stored == wf_persistence.PRIVATE_RUN_ARTIFACT
     listed = {a.id for a in artifact_records.list_artifacts(50, viewer=PRINCIPAL)}
     assert {"run:run-brief", "run:run-old"} <= listed
 
@@ -743,3 +748,11 @@ def test_only_a_private_run_keeps_a_private_copy(db: Path) -> None:
     assert wf_persistence.private_artifact("run-c", db_path=db) == "text"
     wf_persistence.delete_run("run-c", db_path=db)
     assert wf_persistence.private_artifact("run-c", db_path=db) is None
+
+
+async def test_the_documents_page_opens_a_private_brief_as_its_text(db: Path) -> None:
+    wf_persistence.create_run("run-brief", "morning_brief", "Morning Brief", {}, db_path=db)
+    wf_persistence.complete_run("run-brief", wf_persistence.PRIVATE_RUN_ARTIFACT, db_path=db)
+    wf_persistence.keep_private_artifact("run-brief", "Sign it", private_to_principal=True, db_path=db)
+    detail = await artifacts_route.get_artifact("run:run-brief", _REQ)
+    assert "Sign it" in detail.model_dump_json()
