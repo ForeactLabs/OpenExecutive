@@ -383,15 +383,19 @@ def _dates(text: str) -> set[str]:
 
 
 def _same_subject(card: _Card, other: _Card) -> bool:
-    mine, theirs = _subject_words(card.headline), _subject_words(other.headline)
+    return _same_headline(card.headline, other.headline)
+
+
+def _same_headline(headline: str, other_headline: str) -> bool:
+    mine, theirs = _subject_words(headline), _subject_words(other_headline)
     if not mine or not theirs:
         return False
     shared = len(mine & theirs)
     if shared < _SAME_SUBJECT_WORDS or shared / min(len(mine), len(theirs)) < _SAME_SUBJECT:
         return False
-    if _names(card.headline) - theirs and _names(other.headline) - mine:
+    if _names(headline) - theirs and _names(other_headline) - mine:
         return False
-    my_numbers, their_numbers = _dates(card.headline), _dates(other.headline)
+    my_numbers, their_numbers = _dates(headline), _dates(other_headline)
     return not (my_numbers and their_numbers and my_numbers != their_numbers)
 
 
@@ -671,15 +675,24 @@ def quiet(joined: Any, survivor: Any, *, db_path: Path | None = None) -> bool:
     mine, theirs = rows.get(int(joined.id)), rows.get(int(survivor.id))
     if mine is None or theirs is None:
         return False
-    thread, run = str(mine["thread"]), str(mine["run"] or "")
-    return (
+    thread, run, earlier = str(mine["thread"]), str(mine["run"] or ""), str(theirs["run"] or "")
+    if not (
         thread.startswith((_MESSAGE + _WORKFLOW, _OWN_MESSAGE + _WORKFLOW))
-        and thread == str(theirs["thread"])
+        and thread == str(theirs["thread"]) and bool(run)
+    ):
+        return False
+    if earlier == run:
         # Restated: the card took this run's id and now says what it said
         # (a "Then:" from the same run keeps the older text above).
-        and bool(run) and str(theirs["run"] or "") == run
-        and str(survivor.headline or "") == str(joined.headline or "")
-        and str(survivor.body or "") == str(joined.body or "")
+        return (
+            str(survivor.headline or "") == str(joined.headline or "")
+            and str(survivor.body or "") == str(joined.body or "")
+        )
+    # Not yet opened, so added as "Then:": they were told about this matter
+    # when the card came and haven't looked since, so a later run on it
+    # (overnight, hourly) waits there for them without telling them again.
+    return bool(earlier) and str(getattr(survivor, "status", "") or "") == "unread" and _same_headline(
+        str(joined.headline or ""), str(survivor.headline or ""),
     )
 
 

@@ -670,7 +670,8 @@ def test_a_later_run_never_writes_over_a_waiting_question() -> None:
     card = _get(asked)
     assert card.needs == "choice" and card.question == "Renew it?"
     assert "Then: " in card.body
-    assert not one_card.quiet(_get(blocked_again), card)
+    # They were told when the question came and haven't opened it since.
+    assert one_card.quiet(_get(blocked_again), card)
 
 
 def test_a_later_run_keeps_the_graver_severity() -> None:
@@ -761,14 +762,15 @@ def test_a_run_back_from_a_pause_never_writes_over_its_own_words() -> None:
 
 def test_a_later_run_writes_over_only_what_its_reader_has_seen() -> None:
     """Two matters a guess took for one, from different runs: on a card not
-    yet opened the later run joins below "Then:" and is told; nothing unseen
-    is lost. Once opened, the next run's words take the card's place."""
+    yet opened the later run joins below "Then:", so nothing unseen is lost,
+    and waits there for them (they were told when the card came). Once
+    opened, the next run's words take the card's place."""
     parking = _run("Vrbo check", "Kissimmee house Vrbo booking: guest asks about parking", run="r1")
     confirmed = _run("Vrbo check", "Kissimmee house Vrbo booking confirmed for Dec 23", run="r2")
     card = _get(parking)
     assert card.headline == "Kissimmee house Vrbo booking: guest asks about parking"
     assert "Then: " in card.body and "confirmed" in card.body
-    assert not one_card.quiet(_get(confirmed), card)
+    assert one_card.quiet(_get(confirmed), card)
     _seen(parking)
     later = _run("Vrbo check", "Kissimmee house Vrbo booking check blocked again", run="r3")
     card = _get(parking)

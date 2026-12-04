@@ -998,6 +998,35 @@ def test_on_card_hears_the_card_a_replayed_event_is_already_on(monkeypatch, db: 
     assert first is not None and landed == [first]
 
 
+def test_a_workflows_runs_overnight_tell_them_once(monkeypatch, db: Path) -> None:
+    """Runs on one matter while the card stays unopened add "Then:" lines
+    without a push each; a run on another matter, or the same run's next
+    message, still tells them."""
+    from openexecutive.alerts import dispatcher, one_card, pipeline
+
+    sent: list[int] = []
+
+    async def fake_dispatch(alert, channels, **kw):  # noqa: ARG001
+        sent.append(alert.id)
+
+    monkeypatch.setattr(dispatcher, "dispatch_all", fake_dispatch)
+
+    def run(turn: str, subject: str) -> int | None:
+        event = AlertEvent(
+            source="executive", external_id=f"m-{turn}-{subject}", subject=subject, body=f"{subject}.",
+            routed_to_person_id=1, user="person:1", as_written=True,
+        )
+        with one_card.in_run(turn), one_card.delivering_for("Vrbo check"):
+            return asyncio.run(pipeline.evaluate_and_dispatch(event, db_path=db))[1]
+
+    first = run("1am", "Kissimmee house Vrbo check blocked by a bot page")
+    run("2am", "Kissimmee house Vrbo check blocked by a bot page again")
+    run("3am", "Kissimmee house Vrbo check still blocked by a bot page")
+    assert sent == [first]
+    run("3am", "Lease renewal for the Kissimmee house is due Friday")
+    assert len(sent) == 2
+
+
 def test_a_workflows_later_run_restates_its_card_without_telling_them_again(monkeypatch, db: Path) -> None:
     """The message a scheduled run sends when it ends (``delivering_for``)
     joins the card its last run left: an FYI shows as new without another
