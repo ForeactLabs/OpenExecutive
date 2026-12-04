@@ -321,7 +321,8 @@ class TestTheWideningIsNotAHole:
     def test_items_a_teammate_cannot_see_do_not_push_out_one_they_can(self, db, people, monkeypatch):
         sent = _capture_private_sends(monkeypatch)
         older = _alert(db, "Wire transfer approval")
-        for n in range(12):
+        # More than one page of newer items they can't see.
+        for n in range(150):
             _alert(db, f"Wire transfer from contact {n}", topic_tags=[PRIVATE_ALERT_TAG])
         s = Session(from_web_chat=True, caller_person_id=people.teammate)
         render_and_trust(s)

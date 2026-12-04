@@ -2820,6 +2820,9 @@ _FIND_ALERTS_MAX_LIMIT = 25
 # ackable in a single turn.
 _FIND_ALERTS_MAX_PER_TURN = 25
 _FIND_ALERTS_MIN_WORD = 3
+# How a look-up pages through matches until it has enough the asker may see.
+_FIND_ALERTS_PAGE = 100
+_FIND_ALERTS_MAX_PAGES = 20
 
 
 def _may_search_alerts(session: Any) -> bool:
@@ -2901,20 +2904,10 @@ async def handle_find_alerts(tool_input: dict[str, Any]) -> str:
         limit = _FIND_ALERTS_DEFAULT_LIMIT
     limit = max(1, min(limit, _FIND_ALERTS_MAX_LIMIT))
 
-    try:
-        # Over-fetched: what this person may not see is filtered out below,
-        # and must not push out older items they may.
-        matches = alert_store.search_alerts(
-            query, limit=_FIND_ALERTS_MAX_LIMIT * 4, exclude_source=_ROSTER_SOURCE,
-        )
-    except Exception:
-        logger.exception("find_alerts: search_alerts failed")
-        return json.dumps({"error": "could not read the alerts store"})
-
     # A teammate's drafted artifact is theirs alone, the principal's search
     # included.
     from openexecutive.alerts import own_chat
-    from openexecutive.alerts.models import visible_alert
+    from openexecutive.alerts.models import is_private_alert, visible_alert
     from openexecutive.orchestrator.artifact_records import current_viewer
 
     viewer = current_viewer()
@@ -2924,19 +2917,36 @@ async def handle_find_alerts(tool_input: dict[str, Any]) -> str:
         and getattr(session, "unattended", False) is not True
         and _asker_proven(session, viewer)
     )
-    if not asking:
-        # No one on the team is asking (an outside sender, a From line or
-        # name nobody proved, a scheduled or workflow run whose output may
-        # go to someone else): there is no one whose items these are, so
-        # privacy hides them all.
-        matches = []
-    if not board and not getattr(viewer, "is_principal", False):
-        # The principal's private items are theirs alone.
-        from openexecutive.alerts.models import is_private_alert
+    # The principal's private items are theirs alone.
+    hide_private = not board and not getattr(viewer, "is_principal", False)
 
-        matches = [a for a in matches if not is_private_alert(a)]
-    own = own_chat.readers(matches)  # once for the list, not once per card
-    matches = [a for a in matches if visible_alert(a, viewer, own_chat_readers=own)][:limit]
+    def _theirs(page: list[Any]) -> list[Any]:
+        if hide_private:
+            page = [a for a in page if not is_private_alert(a)]
+        own = own_chat.readers(page)  # once for the page, not once per card
+        return [a for a in page if visible_alert(a, viewer, own_chat_readers=own)]
+
+    matches: list[Any] = []
+    if asking:
+        # Paged: what this person may not see is filtered out, and must not
+        # push out older items they may. Bounded by _FIND_ALERTS_MAX_PAGES.
+        try:
+            for page_no in range(_FIND_ALERTS_MAX_PAGES):
+                page = alert_store.search_alerts(
+                    query, limit=_FIND_ALERTS_PAGE, offset=page_no * _FIND_ALERTS_PAGE,
+                    exclude_source=_ROSTER_SOURCE,
+                )
+                matches.extend(_theirs(page))
+                if len(matches) >= limit or len(page) < _FIND_ALERTS_PAGE:
+                    break
+        except Exception:
+            logger.exception("find_alerts: search_alerts failed")
+            return json.dumps({"error": "could not read the alerts store"})
+    # Otherwise no one on the team is asking (an outside sender, a From line
+    # or name nobody proved, a scheduled or workflow run whose output may go
+    # to someone else): there is no one whose items these are, so privacy
+    # hides them all.
+    matches = matches[:limit]
 
     if asking and asker is not None and not board and not _conversation_is_theirs(session):
         # Others read this conversation (a shared thread or chat, a call, an
