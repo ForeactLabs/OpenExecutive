@@ -370,7 +370,7 @@
     const secrets = inputs.filter((f) => f.kind === "password" || f.kind === "code");
     // A sign-in that asks who you are first (the password comes next): its
     // email, phone or username box stands for the form.
-    const anchors = secrets.length ? secrets : inputs.filter((f) => OE.signInStep(f)).slice(0, 1);
+    const anchors = secrets.length ? secrets : OE.signInAnchor(inputs);
     if (!anchors.length) return { fields: [], focused: null };
     // Its form, or for one outside any form the fields right around it.
     const all = inputs.map((f) => f.el);

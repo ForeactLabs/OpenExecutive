@@ -330,6 +330,15 @@
 
   /** Whether a field is who you are, the first step of a sign-in: an email,
    * a phone number, or a box the page names a username. */
+  // No password box yet (a sign-in that asks for the email first): the box
+  // marked as the username if there is one (not a newsletter box above it),
+  // else the first email, phone or username box. At most one.
+  function signInAnchor(fields) {
+    const steps = (fields || []).filter((f) => signInStep(f));
+    const marked = steps.filter((f) => f.user === true);
+    return (marked.length ? marked : steps).slice(0, 1);
+  }
+
   function signInStep(field) {
     return Boolean(field) && (field.kind === "email" || field.kind === "phone" || field.user === true);
   }
@@ -371,5 +380,5 @@
     }
   }
 
-  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, composedParent, composedContains, shadowOf, deepFind, deepActive, signInStep, pickSignInFields, pastSignIn, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, PROTOCOL };
+  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, composedParent, composedContains, shadowOf, deepFind, deepActive, signInStep, signInAnchor, pickSignInFields, pastSignIn, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, PROTOCOL };
 })(globalThis);

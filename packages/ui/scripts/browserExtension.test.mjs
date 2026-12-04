@@ -214,8 +214,14 @@ test("a sign-in that asks for the email first is asked for its email, then its p
   // A box that isn't who you are, or an email among other boxes (a newsletter, a checkout), is no sign-in.
   assert.equal(OE.pickSignInFields([{ n: 1, kind: "text" }], 6).length, 0);
   assert.equal(OE.pickSignInFields([{ n: 1, kind: "text" }, { n: 2, kind: "email" }], 6).length, 0);
+  // With no password box, one box stands for the form: the one marked as the
+  // username (not a newsletter box above it), else the first who-you-are box.
+  const anchor = (fields) => Array.from(OE.signInAnchor(fields), (f) => f.n);
+  assert.deepEqual(anchor([{ n: 1, kind: "email" }, { n: 2, kind: "email", user: true }]), [2]);
+  assert.deepEqual(anchor([{ n: 1, kind: "text" }, { n: 2, kind: "email" }, { n: 3, kind: "phone" }]), [2]);
+  assert.deepEqual(anchor([{ n: 1, kind: "text" }]), []);
   const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
-  assert.ok(content.includes("inputs.filter((f) => OE.signInStep(f)).slice(0, 1)"), "the first who-you-are box stands for the form");
+  assert.ok(content.includes("OE.signInAnchor(inputs)"), "the page picks its box that way");
 });
 
 test("a page's sign-in fields are listed by number, label and kind, never by what is in them", () => {
