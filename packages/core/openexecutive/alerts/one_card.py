@@ -712,8 +712,10 @@ def _note_nothing_new(conn: sqlite3.Connection, card: _Card, into: _Card) -> Non
         return
     workflow = set(_WORD.findall(into.thread.partition(_WORKFLOW)[2].lower()))
     said = {w for w in _subject_words(card.headline, workflow) if not w.isdigit()}
-    # A headline with no words to go by ("All OK") may be the news itself.
-    if said and said <= _subject_words(into.headline, workflow):
+    had = _subject_words(into.headline, workflow)
+    # A headline with no words to go by ("All OK") may be the news itself,
+    # and one that drops a "not" ("confirmed" after "not confirmed") is.
+    if said and said <= had and not (had & _NEGATIONS) - said:
         conn.execute("UPDATE card_topics SET nothing_new = 1 WHERE alert_id = ?", (card.id,))
 
 

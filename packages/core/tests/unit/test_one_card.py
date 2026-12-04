@@ -768,6 +768,7 @@ def test_wording_that_changes_each_run_is_not_another_matter(older: str, newer: 
         ("Acme invoice paid", "Acme invoice overdue"),
         ("Nightly backup completed", "Nightly backup not completed"),
         ("Kissimmee house lease signed", "Kissimmee house lease isn't signed"),
+        ("Kissimmee house booking not confirmed", "Kissimmee house booking confirmed"),
     ],
 )
 @pytest.mark.parametrize("opened", [True, False])
