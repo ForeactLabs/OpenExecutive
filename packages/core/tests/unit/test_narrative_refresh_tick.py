@@ -134,3 +134,23 @@ async def test_the_refresh_only_reads_and_never_writes_a_header_or_pings(
     )
     assert await today.refresh_principal_reads() is None
     assert sorted(ran) == ["calendar", "drafts", "waiting"]
+
+
+async def test_the_refresh_reads_nothing_without_a_principal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A workspace with no principal yet reads no calendar, mail or drafts."""
+    from openexecutive.api.routes import today
+    from openexecutive.briefing import live_signals, waiting_on
+
+    ran: list[str] = []
+
+    async def _read(name: str) -> None:
+        ran.append(name)
+
+    monkeypatch.setattr(live_signals, "refresh_calendar", lambda *a, **k: _read("calendar"))
+    monkeypatch.setattr(live_signals, "settle_principal_drafts", lambda *a, **k: _read("drafts"))
+    monkeypatch.setattr(waiting_on, "refresh", lambda *a, **k: _read("waiting"))
+    monkeypatch.setattr("openexecutive.people.store.find_principal_person", lambda *a, **k: None)
+    assert await today.refresh_principal_reads() is None
+    assert ran == []
