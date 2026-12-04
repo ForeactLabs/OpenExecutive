@@ -734,7 +734,7 @@ def test_the_form_reads_and_fills_only_their_own_open_hand_over(
 
     handover = browser_handover.start(pid, "sign in to Shop")
     got = client.get(f"/browser/hand-over/{handover.id}/fields").json()
-    assert got == {"ok": True, "site": "shop.example.com", "fields": [
+    assert got == {"ok": True, "site": "https://www.shop.example.com", "fields": [
         {"ref": 3, "label": "Email", "kind": "email"},
         {"ref": 4, "label": "Password", "kind": "password"},
     ]}
@@ -744,8 +744,12 @@ def test_the_form_reads_and_fills_only_their_own_open_hand_over(
     assert client.post(f"/browser/hand-over/{handover.id}/fill", json={
         "fields": [{"ref": 3, "label": "Email", "kind": "email", "value": "dana@example.com"}],
     }).status_code == 400  # no site
+    assert client.post(f"/browser/hand-over/{handover.id}/fill", json={
+        "site": "javascript:alert(1)",
+        "fields": [{"ref": 3, "label": "Email", "kind": "email", "value": "dana@example.com"}],
+    }).status_code == 400
     filled = client.post(f"/browser/hand-over/{handover.id}/fill", json={
-        "site": "shop.example.com",
+        "site": "https://www.shop.example.com",
         "fields": [
             {"ref": 3, "label": "Email", "kind": "email", "value": "dana@example.com"},
             {"ref": 9, "label": "Card", "kind": "card", "value": "4111"},
@@ -754,7 +758,7 @@ def test_the_form_reads_and_fills_only_their_own_open_hand_over(
     })
     assert filled.json() == {"ok": True}
     action, args = sent[-1]
-    assert action == "fill" and args["site"] == "shop.example.com" and args["submit"] is True
+    assert action == "fill" and args["site"] == "https://www.shop.example.com" and args["submit"] is True
     # Only sign-in fields go: never a card field.
     assert args["fields"] == [
         {"ref": 3, "label": "Email", "kind": "email", "value": "dana@example.com"},
@@ -781,6 +785,6 @@ def test_the_form_says_so_when_their_browser_does_not_answer(
     handover = browser_handover.start(pid, "sign in to Shop")
     assert client.get(f"/browser/hand-over/{handover.id}/fields").json() == {"ok": False, "site": "", "fields": []}
     got = client.post(f"/browser/hand-over/{handover.id}/fill", json={
-        "site": "shop.example.com", "fields": [{"ref": 3, "label": "Email", "kind": "email", "value": "a@b.c"}],
+        "site": "https://shop.example.com", "fields": [{"ref": 3, "label": "Email", "kind": "email", "value": "a@b.c"}],
     }).json()
     assert got["ok"] is False and "browser" in got["error"]

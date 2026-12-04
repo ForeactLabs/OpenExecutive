@@ -28,12 +28,13 @@ as that person, through the UI's backend proxy:
                                  on_card?}; 404 when it is already finished
   GET  /browser/hand-over/{id}/fields
                                — the sign-in fields on that hand-over's page, for the chat's ask
-                                 to show as its own form: {ok, site, fields: [{ref, label, kind}]},
+                                 to show as its own form: {ok, site (the page's exact origin,
+                                 scheme and host), fields: [{ref, label, kind}]},
                                  never what is in them ({ok: false} until the page is handed over)
   POST /browser/hand-over/{id}/fill
                                — {fields: [{ref, label, kind, value}], site, submit?}: what they
                                  typed in that form, put in those fields, only while the page is
-                                 still on ``site`` (the one the form showed). Never kept or logged
+                                 still on ``site`` (the exact origin the form showed). Never kept or logged
   POST /browser/hand-over/{id}/show
                                — bring that page up in front of them, to do it there
 
@@ -253,16 +254,22 @@ def _open_handover(handover_id: str, person_id: int) -> Any:
     return open_one
 
 
-def _site_of(url: object) -> str:
+def _origin_of(url: object) -> str:
+    """A page's exact origin (scheme, host and any port), as the chat's form
+    shows it and the fill must find it again; "" for anything but http(s)."""
     from urllib.parse import urlsplit
 
     if not isinstance(url, str):
         return ""
     try:
-        host = urlsplit(url).hostname or ""
+        parts = urlsplit(url.strip())
+        host = parts.hostname or ""
+        port = parts.port
     except ValueError:
         return ""
-    return host.lower().removeprefix("www.")
+    if parts.scheme not in ("http", "https") or not host:
+        return ""
+    return f"{parts.scheme}://{host.lower()}" + (f":{port}" if port else "")
 
 
 def _clean_fields(raw: object) -> list[dict[str, Any]]:
@@ -296,7 +303,7 @@ async def hand_over_fields(handover_id: str, request: Request) -> dict[str, Any]
     result = await _on_page(person.id, "fields", {"id": handover_id})
     if not result.get("ok"):
         return {"ok": False, "site": "", "fields": []}
-    return {"ok": True, "site": _site_of(result.get("url")), "fields": _clean_fields(result.get("fields"))}
+    return {"ok": True, "site": _origin_of(result.get("url")), "fields": _clean_fields(result.get("fields"))}
 
 
 @router.post("/hand-over/{handover_id}/fill")
@@ -322,7 +329,7 @@ async def hand_over_fill(handover_id: str, request: Request) -> dict[str, Any]:
         value = item.get("value") if isinstance(item, dict) else None
         if field and isinstance(value, str) and value and len(value) <= MAX_FIELD_CHARS:
             answers.append({**field[0], "value": value})
-    site = _site_of(f"https://{body.get('site')}/") if isinstance(body.get("site"), str) else ""
+    site = _origin_of(body.get("site"))
     if not answers or not site:
         raise HTTPException(status_code=400, detail="Fill in at least one field.")
     result = await _on_page(

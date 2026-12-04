@@ -821,6 +821,11 @@
       // Only the background asks, with what the person typed in the chat's
       // sign-in form for a hand-over on this page. Never kept or sent back.
       if (_sender.id !== chrome.runtime.id || _sender.tab) return false;
+      // Checked again here: the page may have moved on since the background looked.
+      if (typeof msg.site !== "string" || location.origin !== msg.site) {
+        reply({ ok: false, error: "The page moved to another site. Open it in Chrome to see it." });
+        return false;
+      }
       reply(fillSignIn(Array.isArray(msg.fields) ? msg.fields : [], msg.submit !== false));
       return false;
     }

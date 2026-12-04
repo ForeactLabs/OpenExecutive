@@ -1085,17 +1085,14 @@ async function forHandover(action, args) {
     if (!out || !out.ok) return { ok: false, error: "The page didn't answer." };
     return { ok: true, url: tab.url, fields: out.fields || [] };
   }
-  const site = String(args.site || "").toLowerCase().replace(/^www\./, "");
-  const host = (() => {
-    try {
-      return new URL(tab.url).hostname.toLowerCase().replace(/^www\./, "");
-    } catch {
-      return "";
-    }
-  })();
-  if (!site || host !== site) return { ok: false, error: "The page moved to another site. Open it in Chrome to see it." };
+  // The exact origin the form showed (scheme, host and port): an http page
+  // on the same host, or a page that moved on, gets nothing.
+  const site = String(args.site || "");
+  const origin = OE.originOf(tab.url);
+  if (!site || !origin || origin !== site) return { ok: false, error: "The page moved to another site. Open it in Chrome to see it." };
   const fields = Array.isArray(args.fields) ? args.fields.slice(0, 6) : [];
-  const out = await sendToPage(tab.id, { type: "fill", fields, submit: args.submit !== false }).catch(() => null);
+  // Only a page script already there: never one put in a page that loaded since.
+  const out = await chrome.tabs.sendMessage(tab.id, { type: "fill", site, fields, submit: args.submit !== false }).catch(() => null);
   if (!out || typeof out !== "object") return { ok: false, error: "The page didn't answer. Open it in Chrome to see it." };
   return out;
 }

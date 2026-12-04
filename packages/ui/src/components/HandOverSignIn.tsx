@@ -14,11 +14,12 @@ import { fillHandOver, getHandOverFields, type HandOverField } from "@/lib/api";
 // page is past its sign-in, the extension says Done by itself.
 
 const KIND_INPUT: Record<string, { type: string; autoComplete: string; inputMode?: "email" | "tel" | "numeric" }> = {
-  email: { type: "email", autoComplete: "username", inputMode: "email" },
-  phone: { type: "tel", autoComplete: "tel", inputMode: "tel" },
-  password: { type: "password", autoComplete: "current-password" },
+  // Never saved or suggested as this site's own sign-in: they are another site's.
+  email: { type: "email", autoComplete: "off", inputMode: "email" },
+  phone: { type: "tel", autoComplete: "off", inputMode: "tel" },
+  password: { type: "password", autoComplete: "new-password" },
   code: { type: "text", autoComplete: "one-time-code", inputMode: "numeric" },
-  text: { type: "text", autoComplete: "username" },
+  text: { type: "text", autoComplete: "off" },
 };
 
 function placeholder(field: HandOverField): string {
@@ -82,7 +83,7 @@ export default function HandOverSignIn({ id }: { id: string }) {
     }
   }
 
-  if (!fields || !fields.length) return null;
+  if (!fields || !fields.length || !site) return null;
   if (filled) {
     return (
       <div className="flex flex-wrap items-center gap-2 text-sm text-fg">
@@ -103,6 +104,11 @@ export default function HandOverSignIn({ id }: { id: string }) {
   const onlyCode = fields.every((f) => f.kind === "code");
   return (
     <form onSubmit={fill} className="space-y-2" autoComplete="off">
+      {/* The page's full address, so they see which site it really is
+          before they type into it. */}
+      <p className="text-sm text-fg">
+        For <span className="font-semibold break-all">{site}</span>
+      </p>
       {fields.map((field) => {
         const look = KIND_INPUT[field.kind] ?? KIND_INPUT.text;
         return (
@@ -127,7 +133,7 @@ export default function HandOverSignIn({ id }: { id: string }) {
         <Button type="submit" variant="primary" disabled={busy || fields.every((f) => !(values[f.ref] ?? ""))}>
           {onlyCode ? "Send code" : "Sign in"}
         </Button>
-        <span className="text-sm text-fg-muted">Goes only into the page{site ? ` on ${site}` : ""}. It isn&apos;t kept.</span>
+        <span className="text-sm text-fg-muted">Goes only into that page. It isn&apos;t kept.</span>
       </div>
       {note && <p className="text-sm text-rose-500" role="alert">{note}</p>}
     </form>

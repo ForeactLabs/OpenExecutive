@@ -1264,6 +1264,8 @@ test("the chat's sign-in form fills only a hand-over's listed sign-in fields, on
   assert.ok(content.includes('if (msg.type === "fill") {'), "only the background asks");
   const handover = background.slice(background.indexOf("async function forHandover"), background.indexOf("// Done or Stop: the bar comes down"));
   assert.ok(handover.includes("const tab = await handoverTab(args.id);"), "only on a page that is handed over");
-  assert.ok(handover.includes("if (!site || host !== site)"), "only while it is still on the site the form showed");
+  assert.ok(handover.includes("if (!site || !origin || origin !== site)"), "only while it is still on the exact origin the form showed");
+  assert.ok(handover.includes('chrome.tabs.sendMessage(tab.id, { type: "fill"'), "never into a page script put in since");
+  assert.ok(content.includes("location.origin !== msg.site"), "the page checks its origin again");
   assert.ok(background.includes("if (args.front !== false) await bringUp(tab);"), "asked in the chat, the page stays where it is");
 });
