@@ -206,6 +206,18 @@ test("a checkout form has no sign-in fields; a sign-in form keeps its password p
   assert.deepEqual(Array.from(OE.pickSignInFields([{ n: 1, kind: "email" }, { n: 2, kind: "password" }], 6), (f) => f.n), [1, 2]);
 });
 
+test("a sign-in that asks for the email first is asked for its email, then its password", () => {
+  // Vrbo, Google, Microsoft: an email box alone, the password on the next page.
+  assert.deepEqual(Array.from(OE.pickSignInFields([{ n: 1, kind: "email" }], 6), (f) => f.n), [1]);
+  assert.deepEqual(Array.from(OE.pickSignInFields([{ n: 1, kind: "phone" }], 6), (f) => f.n), [1]);
+  assert.deepEqual(Array.from(OE.pickSignInFields([{ n: 1, kind: "text", user: true }], 6), (f) => f.n), [1]);
+  // A box that isn't who you are, or an email among other boxes (a newsletter, a checkout), is no sign-in.
+  assert.equal(OE.pickSignInFields([{ n: 1, kind: "text" }], 6).length, 0);
+  assert.equal(OE.pickSignInFields([{ n: 1, kind: "text" }, { n: 2, kind: "email" }], 6).length, 0);
+  const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
+  assert.ok(content.includes("inputs.filter((f) => OE.signInStep(f)).slice(0, 1)"), "the first who-you-are box stands for the form");
+});
+
 test("a page's sign-in fields are listed by number, label and kind, never by what is in them", () => {
   const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
   const listing = content.slice(content.indexOf("function refOf"), content.indexOf("// What a step acts on"));

@@ -328,14 +328,22 @@
     return el;
   }
 
-  /** A sign-in form's fields to ask for, in page order: none without a
-   * password or code among them, and past `max` every password and code is
-   * kept, then the other fields nearest the first of them. */
+  /** Whether a field is who you are, the first step of a sign-in: an email,
+   * a phone number, or a box the page names a username. */
+  function signInStep(field) {
+    return Boolean(field) && (field.kind === "email" || field.kind === "phone" || field.user === true);
+  }
+
+  /** A sign-in form's fields to ask for, in page order: past `max` every
+   * password and code is kept, then the other fields nearest the first of
+   * them. Without a password or code, only the first step of a sign-in that
+   * asks who you are first (an email, a phone number or a username alone in
+   * its form, the password on the next page); anything else, none. */
   function pickSignInFields(fields, max) {
     const all = Array.isArray(fields) ? fields : [];
     const secret = (f) => f.kind === "password" || f.kind === "code";
     const first = all.findIndex(secret);
-    if (first < 0) return [];
+    if (first < 0) return all.length === 1 && signInStep(all[0]) ? all.slice() : [];
     if (all.length <= max) return all.slice();
     const keep = new Set(all.filter(secret).slice(0, max));
     const others = all
@@ -363,5 +371,5 @@
     }
   }
 
-  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, composedParent, composedContains, shadowOf, deepFind, deepActive, pickSignInFields, pastSignIn, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, PROTOCOL };
+  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, composedParent, composedContains, shadowOf, deepFind, deepActive, signInStep, pickSignInFields, pastSignIn, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, PROTOCOL };
 })(globalThis);
