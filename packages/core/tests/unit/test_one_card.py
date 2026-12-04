@@ -719,7 +719,7 @@ def test_a_shared_place_alone_is_not_the_same_matter() -> None:
     ("older", "newer"),
     [
         ("Vrbo booking for Dec 23-26 cancelled", "Vrbo booking for Jan 2-5 cancelled"),
-        ("Vrbo booking for 12/23 cancelled again", "Vrbo booking for 1/2 cancelled again"),
+        ("Vrbo booking for 2026-12-23 cancelled again", "Vrbo booking for 2027-01-02 cancelled again"),
         ("Vrbo check for the Kissimmee house blocked", "Vrbo check for the Orlando condo blocked"),
         (
             "Kissimmee house Vrbo check: new booking for the week of the 23rd",
@@ -748,6 +748,7 @@ def test_another_matter_keeps_its_card(older: str, newer: str) -> None:
         ("Vrbo check: blocked by bot check", "Vrbo check:  Blocked by bot check."),
         ("Vrbo check blocked by bot check", "Vrbo check still blocked by bot check"),
         ("Kissimmee house: Vrbo check blocked", "Kissimmee house: Vrbo check blocked again"),
+        ("Kissimmee house inbox check blocked at 3/5 attempts", "Kissimmee house inbox check blocked at 4/5 attempts"),
     ],
 )
 def test_wording_that_changes_each_run_is_not_another_matter(older: str, newer: str) -> None:

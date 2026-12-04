@@ -362,11 +362,12 @@ _FILLER = frozenset({
     "more", "once", "only", "over", "some", "still", "than", "that", "their", "then", "there", "they",
     "this", "today", "tonight", "were", "what", "when", "which", "will", "with", "would", "your",
 })
-# A date tells two matters apart ("Dec 23-26" / "Jan 2-5", "12/23"); other
-# numbers change from run to run on one matter ("at 3 PM", "blocked 4 times").
+# A date tells two matters apart ("Dec 23-26" / "Jan 2-5", "2026-12-23");
+# other numbers change from run to run on one matter ("at 3 PM", "blocked 4
+# times", "4/5 attempts"), so "12/23" is not read as a date either.
 _DATE = re.compile(
     r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:\s*[-\u2013]\s*\d{1,2})?"
-    r"|\b\d{1,4}[/-]\d{1,2}(?:[/-]\d{1,4})?\b"
+    r"|\b\d{4}-\d{2}-\d{2}\b"
 )
 _NUMBER = re.compile(r"\d+")
 
