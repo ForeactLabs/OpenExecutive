@@ -719,6 +719,11 @@ def test_a_shared_place_alone_is_not_the_same_matter() -> None:
     ("older", "newer"),
     [
         ("Vrbo booking for Dec 23-26 cancelled", "Vrbo booking for Jan 2-5 cancelled"),
+        (
+            "Kissimmee house: guest arriving Dec 23 not confirmed",
+            "Kissimmee house: guest arriving Jan 23 not confirmed",
+        ),
+        ("Vrbo booking for December 23-26 cancelled", "Vrbo booking for Jan 23-26 cancelled"),
         ("Vrbo booking for 2026-12-23 cancelled again", "Vrbo booking for 2027-01-02 cancelled again"),
         ("Vrbo check for the Kissimmee house blocked", "Vrbo check for the Orlando condo blocked"),
         (

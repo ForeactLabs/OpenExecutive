@@ -403,7 +403,13 @@ def _marks(text: str, words: set[str]) -> set[str]:
 
 
 def _dates(text: str) -> set[str]:
-    return {n for date in _DATE.findall(text.lower()) for n in _NUMBER.findall(date)}
+    """Each date as its month and days ("dec 23-26" -> "dec 23 26"), so
+    Dec 23 and Jan 23 differ."""
+    dates = set()
+    for date in _DATE.findall(text.lower()):
+        month = re.match(r"[a-z]{3}", date)
+        dates.add(" ".join(([month.group()] if month else []) + _NUMBER.findall(date)))
+    return dates
 
 
 def _same_subject(card: _Card, other: _Card) -> bool:
