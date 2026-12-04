@@ -106,15 +106,23 @@ def _names_day(line: str, due: str) -> bool:
 
 
 def _content_words(text: str) -> int:
-    return len([w for w in re.findall(r"[a-z][a-z'-]{3,}", text.lower())])
+    """The words :func:`briefing.brief_items.mentioned` matches on, counted
+    the same way (its everyday words like "over" and "with" left out)."""
+    from openexecutive.briefing.brief_items import _MENTION_STOP
+
+    return len([w for w in re.findall(r"[a-z][a-z'-]{3,}", text.lower()) if w not in _MENTION_STOP])
 
 
-def _asked_on(line: str, quote: str, summary: str, due: str) -> bool:
-    """Whether a question ``line`` of the brief is the one about this note:
-    it shares the note's words (its quote, or what it was noted as) and
-    asks whether it happened or gives the due date; when those words come
-    down to one or none ("do it", "send it"), it must give the due date, so
-    an offer ("Want me to send Sam the draft?") isn't taken for it."""
+STRONG, WEAK = 2, 1
+
+
+def _asked_on(line: str, quote: str, summary: str, due: str) -> int:
+    """How surely a question ``line`` of the brief is the one about this
+    note: STRONG when it shares two of the note's words (its quote, or what
+    it was noted as) and asks whether it happened or gives the due date;
+    WEAK when the note's words come down to one or none ("do it", "send
+    it") and the line gives the due date, so an offer ("Want me to send Sam
+    the draft?") isn't taken for it; else 0."""
     from openexecutive.briefing.brief_items import mentioned
 
     # A question about whether it happened ("Did you ...?", "Has Dana
@@ -123,24 +131,25 @@ def _asked_on(line: str, quote: str, summary: str, due: str) -> bool:
     past = _ASKS_IF_DONE.search(line) is not None
     for words in (quote, summary):
         if _content_words(words) >= 2 and mentioned(words, line) and (past or _names_day(line, due)):
-            return True
+            return STRONG
     if not _names_day(line, due):
-        return False
+        return 0
     if not any(_content_words(words) for words in (quote, summary)):
         # Nothing of its own left ("I'll do it tomorrow"): a "Did ...?"
         # question giving its due date is the one.
-        return re.search(r"\bdid\b", line, re.IGNORECASE) is not None
-    return any(words and mentioned(words, line) for words in (quote, summary))
+        return WEAK if re.search(r"\bdid\b", line, re.IGNORECASE) else 0
+    return WEAK if any(words and mentioned(words, line) for words in (quote, summary)) else 0
 
 
 def asked_told(block: NotesBlock, told: dict[str, str] | None, said: str | None) -> dict[str, str]:
     """The asked keys a delivered brief that ``said`` this leaves behind.
 
-    A note is ASKED once a question line of the brief is about it. One the
-    brief left out (its word limit, a dropped line) is PENDING and shown
-    again next time; after a second delivered brief that showed it, it is
-    ASKED either way, so a question the check can't find is asked twice at
-    most, never every morning."""
+    A note is ASKED once a question line of the brief is about it; a line
+    surely about one note isn't taken for another that only shares a word
+    and a due date with it. One the brief left out (its word limit, a
+    dropped line) is PENDING and shown again next time; after a second
+    delivered brief that showed it, it is ASKED either way, so a question
+    the check can't find is asked twice at most, never every morning."""
     before = told or {}
     if not block.asked and not block.keys:
         # No block today (the notes switch off for a day, nothing due): what
@@ -150,11 +159,19 @@ def asked_told(block: NotesBlock, told: dict[str, str] | None, said: str | None)
     # carries a "?" that isn't a question.
     plain_lines = (_LINK_TARGET.sub("", line) for line in (said or "").splitlines())
     lines = [line for line in plain_lines if "?" in line]
+    open_keys = [
+        key for key, state in block.asked.items()
+        if state != ASKED and key in block.asking and before.get(key) != PENDING
+    ]
+    hits = {key: [_asked_on(line, *block.asking[key]) for line in lines] for key in open_keys}
+    taken = {i for key in open_keys for i, hit in enumerate(hits[key]) if hit == STRONG}
     out: dict[str, str] = {}
     for key, state in block.asked.items():
         if state == ASKED or key not in block.asking:
             out[key] = state
-        elif before.get(key) == PENDING or any(_asked_on(line, *block.asking[key]) for line in lines):
+        elif before.get(key) == PENDING or any(
+            hit == STRONG or (hit == WEAK and i not in taken) for i, hit in enumerate(hits[key])
+        ):
             out[key] = ASKED
         else:
             out[key] = PENDING

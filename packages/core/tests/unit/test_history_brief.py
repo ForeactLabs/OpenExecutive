@@ -222,6 +222,20 @@ def test_a_pending_note_left_off_the_limit_keeps_its_count(roster: SimpleNamespa
     assert hb.asked_told(block, {key: hb.PENDING}, "Sign the lease.")[key] == hb.PENDING
 
 
+def test_only_the_note_asked_about_counts_as_asked(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    due = (TODAY - timedelta(days=3)).isoformat()
+
+    def note(i: int, quote: str, summary: str) -> SimpleNamespace:
+        return SimpleNamespace(id=i, counterpart="", channel="chat", kind="promised", correction=None,
+                               quote=quote, summary=summary, occurred_at="2026-11-01T00:00:00+00:00", due_date=due)
+
+    notes = [note(1, "I'll send it over Monday", "Send it over."), note(2, "Send Dana the price list", "Send Dana the price list.")]
+    monkeypatch.setattr(h, "due_notes", lambda *_a, **_k: notes)
+    block = hb.due_soon_block(roster.owner, TODAY)
+    said = f"1. Did you send Dana the price list? It was due {_due_words(3)}."
+    assert hb.asked_told(block, {}, said) == {hb.asked_key(1): hb.PENDING, hb.asked_key(2): hb.ASKED}
+
+
 def test_an_asked_note_alone_makes_no_block_and_stays_asked(roster: SimpleNamespace) -> None:
     _note(roster.owner, "the deck goes over Monday", due=TODAY - timedelta(days=3))
     first = hb.due_soon_block(roster.owner, TODAY)
