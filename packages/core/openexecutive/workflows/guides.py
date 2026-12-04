@@ -16,6 +16,7 @@ retrieval: a workflow never fails because a guide is gone.
 from __future__ import annotations
 
 import logging
+import sqlite3
 from pathlib import Path
 
 from openexecutive.knowledge.loader import BUILTIN_KNOWLEDGE_PATH
@@ -27,19 +28,39 @@ _NOT_GUIDES = frozenset({"failures"})
 
 
 def guide_path(name: str, root: Path | None = None) -> Path | None:
-    """The shipped knowledge doc named `name`, or None when there is none."""
+    """The shipped knowledge doc named `name`, or None when there is none.
+
+    Only files in the shipped manifest count: the same tree also holds
+    documents people add through the knowledge library, and one of those
+    must never stand in for a built-in workflow's guide.
+    """
+    from openexecutive.knowledge.shipped_manifest import SHIPPED_BUILTIN_FILES
+
     base = root if root is not None else BUILTIN_KNOWLEDGE_PATH
     if not name or "/" in name or "\\" in name or name.startswith("."):
         return None
-    if not base.is_dir():
-        return None
-    for area in sorted(p for p in base.iterdir() if p.is_dir()):
-        if area.name in _NOT_GUIDES:
+    for rel in sorted(SHIPPED_BUILTIN_FILES):
+        area, _, filename = rel.partition("/")
+        if area in _NOT_GUIDES or filename != f"{name}.md":
             continue
-        path = area / f"{name}.md"
-        if path.is_file():
+        path = base / area / filename
+        if path.is_file() and not path.is_symlink():
             return path
     return None
+
+
+def _in_review_or_rejected(path: Path) -> bool:
+    """True when the knowledge library holds this doc back from the
+    specialists (queued for review or rejected): a step doesn't follow it
+    either."""
+    from openexecutive.knowledge.review_store import ContentType, ReviewStore
+
+    try:
+        keys = ReviewStore().get_withheld_keys(ContentType.BUILTIN)
+    except sqlite3.Error:
+        # No review records yet (a fresh install): nothing is in review.
+        return False
+    return (path.parent.name, path.name) in keys
 
 
 def _company_version(name: str) -> str | None:
@@ -69,6 +90,9 @@ def load_guide(name: str) -> str:
         path = guide_path(name)
         if path is None:
             logger.info("Workflow guide %r not found; step runs without it", name)
+            return ""
+        if _in_review_or_rejected(path):
+            logger.info("Workflow guide %r is in review or rejected; step runs without it", name)
             return ""
         return path.read_text(encoding="utf-8").strip()
     except Exception:

@@ -466,3 +466,38 @@ def test_a_removed_document_is_no_longer_followed(tmp_path: Path) -> None:
     # Nothing recorded under that name: nothing to write.
     rp.forget_document(docs, "never-followed.md")
     assert rp.read_record(docs)["followed"] == {"our-own": "our-own.md"}
+
+
+def test_an_added_doc_never_stands_in_for_a_shipped_guide(tmp_path: Path) -> None:
+    root = tmp_path / "builtin"
+    # Shipped under finance/; an upload of the same name in board/ sorts first.
+    _write(root / "board" / "monthly-business-review.md", "# Not the guide\n")
+    _write(root / "finance" / "monthly-business-review.md", "# The guide\n")
+    assert guides.guide_path("monthly-business-review", root=root) == (
+        root / "finance" / "monthly-business-review.md"
+    )
+    # A name that only an upload has is no guide at all.
+    _write(root / "board" / "our-notes.md", "# Ours\n")
+    assert guides.guide_path("our-notes", root=root) is None
+
+
+def test_a_guide_in_review_or_rejected_is_not_followed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.knowledge import review_store
+
+    db = tmp_path / "review.db"
+    review_store.ReviewStore.initialize_db(db)
+    monkeypatch.setattr(
+        review_store.ReviewStore, "__init__", lambda self, db_path=db: setattr(self, "_db_path", db)
+    )
+    monkeypatch.setattr(guides, "_company_version", lambda name: None)
+    path = guides.guide_path("monthly-business-review")
+    assert path is not None
+    assert guides.load_guide("monthly-business-review")
+    monkeypatch.setattr(
+        review_store.ReviewStore,
+        "get_withheld_keys",
+        lambda self, ct: {(path.parent.name, path.name)},
+    )
+    assert guides.load_guide("monthly-business-review") == ""
