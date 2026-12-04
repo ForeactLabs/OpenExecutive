@@ -428,12 +428,6 @@ def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any], expect
     if draft is None:
         raise ValueError("Write each part in plain words, without links, addresses, codes or passwords, "
                          "and keep at least one step.")
-    if _key(draft.name) != _key(current["name"]):
-        from openexecutive.memory.worked_out import same_subject
-
-        if any(other["id"] != current["id"] and same_subject(_key(draft.name), _key(other["name"]))
-               for other in list_skills(person_id, db_path=db_path)):
-            raise ValueError("You already have one by that name. Pick another name, or remove that one first.")
     conn = _connect(db_path)
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -449,6 +443,13 @@ def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any], expect
             if last is None or last["id"] is None or int(last["id"]) != int(expected):
                 conn.rollback()
                 raise ChangedSince(skill_id)
+        if _key(draft.name) != _key(str(row["name"])):
+            try:
+                _name_free(conn, skill_id, person_id, draft.name)
+            except NameTaken:
+                conn.rollback()
+                raise ValueError("You already have one by that name. Pick another name, "
+                                 "or remove that one first.") from None
         conn.execute(
             f"UPDATE {TABLE} SET name = ?, name_key = ?, when_to_use = ?, steps = ?, watch_out = ?, "  # noqa: S608
             "check_text = ?, updated_at = ? WHERE id = ? AND person_id = ?",
