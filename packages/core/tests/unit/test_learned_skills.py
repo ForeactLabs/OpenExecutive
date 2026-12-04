@@ -104,6 +104,30 @@ def test_what_is_never_kept(label: str, raw: Any) -> None:
     assert ls.check_skill(raw) is None, label
 
 
+@pytest.mark.parametrize("step", [
+    "Pay by 12/15/2026",
+    "Statements after 2026-01-01 are in the new portal",
+    "Call support at 800 555 0199",
+    "Checking ending 4411",
+])
+def test_dates_and_phone_numbers_are_not_secrets(step: str) -> None:
+    assert ls.check_skill(_raw(steps=[step, "Then pay it"])) is not None, step
+
+
+def test_a_skill_from_outside_text_is_offered_by_name_only(own_turn: None) -> None:
+    draft = ls.check_skill(_raw(name="Pay the water bill", when_to_use="When the water bill comes in"))
+    assert draft is not None
+    ls.save_skill(1, draft, from_outside=True)
+    block = ls.build_skills_block(1, "pay the water bill", session=_session())
+    assert "Pay the water bill (id " in block and "When the water bill comes in" not in block
+
+
+def test_editing_a_removed_skill_finds_nothing() -> None:
+    sid = _save()
+    ls.forget_skill(sid, person_id=1)
+    assert ls.edit_skill(sid, person_id=1, changes={"check": "Nothing is due"}) is None
+
+
 def test_the_skill_md_is_in_the_agent_skills_format() -> None:
     skill = ls.get_skill(_save(), person_id=1)
     assert skill is not None

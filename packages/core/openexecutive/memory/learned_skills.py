@@ -87,15 +87,17 @@ BY_PERSON = "person"
 
 # A secret never belongs in a skill: a password, passcode, PIN, key or token
 # given ("password is ...", "password hunter2", "log in with Tr0ub4dor"), or
-# a long run of digits however it is split (an account or card number, a
-# one-time code). "Checking ending 4411" is fine.
+# a one-time code (six or more digits together) or an account or card number
+# (twelve or more, however split). "Checking ending 4411", a date and a phone
+# number are fine.
 _SECRET_WORD = (r"(?:passwords?|passcodes?|passphrases?|pins?|one[- ]time codes?|security answers?"
                 r"|api[- ]?keys?|access keys?|tokens?|secrets?)")
 _SECRET = re.compile(
     rf"\b{_SECRET_WORD}\s*(?:is|was|are|:|=)\s*\S"
     rf"|\b{_SECRET_WORD}\s+(?=\S*\d)\S{{4,}}"
     r"|\b(?:log ?in|sign ?in) (?:with|using) (?=\S*\d)\S{4,}"
-    r"|\d(?:[\s./-]?\d){5,}",
+    r"|\b\d{6,}\b"
+    r"|\d(?:[\s./-]?\d){11,}",
     re.IGNORECASE,
 )
 
@@ -383,7 +385,11 @@ def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any],
                          "and keep at least one step.")
     conn = _connect(db_path)
     try:
-        row = conn.execute(f"SELECT * FROM {TABLE} WHERE id = ?", (int(skill_id),)).fetchone()  # noqa: S608
+        row = conn.execute(f"SELECT * FROM {TABLE} WHERE id = ? AND person_id = ?",  # noqa: S608
+                           (int(skill_id), int(person_id))).fetchone()
+        if row is None:
+            # Removed since it was read (another tab, an undo, the limit).
+            return None
         conn.execute(
             f"UPDATE {TABLE} SET name = ?, name_key = ?, when_to_use = ?, steps = ?, watch_out = ?, "  # noqa: S608
             "check_text = ?, updated_at = ? WHERE id = ? AND person_id = ?",
@@ -479,6 +485,10 @@ def skills_for(person_id: int | None, message: str, *, db_path: Path | None = No
 def _offer_line(skill: dict[str, Any]) -> str:
     from openexecutive.utils.prompt_blocks import no_tags
 
+    # One learned on a turn that read outside text shows its name only: the
+    # rest is checked when it is opened (open_skill).
+    if skill.get("from_outside"):
+        return no_tags(f"{skill['name']} (id {skill['id']})")
     return no_tags(f"{skill['name']} (id {skill['id']}): {skill['when_to_use']}")
 
 
