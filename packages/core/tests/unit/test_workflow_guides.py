@@ -293,3 +293,35 @@ async def test_a_run_no_longer_fails_over_a_retired_lookup(monkeypatch: pytest.M
     })
     assert await tool_catalog.unavailable_step_tools(defn) == []
     assert seen == [["oe__draft_artifact"]]
+
+
+def test_a_company_keeps_following_its_own_or_hidden_playbook(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    import openexecutive.config as config
+
+    company = tmp_path / "company"
+    monkeypatch.setattr(
+        config, "get_settings", lambda: SimpleNamespace(company_profile_path=company / "profile.yaml")
+    )
+    _write(
+        company / "skills" / "board" / "board-prep-deck.md",
+        "---\nname: board-prep-deck\ndescription: d\nwhen_to_use: w\ncategory: board\n"
+        "customizes_builtin: true\n---\n\n# Our board deck\n\nTen slides.\n",
+    )
+    _write(company / "skills" / ".hidden.yaml", "hidden: [weekly-review]\n")
+    _write(company / "skills" / "general" / "our-own.md", "# Ours\n")
+    rp.move_company_playbooks(company)
+
+    assert guides.load_guide("board-prep-deck") == "# Our board deck\n\nTen slides."
+    assert guides.load_guide("weekly-review") == ""
+    # A shipped guide the company never touched is still the shipped one.
+    assert guides.load_guide("role-scorecard").startswith("# Role Scorecard")
+    # Its own playbook is a document, not a guide.
+    assert rp.read_record(company / "docs")["followed"] == {"board-prep-deck": "board-prep-deck.md"}
+
+    # Deleting the moved document brings the shipped guide back.
+    (company / "docs" / "board-prep-deck.md").unlink()
+    assert guides.load_guide("board-prep-deck").startswith("# Board Prep Deck")
