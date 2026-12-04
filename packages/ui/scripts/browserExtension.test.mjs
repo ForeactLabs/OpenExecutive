@@ -132,6 +132,23 @@ function shadow(host) {
   return root;
 }
 
+test("a closed component's boxes are found too, where the browser lets the extension in", () => {
+  const html = el("HTML");
+  const host = el("CARD-FIELD", el("BODY", html));
+  const closed = { host, children: [], activeElement: null };
+  const card = el("INPUT", closed);
+  assert.equal(OE.deepFind(html, (x) => x.tagName === "INPUT").length, 0, "the page alone can't see in");
+  sandbox.chrome = { dom: { openOrClosedShadowRoot: (x) => (x === host ? closed : null) } };
+  try {
+    const found = OE.deepFind(html, (x) => x.tagName === "INPUT");
+    assert.ok(found.length === 1 && found[0] === card, "masked like any other box");
+    closed.activeElement = card;
+    assert.equal(OE.deepActive({ activeElement: host }), card);
+  } finally {
+    delete sandbox.chrome;
+  }
+});
+
 test("sign-in boxes inside components are found, in page order, with their sign-in area", () => {
   const html = el("HTML");
   const body = el("BODY", html);

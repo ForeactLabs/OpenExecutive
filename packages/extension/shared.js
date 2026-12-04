@@ -284,15 +284,24 @@
     return false;
   }
 
+  /** A component's inside, closed ones too where the browser lets the
+   * extension see them. */
+  function shadowOf(el) {
+    const dom = typeof chrome !== "undefined" && chrome && chrome.dom;
+    const any = dom && typeof dom.openOrClosedShadowRoot === "function" ? dom.openOrClosedShadowRoot(el) : null;
+    return any || el.shadowRoot || null;
+  }
+
   /** Every element under `root` that `match` keeps, in page order, inside
-   * open components (shadow roots) too, at most `max`. */
+   * components (shadow roots) too, at most `max`. */
   function deepFind(root, match, max = 2000) {
     const out = [];
     const walk = (node) => {
       for (const child of Array.from(node.children || [])) {
         if (out.length >= max) return;
         if (match(child)) out.push(child);
-        if (child.shadowRoot) walk(child.shadowRoot);
+        const inside = shadowOf(child);
+        if (inside) walk(inside);
         walk(child);
       }
     };
@@ -304,7 +313,7 @@
    * itself names only the outermost component). */
   function deepActive(doc) {
     let el = doc ? doc.activeElement : null;
-    while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+    for (let inside = el && shadowOf(el); inside && inside.activeElement; inside = shadowOf(el)) el = inside.activeElement;
     return el;
   }
 
@@ -343,5 +352,5 @@
     }
   }
 
-  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, composedParent, composedContains, deepFind, deepActive, pickSignInFields, pastSignIn, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, PROTOCOL };
+  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, composedParent, composedContains, shadowOf, deepFind, deepActive, pickSignInFields, pastSignIn, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, PROTOCOL };
 })(globalThis);
