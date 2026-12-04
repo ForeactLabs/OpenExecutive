@@ -153,6 +153,16 @@ test("sign-in boxes inside components are found, in page order, with their sign-
   passHost.shadowRoot.activeElement = pass;
   assert.equal(OE.deepActive({ activeElement: passHost }), pass);
   assert.equal(OE.deepActive({ activeElement: search }), search);
+  // Components inside a <form>: their boxes have no form, and the form
+  // around them is their area.
+  const form = el("FORM", body);
+  const emailHost = el("SL-INPUT", form);
+  const email = el("INPUT", el("DIV", el("DIV", shadow(emailHost))));
+  const pwHost = el("SL-INPUT", form);
+  const pw = el("INPUT", el("DIV", el("DIV", el("DIV", shadow(pwHost)))));
+  const inForm = OE.signInAreaOf(pw, [email, pw], body);
+  assert.equal(inForm, form);
+  assert.ok(OE.composedContains(inForm, email) && OE.composedContains(inForm, pw));
 });
 
 test("a checkout form has no sign-in fields; a sign-in form keeps its password past the limit", () => {
@@ -172,7 +182,7 @@ test("a page's sign-in fields are listed by number, label and kind, never by wha
   const listing = content.slice(content.indexOf("function refOf"), content.indexOf("// What a step acts on"));
   assert.ok(!listing.includes("look();"), "listing them leaves a look's numbers as they were");
   assert.ok(listing.includes("OE.signInFieldKind(") && listing.includes("OE.pickSignInFields(") && listing.includes("OE.signInAreaOf("));
-  assert.ok(listing.includes('a.tagName !== "FORM"'), "a fieldset outside a form is an area like any box");
+  assert.ok(listing.includes("areas.some((a) => OE.composedContains(a, el))"), "a box with no form: any area holding it, a form around components too");
   assert.ok(!/\.value\b/.test(listing), "never reads a field's value");
   assert.ok(content.includes('if (action === "fields") return { now: { ok: true, url: location.href, ...signInFields() } };'));
   assert.ok(listing.includes("document.hasFocus() ? OE.deepActive(document) : null"), "says where the keyboard really types");

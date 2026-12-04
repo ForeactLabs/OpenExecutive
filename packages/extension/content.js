@@ -368,7 +368,9 @@
     // Its form, or for one outside any form the fields right around it.
     const all = inputs.map((f) => f.el);
     const areas = secrets.map((f) => f.el.form || OE.signInAreaOf(f.el, all, document.body)).filter(Boolean);
-    const inArea = (el) => (el.form ? areas.includes(el.form) : areas.some((a) => a.tagName !== "FORM" && OE.composedContains(a, el)));
+    // A box inside a component has no form (el.form stays null across a
+    // shadow root), so a form around the components is an area like any box.
+    const inArea = (el) => (el.form ? areas.includes(el.form) : areas.some((a) => OE.composedContains(a, el)));
     const picked = OE.pickSignInFields(inputs.filter((f) => inArea(f.el)), MAX_FIELDS);
     const typingIn = document.hasFocus() ? OE.deepActive(document) : null;
     const here = picked.find((f) => f.el === typingIn);
