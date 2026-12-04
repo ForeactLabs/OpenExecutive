@@ -1411,3 +1411,13 @@ test("a tab another run went on to use stays open until that run ends too", asyn
   assert.equal((await bg2.run({ action: "close_run", args: { run: "rC" } }, null)).closed, 0);
   assert.deepEqual(removed2, []);
 });
+
+test("a tab they took out of the Open Executive group is theirs and stays open", async () => {
+  const { bg, wins, removed } = withMaking(fakeBrowser());
+  bg.chrome.tabGroups = { query: async () => [] };
+  await bg.run({ action: "open_tab", args: { window: "own", run: "r1", url: "https://example.com/a" } }, null);
+  await bg.run({ action: "open_tab", args: { window: "own", run: "r1", url: "https://example.com/b" } }, null);
+  for (const t of wins.get(3).tabs) t.groupId = t.id === 90 ? -1 : 7;
+  assert.equal((await bg.run({ action: "close_run", args: { run: "r1" } }, null)).closed, 1);
+  assert.deepEqual(removed, [91]);
+});

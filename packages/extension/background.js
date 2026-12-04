@@ -85,17 +85,32 @@ async function saveTidy(all) {
   await chrome.storage.session.set({ tidyTabs: kept });
 }
 
-// A step came for `key`: it is still in use (and, with `tabId`, opened that tab).
-async function noteStep(key, tabId = null, waits = false) {
-  if (!key) return;
-  const all = await tidyAll();
+// One change to the kept tabs at a time (steps, the alarm and a close can
+// overlap), so none undoes another's.
+let tidyQueue = Promise.resolve();
+function tidyLocked(fn) {
+  const run = tidyQueue.then(fn, fn);
+  tidyQueue = run.catch(() => undefined);
+  return run;
+}
+
+function addStep(all, key, tabId, waits) {
   const entry = all[key] || { tabs: [], last: 0, waits: false };
   delete all[key];
   entry.last = Date.now();
   if (waits) entry.waits = true;
   if (typeof tabId === "number" && !entry.tabs.includes(tabId)) entry.tabs = [...entry.tabs, tabId].slice(-OPENED_MAX);
   all[key] = entry;
-  await saveTidy(all);
+}
+
+// A step came for `key`: it is still in use (and, with `tabId`, opened that tab).
+async function noteStep(key, tabId = null, waits = false) {
+  if (!key) return;
+  await tidyLocked(async () => {
+    const all = await tidyAll();
+    addStep(all, key, tabId, waits);
+    await saveTidy(all);
+  });
 }
 
 // A step went to a page in a tab it opened for another run or chat (the
@@ -103,19 +118,28 @@ async function noteStep(key, tabId = null, waits = false) {
 // until both are done. Never one of the person's own tabs.
 async function shareTab(key, tabId) {
   if (!key || typeof tabId !== "number") return;
-  const all = await tidyAll();
-  if (Object.values(all).some((e) => (e.tabs || []).includes(tabId))) await noteStep(key, tabId);
+  await tidyLocked(async () => {
+    const all = await tidyAll();
+    if (!Object.values(all).some((e) => (e.tabs || []).includes(tabId))) return;
+    addStep(all, key, tabId, false);
+    await saveTidy(all);
+  });
 }
 
 // Close the tabs kept under `key`, and forget it. Never a tab the person is
 // looking at (active in the window they are in), one handed over to them,
 // the pinned Open Executive tab, Google Messages or an Open Executive page.
 async function closeTabsOf(key) {
-  const all = await tidyAll();
-  const entry = all[key];
+  const { entry, all } = await tidyLocked(async () => {
+    const now = await tidyAll();
+    const was = now[key];
+    if (was) {
+      delete now[key];
+      await saveTidy(now);
+    }
+    return { entry: was, all: now };
+  });
   if (!entry) return 0;
-  delete all[key];
-  await saveTidy(all);
   const origins = await connectedOrigins();
   const handed = await handovers();
   const ownId = await ownWindowId();
@@ -126,6 +150,8 @@ async function closeTabsOf(key) {
     if (others.has(id) || handed[id]) continue;
     const tab = await chrome.tabs.get(id).catch(() => null);
     if (!tab || tab.pinned || onMessages(tab.url) || OE.onConnected(tab.url, origins)) continue;
+    // Taken out of its Open Executive group: theirs now.
+    if (chrome.tabGroups && tab.groupId === -1) continue;
     if (tab.active && tab.windowId !== ownId) {
       const win = await chrome.windows.get(tab.windowId).catch(() => null);
       if (win && win.focused && win.state !== "minimized") continue;
