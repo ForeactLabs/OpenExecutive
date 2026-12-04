@@ -318,6 +318,18 @@ class TestTheWideningIsNotAHole:
         assert [person_id for person_id, _ in sent] == [people.principal]
         assert "Nothing on your briefing list" in sent[0][1]
 
+    def test_items_a_teammate_cannot_see_do_not_push_out_one_they_can(self, db, people, monkeypatch):
+        sent = _capture_private_sends(monkeypatch)
+        older = _alert(db, "Wire transfer approval")
+        for n in range(12):
+            _alert(db, f"Wire transfer from contact {n}", topic_tags=[PRIVATE_ALERT_TAG])
+        s = Session(from_web_chat=True, caller_person_id=people.teammate)
+        render_and_trust(s)
+        with _bind(s):
+            found = _find("wire transfer")
+        assert [m["alert_id"] for m in found["matches"]] == [older]
+        assert sent == []
+
     def test_a_steered_query_is_only_echoed_short_in_the_private_message(self, db, people, monkeypatch):
         sent = _capture_private_sends(monkeypatch)
         s = Session(origin_channel="slack", session_id="slack:C123:1700.1", caller_person_id=people.principal)

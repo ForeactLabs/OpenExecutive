@@ -2902,8 +2902,10 @@ async def handle_find_alerts(tool_input: dict[str, Any]) -> str:
     limit = max(1, min(limit, _FIND_ALERTS_MAX_LIMIT))
 
     try:
+        # Over-fetched: what this person may not see is filtered out below,
+        # and must not push out older items they may.
         matches = alert_store.search_alerts(
-            query, limit=limit, exclude_source=_ROSTER_SOURCE,
+            query, limit=_FIND_ALERTS_MAX_LIMIT * 4, exclude_source=_ROSTER_SOURCE,
         )
     except Exception:
         logger.exception("find_alerts: search_alerts failed")
@@ -2934,7 +2936,7 @@ async def handle_find_alerts(tool_input: dict[str, Any]) -> str:
 
         matches = [a for a in matches if not is_private_alert(a)]
     own = own_chat.readers(matches)  # once for the list, not once per card
-    matches = [a for a in matches if visible_alert(a, viewer, own_chat_readers=own)]
+    matches = [a for a in matches if visible_alert(a, viewer, own_chat_readers=own)][:limit]
 
     if asking and asker is not None and not board and not _conversation_is_theirs(session):
         # Others read this conversation (a shared thread or chat, a call, an
