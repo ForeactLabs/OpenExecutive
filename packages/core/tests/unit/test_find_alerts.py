@@ -377,8 +377,8 @@ class TestTheWideningIsNotAHole:
         assert [person_id for person_id, _ in sent] == [people.teammate]
         assert sends_rows_owner == [people.teammate]
 
-    @pytest.mark.parametrize("status", ["held", "suppressed"])
-    def test_a_held_or_repeated_send_says_why_and_names_nothing(self, db, people, monkeypatch, status):
+    def test_a_held_send_says_when_and_names_nothing(self, db, people, monkeypatch):
+        status = "held"
         _capture_private_sends(monkeypatch, status=status)
         _alert(db, "Wire transfer approval")
         s = Session(from_web_chat=True, shared_chat=True, caller_person_id=people.teammate)

@@ -3062,16 +3062,15 @@ async def _send_found_privately(person_id: int, query: str, matches: list[Any]) 
         why = str(outcome.get("reason") or "")
     except (ValueError, TypeError, AttributeError):
         sent, why = None, ""
-    if sent in ("held", "suppressed"):
-        # Saved for later (their quiet hours) or not sent again (the same
-        # message just went): say which, never what it holds.
+    if sent == "held":
+        # Saved for later (their quiet hours): say when, never what it holds.
         return json.dumps({
             "query": query,
             "matches": [],
-            "sent_privately": sent == "held",
+            "sent_privately": True,
             "note": (
                 "Others can read this conversation, so the answer goes to the "
-                f"person asking privately. It was {sent}: {why} Tell them that, "
+                f"person asking privately. It was held: {why} Tell them that, "
                 "and don't name any of it here."
             ),
         })
