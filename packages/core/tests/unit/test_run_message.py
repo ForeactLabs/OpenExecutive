@@ -136,6 +136,7 @@ def test_a_scheduled_run_sends_its_message_not_its_report(
     sent: list[str] = []
 
     conversations: list[str] = []
+    runs: list[str] = []
 
     async def _dm(payload: dict[str, Any]) -> str:
         from openexecutive.alerts import one_card
@@ -144,6 +145,8 @@ def test_a_scheduled_run_sends_its_message_not_its_report(
         # The run's message is the workflow's, so it joins the card its last
         # run left (alerts.one_card).
         conversations.append(one_card.chat_conversation())
+        # ...as this run's, so a later run restates it (one_card.in_run).
+        runs.append(one_card._run.get())
         return "{}"
 
     monkeypatch.setattr("openexecutive.orchestrator.schedule_tools.handle_message_person", _dm)
@@ -155,3 +158,4 @@ def test_a_scheduled_run_sends_its_message_not_its_report(
     assert written[0]["artifact"] == REPORT and written[0]["description"] == "Preps meetings."
     assert sent == expected
     assert conversations == ["message:workflow:meeting_prep"] * len(expected)
+    assert all(runs) and len(set(runs)) <= 1
