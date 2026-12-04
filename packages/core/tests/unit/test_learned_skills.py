@@ -283,9 +283,16 @@ def test_a_turn_that_did_too_little_keeps_nothing(own_turn: None) -> None:
 
 def test_a_turn_that_followed_a_skill_may_update_it(own_turn: None) -> None:
     sid = _save()
-    calls = [(ls.OPEN_TOOL, "{}"), _noted(steps=["Go to Billing then Pay now"], change="Pay moved")]
+    opened = json.dumps({"status": "ok", "skill": "Pay the power bill"})
+    calls = [(ls.OPEN_TOOL, opened), _noted(steps=["Go to Billing then Pay now"], change="Pay moved")]
     assert ls.keep_turn_skills(calls, session=_session(), person_id=1, private=False) == [sid]
     assert ls.changes_for(sid, person_id=1)[0]["note"] == "Pay moved"
+
+
+def test_a_failed_open_does_not_count_as_following_a_skill(own_turn: None) -> None:
+    missing = json.dumps({"status": "not_found", "message": "No skill of this person's by that id."})
+    calls = [(ls.OPEN_TOOL, missing), _noted(name="Look up the office hours")]
+    assert ls.keep_turn_skills(calls, session=_session(), person_id=1, private=False) == []
 
 
 def test_a_skill_from_a_turn_that_read_outside_text_is_marked(own_turn: None) -> None:

@@ -693,9 +693,19 @@ def noted_skills(calls: list[tuple[str, str]]) -> list[dict[str, Any]]:
 
 def _did_the_job(calls: list[tuple[str, str]]) -> bool:
     """Whether the turn did enough to learn from: ``MIN_STEPS`` other tools,
-    or it opened a skill (and so may be updating it)."""
+    or it opened one of the person's skills (and so may be updating it). A
+    failed open (no such skill) does not count."""
     names = [name for name, _ in calls]
-    return OPEN_TOOL in names or sum(1 for n in names if n not in _OWN_TOOLS) >= MIN_STEPS
+    return (any(name == OPEN_TOOL and _opened(result) for name, result in calls)
+            or sum(1 for n in names if n not in _OWN_TOOLS) >= MIN_STEPS)
+
+
+def _opened(result: str) -> bool:
+    try:
+        data = json.loads(result)
+    except (TypeError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get("status") == "ok"
 
 
 def read_outside(state: Any) -> bool:
