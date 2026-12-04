@@ -2995,11 +2995,13 @@ async def _send_found_privately(person_id: int, query: str, matches: list[Any]) 
     for a in matches:
         status = "" if a.status in ("unread", "read") else f" ({a.status})"
         lines.append(f"- {' '.join(str(a.headline or '').split())}{status}")
-    from openexecutive.memory.episodic import BRIEF_DELIVERY_KIND
+    from openexecutive.audit.context import private_rows, rows_for_person
+    from openexecutive.orchestrator.artifact_records import viewer_for_person
 
-    # Like a brief to its reader: the send is no news for the activity feed,
-    # which others read.
-    with recorded_as(BRIEF_DELIVERY_KIND):
+    # The send's audit row is theirs alone (a teammate's own, the principal's
+    # private), which also keeps it off the activity rail others read.
+    theirs = private_rows() if viewer_for_person(person_id).is_principal else rows_for_person(person_id)
+    with theirs:
         # Never the card fallback: a card is read by more people than them.
         result = await message_person({"person_id": person_id, "text": "\n".join(lines)}, alert_fallback=False)
     try:

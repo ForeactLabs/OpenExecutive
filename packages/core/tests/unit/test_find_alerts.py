@@ -29,6 +29,7 @@ import pytest
 from openexecutive.alerts import store as alert_store
 from openexecutive.alerts.models import PRIVATE_ALERT_TAG
 from openexecutive.alerts.store import initialize_db, insert_alert, set_status
+from openexecutive.audit.context import rows_owner, rows_private
 from openexecutive.briefing.context import render_and_trust
 from openexecutive.orchestrator import schedule_tools
 from openexecutive.orchestrator.schedule_tools import (
@@ -113,13 +114,20 @@ def _find(query: str, **kw) -> dict:
     return json.loads(asyncio.run(handle_find_alerts({"query": query, **kw})))
 
 
+sends_rows_owner: list[int | None] = []
+
+
 def _capture_private_sends(monkeypatch: pytest.MonkeyPatch, status: str | None = "sent") -> list[tuple[int, str]]:
     """Stand in for ``message_person``: what was sent privately, to whom."""
     sent: list[tuple[int, str]] = []
+    sends_rows_owner.clear()
 
     async def fake(tool_input: dict, *, alert_fallback: bool = True) -> str:
         # A card fallback is read by more people than the asker.
         assert alert_fallback is False
+        # The send's audit row (and so its activity row) is the asker's alone.
+        assert rows_private() is True
+        sends_rows_owner.append(rows_owner())
         if status is None:
             return json.dumps({"error": "no channel"})
         sent.append((int(tool_input["person_id"]), str(tool_input["text"])))
@@ -291,6 +299,7 @@ class TestTheWideningIsNotAHole:
             assert "error" in _ack(aid, "dismissed")
             assert "error" in _ack(private, "dismissed")
         assert [person_id for person_id, _ in sent] == [people.principal]
+        assert sends_rows_owner == [None]  # the principal's private rows
         assert "Wire transfer approval" in sent[0][1]
         assert "Wire transfer from Acme legal" in sent[0][1]
         assert alert_store.get_alert(aid).status == "read"
@@ -303,6 +312,15 @@ class TestTheWideningIsNotAHole:
             found = _find("wire transfer")
         assert found["matches"] == []
         assert found["sent_privately"] is False
+
+    def test_a_teammates_private_send_is_recorded_as_theirs(self, db, people, monkeypatch):
+        sent = _capture_private_sends(monkeypatch)
+        _alert(db, "Wire transfer approval")
+        s = Session(from_web_chat=True, shared_chat=True, caller_person_id=people.teammate)
+        with _bind(s):
+            assert _find("wire transfer")["sent_privately"] is True
+        assert [person_id for person_id, _ in sent] == [people.teammate]
+        assert sends_rows_owner == [people.teammate]
 
     def test_a_card_in_place_of_a_direct_message_is_no_private_send(self, db, people, monkeypatch):
         _capture_private_sends(monkeypatch, status="alerted")
