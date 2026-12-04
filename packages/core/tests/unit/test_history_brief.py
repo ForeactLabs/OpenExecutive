@@ -106,7 +106,7 @@ def test_due_soon_block_lists_overdue_today_and_soon_with_their_words(roster: Si
     assert 'their words: "the price list goes to Dana on Friday"' in lines[2]
     assert lines[3].startswith(f"- due {(TODAY + timedelta(days=3)).isoformat()}: you asked")
     assert "memo" not in block.text and "venue" not in block.text
-    assert sorted(state for _id, state in block.keys) == [f"asking:{TODAY.isoformat()}", "soon", "today"]
+    assert sorted(state for _id, state in block.keys) == ["ask", "soon", "today"]
 
 
 def test_a_past_due_note_is_asked_about_once(roster: SimpleNamespace) -> None:
@@ -114,44 +114,65 @@ def test_a_past_due_note_is_asked_about_once(roster: SimpleNamespace) -> None:
     _note(roster.owner, "the price list goes to Dana on Friday", due=TODAY)
     first = hb.due_soon_block(roster.owner, TODAY)
     assert "ask the reader if they did it" in first.text
-    assert list(first.asked.values()) == [f"asking:{TODAY.isoformat()}"]
-    # The brief that asked was delivered: the next one leaves it out, and
-    # keeps it as asked while it is still in the window.
-    later = hb.due_soon_block(roster.owner, TODAY, dict(first.asked))
+    assert list(first.asked.values()) == [hb.PENDING]
+    # A delivered brief asked it: the next one leaves it out, and keeps it
+    # as asked while it is still in the window.
+    told = {k: hb.ASKED for k in first.asked}
+    later = hb.due_soon_block(roster.owner, TODAY, told)
     assert "deck" not in later.text and "price list" in later.text
-    assert later.asked == first.asked
-    # The asked note keeps a steady place in the fingerprint, so the day
-    # after the ask isn't news by itself; one not asked yet is news each day.
+    assert later.asked == told
+    # A steady place in the fingerprint, asked or not: the day after the
+    # ask isn't news by itself, and a missed ask never makes every day news.
     assert later.keys == first.keys
-    assert hb.due_soon_block(roster.owner, TODAY + timedelta(days=1)).keys != first.keys
+    deck = next(note_id for note_id, state in first.keys if state == "ask")
+    assert (deck, "ask") in hb.due_soon_block(roster.owner, TODAY + timedelta(days=1), told).keys
 
 
 def test_a_past_due_note_counts_as_asked_only_when_the_brief_asked_it(roster: SimpleNamespace) -> None:
     _note(roster.owner, "I'll walk through the costs with Alex on our daily", due=TODAY - timedelta(days=3))
     block = hb.due_soon_block(roster.owner, TODAY)
-    asked = hb.asked_told(block, {}, f"**Do today** 1. Did you walk Alex through the costs? It was due {_due_words(3)}.")
-    assert asked == block.asked and asked
+    key = next(iter(block.asked))
+    asked = {key: hb.ASKED}
+    pending = {key: hb.PENDING}
+    assert hb.asked_told(block, {}, f"**Do today** 1. Did you walk Alex through the costs? It was due {_due_words(3)}.") == asked
+    assert hb.asked_told(block, {}, "1. Did you walk Alex through the costs?") == asked
     # A busy brief that left it out: still to be asked.
-    assert hb.asked_told(block, {}, "**Do today** 1. Sign the lease.") == {}
+    assert hb.asked_told(block, {}, "**Do today** 1. Sign the lease.") == pending
     # Its words spread over lines that are about other things: not asked.
-    assert hb.asked_told(block, {}, "Costs are up.\nAlex is out on Monday.") == {}
-    weekday = (TODAY - timedelta(days=3)).strftime("%A")
-    assert hb.asked_told(block, {}, f"1. Did you walk Alex through the costs? It was due last {weekday}.") == block.asked
-    # The question without its due date is not taken as this note's.
-    assert hb.asked_told(block, {}, "1. Did you walk Alex through the costs?") == {}
+    assert hb.asked_told(block, {}, "Costs are up.\nAlex is out on Monday?") == pending
     # A line of news sharing its words is not the question.
-    assert hb.asked_told(block, {}, "3. Alex flagged that costs are up 4% this week.") == {}
+    assert hb.asked_told(block, {}, "3. Alex flagged that costs are up 4% this week.") == pending
+    # Shown a second time and still not found: counted as asked anyway, so
+    # it is asked twice at most.
+    assert hb.asked_told(block, pending, "**Do today** 1. Sign the lease.") == asked
     # No block today (notes switched off): what was asked stays asked.
-    assert hb.asked_told(hb.NotesBlock(), dict(block.asked), "Sign the lease.") == block.asked
-    # One asked before stays asked whatever today's brief says.
-    assert hb.asked_told(block, dict(block.asked), "**Do today** 1. Sign the lease.") == block.asked
+    assert hb.asked_told(hb.NotesBlock(), asked, "Sign the lease.") == asked
+
+
+@pytest.mark.parametrize("quote,summary,line", [
+    ("I'll walk through the costs", "Walk Alex through costs.", "1. Did you walk Alex through the costs? It was due last {weekday}."),
+    ("I'll do it tomorrow", "Send Dana the price list.", "1. Did you send Dana the price list? It was due {due}."),
+    ("I'll do it tomorrow", "Do it.", "1. Did you do it? It was due {due}."),
+    ("I'll sort it Monday", "Send Dana the price list.", "1. Did you send Dana the price list?"),
+])
+def test_a_question_worded_from_the_note_counts(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, quote: str, summary: str, line: str,
+) -> None:
+    note = SimpleNamespace(
+        id=5, counterpart="", channel="chat", kind="promised", correction=None, quote=quote,
+        summary=summary, occurred_at="2026-11-01T00:00:00+00:00", due_date=(TODAY - timedelta(days=3)).isoformat(),
+    )
+    monkeypatch.setattr(h, "due_notes", lambda *_a, **_k: [note])
+    block = hb.due_soon_block(roster.owner, TODAY)
+    said = line.format(due=_due_words(3), weekday=(TODAY - timedelta(days=3)).strftime("%A"))
+    assert hb.asked_told(block, {}, said) == {hb.asked_key(5): hb.ASKED}
 
 
 def test_asked_notes_do_not_take_the_places_of_ones_to_show(roster: SimpleNamespace) -> None:
     for i in range(hb.MAX_LINES):
         _note(roster.owner, f"old thing {i} goes out", due=TODAY - timedelta(days=2 + i % 5))
     _note(roster.owner, "the price list goes to Dana", due=TODAY)
-    told = dict(hb.due_soon_block(roster.owner, TODAY).asked)
+    told = {k: hb.ASKED for k in hb.due_soon_block(roster.owner, TODAY).asked}
     assert len(told) == hb.MAX_LINES
     later = hb.due_soon_block(roster.owner, TODAY, told)
     assert "price list" in later.text and "old thing" not in later.text
@@ -165,13 +186,14 @@ def test_asked_notes_do_not_take_the_places_of_ones_to_show(roster: SimpleNamesp
 def test_a_short_promise_asked_as_did_you_counts_as_asked(roster: SimpleNamespace, quote: str, line: str) -> None:
     _note(roster.owner, quote, due=TODAY - timedelta(days=3))
     block = hb.due_soon_block(roster.owner, TODAY)
-    assert hb.asked_told(block, {}, "**Do today**\n" + line.format(due=_due_words(3))) == block.asked != {}
+    said = "**Do today**\n" + line.format(due=_due_words(3))
+    assert set(hb.asked_told(block, {}, said).values()) == {hb.ASKED}
 
 
 def test_an_offer_sharing_a_word_is_not_the_question(roster: SimpleNamespace) -> None:
     _note(roster.owner, "I'll send it Monday", due=TODAY - timedelta(days=3))
     block = hb.due_soon_block(roster.owner, TODAY)
-    assert hb.asked_told(block, {}, "2. Want me to send Sam the renewal draft?") == {}
+    assert set(hb.asked_told(block, {}, "2. Want me to send Sam the renewal draft?").values()) == {hb.PENDING}
 
 
 def test_a_past_due_ask_of_someone_else_is_not_the_readers_to_do(roster: SimpleNamespace) -> None:
@@ -184,9 +206,10 @@ def test_a_past_due_ask_of_someone_else_is_not_the_readers_to_do(roster: SimpleN
 def test_an_asked_note_alone_makes_no_block_and_stays_asked(roster: SimpleNamespace) -> None:
     _note(roster.owner, "the deck goes over Monday", due=TODAY - timedelta(days=3))
     first = hb.due_soon_block(roster.owner, TODAY)
-    later = hb.due_soon_block(roster.owner, TODAY, dict(first.asked))
+    told = {k: hb.ASKED for k in first.asked}
+    later = hb.due_soon_block(roster.owner, TODAY, told)
     assert later.text == "" and later.keys == first.keys
-    assert later.asked == first.asked
+    assert later.asked == told
 
 
 def test_a_note_cannot_open_or_close_a_block(roster: SimpleNamespace) -> None:

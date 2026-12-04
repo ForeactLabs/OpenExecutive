@@ -66,56 +66,86 @@ class NotesBlock:
     text: str = ""
     keys: list[Any] = field(default_factory=list)
     # The past-due notes this block asks about, and those asked before that
-    # are still in its window: kept with what the brief told
+    # are still in its window, by key: ASKED, or PENDING when no delivered
+    # brief has asked it yet. Kept with what the brief told
     # (``briefing.brief_items``) once it is delivered.
     asked: dict[str, str] = field(default_factory=dict)
-    # The words and due date of each note this block asks about for the
-    # first time, by its key: :func:`asked_told` keeps it as asked only when
-    # a question in the delivered brief names both.
-    asking: dict[str, tuple[str, str]] = field(default_factory=dict)
+    # The words a question about each note shown here would use (its quote
+    # and what it was noted as, without "I'll" or its own day) and its due
+    # date, by key, for :func:`asked_told`.
+    asking: dict[str, tuple[str, str, str]] = field(default_factory=dict)
+
+
+ASKED = "asked"
+PENDING = "pending"
+
+
+def _names_day(line: str, due: str) -> bool:
+    """Whether ``line`` gives the date ``due``: "30 Nov", "Nov 30", "30th
+    November", the ISO date or its weekday; a day next to its month, so a
+    list number ("1.") isn't taken for it."""
+    try:
+        day_ = date.fromisoformat(due)
+    except ValueError:
+        return False
+    day, month = str(day_.day), day_.strftime("%b")
+    return due in line or day_.strftime("%A").lower() in line.lower() or re.search(
+        rf"(?<!\d){day}(?:st|nd|rd|th)?\s+(?:of\s+)?{month}|{month}[a-z]*\.?\s+{day}(?!\d)",
+        line, re.IGNORECASE,
+    ) is not None
+
+
+def _content_words(text: str) -> int:
+    return len([w for w in re.findall(r"[a-z][a-z'-]{3,}", text.lower())])
+
+
+def _asked_on(line: str, quote: str, summary: str, due: str) -> bool:
+    """Whether a question ``line`` of the brief is the one about this note:
+    it shares the note's words (its quote, or what it was noted as), and,
+    when those come down to one word or none ("do it", "send it"), it also
+    gives the due date, so an offer ("Want me to send Sam the draft?")
+    isn't taken for it."""
+    from openexecutive.briefing.brief_items import mentioned
+
+    for words in (quote, summary):
+        if _content_words(words) >= 2 and mentioned(words, line):
+            return True
+    if not _names_day(line, due):
+        return False
+    if not any(_content_words(words) for words in (quote, summary)):
+        # Nothing of its own left ("I'll do it tomorrow"): a "Did ...?"
+        # question giving its due date is the one.
+        return re.search(r"\bdid\b", line, re.IGNORECASE) is not None
+    return any(words and mentioned(words, line) for words in (quote, summary))
 
 
 def asked_told(block: NotesBlock, told: dict[str, str] | None, said: str | None) -> dict[str, str]:
-    """The asked keys a delivered brief that ``said`` this leaves behind:
-    those asked before, and the new ones it did ask. A note the brief left
-    out (its word limit, a dropped line) stays to be asked."""
-    from openexecutive.briefing.brief_items import mentioned
+    """The asked keys a delivered brief that ``said`` this leaves behind.
 
+    A note is ASKED once a question line of the brief is about it. One the
+    brief left out (its word limit, a dropped line) is PENDING and shown
+    again next time; after a second delivered brief that showed it, it is
+    ASKED either way, so a question the check can't find is asked twice at
+    most, never every morning."""
     before = told or {}
     if not block.asked and not block.keys:
         # No block today (the notes switch off for a day, nothing due): what
         # was asked stays asked, or turning it back on asks it all again.
         return {k: v for k, v in before.items() if k.startswith(ASKED_PREFIX)}
-    # Within one line of the brief that asks a question: two of a note's
-    # words spread across the brief ("goes", "Monday"), or a line of news
-    # that shares them ("Alex flagged that costs are up"), would drop a note
-    # never asked.
-    # The question gives the day it was due (NOTES_RULE): a short note's one
-    # word ("send") would otherwise match an offer ("Want me to send Sam
-    # the draft?").
     lines = [line for line in (said or "").splitlines() if "?" in line]
+    out: dict[str, str] = {}
+    for key, state in block.asked.items():
+        if state == ASKED or key not in block.asking:
+            out[key] = state
+        elif before.get(key) == PENDING or any(_asked_on(line, *block.asking[key]) for line in lines):
+            out[key] = ASKED
+        else:
+            out[key] = PENDING
+    return out
 
-    def asked_in(line: str, words: str, due: str) -> bool:
-        try:
-            day_ = date.fromisoformat(due)
-        except ValueError:
-            return False
-        # "30 Nov", "Nov 30", "30th November", "2026-11-30": a day next to
-        # its month, so a list number ("1.") isn't taken for it; or its
-        # weekday ("last Friday").
-        day, month = str(day_.day), day_.strftime("%b")
-        names_day = due in line or day_.strftime("%A").lower() in line.lower() or re.search(
-            rf"(?<!\d){day}(?:st|nd|rd|th)?\s+(?:of\s+)?{month}|{month}[a-z]*\.?\s+{day}(?!\d)",
-            line, re.IGNORECASE,
-        ) is not None
-        return names_day and mentioned(words, line)
 
-    return {
-        key: state for key, state in block.asked.items()
-        if key in before or (
-            key in block.asking and any(asked_in(line, *block.asking[key]) for line in lines)
-        )
-    }
+def _strip(text: str | None) -> str:
+    return " ".join(_FIRST_PERSON.sub(" ", text or "").split())
 
 
 def asked_key(note_id: int) -> str:
@@ -209,7 +239,7 @@ def due_soon_block(person_id: int, today: date, told: dict[str, str] | None = No
     ]
     keys: list[Any] = []
     asked: dict[str, str] = {}
-    asking: dict[str, tuple[str, str]] = {}
+    asking: dict[str, tuple[str, str, str]] = {}
     shown = 0
     for note in notes:
         due = str(note.due_date)
@@ -221,22 +251,19 @@ def due_soon_block(person_id: int, today: date, told: dict[str, str] | None = No
             # through the costs on our daily tomorrow", five days on, became
             # today's meeting, then "Ask Rufus whether..." every morning).
             key = asked_key(note.id)
-            if key in told:
-                # Asked before: not shown again, but still in the
-                # fingerprint, so a quiet day after the ask stays quiet.
-                # Its state is the one the brief that asked it had, so the
-                # fingerprint is the same as that brief's.
-                asked[key] = told[key]
-                keys.append((note.id, told[key]))
+            if told.get(key) == ASKED:
+                # Asked before: not shown again, but kept in the fingerprint
+                # with the same steady state, so a quiet day after the ask
+                # stays quiet.
+                asked[key] = ASKED
+                keys.append((note.id, "ask"))
                 continue
             if shown >= MAX_LINES:
                 continue
             words = note.corrected if note.correction else note.quote
-            asking[key] = (" ".join(_FIRST_PERSON.sub(" ", words or "").split()), due)
-            # Not asked yet: news each day until a delivered brief asks it,
-            # so a quiet morning after one that left it out isn't skipped.
-            state = f"asking:{today.isoformat()}"
-            asked[key] = state
+            asking[key] = (_strip(words), _strip(note.summary), due)
+            asked[key] = PENDING
+            state = "ask"
             # What the reader asked of someone else is theirs to do, not
             # the reader's.
             whose = "if it was done" if note.kind == "asked" else "if they did it"
