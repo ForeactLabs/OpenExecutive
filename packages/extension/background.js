@@ -1093,7 +1093,8 @@ const SHARED_HOSTS = [
   "googleusercontent.com", "sharepoint.com", "my.salesforce.com", "force.com", "zendesk.com", "freshdesk.com",
   "readthedocs.io", "gitbook.io", "statuspage.io", "typeform.com", "jotform.com", "hubspotpagebuilder.com",
   "pantheonsite.io", "wpengine.com", "wpenginepowered.com", "azureedge.net", "azurefd.net", "kinsta.cloud",
-  "pythonanywhere.com", "fastly.net", "edgekey.net", "akamaized.net", "b-cdn.net", "netlify.com", "web.core.windows.net",
+  "pythonanywhere.com", "us.com", "eu.org", "hf.space", "streamlit.app", "github.dev", "neocities.org",
+  "trycloudflare.com", "lovable.app", "replit.dev", "fastly.net", "edgekey.net", "akamaized.net", "b-cdn.net", "netlify.com", "web.core.windows.net",
 ];
 
 /** A host's own site: its last two labels, three under a country's
@@ -1111,8 +1112,11 @@ function siteOf(host) {
     return parts.length < keep ? "" : parts.slice(-keep).join(".");
   }
   if (parts.length <= 2) return parts.join(".");
+  // Under a country's ending, a short second label is taken as the
+  // country's own (co.uk, me.uk, ltd.uk, nhs.uk, gob.mx, go.jp, ind.in):
+  // when unsure, two hosts count as two owners, never one.
   const sld = parts[parts.length - 2];
-  const cc = parts[parts.length - 1].length === 2 && ["co", "com", "net", "org", "gov", "ac", "edu", "ne", "or"].includes(sld);
+  const cc = parts[parts.length - 1].length === 2 && sld.length <= 4;
   return parts.slice(cc ? -3 : -2).join(".");
 }
 
@@ -1256,8 +1260,9 @@ async function nameOnPage(tabId, action, args) {
 }
 
 // A page that loads anew numbers its frames anew.
+// (A frame loading inside it, an ad or a sign-in's next step, keeps them.)
 chrome.tabs.onUpdated.addListener((tabId, info) => {
-  if (info.status === "loading") void saveFrameState(tabId, null).catch(() => undefined);
+  if (info.status === "loading" && info.url) void saveFrameState(tabId, null).catch(() => undefined);
 });
 chrome.tabs.onRemoved.addListener((tabId) => {
   void saveFrameState(tabId, null).catch(() => undefined);

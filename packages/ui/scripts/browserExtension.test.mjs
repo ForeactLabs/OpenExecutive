@@ -1498,6 +1498,11 @@ test("a frame inside the page is read and acted on through its own numbers, neve
   assert.notEqual(siteOf("192.168.0.5"), siteOf("10.20.0.5"));
   assert.equal(siteOf("10.20.0.5"), "10.20.0.5");
   assert.notEqual(siteOf("a.wpengine.com"), siteOf("b.wpengine.com"));
+  assert.notEqual(siteOf("victim.me.uk"), siteOf("evil.me.uk"));
+  assert.notEqual(siteOf("trust-a.nhs.uk"), siteOf("trust-b.nhs.uk"));
+  assert.notEqual(siteOf("x.gob.mx"), siteOf("y.gob.mx"));
+  assert.notEqual(siteOf("a.hf.space"), siteOf("b.hf.space"));
+  assert.equal(siteOf("www.example.com"), siteOf("login.example.com"));
   assert.equal(siteOf("disneyworld.disney.go.com"), siteOf("cdn.registerdisney.go.com"));
   assert.equal(siteOf("shop.example.co.uk"), "example.co.uk");
   assert.notEqual(siteOf("a.co.uk"), siteOf("b.co.uk"));
