@@ -464,3 +464,21 @@ def test_saved_and_updated_skills_show_in_memory_changes() -> None:
     after_edit = changes.changes_since(1, principal=True, since=since)
     assert len(after_edit) == 1 and after_edit[0]["can_undo"] is False
     assert changes.changes_since(2, principal=True, since=since) == []
+
+
+def test_an_undo_step_stops_when_a_newer_change_came_in() -> None:
+    sid = _save()
+    first = ls.changes_for(sid, person_id=1)[0]["id"]
+    again = ls.check_skill(_raw(steps=["Go to Billing then Pay now"]))
+    assert again is not None
+    ls.save_skill(1, again, session_id="chat-2")
+    with pytest.raises(ls.ChangedSince):
+        ls.undo_last_change(sid, person_id=1, expected=first)
+    assert ls.get_skill(sid, person_id=1)["steps"] == ["Go to Billing then Pay now"]  # type: ignore[index]
+
+
+def test_the_skill_md_name_never_ends_in_a_hyphen() -> None:
+    md = ls.to_skill_md({"name": "a" * 63 + " bill", "when_to_use": "When asked", "steps": ["Pay it"],
+                         "watch_out": [], "check": ""})
+    name = md.split("\n")[1].removeprefix("name: ")
+    assert len(name) <= 64 and not name.endswith("-")

@@ -407,7 +407,8 @@ def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any],
     return get_skill(skill_id, person_id=person_id, db_path=db_path)
 
 
-def undo_last_change(skill_id: int, *, person_id: int, db_path: Path | None = None) -> dict[str, Any] | None:
+def undo_last_change(skill_id: int, *, person_id: int, expected: int | None = None,
+                     db_path: Path | None = None) -> dict[str, Any] | None:
     """Put one of ``person_id``'s skills back as it was before its latest
     change. Undoing the change that made it removes it. Returns the skill as
     it is now, ``{}`` when it was removed, None when there is nothing to undo."""
@@ -419,6 +420,8 @@ def undo_last_change(skill_id: int, *, person_id: int, db_path: Path | None = No
         ).fetchone()
         if last is None:
             return None
+        if expected is not None and int(last["id"]) != int(expected):
+            raise ChangedSince(skill_id)
         if last["before"] is None:
             conn.execute(f"DELETE FROM {TABLE} WHERE id = ? AND person_id = ?",  # noqa: S608
                          (int(skill_id), int(person_id)))
@@ -482,12 +485,14 @@ def undo_chat_changes(skill_id: int, *, person_id: int, back_to: int,
     never undoes someone else's change. Returns as ``undo_last_change``."""
     conn = _connect(db_path)
     try:
-        count = len(_chat_changes(conn, skill_id, person_id, back_to))
+        ids = [int(r["id"]) for r in _chat_changes(conn, skill_id, person_id, back_to)]
     finally:
         conn.close()
     result: dict[str, Any] | None = None
-    for _ in range(count):
-        result = undo_last_change(skill_id, person_id=person_id, db_path=db_path)
+    # Newest first, each only while it is still the newest: a change made
+    # elsewhere in the meantime stops it (ChangedSince) rather than being undone.
+    for change_id in reversed(ids):
+        result = undo_last_change(skill_id, person_id=person_id, expected=change_id, db_path=db_path)
         if not result:
             break
     return result
@@ -587,7 +592,7 @@ def render_skill(skill: dict[str, Any]) -> str:
 
 
 def _slug(name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", name.casefold()).strip("-")[:64] or "skill"
+    return re.sub(r"[^a-z0-9]+", "-", name.casefold())[:64].strip("-") or "skill"
 
 
 def to_skill_md(skill: dict[str, Any]) -> str:
