@@ -241,8 +241,10 @@
     }
     if (el.labels && el.labels.length) return Array.from(el.labels).map((l) => l.innerText).join(" ");
     // A box inside a component: the component often carries the label. The
-    // box's own placeholder comes first, as one component may hold several boxes.
-    const host = el.getRootNode && el.getRootNode().host;
+    // box's own placeholder comes first, as one component may hold several
+    // boxes; a button in a component keeps its own text.
+    const box = el.tagName === "INPUT" || el.tagName === "TEXTAREA";
+    const host = box && el.getRootNode && el.getRootNode().host;
     const hostLabel = host && (host.getAttribute("label") || host.getAttribute("aria-label"));
     return (
       el.getAttribute("placeholder") ||

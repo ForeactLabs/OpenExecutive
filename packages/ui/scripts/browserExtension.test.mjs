@@ -201,6 +201,7 @@ test("a page's sign-in fields are listed by number, label and kind, never by wha
   assert.ok(content.includes("el.getRootNode()?.getElementById?.(id) || document.getElementById(id)"), "a label inside the component names its box");
   const naming = content.slice(content.indexOf("function labelOf"), content.indexOf("function nameOf"));
   assert.ok(naming.indexOf('el.getAttribute("placeholder")') < naming.indexOf("hostLabel ||"), "a box's own placeholder before its component's label, as one component may hold several boxes");
+  assert.ok(naming.includes('const host = box && el.getRootNode'), "only a box takes its component's label; a button keeps its own text");
   const background = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
   assert.ok(background.includes('const SHOWS = new Set(["look", "scroll", "point", "fields"]);'), "listing them changes nothing on the page");
 });
