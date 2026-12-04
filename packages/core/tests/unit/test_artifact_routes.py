@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import json
+import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -733,6 +734,10 @@ def test_a_private_brief_is_the_principals_to_read_and_nobody_elses(db: Path) ->
     listed = {a.id for a in artifact_records.list_artifacts(50, viewer=PRINCIPAL)}
     assert {"run:run-brief", "run:run-old"} <= listed
 
+    # The principal's search reads the text they see, not the stand-in.
+    found = {a.id for a in artifact_records.list_artifacts(50, viewer=PRINCIPAL, search="sign")}
+    assert found == {"run:run-brief"}
+
     with pytest.raises(artifact_records.ArtifactNotFound):
         artifact_records.load_artifact("run:run-brief", viewer=teammate)
     assert not {a.id for a in artifact_records.list_artifacts(50, viewer=teammate)} & listed
@@ -748,6 +753,16 @@ def test_only_a_private_run_keeps_a_private_copy(db: Path) -> None:
     assert wf_persistence.private_artifact("run-c", db_path=db) == "text"
     wf_persistence.delete_run("run-c", db_path=db)
     assert wf_persistence.private_artifact("run-c", db_path=db) is None
+
+
+def test_keeping_the_private_copy_never_stops_the_run(
+    db: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _fail(*a: Any, **kw: Any) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(wf_persistence, "initialize_runs_db", _fail)
+    wf_persistence.keep_private_artifact("run-d", "text", private_to_principal=True, db_path=db)
 
 
 async def test_the_documents_page_opens_a_private_brief_as_its_text(db: Path) -> None:

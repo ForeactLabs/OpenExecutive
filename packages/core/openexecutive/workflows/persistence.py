@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import sqlite3
 import uuid
 from collections.abc import Collection
@@ -60,6 +61,8 @@ from typing import Any, Literal
 
 from openexecutive.memory.episodic import DB_PATH, _get_conn
 from openexecutive.utils.text_search import words_clause
+
+logger = logging.getLogger(__name__)
 
 
 def _resolve(db_path: Path | None) -> Path:
@@ -195,16 +198,20 @@ def keep_private_artifact(
     """Keep the full text of a run that drew on what is private to the
     principal, for the principal's own view (``private_artifact``): the shared
     history holds ``PRIVATE_RUN_ARTIFACT`` in its place. Nothing for any
-    other run."""
+    other run. Never raises: a copy for the Documents page never stops the
+    run's delivery."""
     if not (private_to_principal and artifact):
         return
-    initialize_runs_db(db_path)
-    with _get_conn(_resolve(db_path)) as conn:
-        conn.execute(
-            "INSERT INTO private_run_artifacts (run_id, artifact) VALUES (?, ?) "
-            "ON CONFLICT(run_id) DO UPDATE SET artifact = excluded.artifact",
-            (run_id, artifact),
-        )
+    try:
+        initialize_runs_db(db_path)
+        with _get_conn(_resolve(db_path)) as conn:
+            conn.execute(
+                "INSERT INTO private_run_artifacts (run_id, artifact) VALUES (?, ?) "
+                "ON CONFLICT(run_id) DO UPDATE SET artifact = excluded.artifact",
+                (run_id, artifact),
+            )
+    except Exception:
+        logger.exception("workflow run %s: its private copy wasn't kept", run_id)
 
 
 def private_artifact(run_id: str, db_path: Path | None = None) -> str | None:
@@ -394,8 +401,15 @@ def list_artifact_runs(
     exclude_clause = (
         f"AND workflow_name NOT IN ({', '.join('?' * len(excluded))}) " if excluded else ""
     )
+    # The principal searches the text they see: a private run's kept text.
+    text = (
+        "COALESCE((SELECT p.artifact FROM private_run_artifacts p "
+        "WHERE p.run_id = workflow_runs.run_id), artifact)"
+        if private_too
+        else "artifact"
+    )
     search_clause, search_params = words_clause(
-        ("title", "REPLACE(workflow_name, '_', ' ')", "artifact"), search
+        ("title", "REPLACE(workflow_name, '_', ' ')", text), search
     )
     private_clause = "" if private_too else "AND artifact != ? "
     private_params: tuple[str, ...] = () if private_too else (PRIVATE_RUN_ARTIFACT,)
