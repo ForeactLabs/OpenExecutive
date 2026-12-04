@@ -191,11 +191,13 @@ function Notes({ item }: { item: PersonMemory }) {
     if (el.scrollHeight - el.scrollTop - el.clientHeight < NOTES_SCROLL_SLACK_PX) void load(nextPage);
   };
 
-  // A page too short to scroll can never fire onScroll: keep filling until it can.
+  // A page too short to scroll can never fire onScroll: keep filling until it
+  // can. A pane with no height is hidden (a closed fold on Memory): it isn't
+  // short, so it doesn't fetch page after page nobody sees.
   useEffect(() => {
     const el = paneRef.current;
     if (!el || nextPage === null || !hasMore || loading || failed) return;
-    if (el.scrollHeight <= el.clientHeight) void load(nextPage);
+    if (el.clientHeight > 0 && el.scrollHeight <= el.clientHeight) void load(nextPage);
   }, [notes, nextPage, hasMore, loading, failed, load]);
 
   const total = Math.max(item.conclusion_count - removed, 0);

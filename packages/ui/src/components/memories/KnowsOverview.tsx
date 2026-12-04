@@ -174,6 +174,8 @@ export default function KnowsOverview({ pulse, lastVisit }: { pulse: PulseData; 
   const [allCompany, setAllCompany] = useState(false);
   const [allLessons, setAllLessons] = useState(false);
   const folds = useFolds(FOLDS_KEY);
+  // Whether About you is folded: not when what you said couldn't be read.
+  const [aboutYouFolded, setAboutYouFolded] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
@@ -297,7 +299,9 @@ export default function KnowsOverview({ pulse, lastVisit }: { pulse: PulseData; 
 
   // The folds on the page now: a list that isn't offered to this person
   // (null) has none, so "Close all" only counts what can be seen.
-  const shownFolds = KNOWS_FOLDS.filter((id) => (id === "learned" ? lessons !== null : id === "skills" ? skills !== null : true));
+  const shownFolds = KNOWS_FOLDS.filter((id) =>
+    id === "about-you" ? aboutYouFolded : id === "learned" ? lessons !== null : id === "skills" ? skills !== null : true,
+  );
 
   const chip = (id: Source | "all", label: string, n: number) => (
     <button
@@ -354,7 +358,13 @@ export default function KnowsOverview({ pulse, lastVisit }: { pulse: PulseData; 
         </button>
       </div>
 
-      <AboutYouBlock fold={{ open: folds.isOpen("about-you"), onToggle: () => folds.toggle("about-you") }} />
+      <AboutYouBlock
+        fold={{
+          open: folds.isOpen("about-you"),
+          onToggle: () => folds.toggle("about-you"),
+          onFolded: setAboutYouFolded,
+        }}
+      />
 
       <FoldCard
         icon="building"
@@ -527,7 +537,12 @@ export default function KnowsOverview({ pulse, lastVisit }: { pulse: PulseData; 
 /** About you: what it learned from talking with you, with what you said
  *  under it in the same card. The caller's own, so anyone on the team may
  *  be shown this block. */
-export function AboutYouBlock({ fold }: { fold?: { open: boolean; onToggle: () => void } } = {}) {
+export function AboutYouBlock({
+  fold,
+}: {
+  /** onFolded hears whether it ended up folded, so "Close all" counts it only then. */
+  fold?: { open: boolean; onToggle: () => void; onFolded?: (folded: boolean) => void };
+} = {}) {
   const [notes, setNotes] = useState<HistoryNote[] | null | undefined>(undefined);
   useEffect(() => {
     let cancelled = false;
@@ -546,6 +561,10 @@ export function AboutYouBlock({ fold }: { fold?: { open: boolean; onToggle: () =
   // show at all, so it isn't folded behind a line that would open empty, and
   // keeps its own title and frame.
   const folded = foldsAboutYou(fold !== undefined, notes);
+  const onFolded = fold?.onFolded;
+  useEffect(() => {
+    onFolded?.(folded);
+  }, [onFolded, folded]);
   const card = (
     <AboutYouCard
       title="About you"
