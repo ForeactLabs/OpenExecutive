@@ -1466,7 +1466,9 @@ test("a frame inside the page is read and acted on through its own numbers, neve
   assert.equal(one([{ focused: false }, { focused: true }])([0, 1]), 1);
   assert.equal(one([{ focused: true }, { focused: true }])([0, 1]), -1);
   assert.equal(one([{ focused: false }, { focused: false }])([0, 1]), -1);
-  assert.equal(one([])([4]), 4);
+  const asked4 = [];
+  asked4[4] = { focused: false };
+  assert.equal(one(asked4)([4], true), 4);
   // …else only one frame that has focus with its cursor on a box, never a pick among several.
   assert.ok(focusFn.includes("a && a.focused === true && a.on_frame !== true") && focusFn.includes("focused.length === 1"));
   assert.ok(background.includes("await focusedFrame(tabId, out.frame_src)") && background.includes("await focusedFrame(tabId, top.frame_src)"));
@@ -1569,6 +1571,10 @@ test("a screenshot blacks out a frame whose page shows a password, card or code 
   const all = plain(box.frameMasks([frame("https://inner.third.example/x", [code])], [login, ad]));
   assert.equal(all.length, 2);
   assert.equal(plain(box.frameMasks([frame("about:blank", [code])], [login, ad])).length, 2);
+  // A secret box in a frame inside a frame, even of a listed frame's site:
+  // every frame goes black.
+  const nested = { frameId: 4, result: { url: "https://login.shop.example/code", fields: [code], more: false, nested: true } };
+  assert.equal(plain(box.frameMasks([frame("https://login.shop.example/sign-in", [email]), nested], [login, ad])).length, 2);
   // Too many boxes to tell: treated as secret.
   assert.equal(plain(box.frameMasks([frame("https://login.shop.example/a", [], true)], [login, ad])).length, 1);
   // The screenshot waits for the frames' word, and none means no picture.
@@ -1636,4 +1642,18 @@ test("the page's own sign-in frame is read even behind six adverts", async () =>
   const frames = await box.pageFrames(1);
   assert.equal(frames.length, 6);
   assert.equal(frames[0].url, "https://login.shop.example/sign-in");
+});
+
+test("a key goes to a frame matched only by site only when that frame says it has the focus", () => {
+  const background = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
+  const fn = background.slice(background.indexOf("async function focusedFrame("), background.indexOf("async function nameOnPage") > 0 ? background.indexOf("async function nameOnPage") : undefined);
+  assert.ok(fn.includes("if (exact.length) return one(exact, true);"));
+  assert.ok(fn.includes("=== origin(want) ? i : -1)).filter((i) => i >= 0), false)"));
+  const one = new Function("asked", `${fn.slice(fn.indexOf("const one ="), fn.indexOf("const bySrc"))}; return one;`);
+  // One frame at the very address: it, if it answered.
+  assert.equal(one([{ focused: false }])([0], true), 0);
+  assert.equal(one([null])([0], true), -1);
+  // One frame of the same site only: it must say it has the focus.
+  assert.equal(one([{ focused: false }])([0], false), -1);
+  assert.equal(one([{ focused: true }])([0], false), 0);
 });

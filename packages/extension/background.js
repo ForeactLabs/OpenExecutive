@@ -1286,16 +1286,18 @@ async function focusedFrame(tabId, src) {
     }
   };
   // Only one frame may fit: two at the same address are told apart by which
-  // has focus, and still two is no answer.
-  const one = (list) => {
-    if (list.length === 1) return list[0];
+  // has focus, and still two is no answer. Matched only by its site (it went
+  // on to another page since), one frame must also say it has the focus: the
+  // cursor could be in a frame it doesn't read, from the same site.
+  const one = (list, exact) => {
+    if (list.length === 1 && asked[list[0]] && (exact || asked[list[0]].focused === true)) return list[0];
     const focused = list.filter((i) => asked[i] && asked[i].focused === true);
     return focused.length === 1 ? focused[0] : -1;
   };
   const bySrc = (want) => {
     const exact = frames.map((f, i) => (f.url === want ? i : -1)).filter((i) => i >= 0);
-    if (exact.length) return one(exact);
-    return one(frames.map((f, i) => (origin(f.url) && origin(f.url) === origin(want) ? i : -1)).filter((i) => i >= 0));
+    if (exact.length) return one(exact, true);
+    return one(frames.map((f, i) => (origin(f.url) && origin(f.url) === origin(want) ? i : -1)).filter((i) => i >= 0), false);
   };
   let want = String(src || "");
   for (let depth = 0; want && depth < 4; depth += 1) {
@@ -1455,7 +1457,8 @@ async function frameFields(tabId) {
             }
           };
           walk(document);
-          return { url: location.href, fields, more };
+          // A frame inside a frame isn't one of the boxes the page lists.
+          return { url: location.href, fields, more, nested: window.parent !== window.top };
         },
       })
       .catch(() => null),
@@ -1473,7 +1476,7 @@ function frameMasks(frames, boxes) {
   for (const r of frames) {
     const v = r && r.result;
     if (!v || r.frameId === 0) continue;
-    if (v.more || v.fields.some((f) => OE.sensitiveField(f))) secret.add(siteOf(hostOf(v.url)) || "*");
+    if (v.more || v.fields.some((f) => OE.sensitiveField(f))) secret.add(v.nested ? "*" : siteOf(hostOf(v.url)) || "*");
   }
   if (!secret.size) return [];
   const sites = boxes.map((b) => siteOf(hostOf(b.src)));
