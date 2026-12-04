@@ -674,6 +674,20 @@ def test_a_later_run_never_writes_over_a_waiting_question() -> None:
     assert one_card.quiet(_get(blocked_again), card)
 
 
+def test_a_later_run_on_an_opened_question_tells_them() -> None:
+    """The question they opened stays; the FYI joins below it as new text
+    on a card they had looked at, so they are told."""
+    asked = _run(
+        "Vrbo check", "Kissimmee house Vrbo check: renew the booking?",
+        needs="choice", question="Renew it?", choices=["Yes", "No"],
+    )
+    _seen(asked)
+    blocked_again = _run("Vrbo check", "Kissimmee house Vrbo check was blocked again", severity="low")
+    card = _get(asked)
+    assert card.question == "Renew it?" and "Then: " in card.body and card.status == "unread"
+    assert not one_card.quiet(_get(blocked_again), card)
+
+
 def test_a_later_run_keeps_the_graver_severity() -> None:
     first = _run("Vrbo check", "Kissimmee house Vrbo check blocked by a bot page", severity="high")
     _seen(first)

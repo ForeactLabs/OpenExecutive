@@ -498,10 +498,13 @@ def _conn(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path), timeout=30)
     conn.row_factory = sqlite3.Row
     conn.executescript(_CREATE)
-    # Added later: the workflow run a card came from (:func:`in_run`).
-    if "run" not in {str(r["name"]) for r in conn.execute("PRAGMA table_info(card_topics)").fetchall()}:
-        with contextlib.suppress(sqlite3.OperationalError):  # another connection added it first
-            conn.execute("ALTER TABLE card_topics ADD COLUMN run TEXT NOT NULL DEFAULT ''")
+    # Added later: the workflow run a card came from (:func:`in_run`), and
+    # whether a card joined one its reader hadn't opened (:func:`quiet`).
+    columns = {str(r["name"]) for r in conn.execute("PRAGMA table_info(card_topics)").fetchall()}
+    for column, kind in (("run", "TEXT NOT NULL DEFAULT ''"), ("joined_unopened", "INTEGER NOT NULL DEFAULT 0")):
+        if column not in columns:
+            with contextlib.suppress(sqlite3.OperationalError):  # another connection added it first
+                conn.execute(f"ALTER TABLE card_topics ADD COLUMN {column} {kind}")
     return conn
 
 
@@ -576,6 +579,8 @@ def _join(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
     severity = max(
         (str(survivor["severity"]), str(joining["severity"])), key=lambda sev: SEVERITY_RANK.get(sev, 0),
     )
+    if into.status == "unread":
+        conn.execute("UPDATE card_topics SET joined_unopened = 1 WHERE alert_id = ?", (card.id,))
     # Text the reader hasn't seen makes an opened card new again. Holding
     # more than its own step, its button no longer names just one.
     conn.execute(
@@ -653,11 +658,12 @@ def _restate(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
 
 
 def quiet(joined: Any, survivor: Any, *, db_path: Path | None = None) -> bool:
-    """Whether ``joined`` is a workflow's later run that restated the card an
-    earlier run made (``survivor``, already seen: :func:`_restate`): it shows
-    there as new without telling the person again. A run added below as
-    "Then:" (its card not yet seen), or one that asks something, is told.
-    Never raises."""
+    """Whether ``joined``, a workflow's later run on the same matter, shows
+    on the card an earlier run made (``survivor``) without telling the
+    person again: it restated the card they had seen (:func:`_restate`), or
+    joined as "Then:" a card they haven't opened since they were told about
+    it. A run that asks something, or that adds to a card they had opened,
+    is told. Never raises."""
     from openexecutive.alerts import store
 
     if str(getattr(joined, "needs", "") or "") in ("answer", "choice"):
@@ -666,7 +672,7 @@ def quiet(joined: Any, survivor: Any, *, db_path: Path | None = None) -> bool:
         with contextlib.closing(_conn(store._resolve_db_path(db_path))) as conn:
             rows = {
                 int(r["alert_id"]): r for r in conn.execute(
-                    "SELECT alert_id, thread, run FROM card_topics WHERE alert_id IN (?, ?)",
+                    "SELECT alert_id, thread, run, joined_unopened FROM card_topics WHERE alert_id IN (?, ?)",
                     (joined.id, survivor.id),
                 ).fetchall()
             }
@@ -691,7 +697,7 @@ def quiet(joined: Any, survivor: Any, *, db_path: Path | None = None) -> bool:
     # Not yet opened, so added as "Then:": they were told about this matter
     # when the card came and haven't looked since, so a later run on it
     # (overnight, hourly) waits there for them without telling them again.
-    return bool(earlier) and str(getattr(survivor, "status", "") or "") == "unread" and _same_headline(
+    return bool(earlier) and bool(mine["joined_unopened"]) and _same_headline(
         str(joined.headline or ""), str(survivor.headline or ""),
     )
 
