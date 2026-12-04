@@ -262,7 +262,9 @@ def _check_action_tools(step: ActionStepSpec) -> list[str]:
     """Shape rules for an action step's tool allowlist (existence is async —
     see ``tool_catalog.validate_tools_available``)."""
     errors: list[str] = []
-    if not step.tools:
+    # The retired playbook lookups don't count: a step left with only those
+    # would run with no tools at all.
+    if not step.usable_tools:
         errors.append(f"action step {step.id!r} must name at least one tool")
     if len(step.tools) > _MAX_STEP_TOOLS:
         errors.append(f"action step {step.id!r} names too many tools (max {_MAX_STEP_TOOLS})")

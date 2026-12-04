@@ -439,3 +439,17 @@ def test_the_record_is_written_before_a_playbook_goes(
     monkeypatch.setattr(Path, "unlink", stopped)
     assert [p.name for p in rp.move_company_playbooks(company)] == ["board-prep-deck.md"]
     assert not (company / "docs" / f"{rp.RECORD_NAME}.tmp").exists()
+
+
+def test_a_step_with_only_retired_lookups_does_not_save() -> None:
+    from openexecutive.workflows.dynamic_models import validate_definition
+
+    defn = DynamicWorkflowDef.model_validate({
+        "name": "weekly_watch",
+        "title": "Weekly Watch",
+        "steps": [
+            {"kind": "action", "id": "act", "title": "Act", "goal": "Do it.",
+             "tools": ["oe__load_skill"]},
+        ],
+    })
+    assert any("must name at least one tool" in e for e in validate_definition(defn))
