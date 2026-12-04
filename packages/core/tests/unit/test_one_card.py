@@ -741,6 +741,35 @@ def test_another_matter_keeps_its_card(older: str, newer: str) -> None:
 @pytest.mark.parametrize(
     ("older", "newer"),
     [
+        ("Invoice 1042 from Acme overdue", "Invoice 1043 from Acme overdue"),
+        ("Kissimmee house Vrbo check blocked by bot page", "Orlando condo Vrbo check blocked by bot page"),
+        ("Lease renewal signed by Acme tenant", "Lease renewal signed by Beta tenant"),
+        ("Rental watch: invoice 1042 overdue", "Rental watch: invoice 1043 overdue"),
+    ],
+)
+@pytest.mark.parametrize("opened", [True, False])
+def test_a_matter_named_apart_keeps_its_card(older: str, newer: str, opened: bool) -> None:
+    """A name or number only one says ("Acme" / "Beta", "1042" / "1043")
+    is another matter, however many words they share."""
+    first = _run("Rental watch", older)
+    if opened:
+        _seen(first)
+    later = _run("Rental watch", newer)
+    assert _get(first).headline == older and "Then: " not in _get(first).body
+    assert _get(later).superseded_by_alert_id is None
+
+
+def test_a_new_number_on_the_same_matter_tells_them() -> None:
+    first = _run("Vrbo check", "Kissimmee house Vrbo check: payout failed")
+    _seen(first)
+    later = _run("Vrbo check", "Kissimmee house Vrbo check: payout 1200 failed")
+    assert _get(first).headline == "Kissimmee house Vrbo check: payout 1200 failed"
+    assert not one_card.quiet(_get(later), _get(first))
+
+
+@pytest.mark.parametrize(
+    ("older", "newer"),
+    [
         ("Kissimmee house Vrbo check blocked at 3 PM", "Kissimmee house Vrbo check blocked at 4 PM"),
         ("Kissimmee house Vrbo check blocked 3 times in a row", "Kissimmee house Vrbo check blocked 4 times in a row"),
         ("Vrbo check (Kissimmee, Dec 23-26) blocked 3 times", "Vrbo check (Kissimmee, Dec 23-26) blocked 4 times"),

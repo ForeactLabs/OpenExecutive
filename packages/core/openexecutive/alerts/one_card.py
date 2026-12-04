@@ -389,6 +389,19 @@ def _subject_words(text: str, workflow: set[str]) -> set[str]:
     }
 
 
+_CAPITALISED = re.compile(r"[A-Z][a-z]+")
+
+
+def _marks(text: str, words: set[str]) -> set[str]:
+    """The words of ``words`` that name one matter: those with a digit
+    ("Invoice 1042") and, unless the headline capitalises most of its words
+    anyway, those capitalised in it ("Acme", "Kissimmee")."""
+    capitalised = {w.lower() for w in _CAPITALISED.findall(text)} & words
+    if 2 * len(capitalised) > len(words):
+        capitalised = set()
+    return capitalised | {w for w in words if any(c.isdigit() for c in w)}
+
+
 def _dates(text: str) -> set[str]:
     return {n for date in _DATE.findall(text.lower()) for n in _NUMBER.findall(date)}
 
@@ -416,6 +429,13 @@ def _same_headline(headline: str, other_headline: str, *, thread: str = "") -> b
         shared = len(mine & theirs)
         same = shared >= _SAME_SUBJECT_WORDS and shared / max(len(mine), len(theirs)) >= _SAME_SUBJECT
     if not same:
+        return False
+    # Each naming something the other doesn't ("Invoice 1042" / "Invoice
+    # 1043", "Acme tenant" / "Beta tenant") is two matters, however much
+    # else they share. One only adding a name may be the same matter told
+    # more fully, so the ratio above decides that.
+    mine, theirs = _subject_words(headline, workflow), _subject_words(other_headline, workflow)
+    if _marks(headline, mine) - theirs and _marks(other_headline, theirs) - mine:
         return False
     my_dates, their_dates = _dates(headline), _dates(other_headline)
     return not (my_dates and their_dates and my_dates != their_dates)
@@ -700,7 +720,7 @@ def _restate(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
 
 def _note_nothing_new(conn: sqlite3.Connection, card: _Card, into: _Card) -> None:
     """Notes on ``card`` that it says nothing ``into`` didn't: every word
-    of its headline (filler and numbers aside) is already in the card's,
+    of its headline (filler and short counts aside) is already in the card's,
     and it is no graver.
     "Still blocked by a bot page" after "Blocked by a bot page" is nothing
     new; "Backup failed" after "Backup completed" is (:func:`quiet`)."""
@@ -714,7 +734,9 @@ def _note_nothing_new(conn: sqlite3.Connection, card: _Card, into: _Card) -> Non
     if SEVERITY_RANK.get(rows.get(card.id, ""), 0) > SEVERITY_RANK.get(rows.get(into.id, ""), 0):
         return
     workflow = set(_WORD.findall(into.thread.partition(_WORKFLOW)[2].lower()))
-    said = {w for w in _subject_words(card.headline, workflow) if not w.isdigit()}
+    # A number of four digits or more ("Invoice 1043") is a word like any
+    # other; shorter counts ("blocked 4 times") are never subject words.
+    said = _subject_words(card.headline, workflow)
     had = _subject_words(into.headline, workflow)
     # A headline with no words to go by ("All OK") may be the news itself,
     # and one that drops a "not" ("confirmed" after "not confirmed") is.
