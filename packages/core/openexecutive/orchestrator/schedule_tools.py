@@ -2917,6 +2917,12 @@ async def handle_find_alerts(tool_input: dict[str, Any]) -> str:
         # No one on the team is asking (a shared surface, an outside sender):
         # there is no one whose items these are, so privacy hides them all.
         matches = []
+    if not board:
+        # The principal's private items show only where their own board does
+        # (``render_and_trust``: their own conversation, not a shared one).
+        from openexecutive.alerts.models import is_private_alert
+
+        matches = [a for a in matches if not is_private_alert(a)]
     own = own_chat.readers(matches)  # once for the list, not once per card
     matches = [a for a in matches if visible_alert(a, viewer, own_chat_readers=own)]
 

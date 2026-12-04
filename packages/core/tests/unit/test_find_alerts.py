@@ -281,6 +281,20 @@ class TestTheWideningIsNotAHole:
             assert "error" in _ack(aid, "dismissed")
         assert alert_store.get_alert(aid).status == "read"
 
+    @pytest.mark.parametrize("where", ["teammate web", "principal shared thread", "unattended"])
+    def test_a_private_item_shows_only_where_the_principals_board_does(self, db, people, where):
+        aid = _alert(db, "Wire transfer from Acme legal", topic_tags=[PRIVATE_ALERT_TAG])
+        s = {
+            "teammate web": Session(from_web_chat=True, caller_person_id=people.teammate),
+            "principal shared thread": Session(origin_channel="slack", caller_person_id=people.principal),
+            "unattended": Session(from_web_chat=True, caller_person_id=people.principal, unattended=True),
+        }[where]
+        if where == "teammate web":
+            render_and_trust(s)
+        with _bind(s):
+            assert _find("wire transfer")["matches"] == []
+            assert "error" in _ack(aid, "dismissed")
+
     def test_an_unattended_run_with_the_principals_identity_cannot_clear(self, db, people):
         s = Session(from_web_chat=True, caller_person_id=people.principal, unattended=True)
         s.principal_board_shown = True
