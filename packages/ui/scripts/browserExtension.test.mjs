@@ -1459,7 +1459,7 @@ test("a frame inside the page is read and acted on through its own numbers, neve
   assert.ok(background.includes("const base = slotFor(state, frame) * FRAME_BLOCK;"));
   assert.ok(background.includes("if (!Number.isFinite(n) || n <= FRAME_BLOCK) return null;"));
   // Kept in session storage: the worker may stop between the form and the fill.
-  assert.ok(background.includes('await chrome.storage.session.set({ frames: all });'));
+  assert.ok(background.includes("await chrome.storage.session.set({ [frameKey(tabId)]: state });"), "one key per tab");
   assert.ok(!/const frame(Refs|Focus) = new Map\(\)/.test(background));
   // Frames are read all at once, within one deadline each, not one after another.
   assert.ok(background.includes("const got = await Promise.all(asked);"));
@@ -1472,6 +1472,10 @@ test("a frame inside the page is read and acted on through its own numbers, neve
   assert.notEqual(siteOf("x.s3.amazonaws.com"), siteOf("y.s3.amazonaws.com"));
   assert.equal(siteOf("login.myapp.github.io"), siteOf("myapp.github.io"));
   assert.equal(siteOf("github.io"), "");
+  // An address is only ever the very same address.
+  assert.notEqual(siteOf("192.168.0.5"), siteOf("10.20.0.5"));
+  assert.equal(siteOf("10.20.0.5"), "10.20.0.5");
+  assert.notEqual(siteOf("a.wpengine.com"), siteOf("b.wpengine.com"));
   assert.equal(siteOf("disneyworld.disney.go.com"), siteOf("cdn.registerdisney.go.com"));
   assert.equal(siteOf("shop.example.co.uk"), "example.co.uk");
   assert.notEqual(siteOf("a.co.uk"), siteOf("b.co.uk"));

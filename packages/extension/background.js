@@ -998,18 +998,18 @@ const MAX_FRAME_TEXT = 6000;
 // { [tabId]: { frames: { [frameId]: { slot, url } } } }.
 const FRAME_BLOCK = 1000;
 
+// One key per tab, so two tabs' steps never write over each other's.
+const frameKey = (tabId) => `frames:${tabId}`;
+
 async function frameState(tabId) {
-  const { frames: all } = await chrome.storage.session.get("frames");
-  const one = all && typeof all === "object" ? all[tabId] : null;
+  const key = frameKey(tabId);
+  const one = (await chrome.storage.session.get(key))[key];
   return one && typeof one === "object" ? { frames: one.frames || {} } : { frames: {} };
 }
 
 async function saveFrameState(tabId, state) {
-  const { frames: saved } = await chrome.storage.session.get("frames");
-  const all = saved && typeof saved === "object" ? saved : {};
-  if (state) all[tabId] = state;
-  else delete all[tabId];
-  await chrome.storage.session.set({ frames: all });
+  if (state) await chrome.storage.session.set({ [frameKey(tabId)]: state });
+  else await chrome.storage.session.remove(frameKey(tabId));
 }
 
 /** A frame's block on the page: the one it had, else the next free one. */
@@ -1089,6 +1089,8 @@ const SHARED_HOSTS = [
   "digitaloceanspaces.com", "ngrok.io", "ngrok-free.app", "ngrok.app", "loca.lt", "translate.goog",
   "googleusercontent.com", "sharepoint.com", "my.salesforce.com", "force.com", "zendesk.com", "freshdesk.com",
   "readthedocs.io", "gitbook.io", "statuspage.io", "typeform.com", "jotform.com", "hubspotpagebuilder.com",
+  "pantheonsite.io", "wpengine.com", "wpenginepowered.com", "azureedge.net", "azurefd.net", "kinsta.cloud",
+  "pythonanywhere.com", "fastly.net", "edgekey.net", "akamaized.net", "b-cdn.net", "netlify.com", "web.core.windows.net",
 ];
 
 /** A host's own site: its last two labels, three under a country's
@@ -1097,6 +1099,8 @@ const SHARED_HOSTS = [
  * anyone gets a subdomain ("myapp.github.io"). */
 function siteOf(host) {
   const h = String(host || "").toLowerCase().replace(/\.$/, "");
+  // An address, not a name (192.168.0.5, [::1]): only the very same one.
+  if (h.includes(":") || /^[0-9.]+$/.test(h)) return h;
   const parts = h.split(".").filter(Boolean);
   const shared = SHARED_HOSTS.filter((x) => h === x || h.endsWith(`.${x}`)).sort((a, b) => b.length - a.length)[0];
   if (shared) {
