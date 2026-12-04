@@ -1031,13 +1031,9 @@ async function handOver(args, relayTab, own, side, origins, chat = "") {
   }
   if (OE.blockedUrl(tab.url)) return { ok: false, error: "That page can't be used by the extension." };
   // In front of them (a workflow's own window, un-minimized, focused),
-  // unless the chat asks it (`front: false`): there they fill the page's
-  // sign-in form in the chat (`fill`), and bring the page up themselves only
-  // if they want to (`show`). The page is still the one showing in its own
-  // window, for a look, but never made the tab in front of them in the
-  // window they are typing in.
+  // unless the chat they are in asks it (`front: false`): the page stays where
+  // it is, and the chat's ask brings it up when they want (hand_over_show).
   if (args.front !== false) await bringUp(tab);
-  else if (!(await chrome.windows.get(tab.windowId)).focused) await chrome.tabs.update(tab.id, { active: true });
   const form = await sendToPage(tab.id, { type: "signin" }).catch(() => null);
   const all = await handovers();
   all[tab.id] = {
@@ -1060,43 +1056,50 @@ async function bringUp(tab) {
   await chrome.windows.update(tab.windowId, { focused: true });
 }
 
-// The tab a hand-over (by its id) is open in, or null.
-async function handoverTab(id) {
-  const key = String(id || "").slice(0, 64);
-  if (!/^[0-9a-f]{8,64}$/.test(key)) return null;
+// A page handed over in a chat, brought up in front of them when they ask
+// ("Open it in my browser" on the chat's ask), by its hand-over's id.
+async function showHandover(args, origins) {
+  const id = String(args.id || "").slice(0, 64);
   const all = await handovers();
-  const tabId = Object.keys(all).find((k) => all[k].id === key);
-  if (tabId === undefined) return null;
-  return await chrome.tabs.get(Number(tabId)).catch(() => null);
+  const tabId = Number(Object.keys(all).find((t) => all[t] && all[t].id === id));
+  if (!id || !Number.isInteger(tabId)) return { ok: false, error: "That one already finished." };
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab) return { ok: false, error: "That page was closed." };
+  if (OE.onConnected(tab.url, origins) || OE.blockedUrl(tab.url)) {
+    return { ok: false, error: "That page can't be used by the extension." };
+  }
+  await bringUp(tab);
+  return { ok: true, done: true };
 }
 
-// A hand-over's page, from the chat that asks it: its sign-in fields (never
-// what is in them), what the person typed in the chat's form put in them
-// (only while the page is still on the site that form showed), or the page
-// brought up in front of them.
-async function forHandover(action, args) {
-  const tab = await handoverTab(args.id);
-  if (!tab) return { ok: false, error: "That's already finished." };
-  if (OE.blockedUrl(tab.url)) return { ok: false, error: "That page can't be used by the extension." };
-  if (action === "show") {
-    await bringUp(tab);
-    return { ok: true, done: true };
+// The chat's sign-in form for a page handed over to them: the sign-in boxes
+// of the page it was handed over on (by its hand-over's id), and what they
+// typed in that form into them. Only on that tab, while the hand-over is
+// open, and only on the site the form showed.
+async function handoverForm(action, args, origins, late = { on: false }) {
+  const id = String(args.id || "").slice(0, 64);
+  const all = await handovers();
+  const tabId = Number(Object.keys(all).find((t) => all[t] && all[t].id === id));
+  if (!id || !Number.isInteger(tabId)) return { ok: false, error: "That sign-in already finished." };
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab) return { ok: false, error: "That page was closed." };
+  if (OE.onConnected(tab.url, origins) || OE.blockedUrl(tab.url)) {
+    return { ok: false, error: "That page can't be used by the extension." };
   }
-  if (action === "fields") {
+  if (action === "signin_fields") {
     const out = await sendToPage(tab.id, { type: "act", action: "fields", args: {} }).catch(() => null);
-    if (!out || !out.ok) return { ok: false, error: "The page didn't answer." };
-    return { ok: true, url: tab.url, fields: out.fields || [] };
+    return out && typeof out === "object" ? out : { ok: false, error: "The page didn't answer." };
   }
-  // The exact origin the form showed (scheme, host and port): an http page
-  // on the same host, or a page that moved on, gets nothing.
-  const site = String(args.site || "");
-  const origin = OE.originOf(tab.url);
-  if (!site || !origin || origin !== site) return { ok: false, error: "The page moved to another site. Open it in Chrome to see it." };
-  const fields = Array.isArray(args.fields) ? args.fields.slice(0, 6) : [];
-  // Only a page script already there: never one put in a page that loaded since.
-  const out = await chrome.tabs.sendMessage(tab.id, { type: "fill", site, fields, submit: args.submit !== false }).catch(() => null);
-  if (!out || typeof out !== "object") return { ok: false, error: "The page didn't answer. Open it in Chrome to see it." };
-  return out;
+  const site = String(args.site || "").toLowerCase().replace(/^www\./, "");
+  if (!OE.sameSite(tab.url, site)) return { ok: false, error: "The page moved to another site. Look at it again." };
+  await shotsRestored;
+  forgetShot(tab.id);
+  // Answered "didn't finish" already: the form said so, so nothing is typed late.
+  if (late.on) return { ok: false, error: "Too late." };
+  // Typed by the person, so not held as the Executive's typing on a mail site.
+  const fill = { fields: Array.isArray(args.fields) ? args.fields : [], site, submit: args.submit === true, send_ok: true };
+  const out = await sendToPage(tab.id, { type: "act", action: "fill", args: fill }).catch(() => null);
+  return out && typeof out === "object" ? out : { ok: false, error: "The page didn't answer." };
 }
 
 // Done or Stop: the bar comes down and the Open Executive site hears it,
@@ -1181,7 +1184,8 @@ async function run(step, relayTab, late = { on: false }) {
   const NO_PAGE = "Nothing is open in its own window yet. Open a page first (browser_open_tab).";
   if (action === "hand_over") return await handOver(args, relayTab, own, side, origins, chat);
   if (action === "hand_over_end") return await endHandover(String(args.id || ""));
-  if (action === "fields" || action === "fill" || action === "show") return await forHandover(action, args);
+  if (action === "signin_fields" || action === "signin_fill") return await handoverForm(action, args, origins, late);
+  if (action === "hand_over_show") return await showHandover(args, origins);
   if (action === "tabs") {
     const tab = await targetTab(own, side, chat);
     // From a chat: every window, so a page it opened (or one they point to)
@@ -1355,6 +1359,9 @@ async function run(step, relayTab, late = { on: false }) {
       return stop;
     }
   }
+  // Typing into the page's sign-in boxes comes only through handoverForm
+  // (the person's own chat form), never as one of the Executive's steps.
+  if (action === "fill") return { ok: false, error: "Unknown step." };
   if (action !== "look" && action !== "point" && action !== "fields") {
     // Anything that can move or change the page makes the last screenshot
     // stale: a click on it needs a new look first.

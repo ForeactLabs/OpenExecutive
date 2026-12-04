@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 
-import HandOverSignIn from "@/components/HandOverSignIn";
 import Button from "@/components/ui/Button";
 import { answerHandOver, showHandOver } from "@/lib/api";
 import type { HandOverAsk as Ask } from "@/lib/handOverAsk";
@@ -11,8 +10,7 @@ import type { HandOverAsk as Ask } from "@/lib/handOverAsk";
 // code from your phone), and asks it here with Done and Stop
 // (lib/handOverAsk.ts). The same press as the bar at the top of the page; the
 // Needs you card goes out only if this one goes unanswered. The page stays
-// where it is in their browser: a sign-in form on it is asked right here
-// (HandOverSignIn), and "Open it in my browser" brings it up to do there.
+// where it is in their browser; "Open it in my browser" brings it up.
 export default function HandOverAsk({ ask, onAnswered }: { ask: Ask; onAnswered: () => void }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -39,9 +37,6 @@ export default function HandOverAsk({ ask, onAnswered }: { ask: Ask; onAnswered:
       {ask.detail ? <p className="mt-1 text-sm text-fg-muted">{ask.detail}</p> : null}
       {failed ? <p className="mt-1 text-sm text-fg-muted">That one already finished.</p> : null}
       {showNote ? <p className="mt-1 text-sm text-fg-muted">{showNote}</p> : null}
-      <div className="mt-3">
-        <HandOverSignIn id={ask.id} />
-      </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button variant="primary" onClick={() => void answer("done")} disabled={busy}>
           {ask.doneLabel}

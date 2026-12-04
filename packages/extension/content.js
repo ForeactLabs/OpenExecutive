@@ -364,13 +364,17 @@
       if (el.disabled || el.readOnly || !visible(el)) continue;
       if (!TEXTLIKE.has(String(el.getAttribute("type") || "").toLowerCase())) continue;
       const kind = OE.signInFieldKind(attrs(el));
-      if (kind) inputs.push({ el, kind });
+      const user = /\b(username|webauthn)\b/i.test(el.getAttribute("autocomplete") || "");
+      if (kind) inputs.push({ el, kind, user });
     }
     const secrets = inputs.filter((f) => f.kind === "password" || f.kind === "code");
-    if (!secrets.length) return { fields: [], focused: null };
+    // A sign-in that asks who you are first (the password comes next): its
+    // email, phone or username box stands for the form.
+    const anchors = secrets.length ? secrets : OE.signInAnchor(inputs);
+    if (!anchors.length) return { fields: [], focused: null };
     // Its form, or for one outside any form the fields right around it.
     const all = inputs.map((f) => f.el);
-    const areas = secrets.map((f) => f.el.form || OE.signInAreaOf(f.el, all, document.body)).filter(Boolean);
+    const areas = anchors.map((f) => f.el.form || OE.signInAreaOf(f.el, all, document.body)).filter(Boolean);
     // A box inside a component has no form (el.form stays null across a
     // shadow root), so a form around the components is an area like any box.
     const inArea = (el) => (el.form ? areas.includes(el.form) : areas.some((a) => OE.composedContains(a, el)));
@@ -423,6 +427,65 @@
 
   const GONE = { ok: false, error: "That element isn't on the page any more. Look again." };
 
+  // What the person typed in the chat's sign-in form, into the page's own
+  // sign-in boxes (each matched again by number, label and kind, so a page
+  // that moved on gets nothing), then Enter. Only the person's own form
+  // sends this, never the Executive's steps; what is typed isn't answered back.
+  function fillSignIn(args) {
+    // Checked again here: the tab may have moved to another site since.
+    if (!OE.sameSite(location.href, args.site)) {
+      return { now: { ok: false, error: "The page moved to another site. Look at it again." } };
+    }
+    const given = Array.isArray(args.fields) ? args.fields : [];
+    const pairs = OE.matchSignInFields(given, signInFields().fields, MAX_FIELDS)
+      .map((p) => ({ el: element(p.ref), value: p.value }));
+    // Every box or none: a sign-in is never sent half filled.
+    if (!given.length || given.length > MAX_FIELDS || pairs.length !== given.length || pairs.some((p) => !p.el)) {
+      return { now: { ok: false, error: "The sign-in boxes on the page changed. Look at it again." } };
+    }
+    let last = null;
+    let filled = 0;
+    for (const { el, value } of pairs) {
+      el.focus();
+      setValue(el, value);
+      last = el;
+      filled += 1;
+    }
+    if (!filled) return { now: { ok: false, error: "The sign-in boxes on the page changed. Look at it again." } };
+    const done = { ok: true, done: true, filled };
+    return args.submit === true ? { now: done, after: () => sendForm(last) } : { now: done };
+  }
+
+  // Send what was typed in a sign-in box: Enter for a box its form owns. A box
+  // inside a component often has no form, and Enter does nothing there: the
+  // nearest box around it (a few levels up) with a button that sends it, else
+  // Enter for the component to hear. A button with a written type="submit"
+  // first (a bare <button> counts as submit in HTML, so a "Show password" eye
+  // would too), else one that says it signs in; never one that signs in
+  // another way ("Continue with Google", "Use a passkey") or does something
+  // else ("Show", "Forgot password?", "Back").
+  function sendForm(el) {
+    if (el.form) {
+      pressEnter(el);
+      return;
+    }
+    const other = /\bwith\b|google|apple|microsoft|facebook|passkey|sso|single sign|show|hide|forgot|reset|back|cancel/i;
+    const says = (b) => /sign in|log ?in|continue|next|submit|verify/i.test(labelOf(b)) && !other.test(labelOf(b));
+    const sends = (b) => b.getAttribute("type") === "submit" && !other.test(labelOf(b));
+    const buttons = (box) => OE.deepFind(box, (x) => x.matches("button, input[type=submit], [role=button]") && visible(x), 50);
+    let box = OE.composedParent(el);
+    for (let depth = 0; box && box !== document.body && depth < 6; depth += 1) {
+      const all = buttons(box);
+      const go = all.find(sends) || all.find(says);
+      if (go) {
+        click(go);
+        return;
+      }
+      box = OE.composedParent(box);
+    }
+    pressEnter(el);
+  }
+
   function setValue(el, text) {
     const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
@@ -469,74 +532,13 @@
     el.dispatchEvent(new MouseEvent("click", at));
   }
 
-  // What the person typed in the chat's sign-in form, put in the page's
-  // sign-in fields (only those `signInFields` lists: never a card or bank
-  // field): each answer goes in the listed field with the same number,
-  // label and kind, or else the same label and kind (the page numbered its
-  // fields again). Then, if asked, the form is sent as Enter would.
-  function fillSignIn(given, submit) {
-    const now = signInFields().fields;
-    if (!now.length) return { ok: false, error: "The sign-in fields aren't on the page any more. Open it in Chrome to see it." };
-    const used = new Set();
-    let last = null;
-    let filled = 0;
-    for (const f of given) {
-      if (!f || typeof f !== "object" || typeof f.value !== "string" || !f.value || f.value.length > 300) continue;
-      const same = now.filter((x) => x.kind === f.kind && x.label === f.label && !used.has(x.ref));
-      const hit = same.find((x) => x.ref === f.ref) || same[0];
-      if (!hit) continue;
-      used.add(hit.ref);
-      const el = element(hit.ref);
-      if (!el) continue;
-      el.focus();
-      setValue(el, f.value);
-      last = el;
-      filled += 1;
-    }
-    if (!filled) return { ok: false, error: "The sign-in fields aren't on the page any more. Open it in Chrome to see it." };
-    if (submit && last) {
-      const el = last;
-      setTimeout(() => sendForm(el), 150);
-    }
-    return { ok: true, filled };
-  }
-
-  // A form sent as a person's Enter would: Enter in the box, and for a box
-  // with no form of its own (inside a component), the area's own button.
-  function sendForm(el) {
-    if (el.form) {
-      pressEnter(el);
-      return;
-    }
-    // A box inside a component: the nearest box around it (a few levels up)
-    // with a button that sends it, else Enter for the component to hear.
-    // A submit button first; else one that says it signs in, never one
-    // that signs in another way ("Continue with Google", "Use a passkey").
-    // A <button> with no type counts as submit in HTML, so only a written
-    // type="submit" does here: a bare one may be a "Show password" eye.
-    const other = /\bwith\b|google|apple|microsoft|facebook|passkey|sso|single sign|show|hide|forgot|reset|back|cancel/i;
-    const says = (b) => /sign in|log ?in|continue|next|submit|verify/i.test(labelOf(b)) && !other.test(labelOf(b));
-    const sends = (b) => b.getAttribute("type") === "submit" && !other.test(labelOf(b));
-    const buttons = (box) => OE.deepFind(box, (x) => x.matches("button, input[type=submit], [role=button]") && visible(x), 50);
-    let box = OE.composedParent(el);
-    for (let depth = 0; box && box !== document.body && depth < 6; depth += 1) {
-      const all = buttons(box);
-      const go = all.find(sends) || all.find(says);
-      if (go) {
-        click(go);
-        return;
-      }
-      box = OE.composedParent(box);
-    }
-    pressEnter(el);
-  }
-
   // Steps that may leave the page answer first, then act: the page may be
   // gone before an answer could be sent.
   function act(msg) {
     const { action, args = {} } = msg;
     if (action === "look") return { now: look() };
     if (action === "fields") return { now: { ok: true, url: location.href, ...signInFields() } };
+    if (action === "fill") return fillSignIn(args);
     if (action === "scroll") {
       if (args.ref != null) {
         const el = element(args.ref);
@@ -823,18 +825,6 @@
       // Only the background asks: whether a sign-in form is on the page.
       if (_sender.id !== chrome.runtime.id || _sender.tab) return false;
       reply({ signIn: hasSignIn() });
-      return false;
-    }
-    if (msg.type === "fill") {
-      // Only the background asks, with what the person typed in the chat's
-      // sign-in form for a hand-over on this page. Never kept or sent back.
-      if (_sender.id !== chrome.runtime.id || _sender.tab) return false;
-      // Checked again here: the page may have moved on since the background looked.
-      if (typeof msg.site !== "string" || location.origin !== msg.site) {
-        reply({ ok: false, error: "The page moved to another site. Open it in Chrome to see it." });
-        return false;
-      }
-      reply(fillSignIn(Array.isArray(msg.fields) ? msg.fields : [], msg.submit !== false));
       return false;
     }
     if (msg.type === "handover_show" || msg.type === "handover_hide") {

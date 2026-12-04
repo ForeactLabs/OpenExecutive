@@ -206,6 +206,62 @@ test("a checkout form has no sign-in fields; a sign-in form keeps its password p
   assert.deepEqual(Array.from(OE.pickSignInFields([{ n: 1, kind: "email" }, { n: 2, kind: "password" }], 6), (f) => f.n), [1, 2]);
 });
 
+test("a sign-in that asks for the email first is asked for its email, then its password", () => {
+  // Vrbo, Google, Microsoft: an email box alone, the password on the next page.
+  assert.deepEqual(Array.from(OE.pickSignInFields([{ n: 1, kind: "email" }], 6), (f) => f.n), [1]);
+  assert.deepEqual(Array.from(OE.pickSignInFields([{ n: 1, kind: "phone" }], 6), (f) => f.n), [1]);
+  assert.deepEqual(Array.from(OE.pickSignInFields([{ n: 1, kind: "text", user: true }], 6), (f) => f.n), [1]);
+  // A box that isn't who you are, or an email among other boxes (a newsletter, a checkout), is no sign-in.
+  assert.equal(OE.pickSignInFields([{ n: 1, kind: "text" }], 6).length, 0);
+  assert.equal(OE.pickSignInFields([{ n: 1, kind: "text" }, { n: 2, kind: "email" }], 6).length, 0);
+  // With no password box, one box stands for the form: the one marked as the
+  // username (not a newsletter box above it), else the first who-you-are box.
+  const anchor = (fields) => Array.from(OE.signInAnchor(fields), (f) => f.n);
+  assert.deepEqual(anchor([{ n: 1, kind: "email" }, { n: 2, kind: "email", user: true }]), [2]);
+  assert.deepEqual(anchor([{ n: 1, kind: "text" }, { n: 2, kind: "email" }, { n: 3, kind: "phone" }]), [2]);
+  assert.deepEqual(anchor([{ n: 1, kind: "text" }]), []);
+  const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
+  assert.ok(content.includes("OE.signInAnchor(inputs)"), "the page picks its box that way");
+});
+
+test("the chat's sign-in form types only on the site it showed, into the boxes it showed", () => {
+  assert.equal(OE.sameSite("https://www.vrbo.com/login", "vrbo.com"), true);
+  assert.equal(OE.sameSite("https://vrbo.com/login", "www.VRBO.com"), true);
+  // The hand-over tab moved on (a redirect): nothing is typed there.
+  assert.equal(OE.sameSite("https://evil.example/login", "vrbo.com"), false);
+  assert.equal(OE.sameSite("https://vrbo.com.evil.example/", "vrbo.com"), false);
+  assert.equal(OE.sameSite("https://vrbo.com/", ""), false);
+  assert.equal(OE.sameSite("not a url", "vrbo.com"), false);
+  const now = [{ ref: 4, kind: "email", label: "Email" }, { ref: 5, kind: "password", label: "Password" }];
+  const match = (given) => Array.from(OE.matchSignInFields(given, now, 6), (m) => `${m.ref}:${m.value}`);
+  assert.deepEqual(match([{ ref: 4, kind: "email", label: "Email", value: "a@b.c" }, { ref: 5, kind: "password", label: "Password", value: "pw" }]), ["4:a@b.c", "5:pw"]);
+  // A box whose kind or label changed gets nothing; neither does an empty or overlong answer.
+  assert.deepEqual(match([{ ref: 5, kind: "password", label: "New password", value: "pw" }]), []);
+  assert.deepEqual(match([{ ref: 4, kind: "text", label: "Email", value: "a@b.c" }]), []);
+  assert.deepEqual(match([{ ref: 4, kind: "email", label: "Email", value: "" }]), []);
+  assert.deepEqual(match([{ ref: 4, kind: "email", label: "Email", value: "x".repeat(301) }]), []);
+  // Each box at most once, and all or none: one box that no longer matches
+  // (the password box re-rendered) and nothing is typed, not even the email.
+  assert.deepEqual(match([{ ref: 4, kind: "email", label: "Email", value: "a" }, { ref: 4, kind: "email", label: "Email", value: "b" }]), []);
+  assert.deepEqual(match([{ ref: 4, kind: "email", label: "Email", value: "a@b.c" }, { ref: 5, kind: "password", label: "Enter your password", value: "pw" }]), []);
+  assert.deepEqual(match([{ ref: 4, kind: "email", label: "Email", value: "a@b.c" }, { ref: 5, kind: "password", label: "Password", value: "" }]), []);
+
+  const background = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
+  const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
+  const form = background.slice(background.indexOf("async function handoverForm"), background.indexOf("async function finishHandover"));
+  assert.ok(/if \(!OE\.sameSite\(tab\.url, site\)\) return/.test(form), "the background checks the tab's site");
+  assert.ok(form.indexOf("OE.sameSite") < form.indexOf('action: "fill"'), "before it sends the fill");
+  const fill = content.slice(content.indexOf("function fillSignIn"), content.indexOf("function setValue"));
+  assert.ok(fill.indexOf("OE.sameSite(location.href, args.site)") >= 0, "the page checks its own site again");
+  assert.ok(fill.indexOf("OE.sameSite") < fill.indexOf("setValue("), "before it types");
+  assert.ok(fill.includes("OE.matchSignInFields("), "and types only into boxes that still match");
+  assert.ok(fill.indexOf("pairs.length !== given.length") >= 0 && fill.indexOf("pairs.length !== given.length") < fill.indexOf("setValue("), "every box or none");
+  // A plain step (the Executive's) can never ask the page to fill.
+  const run = background.slice(background.indexOf("async function run("));
+  const guard = run.indexOf('if (action === "fill") return { ok: false');
+  assert.ok(guard > 0 && guard < run.indexOf('sendToPage(tab.id, { type: "act", action, args })'), "fill is refused before any step reaches the page");
+});
+
 test("a page's sign-in fields are listed by number, label and kind, never by what is in them", () => {
   const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
   const listing = content.slice(content.indexOf("function refOf"), content.indexOf("// What a step acts on"));
@@ -1254,28 +1310,25 @@ test("a click at a point reaches the control inside a page's components", () => 
   assert.ok(content.includes("{ bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, view: window }"));
 });
 
-test("the chat's sign-in form fills only a hand-over's listed sign-in fields, on the site it showed", () => {
-  const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
-  const background = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
-  const fill = content.slice(content.indexOf("function fillSignIn"), content.indexOf("function sendForm"));
-  assert.ok(fill.includes("const now = signInFields().fields;"), "only the fields the page lists as its sign-in");
-  assert.ok(fill.includes("x.kind === f.kind && x.label === f.label"), "same label and kind, the number preferred");
-  assert.ok(!/return \{[^}]*value/.test(fill), "never answers with what was typed");
-  assert.ok(content.includes('if (msg.type === "fill") {'), "only the background asks");
-  const handover = background.slice(background.indexOf("async function forHandover"), background.indexOf("// Done or Stop: the bar comes down"));
-  assert.ok(handover.includes("const tab = await handoverTab(args.id);"), "only on a page that is handed over");
-  assert.ok(handover.includes("if (!site || !origin || origin !== site)"), "only while it is still on the exact origin the form showed");
-  assert.ok(handover.includes('chrome.tabs.sendMessage(tab.id, { type: "fill"'), "never into a page script put in since");
-  assert.ok(content.includes("location.origin !== msg.site"), "the page checks its origin again");
-  assert.ok(background.includes("if (args.front !== false) await bringUp(tab);"), "asked in the chat, the page stays where it is");
-});
-
 test("a sign-in box with no form is sent by its own button, never another way to sign in", () => {
   const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
-  const send = content.slice(content.indexOf("function sendForm"), content.indexOf("// Steps that may leave the page answer first"));
+  const fill = content.slice(content.indexOf("function fillSignIn"), content.indexOf("function sendForm"));
+  assert.ok(fill.includes("after: () => sendForm(last)"), "the chat's fill sends what was typed");
+  const send = content.slice(content.indexOf("function sendForm"), content.indexOf("function setValue"));
+  assert.ok(send.includes("if (el.form) {"), "Enter for a box its form owns");
   assert.ok(send.includes("all.find(sends) || all.find(says)"), "a submit button first");
   assert.ok(send.includes('b.getAttribute("type") === "submit"'), "only a written submit type, not a bare <button>");
   assert.ok(!send.includes('b.type === "submit"'), "a bare <button> (an eye toggle) is not a submit button");
-  assert.ok(send.includes("show|hide|forgot"), "never Show password or Forgot password");
   assert.ok(send.includes("google|apple|microsoft|facebook|passkey"), "never Continue with Google and the like");
+  assert.ok(send.includes("show|hide|forgot"), "never Show password or Forgot password");
+});
+
+test("a hand-over asked in the chat stays in the background until they ask to see it", () => {
+  const bg = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
+  const hand = bg.slice(bg.indexOf("async function handOver("), bg.indexOf("async function bringUp"));
+  assert.ok(hand.includes("if (args.front !== false) await bringUp(tab);"), "asked in the chat, the page stays where it is");
+  assert.ok(!hand.includes("chrome.windows.update"), "nothing else brings it up");
+  const show = bg.slice(bg.indexOf("async function showHandover"), bg.indexOf("async function handoverForm"));
+  assert.ok(show.includes("all[t].id === id") && show.includes("await bringUp(tab);"), "only the tab of that hand-over, by its id");
+  assert.ok(bg.includes('if (action === "hand_over_show") return await showHandover(args, origins);'));
 });

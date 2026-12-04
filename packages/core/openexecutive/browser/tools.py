@@ -804,8 +804,8 @@ async def _hand_over(person_id: int, given: dict[str, Any], window: str | None) 
         args["window"] = window
     if handover.in_chat:
         # Asked in the chat they are typing in: the page stays where it is,
-        # and the chat's ask fills its sign-in form for them or brings it up
-        # when they ask (POST /browser/hand-over/{id}/fill, /show).
+        # and the chat's ask fills its sign-in form or brings it up when they
+        # ask (POST /browser/hand-over/{id}/fill, /show).
         args["front"] = False
     try:
         result = await browser_relay.run(person_id, "hand_over", args)
