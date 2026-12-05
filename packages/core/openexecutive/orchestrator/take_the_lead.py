@@ -51,6 +51,7 @@ activity on Today names what it did (``api.routes.today._build_activity``).
 from __future__ import annotations
 
 import contextlib
+import difflib
 import hashlib
 import json
 import logging
@@ -190,6 +191,91 @@ ACTING_TOOLS: frozenset[str] = frozenset({
 # from their own phone. Approved on their own card, the tap is their OK for
 # that call (``carry_out``), as for an extension's ``card`` tool.
 _OWN_DEVICE_TOOLS = frozenset({"send_text"})
+# Public, for the Executive: steps it never joins on one card.
+OWN_DEVICE_TOOLS = _OWN_DEVICE_TOOLS
+
+
+# How alike two texts of one round to one conversation must read (by their
+# words) to be a draft and its rewrite rather than two texts.
+REWRITE_LIKENESS = 0.6
+
+
+_WORD = re.compile(r"[\w']+")
+
+
+def _rewrites(earlier: str, later: str) -> bool:
+    # Words only: "Sure" and "Sure!" are the same text written twice.
+    a, b = _WORD.findall(earlier.lower()), _WORD.findall(later.lower())
+    return bool(a and b) and difflib.SequenceMatcher(None, a, b).ratio() >= REWRITE_LIKENESS
+
+
+def own_device_slot(
+    tool: str, tool_input: dict[str, Any], *, mcp: bool, step_id: str,
+    seen: dict[str, list[tuple[str, str]]] | None = None,
+) -> str:
+    """Which card a held step of one round goes on, beyond its tool and why
+    it waits: for a step on the person's own device (a text from their
+    phone), the conversation it reaches and when it goes (``at``), so a text
+    is never joined with one to someone else and its card names one person;
+    ``step_id`` when it names no one. "" for any other step. A later text of
+    the round that reads like a rewrite of an earlier one to the same
+    conversation and time shares its slot (``latest_text_only`` keeps the
+    later); any other text gets a slot of its own. ``seen`` carries the
+    round's slots so far, by where they go."""
+    if mcp or tool not in _OWN_DEVICE_TOOLS:
+        return ""
+    conversation_id = str(tool_input.get("conversation_id") or "").strip()
+    to = re.sub(r"[^\d+]", "", str(tool_input.get("to") or ""))
+    if conversation_id:
+        base = f"conversation:{conversation_id}"
+    elif to:
+        base = f"to:{to}"
+    else:
+        return f"step:{step_id}"
+    base = f"{base}|at:{str(tool_input.get('at') or '').strip()}"
+    if seen is None:
+        return base
+    text = str(tool_input.get("text") or "")
+    slots = seen.setdefault(base, [])
+    for i, (slot, last) in enumerate(slots):
+        if _rewrites(last, text):
+            slots[i] = (slot, text)
+            return slot
+    slot = base if not slots else f"{base}#{len(slots)}"
+    slots.append((slot, text))
+    return slot
+
+
+def latest_text_only(tool: str, steps: list[Any], *, mcp: bool) -> list[Any]:
+    """The steps one card holds: for texts from the person's own phone, only
+    the last one asked (texts that share a slot, ``own_device_slot``, are a
+    draft and its rewrite, and the card is for one text, which they can edit
+    and steer); every step for any other tool."""
+    if mcp or tool not in _OWN_DEVICE_TOOLS or len(steps) < 2:
+        return steps
+    return steps[-1:]
+
+
+def replaced_text_result(card_result: str) -> str:
+    """What a text written again later in the same round, to the same
+    conversation, answers: it went nowhere, and the later version is what
+    waits on the card (``latest_text_only``)."""
+    try:
+        card = json.loads(card_result)
+    except (TypeError, ValueError):
+        card = {}
+    if not isinstance(card, dict) or not card.get("decision_instance_id"):
+        return json.dumps({
+            "status": "replaced",
+            "note": "This text did not go: you wrote another text to the same conversation right after it, and "
+            "that later version didn't go or wait on a card either (see its own result).",
+        })
+    where = f" (card {card['decision_instance_id']})"
+    return json.dumps({
+        "status": "replaced",
+        "note": "This text did not go: you wrote another text to the same conversation right after it, and only "
+        f"that later version is on the card{where}. If both were meant to go, say so in the later one's words.",
+    })
 
 
 def on_own_device(tool: str) -> bool:
@@ -702,9 +788,10 @@ def _names_of(addresses: list[str]) -> list[str]:
 
 
 def _team_only(tool: str, tool_input: dict[str, Any]) -> bool:
-    """Whether everyone the action reaches is on the team. Anyone else (a
-    contact, someone unknown) is the principal's to approve: only their
-    approval opens contact egress, and contacts are private to them."""
+    """Whether everyone the action reaches is on the team. ``card_of`` reads
+    it to pick between a People approval-range holder and the owner for a
+    gate hit; it never moves a teammate's own ask off their card
+    (``levels._approver``)."""
     addresses, _ = _targets(tool, tool_input)
     return _all_team([*_EMAIL_RE.findall("\n".join(_strings(tool_input))), *addresses])
 
@@ -2272,6 +2359,12 @@ def summarize(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, quote
             pass
     elif tool == "create_calendar_event" and tool_input.get("title"):
         label = f"Book {tool_input.get('title')}"
+    elif tool == "run_python_job" and isinstance(tool_input.get("sites"), list) and tool_input["sites"]:
+        # Which sites it reaches, always: that is what the card asks about.
+        from openexecutive.workflows import python_job
+
+        sites = [python_job.site_name(x) or str(x)[:60] for x in tool_input["sites"][:python_job.MAX_SITES]]
+        label = f"Run a job that reaches {', '.join(sites)}"
     elif tool == "create_alert":
         # Who it goes to, always: a note can go to a whole department, and
         # the one approving reads that before anything else. Then its
@@ -2310,6 +2403,14 @@ def summarize(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, quote
         label = f"Open {page or 'a page in your browser'}"
         if quote and _own_line(tool_input):
             label = f"{label}: “{_own_line(tool_input)}”"
+    elif tool == "read_web_page":
+        # Reading a page on the server (web_page_tool) says which, like an
+        # open in the browser: the address is where the turn's words would go.
+        from openexecutive.orchestrator.web_page_tool import _address
+
+        url = tool_input.get("url")
+        page = _page_words(_address(url) or url, path=quote)
+        label = f"Read {page or 'a web page'}"
     elif tool in _BROWSER_LABELS:
         # A step in the person's own browser names the site (browser.tools).
         from urllib.parse import urlsplit
@@ -2860,34 +2961,28 @@ def _asker_id() -> int | None:
 
 def _team_asker_id() -> int | None:
     """The owner or teammate whose own turn this is, or None (no one, or
-    someone outside the team). Never raises."""
+    someone outside the team): ``levels.turn_for``. Never raises."""
     try:
-        pid = _asker_id()
-        if pid is None:
-            return None
-        from openexecutive.people.store import get_person
+        from openexecutive.orchestrator import levels
+        from openexecutive.orchestrator.schedule_tools import current_session
 
-        person = get_person(pid)
-        if person is None or person.archived or not (person.is_principal or person.kind == "team"):
-            return None
-        return pid
+        turn = levels.turn_for(current_session.get())
+        return int(turn.person.id) if turn.on_team else None
     except Exception:
         return None
 
 
 def _teammate_asking() -> Any:
     """The teammate (on People, not the owner) whose own turn this is, or
-    None. Never raises."""
+    None: ``levels.turn_for``. Never raises."""
     try:
-        pid = _asker_id()
-        if pid is None:
-            return None
-        from openexecutive.people.store import get_person
+        from openexecutive.orchestrator import levels
+        from openexecutive.orchestrator.schedule_tools import current_session
 
-        person = get_person(pid)
-        if person is None or person.is_principal or person.archived or person.kind != "team" or not person.full_name:
+        turn = levels.turn_for(current_session.get())
+        if turn.who != levels.TEAMMATE or not turn.person.full_name:
             return None
-        return person
+        return turn.person
     except Exception:
         return None
 
@@ -2978,22 +3073,30 @@ def own_device_for(tool: str, tool_input: dict[str, Any], *, card_of: int | None
     that is known) and who it reaches in words (``to_words``). On the card
     of the person whose device it is (``card_of``), a reply also keeps
     which of their kept texts it answers (``replying_to``, ids only: the
-    words are read when the card is shown, and never for anyone else).
-    Empty for any other step. Never raises."""
+    words are read when the card is shown, and never for anyone else) and
+    the latest text it saw (``seen_upto``), so the card shows what came
+    after. Empty for any other step. Never raises."""
     if tool not in _OWN_DEVICE_TOOLS:
         return {}
     try:
-        from openexecutive.orchestrator.text_tools import _actor, recipient_words, replying_to
+        from openexecutive.orchestrator.text_tools import (
+            _actor,
+            recipient_words,
+            replying_to,
+            seen_upto,
+        )
 
         actor, words = _actor(), recipient_words(tool_input)
         own = isinstance(actor, int) and card_of == actor
         answers = replying_to(tool_input) if own else []
+        seen = seen_upto(tool_input) if own else None
     except Exception:
         return {}
     return {
         **({"acting_for": actor} if isinstance(actor, int) else {}),
         **({"to_words": words} if words else {}),
         **({"replying_to": answers} if answers else {}),
+        **({"seen_upto": seen} if seen is not None else {}),
     }
 
 
@@ -3082,11 +3185,22 @@ def card_details(tool: str, tool_input: dict[str, Any], *, mcp: bool = False) ->
 
 def hold(
     tool: str, tool_input: dict[str, Any], hit: Hit, *, source: str, mcp: bool, db_path: Path | None = None,
+    more: list[dict[str, Any]] | None = None,
 ) -> int:
-    """Make a held action a decision for its approver, with a card on Today."""
+    """Make a held action a decision for its approver, with a card on Today
+    and, held on its approver's own turn, in that chat (``_shown_in``).
+    ``more``: further calls of the same tool held with it for the same
+    reason (six renames in one round): one card lists them all, and one tap
+    carries out each in order (``carry_out``)."""
     from openexecutive.alerts.models import PRIVATE_ALERT_TAG
+    from openexecutive.orchestrator import card_details as card_lines
 
     tool_input = as_held(tool, tool_input)
+    more = [as_held(tool, step) for step in more] if more else []
+    if more and tool in _OWN_DEVICE_TOOLS:
+        # A text from someone's phone names who it reaches from its own
+        # conversation (``own_device_for``): each has its own card.
+        raise ValueError(f"{tool} steps are held one to a card")
     from openexecutive.alerts.store import insert_alert
     from openexecutive.memory.decision_ledger import (
         DECISION_ALERT_SOURCE,
@@ -3104,7 +3218,8 @@ def hold(
     device = own_device_for(tool, tool_input)
     base = "take_the_lead:" + hashlib.sha256(
         json.dumps(
-            [tool, tool_input, mcp, *([device.get("acting_for")] if device else [])], sort_keys=True, default=str,
+            [tool, tool_input, mcp, *([device.get("acting_for")] if device else []), *([more] if more else [])],
+            sort_keys=True, default=str,
         ).encode()
     ).hexdigest()[:32]
     idem: str | None = None
@@ -3116,10 +3231,16 @@ def hold(
         if not _idem_used(key, db_path=db_path):
             idem = key
             break
+    steps = [tool_input, *more]
     summary = summarize(tool, tool_input, mcp=mcp)
     training = hit.kind == TRAINING
     grant = allowance(tool, tool_input, mcp=mcp) if training else None
     approver = card_of(tool, tool_input, hit, source=source)
+    if more and any(card_of(tool, step, hit, source=source) != approver for step in more):
+        # One tap carries out every step on the card: steps that would go
+        # to different people's lists go on the owner's, never on whoever
+        # the first step's would be.
+        approver = _principal_id()
     # A teammate's own ask: the card says they asked (web and phone show
     # "<name> asked"), not that the Executive wants to.
     asker = _teammate_asking() if source == "chat" else None
@@ -3130,6 +3251,18 @@ def hold(
     # on the team's Today only the plain line shows; the approver reads the
     # rest through the decision, which only they and the principal can open.
     shown = summary if private else summarize(tool, tool_input, mcp=mcp, quote=False)
+    headline = title(tool, tool_input, mcp=mcp, private=private)
+    listed = ""
+    if more:
+        summary = f"{summary} and {len(more)} more like it"
+        listed = "\n".join(
+            f"- {line}" for line in (
+                summarize(tool, step, mcp=mcp) if private else summarize(tool, step, mcp=mcp, quote=False)
+                for step in steps
+            )
+        )
+        shown = f"{shown} and {len(more)} more like it"
+        headline = f"{headline} and {len(more)} more like it"
     payload = {
         # A step a gate held: the tap that approves it is the OK for this
         # one call (``carry_out``), as on any held card.
@@ -3138,18 +3271,21 @@ def hold(
         "reason": hit.reason, "summary": summary, "source": source,
         # The card's title says who and what in a few words; the full
         # message or details show under it, and where it would go.
-        "headline": title(tool, tool_input, mcp=mcp, private=private),
+        "headline": headline,
         "where": where(tool, tool_input),
         # A step that runs on the person's own device (a text from their
         # phone): whose it is, and who it reaches in words, since its input
         # names them by an id only the system reads (``card_details.served``).
         **own_device_for(tool, tool_input, card_of=approver),
-        "details": card_details(tool, tool_input, mcp=mcp),
-        "fields": editable_fields(tool, tool_input, mcp=mcp),
+        # Every call on a card for several, numbered; one card for several
+        # can't be edited field by field.
+        "details": card_lines.plain_steps(tool, steps) if more else card_details(tool, tool_input, mcp=mcp),
+        "fields": [] if more else editable_fields(tool, tool_input, mcp=mcp),
+        **({"steps": steps} if more else {}),
         **({"allow": {"key": grant[0], "label": grant[1]}} if grant is not None else {}),
         # Goes rules that would let this exact step go next time
         # (``rule_offers``), for the card's "Next time" box.
-        **({"offers": offers} if (offers := rule_offers(tool, tool_input, hit.kind, mcp=mcp)) else {}),
+        **({"offers": offers} if not more and (offers := rule_offers(tool, tool_input, hit.kind, mcp=mcp)) else {}),
         **({"requested_by_person_id": asker.id, "requested_by": asker.full_name} if asker is not None else {}),
         # Whose documents the step reads when it runs (``carry_out``): the
         # same person's as on the turn that held it, so an email approved
@@ -3183,7 +3319,7 @@ def hold(
     try:
         # One card per topic (alerts.one_card): what this turn already
         # raised joins it, and it replaces an older reply on the same thread.
-        thread, step = one_card.held_topic(tool, [tool_input], mcp=mcp)
+        thread, step = one_card.held_topic(tool, steps, mcp=mcp)
         with one_card.about(thread=thread, step=step):
             insert_alert(
                 source=DECISION_ALERT_SOURCE,
@@ -3196,12 +3332,12 @@ def hold(
                     f"{asker.full_name} asked: {payload['headline']}" if asker is not None and not own
                     else payload["headline"] or shown
                 )[:160],
-                body=f"{shown}\n\nIt waited because {hit.reason}."
+                body=f"{listed or shown}\n\nIt waited because {hit.reason}."
                 + (f" Tick Do this on its own next time to let it do this from now on: {grant[1]}." if grant is not None else ""),
                 suggested_action=shown,
                 # The button names the step ("Email Leo Park"); a long one
                 # keeps Approve.
-                action_label=payload["headline"],
+                action_label="" if more else payload["headline"],
                 topic_tags=[
                     decision_instance_tag(decision_id),
                     f"decision_class:{DECISION_CLASS}",
@@ -3219,7 +3355,8 @@ def hold(
     from openexecutive.orchestrator.session import note_step_held
 
     note_step_held()
-    record(scope=SCOPE_EXECUTIVE, source=source, tool=tool, summary=summarize(tool, tool_input, mcp=mcp, quote=False),
+    record(scope=SCOPE_EXECUTIVE, source=source, tool=tool,
+           summary=summarize(tool, tool_input, mcp=mcp, quote=False) + (f" and {len(more)} more like it" if more else ""),
            status="waiting",
            why=f"It waited because {hit.reason}.", decision_id=decision_id, db_path=db_path,
            mail=mail_sent(tool, tool_input) if mcp else None, to_person_id=_message_target(tool, tool_input))
@@ -3755,6 +3892,24 @@ def _went_on_its_own(name: str, tool_input: dict[str, Any], result: Any, *, mcp:
         logger.warning("take_the_lead: couldn't log a step that went on its own", exc_info=True)
 
 
+def asked_wait(name: str, tool_input: dict[str, Any], *, mcp: bool) -> Hit | None:
+    """Why a step someone asked for waits on a card (a Waits rule, Careful,
+    In training), or None when it runs: the one answer for a turn someone
+    is in. The Executive asks it before a round runs, so the round's steps
+    held for one reason go on one card shown in the chat
+    (``Executive._stream_agent_loop``); a step that reaches its tool another
+    way (a script's calls) asks it through ``_asked``."""
+    if mcp and (not str(name or "").strip() or not mcp_tool_acts(name)):
+        return None
+    if not mcp and (name not in ACTING_TOOLS or missing_args(name, tool_input)):
+        # A call missing who or what goes to its tool's own check, which
+        # sends it back to be fixed.
+        return None
+    if (not mcp and _only_to_principal(name, tool_input)) or (mcp and _mail_only_to_principal(name, tool_input)):
+        return None
+    return _asked_hit(name, tool_input, mcp=mcp)
+
+
 async def _asked(name: str, inner: _Handler, tool_input: dict[str, Any], *, mcp: bool) -> Any:
     if (not mcp and _only_to_principal(name, tool_input)) or (mcp and _mail_only_to_principal(name, tool_input)):
         return await inner(tool_input)
@@ -3916,13 +4071,17 @@ def private_turn_for() -> dict[str, Any]:
         return {"private_turn": True}
 
 
-async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bool = False) -> str:
+async def carry_out(
+    payload: dict[str, Any], *, by_principal: bool, own_card: bool = False, own_ask: bool = False,
+) -> str:
     """Do a held action someone approved: the exact call, outside the gate,
     as an unattended run. Returns the tool's result. ``own_card``: the
     person who asked approved a step held on their own card, for a tool
     whose step only ever runs on their own device (an extension's ``card``
     tool, ``extensions.card_handler``): their tap is the OK for that call,
-    as the owner's is."""
+    as the owner's is. ``own_ask``: the Approvals card the person who asked
+    tapped is their own (``api.routes.decisions``): their tap is the OK for
+    any step on it, as the owner's is."""
     from contextlib import nullcontext
 
     from openexecutive.orchestrator.people_tools import grant_contact_egress
@@ -3942,6 +4101,15 @@ async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bo
         tool in _OWN_DEVICE_TOOLS and not payload.get("mcp") and asker is not None
         and asker == payload.get("tapped_by")
     )
+    # Anything else held on the asker's own Approvals card and tapped by
+    # them (``own_ask``: they asked, the card is theirs, they approved it).
+    own_step = (
+        own_ask and payload.get("held") is True and tool not in _OWN_DEVICE_TOOLS
+        # Held on a turn that was sure they asked (``levels._their_own_ask``).
+        and payload.get("own_ask") is True
+        # A skill that runs others keeps every check for them.
+        and tool not in levels.NOT_RELAXED_SKILLS
+    )
     # The step reads the documents of the person whose own card it is (the
     # viewer on the turn that held it, ``documents_for``), and only when that
     # person is the one who tapped (``tapped_by``, set by the approve route,
@@ -3960,14 +4128,17 @@ async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bo
     ))
     try:
         with (
-            grant_contact_egress() if by_principal else nullcontext(),
+            # The person who asked, tapping their own card, is the OK for
+            # their own step as the owner's tap is (their level is theirs):
+            # whoever it reaches, a contact included.
+            grant_contact_egress() if by_principal or own_step else nullcontext(),
             # The tap approves this one call: a skill that runs others
             # (a workflow, research) keeps every check for them.
             # A text from someone's phone goes only on their own tap. Anyone
             # else's Approve runs as nobody: no phone sends, and the result
             # says so.
             levels.approved(asker)
-            if (own_ok if tool in _OWN_DEVICE_TOOLS else (by_principal or own_ok))
+            if (own_ok if tool in _OWN_DEVICE_TOOLS else (by_principal or own_ok or own_step))
             and payload.get("held") is True and tool not in levels.NOT_RELAXED_SKILLS
             else nullcontext(),
         ):
@@ -5061,7 +5232,7 @@ def in_app(
         from openexecutive.orchestrator import levels, outside_mode
 
         if noticed and levels.decide(noticed) == levels.CARD:
-            return Hit(noticed, levels._WHY.get(noticed, "of something it read this turn"))
+            return Hit(noticed, levels.why(noticed) if noticed in levels._WHY else "of something it read this turn")
         if holds_more:
             return None
         if topic not in KINDS or levels.turn_level() == outside_mode.TRUST:

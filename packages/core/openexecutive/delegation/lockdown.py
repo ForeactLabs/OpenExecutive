@@ -82,9 +82,7 @@ MAIL_TOUCHED_ALLOWED_TOOLS: frozenset[str] = frozenset({
     "list_saved_tools",
     "list_watchlist",
     "list_workflows",
-    "load_skill",
     "lookup_person",
-    "search_skills",
     "search_tools",
     "recall_history",
     "search_past_chats",
@@ -115,7 +113,8 @@ MAIL_TOUCHED_ALLOWED_TOOLS: frozenset[str] = frozenset({
     # A Python job runs with no network (Deno with no net permission, or a
     # Sprite whose network is shut), and read_document reads files already on
     # this machine: neither can carry what the mail said anywhere, so work on
-    # the mail's own files (split the PDF, read the scan) goes on.
+    # the mail's own files (split the PDF, read the scan) goes on. Not a job
+    # that names sites (``mail_touched_withholds``): that one reaches out.
     "run_python_job",
     "read_document",
     # Messages and invites: only people on the roster (_guard_outbound,
@@ -146,6 +145,8 @@ MAIL_TOUCHED_ALLOWED_TOOLS: frozenset[str] = frozenset({
     # A figure kept for the speaker alone, private when the turn read their
     # mail (figure_tools, memory.worked_out).
     "keep_figure",
+    "keep_skill",
+    "open_skill",
     # The speaker's own bookkeeping (correction_tools: their own follow-ups
     # and drafts; a brief item kept out only in the principal's quoted words).
     "cancel_followup",
@@ -401,6 +402,12 @@ def mail_touched_withholds(tool_name: str, tool_input: Any) -> bool:
         return not (private_turn_allows_mcp_call(tool_input) or levels.app_read_runs(tool_input))
     if tool_name == "upsert_person":
         return not speaker_named_contact(tool_input)
+    if tool_name == "run_python_job":
+        from openexecutive.workflows import python_job
+
+        # A job that reaches sites could carry what the mail said to them.
+        if python_job.names_sites(tool_input):
+            return True
     if tool_name in MAIL_TOUCHED_ALLOWED_TOOLS or own_inbox_watch(tool_name, tool_input):
         return False
     from openexecutive.orchestrator.extensions import allowed_after_mail_read

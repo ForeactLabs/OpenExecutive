@@ -92,6 +92,8 @@ EVERYONE: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/chat"), ("POST", "/chat/background"), ("POST", "/chat/stop"),
     ("POST", "/chat/hand-over"), ("POST", "/chat/add"), ("POST", "/chat/upload"),
     ("POST", "/chat/transcribe"),
+    # Each person's own work folder; the company's is the team's.
+    ("DELETE", "/work-folder/{scope}/{name}"), ("POST", "/work-folder/{scope}"),
     ("PATCH", "/sessions/topics/{topic_id}"), ("POST", "/sessions/topic-areas/rename"),
     ("POST", "/sessions/topic-areas/ungroup"), ("POST", "/sessions/topics/{topic_id}/merge"),
     ("DELETE", "/sessions/topics/{topic_id}"), ("POST", "/sessions/{session_id:session}/typing"),
@@ -100,6 +102,8 @@ EVERYONE: frozenset[tuple[str, str]] = frozenset({
     ("DELETE", "/sessions/{session_id:session}/shares/me"),
     ("POST", "/sessions/{session_id:session}/rewind"), ("DELETE", "/sessions/{session_id:session}"),
     ("POST", "/sessions/{session_id:session}/move"),
+    ("POST", "/sessions/{session_id:session}/focus-offer/not-now"),
+    ("POST", "/sessions/{session_id:session}/focus-offer/seen"),
     ("POST", "/sessions/moves/{move_id}/undo"),
     ("POST", "/sessions/{session_id:session}/messages/{message_id}/feedback"),
     # Setup's interview drafts; only its commit saves anything.
@@ -114,8 +118,6 @@ EVERYONE: frozenset[tuple[str, str]] = frozenset({
     ("DELETE", "/knowledge/builtin/{domain}/{filename}"), ("POST", "/knowledge/failures"),
     ("PUT", "/knowledge/failures/{domain}/{filename}"),
     ("DELETE", "/knowledge/failures/{domain}/{filename}"), ("POST", "/knowledge/search"),
-    ("POST", "/skills"), ("PUT", "/skills/{name}"), ("DELETE", "/skills/{name}"),
-    ("POST", "/skills/{name}/restore"),
     ("PATCH", "/review/items/{item_id}"), ("POST", "/review/bulk-approve"),
     ("POST", "/review/curate"), ("POST", "/review/items/{item_id}/annotations"),
     ("PATCH", "/review/annotations/{annotation_id}"),
@@ -147,6 +149,9 @@ EVERYONE: frozenset[tuple[str, str]] = frozenset({
     ("DELETE", "/memories/history/{note_id}"),
     ("POST", "/memories/history/{note_id}/forget-conversation"),
     ("DELETE", "/memories/reflection/lessons/{lesson_id}"),
+    # A person's own skills (How I do things).
+    ("PATCH", "/memories/skills/{skill_id}"), ("DELETE", "/memories/skills/{skill_id}"),
+    ("POST", "/memories/skills/{skill_id}/undo"), ("POST", "/memories/skills/{skill_id}/bring-back"),
     ("DELETE", "/memories/reflection/misses/{miss_id}"),
     ("DELETE", "/memories/worked-out/{figure_id}"), ("PATCH", "/memories/worked-out/{figure_id}"),
     # Cards, approvals and the work in front of each person.
@@ -159,6 +164,7 @@ EVERYONE: frozenset[tuple[str, str]] = frozenset({
     ("DELETE", "/artifacts/{composite_id}"), ("POST", "/artifacts/{composite_id}/share"),
     ("DELETE", "/artifacts/{composite_id}/share"),
     ("POST", "/decisions/{instance_id}/approve"), ("POST", "/decisions/{instance_id}/say"),
+    ("PUT", "/decisions/{instance_id}/said"),
     ("POST", "/decisions/{instance_id}/reject"), ("POST", "/decisions/{instance_id}/cancel"),
     ("PUT", "/take-the-lead"), ("POST", "/take-the-lead/rules"),
     ("DELETE", "/take-the-lead/rules/{rule_id}"), ("POST", "/take-the-lead/learned"),
@@ -215,6 +221,8 @@ EVERYONE: frozenset[tuple[str, str]] = frozenset({
     ("DELETE", "/watchlist/{slug}"), ("POST", "/watchlist/{slug}/approve"),
     ("POST", "/watchlist/{slug}/decline"),
     ("POST", "/browser/steps/{step_id}"), ("POST", "/browser/hand-over/{handover_id}"),
+    ("POST", "/browser/hand-over/{handover_id}/fill"),
+    ("POST", "/browser/hand-over/{handover_id}/show"),
     ("POST", "/audit/log"),
     # Webhooks verify their own callers.
     ("POST", "/webhook/google-chat"), ("POST", "/webhook/telegram"), ("POST", "/webhook/slack"),

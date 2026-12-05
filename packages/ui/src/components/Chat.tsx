@@ -4,6 +4,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useSession } from "next-auth/react";
 import Link from "next/link";
 import Message from "./Message";
+import { ChatActionCards } from "@/components/ActionCards";
+import { heldCardIds } from "@/lib/actionChips";
 import HeldStepsCard, { APPROVE_MESSAGE } from "./HeldStepsCard";
 import { APPROVED_MESSAGE } from "./ChatHeldActionCard";
 import BrowserExtensionCard, { BROWSER_GO_AHEAD } from "./browser/BrowserExtensionCard";
@@ -21,6 +23,7 @@ import OverflowMenu from "./ui/OverflowMenu";
 import { SharePanel } from "./sessions/ChatHistory";
 import { MemoryUpdatedChip } from "./memories/MemoryChanges";
 import { CarriedCard, MovedNote } from "./ChatBranch";
+import FocusOfferCard, { focusOfferYesText } from "./FocusOfferCard";
 import {
   ACCEPTED_FILE_TYPES,
   MAX_FILES_PER_TURN,
@@ -38,6 +41,10 @@ import {
   getBrowserStarters,
   getBrowserStatus,
   getFollowupSuggestion,
+  getFocusOffer,
+  declineFocusOffer,
+  seeFocusOffer,
+  type FocusOffer,
   getSession,
   moveToNewChat,
   undoChatMove,
@@ -54,7 +61,7 @@ import {
   type ChatPeople,
   type LiveChatEvent,
 } from "@/lib/api";
-import { joinDictation } from "@/lib/dictation";
+import { betterDictation, joinDictation, type PlacedDictation } from "@/lib/dictation";
 import { initials } from "@/lib/initials";
 import {
   applyLiveEvent,
@@ -66,6 +73,7 @@ import {
   type LiveTurn,
 } from "@/lib/liveChat";
 import { useLiveChat } from "@/lib/useLiveChat";
+import { useEmbed } from "@/components/embed/EmbedProvider";
 import { useExecutiveName } from "@/components/executive/ExecutiveStatusContext";
 import { confirmRedoText, dropLastTurn, lastTurn, moveFrom, movedAnchor } from "@/lib/chatTurns";
 import { answerSourcesFrom, type AnswerSources } from "@/lib/answerSources";
@@ -88,6 +96,7 @@ import {
 } from "@/lib/queuedMessages";
 import { newClientTurnId } from "@/lib/turn-id";
 import RepeatOfferCard from "@/components/jobs/RepeatOfferCard";
+import { RunningJobs } from "@/components/RunningJobs";
 import type { RepeatOffer } from "@/lib/api";
 import { turnStatus } from "@/lib/turnStatus";
 import { isNearBottom, lastUserIndex, pinScrollTop, pinSpacerHeight } from "@/lib/chatPin";
@@ -173,6 +182,7 @@ const FALLBACK_SUBTITLE =
   "Pick up where we left off — decisions to revisit, drafts to push forward, people to pull in.";
 
 export default function Chat({ onDebugEvent, initialMessages, initialSessionId, initialInput, autoSubmitInitialInput, initialMemoryText, initialFiles, initialFileNotes, onTurnComplete, onTurnStart, initialFind, member, shareRequest, watch, onOpenChat, focusArea, startInFocusArea }: ChatProps) {
+  const embed = useEmbed();
   const { data: session } = useSession();
   const firstName = session?.user?.name?.trim().split(/\s+/)[0];
   const executiveName = useExecutiveName();
@@ -183,6 +193,8 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   // words go after it), and the browser's guess at the latest words, drawn
   // tinted after the box's text until they settle.
   const dictationBaseRef = useRef<string | null>(null);
+  // Where the live words went, for the written-out version that follows.
+  const dictationPlacedRef = useRef<PlacedDictation | null>(null);
   const [dictating, setDictating] = useState(false);
   const [heardPending, setHeardPending] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -193,6 +205,8 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   // Inline action chips that arrived for the in-flight assistant message.
   // Reset on every turn; frozen onto the message at `done` event time.
   const [streamingActions, setStreamingActions] = useState<ActionTaken[]>([]);
+  // The cards this turn's held steps wait on, for the live slot.
+  const heldNow = useMemo(() => heldCardIds(streamingActions), [streamingActions]);
   // An offer to do what they keep asking for on a schedule, under the reply
   // to the repeated ask (workflows/repeat_asks.py). Gone once answered or
   // when they send the next message; it stays on Workflows until answered.
@@ -419,6 +433,38 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     }
   }
 
+  // The offer under the latest reply to make this chat's busy topic a focus
+  // area (components/FocusOfferCard). The owner's own chats only; a channel's
+  // chat lives in that app.
+  const [focusOfferOf, setFocusOfferOf] = useState<{ sessionId: string; offer: FocusOffer } | null>(null);
+  const focusOfferCtrlRef = useRef<AbortController | null>(null);
+  const focusOffer = focusOfferOf && focusOfferOf.sessionId === sessionId ? focusOfferOf.offer : null;
+
+  function loadFocusOffer(id: string, replyId: number | undefined) {
+    focusOfferCtrlRef.current?.abort();
+    focusOfferCtrlRef.current = null;
+    // No reset here: a stale offer never shows, since it must match this
+    // chat and its latest reply.
+    if (member || !replyId || id.includes(":")) return;
+    const ctrl = new AbortController();
+    focusOfferCtrlRef.current = ctrl;
+    getFocusOffer(id, replyId, ctrl.signal)
+      .then((offer) => {
+        if (focusOfferCtrlRef.current !== ctrl || !offer) return;
+        setFocusOfferOf({ sessionId: id, offer });
+        // It counts from here: one fetched and dropped before it showed
+        // (a message sent straight away) costs nothing.
+        void seeFocusOffer(id, offer.topic_id, offer.reply_id).catch(() => {});
+      })
+      .catch(() => {});
+  }
+
+  function clearFocusOffer() {
+    focusOfferCtrlRef.current?.abort();
+    focusOfferCtrlRef.current = null;
+    setFocusOfferOf(null);
+  }
+
   function loadFollowup(id: string) {
     followupCtrlRef.current?.abort();
     const ctrl = new AbortController();
@@ -437,9 +483,12 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   useEffect(() => {
     if (initialSessionId && endsOnReply(initialMessages)) loadFollowup(initialSessionId);
     if (initialSessionId) loadBranch(initialSessionId);
+    if (initialSessionId && endsOnReply(initialMessages))
+      loadFocusOffer(initialSessionId, initialMessages?.[initialMessages.length - 1]?.id);
     return () => {
       followupCtrlRef.current?.abort();
       branchCtrlRef.current?.abort();
+      focusOfferCtrlRef.current?.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -467,6 +516,9 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     setSharing(false);
     if (initialSessionId && endsOnReply(initialMessages)) loadFollowup(initialSessionId);
     if (initialSessionId) loadBranch(initialSessionId);
+    if (initialSessionId && endsOnReply(initialMessages))
+      loadFocusOffer(initialSessionId, initialMessages?.[initialMessages.length - 1]?.id);
+    else focusOfferCtrlRef.current?.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialSessionId]);
 
@@ -718,7 +770,8 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     text?: string,
     memoryText?: string,
     queuedFollowup = false,
-    approveCard?: { id: number; input?: Record<string, string> },
+    approveCard?: { id: number; input?: Record<string, string>; allow?: boolean },
+    focusOfferTopicId?: number,
   ) {
     // Carrying on in the chat ends the find, so the reply scrolls into view.
     closeFind();
@@ -746,6 +799,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
       setFileError(null);
     }
     clearFollowup();
+    clearFocusOffer();
     setMessages((prev) => [...prev, { role: "user", content: userBubbleContent }]);
     pinScrollPendingRef.current = true;
     setPinned(true);
@@ -787,6 +841,9 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     let accumulated = "";
     // Answer text since the last tool round (WRITING_FROM_CHARS).
     let roundText = 0;
+    // The reply is being written again whole (`rewrite`): what shows stays
+    // on screen until the new words start, then they replace it.
+    let rewriting = false;
     // Whether this round's show_progress already set the live line.
     let progressThisRound = false;
     // Local mirror of streamingActions so the closure builds the final
@@ -827,6 +884,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
         signal,
         memoryText: turnMemoryText,
         approveCard,
+        focusOfferTopicId,
         focusAreaId: adoptedSessionIdRef.current ? undefined : startInFocusArea,
       })) {
         turnClock.markEvent();
@@ -836,6 +894,13 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
         }
         if (item.type === "chunk" && item.content) {
           if (item.session_id) adoptSessionId(item.session_id);
+          // Only words replace the answer: blank space ahead of them keeps
+          // it, as the server counts that as nothing written.
+          if (rewriting && !item.content.trim()) continue;
+          if (rewriting) {
+            accumulated = "";
+            rewriting = false;
+          }
           accumulated += item.content;
           roundText += item.content.length;
           if (roundText >= WRITING_FROM_CHARS) setWritingReply(true);
@@ -846,9 +911,10 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
           setStreamingContent(accumulated);
         } else if (item.type === "rewrite") {
           // Written again whole: the next chunks replace what came so far.
-          accumulated = "";
+          // Until they come the answer stays on screen, rather than vanishing
+          // while the next round works.
+          rewriting = true;
           roundText = 0;
-          setStreamingContent("");
         } else if (item.type === "activity") {
           // Arrives immediately before `thinking`, so the label is in place
           // before the indicator turns on. Deliberately not cleared by
@@ -973,6 +1039,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
         // is half an answer, and without an id there is nothing to key on.
         if (!wasStopped && replyId && doneSessionId) loadFollowup(doneSessionId);
         if (replyId && doneSessionId) loadBranch(doneSessionId);
+        if (!wasStopped && replyId && doneSessionId) loadFocusOffer(doneSessionId, replyId);
         if (replyId && doneSessionId) {
           const watched = { sessionId: doneSessionId, since: turnSince };
           const id = replyId;
@@ -1670,7 +1737,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                   // Sent on its own (`queuedFollowup`): no files from the composer,
                   // which would take the upload route that approves nothing.
                   onApproveCard={
-                    member ? undefined : (id, input) => handleSend(APPROVED_MESSAGE, undefined, true, { id, input })
+                    member ? undefined : (id, input, allow) => handleSend(APPROVED_MESSAGE, undefined, true, { id, input, allow })
                   }
                   approveDisabled={isLoading}
                   onRetry={canRedo && i === turn.replyIndex ? () => void handleRetry() : undefined}
@@ -1719,6 +1786,21 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                         onUndo={member ? undefined : () => void handleUndoMove(m.move_id)}
                       />
                     ))}
+                {!member &&
+                  !isLoading &&
+                  msg.role === "assistant" &&
+                  i === messages.length - 1 &&
+                  focusOffer &&
+                  focusOffer.reply_id === msg.id && (
+                    <FocusOfferCard
+                      offer={focusOffer}
+                      onYes={() => void handleSend(focusOfferYesText(focusOffer), undefined, true, undefined, focusOffer.topic_id)}
+                      onNotNow={() => {
+                        clearFocusOffer();
+                        if (sessionId) void declineFocusOffer(sessionId, focusOffer.topic_id).catch(() => {});
+                      }}
+                    />
+                  )}
                 {msg.role === "assistant" && i === messages.length - 1 && browserDismissed !== i && msg.browser_needed && (
                   <BrowserExtensionCard
                     storeUrl={msg.browser_needed.store_url}
@@ -1752,6 +1834,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                   paused={status.show}
                   actions={streamingActions.length > 0 ? streamingActions : undefined}
                   status={liveSlot ?? undefined}
+                  cardsShownBelow
                 />
               ) : (
                 liveSlot && (
@@ -1767,6 +1850,16 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                     </div>
                   </div>
                 )
+              )}
+              {/* A step that waits shows its card at once, before the reply
+                  has any words, and it stays put when they come: one place
+                  for both, lined up under the reply. Approve waits for the
+                  turn to end. */}
+              {heldNow.length > 0 && (streamingContent || liveSlot) && (
+                // The reply has no avatar column on a phone; the progress line's mark is always there.
+                <div className={`-mt-8 mb-8 ${streamingContent ? "sm:pl-11" : "pl-11"}`}>
+                  <ChatActionCards ids={heldNow} lockApprove />
+                </div>
               )}
 
               {stepsPanel}
@@ -1802,6 +1895,12 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
               )}
             </>
           )}
+          <RunningJobs
+            sessionId={sessionId ?? null}
+            checkKey={messages.length}
+            onFinished={() => void reloadMessages()}
+            className="mb-8 sm:ml-12"
+          />
           {repeatOffer && !isLoading && (!repeatOffer.sessionId || repeatOffer.sessionId === sessionId) && (
             <RepeatOfferCard
               offer={repeatOffer.offer}
@@ -1995,14 +2094,22 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                   setHeardPending(pending);
                 }}
                 onText={(text) => {
-                  // The written-out words replace the live ones.
-                  const base = dictationBaseRef.current;
+                  const base = dictationBaseRef.current ?? input;
                   dictationBaseRef.current = null;
                   setDictating(false);
                   setHeardPending("");
-                  setInput((prev) => joinDictation(base ?? prev, text));
+                  const placed = joinDictation(base, text);
+                  dictationPlacedRef.current = { base, placed };
+                  setInput(placed);
                   setFileError(null);
                   textareaRef.current?.focus();
+                }}
+                onBetter={(_heard, better) => {
+                  // The written-out words replace the live ones, unless
+                  // the box changed since they went in.
+                  const placed = dictationPlacedRef.current;
+                  dictationPlacedRef.current = null;
+                  setInput((prev) => betterDictation(prev, placed, better));
                 }}
                 onError={setFileError}
               />
@@ -2057,6 +2164,11 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
               Your Executive routes your question to the right specialist
               behind the scenes — you don&apos;t pick which one.
             </InfoTip>
+          </p>
+          {/* Always under the box, so everyone who asks sees it. Embedded,
+              it names the host's product, the one the page is branded as. */}
+          <p className="text-center text-xs text-fg-muted mt-1">
+            {(embed.embedded && embed.init?.productName) || "Open Executive"} is an AI and can make mistakes.
           </p>
         </div>
       </div>

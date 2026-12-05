@@ -104,16 +104,17 @@ _ALERT_SWEEP_INTERVAL = timedelta(minutes=15)
 _last_alert_sweep_at: datetime | None = None
 
 
-# The /today header's precompute (api.routes.today.refresh_principal_
-# narrative). Throttled inside the tick loop like the sweep; the regeneration
-# itself runs as its own task so a slow model call never holds the tick.
+# The principal's background reads (api.routes.today.refresh_principal_reads:
+# calendar, waiting-on and chat drafts, for Home's Right now rows). Throttled
+# inside the tick loop like the sweep; it only reads, and runs as its own task
+# so a slow mailbox or calendar read never holds the tick.
 _last_narrative_refresh_at: datetime | None = None
-_narrative_task: asyncio.Task[bool] | None = None
+_narrative_task: asyncio.Task[None] | None = None
 
 
 def _maybe_refresh_narrative(now: datetime) -> bool:
-    """Start a principal-header refresh when the interval has elapsed and it
-    is daytime locally. True when one was started. Never raises."""
+    """Start the principal's background reads when the interval has elapsed
+    and it is daytime locally. True when one was started. Never raises."""
     global _last_narrative_refresh_at, _narrative_task
     try:
         from openexecutive.config import get_settings
@@ -138,10 +139,10 @@ def _maybe_refresh_narrative(now: datetime) -> bool:
         ):
             return False
         _last_narrative_refresh_at = now
-        from openexecutive.api.routes.today import refresh_principal_narrative
+        from openexecutive.api.routes.today import refresh_principal_reads
 
         with unscoped_audit_rows():
-            _narrative_task = asyncio.create_task(refresh_principal_narrative())
+            _narrative_task = asyncio.create_task(refresh_principal_reads())
         return True
     except Exception:
         logger.exception("scheduler: narrative refresh failed to start")
@@ -1786,6 +1787,9 @@ async def _run_teammate_followup(
             unattended=True,
             run_for_person_id=creator.id,
             set_by_person_id=_team_setter(creator),
+            # Addressed to them: a send to them the run makes anyway is the
+            # message, sent below once (orchestrator.setter_message).
+            message_for_person_id=creator.id if to_self else None,
         )
         origin = action.originating_session_id or ""
         episodic_context = format_for_prompt(session_id=origin) if origin else ""
@@ -1829,6 +1833,10 @@ async def _run_teammate_followup(
                 episodic_context=episodic_context,
             )).strip()
             if to_self:
+                # What it tried to send them is the message; its reply then
+                # only says it did.
+                if session.messages_for_person:
+                    text = "\n\n".join(dict.fromkeys(session.messages_for_person))
                 if not text:
                     raise RuntimeError("the Executive wrote no message")
                 delivery = await _send_on_plan(creator, [action.channel], text, label="Follow-up")
@@ -2891,8 +2899,11 @@ async def _run_dynamic_workflow(action: ScheduledAction, now: datetime) -> None:
     owner = owns_runs(name)
     deliver_to = owner if owner is not None else action.assigned_to_person_id
     run_id = str(uuid.uuid4())
-    # Every audit row it writes, its report's included, is theirs too.
-    with private_run(name):
+    from openexecutive.alerts import one_card
+
+    # Every audit row it writes, its report's included, is theirs too. Its
+    # cards are this run's, so only a later run restates them (alerts.one_card).
+    with private_run(name), one_card.in_run(run_id):
         try:
             workflow = get_workflow(name)
             wf_inputs = workflow.input_model()()  # cadence runs supply no inputs
@@ -2972,7 +2983,8 @@ async def _run_dynamic_workflow(action: ScheduledAction, now: datetime) -> None:
                         artifact=artifact, person_id=deliver_to,
                     )
                     if message:
-                        await handle_message_person({"person_id": deliver_to, "text": message})
+                        with one_card.delivering_for(name):
+                            await handle_message_person({"person_id": deliver_to, "text": message})
                 except Exception:
                     logger.exception(
                         "scheduler: dynamic_workflow %r artifact delivery failed "
@@ -3010,6 +3022,7 @@ async def _run_principal_brief(action: ScheduledAction, now: datetime) -> None:
         complete_run,
         create_run,
         fail_run,
+        keep_private_artifact,
         stored_artifact,
     )
 
@@ -3081,6 +3094,8 @@ async def _run_principal_brief(action: ScheduledAction, now: datetime) -> None:
             stored_artifact(artifact, private_to_principal=private_to_principal)
             or "(no artifact)",
         )
+        # The principal's own copy, for their Documents page.
+        keep_private_artifact(run_id, artifact, private_to_principal=private_to_principal)
 
         held_text: str = ""
         quiet_held: list[int] = []

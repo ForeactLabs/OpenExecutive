@@ -70,6 +70,11 @@ _DEFAULT_OPENROUTER_CATALOG_PROVIDERS: tuple[str, ...] = (
     "meta-llama",
     "deepseek",
     "x-ai",
+    "qwen",
+    "moonshotai",
+    "z-ai",
+    "minimax",
+    "mistralai",
 )
 # Six hours: OpenRouter adds models a few times a month, so anything tighter
 # is wasted requests; a restart also refreshes.
@@ -1035,6 +1040,12 @@ class Settings(BaseSettings):
     python_jobs_enabled: bool = Field(True, alias="PYTHON_JOBS_ENABLED")
     python_sandbox_dir: Path = Field(Path("/opt/pysandbox"), alias="PYTHON_SANDBOX_DIR")
     python_job_timeout_s: float = Field(120.0, alias="PYTHON_JOB_TIMEOUT_S", ge=5, le=900)
+    # How long a job on the job runner may run when the web chat that asked
+    # carries on without it (workflows/python_job_later.py): the turn waits a
+    # minute, then the job keeps going and its result is posted in the chat.
+    python_job_background_timeout_s: float = Field(
+        900.0, alias="PYTHON_JOB_BACKGROUND_TIMEOUT_S", ge=5, le=900
+    )
     # The sandbox process's data limit (RLIMIT_DATA): measured, pandas plus a
     # chart needs about 1.5 GB of it; 1 GB is too little.
     python_job_memory_mb: int = Field(1536, alias="PYTHON_JOB_MEMORY_MB", ge=512, le=16384)
@@ -1053,6 +1064,9 @@ class Settings(BaseSettings):
     # (e.g. "ffmpeg, soffice (LibreOffice), pandoc"), named in the same
     # description. Used only with PYTHON_JOB_RUNNER_URL.
     python_job_extra_commands: str | None = Field(None, alias="PYTHON_JOB_EXTRA_COMMANDS")
+    # The runner can open the sites a job names (``sites``) for that job:
+    # the job tool then offers them. Used only with PYTHON_JOB_RUNNER_URL.
+    python_job_runner_sites: bool = Field(False, alias="PYTHON_JOB_RUNNER_SITES")
 
     @field_validator("python_job_runner_url")
     @classmethod
@@ -1424,6 +1438,9 @@ class Settings(BaseSettings):
     # What it worked out (memory.worked_out): figures the Executive worked
     # out, kept with their source for that person's later turns.
     worked_out_enabled: bool = Field(True, alias="WORKED_OUT_ENABLED")
+    # Learned skills (memory.learned_skills): how the Executive did a job that
+    # took several steps, kept for that person so the next time starts from it.
+    learned_skills_enabled: bool = Field(True, alias="LEARNED_SKILLS_ENABLED")
     # Replay of the misses (memory.replay): nightly, the turns the review
     # graded a miss run again with today's lessons and facts, in a dry run,
     # and a judge says whether they would now go right. At most MAX_CASES a

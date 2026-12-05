@@ -69,8 +69,8 @@ DEFINITION_SCHEMA: dict[str, Any] = {
             "type": "array",
             "description": (
                 "Ordered steps. Each has a 'kind': "
-                "'specialist' {id,title,specialist,goal,rag_query?,playbook?} (analysis by an "
-                "advisor; playbook = name of an existing playbook the step follows), "
+                "'specialist' {id,title,specialist,goal,rag_query?} (analysis by an "
+                "advisor), "
                 "'action' {id,title,goal,tools,max_tool_calls?} (gets something done with "
                 "tools — 'tools' is the exact list of tool names the step may call, e.g. "
                 "'google_workspace__append_table_rows' or 'oe__read_document'. The tools you "
@@ -164,7 +164,7 @@ SAVE_WORKFLOW_TOOL: dict[str, Any] = {
         "workflow that reads or sends email as its creator or uses their "
         "browser that its creator didn't ask for, changes nothing yet: it "
         "leaves a card spelling out the change for them to approve, and it is "
-        "saved, staying on, when they tap Approve."
+        "saved, staying on, when they say yes on the card."
     ),
     "input_schema": {
         "type": "object",
@@ -284,8 +284,7 @@ def _summarize(defn: Any) -> str:
     for i, step in enumerate(defn.steps, 1):
         kind = getattr(step, "kind", "?")
         if kind == "specialist":
-            follows = f" · follows playbook {step.playbook}" if step.playbook else ""
-            lines.append(f"{i}. [{step.specialist}{follows}] {step.title}")
+            lines.append(f"{i}. [{step.specialist}] {step.title}")
         elif kind == "approval_gate":
             lines.append(f"{i}. [approval gate → person {step.person_id}] {step.title}")
         elif kind == "action":
@@ -334,7 +333,7 @@ async def handle_draft_workflow(tool_input: dict[str, Any]) -> str:
         note += (
             " It changes a saved workflow, so saving (overwrite=true) doesn't change it "
             "right away: it leaves a card showing the change for them, and it is saved "
-            "when they tap Approve."
+            "when they say yes on the card."
         )
     elif _needs_review(defn):
         note += (

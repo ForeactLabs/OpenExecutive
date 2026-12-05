@@ -221,6 +221,7 @@ async def _approve_card_in_turn(
     stop_event: asyncio.Event | None,
     deadline: float,
     keepalive_s: float,
+    allow: bool = False,
 ) -> AsyncIterator[str | _ApprovedNote]:
     """Approve a card from inside a chat turn's stream.
 
@@ -241,7 +242,7 @@ async def _approve_card_in_turn(
         return
     activity = {"type": "activity", "label": APPROVING_LABEL, "tool": "approve_card"}
     yield f"data: {json.dumps(activity)}\n\n"
-    approving = asyncio.ensure_future(approve_in_chat(card_id, request, card_input))
+    approving = asyncio.ensure_future(approve_in_chat(card_id, request, card_input, allow=allow))
     stop_waiter = asyncio.ensure_future(stop_event.wait()) if stop_event is not None else None
     try:
         while not approving.done():
@@ -820,6 +821,31 @@ def _turn_access(
     return access, False
 
 
+def person_may_write(session_id: str, person_id: int) -> bool:
+    """``_turn_access`` for a turn with no request behind it, run later for
+    someone on People (a long Python job's follow-up): whether ``person_id``
+    may still write in ``session_id`` now. It owns it, may use it as the
+    principal, or its owner shares it with them; an ownerless row is nobody's
+    here. Fails closed."""
+    from openexecutive.memory.session_store import get_session_owner
+    from openexecutive.people.store import is_principal_or_self
+
+    try:
+        exists, owner = get_session_owner(session_id)
+        if not exists or owner is None:
+            return False
+        if person_id == owner:
+            return True
+        if _mail_private(session_id):
+            return False
+        if (_shared_space(session_id) or not _teammates_own(owner)) and is_principal_or_self(person_id, owner):
+            return True
+        return _shared_member(session_id, person_id)
+    except Exception:
+        logger.warning("chat: couldn't tell whether %s may write in %s", person_id, session_id, exc_info=True)
+        return False
+
+
 def _shared_member(session_id: str, caller_person_id: int | None) -> bool:
     """Whether the owner of web chat ``session_id`` shared it with this caller,
     who then reads it and writes in it with them (``session_store.set_shares``).
@@ -1034,6 +1060,27 @@ def _file_in_focus_area(session_id: str, owner: int, topic_id: int) -> None:
         logger.exception("chat.focus_area_file_failed session_id=%s", session_id)
 
 
+def _focus_offer_yes(session_id: str, owner: int, topic_id: int) -> str:
+    """The caller's yes to the offer to make their topic a focus area: what
+    this turn reads about it, or "" when the chat or the topic isn't theirs
+    or they had no offer on it. A failure never blocks the turn."""
+    from openexecutive.memory import focus_offer
+    from openexecutive.memory.session_store import get_session_owner, shared_with
+
+    try:
+        # Their own chat, and one nobody else is in (the turn reads their
+        # other chats, and the Executive reads it only there).
+        if get_session_owner(session_id) != (True, owner) or shared_with(session_id):
+            return ""
+        context = focus_offer.yes_context(owner, topic_id)
+        if context:
+            focus_offer.answer(owner, topic_id, True)
+        return context
+    except Exception:
+        logger.exception("chat.focus_offer_failed session_id=%s", session_id)
+        return ""
+
+
 def _carried_background(session_id: str) -> str:
     """What a chat moved out of another one carries over from it, as the
     Executive reads it: that chat's title and its short background. Empty
@@ -1234,10 +1281,12 @@ async def _run_chat_turn(
     background: bool = False,
     approve_card: int | None = None,
     approve_input: dict[str, Any] | None = None,
+    approve_allow: bool = False,
     title: str | None = None,
     notes_text: str | None = None,
     notes_context: str = "",
     focus_area_id: int | None = None,
+    focus_offer_topic_id: int | None = None,
 ) -> StreamingResponse:
     """Shared streaming-chat handler for both the JSON and multipart routes.
 
@@ -1249,7 +1298,8 @@ async def _run_chat_turn(
     `Executive.stream_chat`). `turn_files` are the uploads as sent, which a
     Python job may take by name for this turn (workflows/turn_files.py).
     `approve_card` is a card under a reply in this chat that the person
-    tapped Approve on (`approve_input`: its changed fields): it is approved
+    tapped Approve on (`approve_input`: its changed fields; `approve_allow`:
+    on its own next time, an In training card's tick): it is approved
     as its own button does (`decisions.approve_in_chat`), and this turn reads
     what happened, so the Executive carries on with the ask. `title` is
     what a new chat is called until its first answer names it, in place of
@@ -1259,6 +1309,8 @@ async def _run_chat_turn(
     what they were answering, never their words (`Session.notes_context`).
     `focus_area_id` files a new chat under one of the caller's focus areas
     before its first turn runs, so that turn already reads the area.
+    `focus_offer_topic_id` is the caller's yes to the offer to make that
+    topic a focus area (``memory.focus_offer``): this turn reads the topic.
     """
     from openexecutive.config import get_settings
     from openexecutive.knowledge.retriever import chat_builtin_results, retrieve
@@ -1556,6 +1608,11 @@ async def _run_chat_turn(
         logger.exception("chat.session_persist_failed turn_id=%s", turn_id)
     if focus_area_id is not None and is_first_turn and bind_owner and caller_person_id is not None:
         await asyncio.to_thread(_file_in_focus_area, session.session_id, caller_person_id, focus_area_id)
+    session.focus_offer_context = (
+        await asyncio.to_thread(_focus_offer_yes, session.session_id, caller_person_id, focus_offer_topic_id)
+        if focus_offer_topic_id is not None and bind_owner and caller_person_id is not None
+        else ""
+    )
     if host_call:
         # Now, not when the turn is saved: a turn from the person's own page
         # in this conversation, even one running alongside, is held too
@@ -1855,7 +1912,7 @@ async def _run_chat_turn(
                 if approving_evt is not None:
                     yield f"data: {json.dumps({**approving_evt, 'session_id': session.session_id})}\n\n"
                 async for evt in _approve_card_in_turn(
-                    approve_card, approve_input, request, session,
+                    approve_card, approve_input, request, session, allow=approve_allow,
                     stop_event=stop_event,
                     deadline=exec_t0 + timeout_s,
                     keepalive_s=settings.chat_stream_keepalive_s,
@@ -2457,8 +2514,10 @@ async def chat_stream(body: ChatRequest, request: Request) -> StreamingResponse:
         memory_text=body.memory_text,
         approve_card=body.approve_card,
         approve_input=body.approve_input,
+        approve_allow=body.approve_allow,
         notes_text=_app_seeded(body.memory_text),
         focus_area_id=body.focus_area_id,
+        focus_offer_topic_id=body.focus_offer_topic_id,
     )
 
 

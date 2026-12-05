@@ -60,6 +60,10 @@ class Session:
     # the talk changed topic (memory.chat_branch): what that chat was about,
     # read with the start of this one's history. Empty for any other chat.
     carried_background: str = ""
+    # This turn only: the person said yes to making a busy topic a focus area
+    # (memory.focus_offer.yes_context). Set by the chat route each turn, read
+    # into the user turn, never a cached block.
+    focus_offer_context: str = ""
     # Where this session's turns count a lesson as used (`memory.lessons`
     # `SURFACES`): set by a caller whose turns are not a plain chat, such as
     # a one-to-one call ("one_on_one") or a team meeting ("meeting"). Empty
@@ -196,6 +200,12 @@ class Session:
     # name (``extensions.offered_unattended_tools``). None for runs nobody
     # set up, and for runs started by outside mail or texts.
     set_by_person_id: int | None = None
+    # On an unattended run that writes a follow-up for the person who set it
+    # (the runner sends what it wrote to them, once): that person. A send to
+    # them the run makes anyway is kept as the message in
+    # ``messages_for_person`` instead of going twice (``setter_message``).
+    message_for_person_id: int | None = None
+    messages_for_person: list[str] = field(default_factory=list)
     # True for a turn about something private to the principal (mail from one
     # of their contacts, mail they forwarded): an alert raised on it is
     # private to the principal (``alerts.models.PRIVATE_ALERT_TAG``) and it
@@ -233,6 +243,10 @@ class Session:
     # never sees the person's other texts, whoever it seems to be from: the
     # number a text shows can be one the sender picked.
     answers_a_text: bool = False
+    # With ``answers_a_text``: the conversation it answers, when its number
+    # is on People. The reply back into it follows the company's level
+    # (``levels.known_texter_reply``); the rest of the turn stays off the team.
+    texts_reply_to: str = ""
     # How many steps this turn put on an Approve card (``note_step_held``).
     steps_held: int = 0
     # The thread of the inbound email this turn answers: its cards are about

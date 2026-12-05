@@ -368,6 +368,7 @@ def search_alerts(
     limit: int = 10,
     db_path: Path | None = None,
     exclude_source: str | None = None,
+    offset: int = 0,
 ) -> list[Alert]:
     """Alerts of any status whose headline or body contains every word of
     ``query`` (case-insensitive, any order), newest first. A card titled
@@ -376,7 +377,8 @@ def search_alerts(
 
     The match runs in SQL so an old row is as findable as a new one; the
     words are LIKE-escaped, so ``%`` and ``_`` in a query match literally.
-    An empty query returns nothing rather than the whole store.
+    An empty query returns nothing rather than the whole store. ``offset``
+    skips that many matches, for paging.
     """
     words = query.split()
     if not words or not _resolve_db_path(db_path).exists():
@@ -401,11 +403,11 @@ def search_alerts(
     if exclude_source:
         clauses.append("source != ?")
         params.append(exclude_source)
-    params.append(limit)
+    params.extend([limit, max(0, offset)])
     with _get_conn(db_path) as conn:
         rows = conn.execute(
             f"SELECT * FROM alerts WHERE {' AND '.join(clauses)} "
-            "ORDER BY created_at DESC, id DESC LIMIT ?",
+            "ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
             params,
         ).fetchall()
     return [_row_to_alert(r) for r in rows]
@@ -492,6 +494,19 @@ def set_status_if_open(alert_id: int, status: str, db_path: Path | None = None) 
         cursor = conn.execute(
             "UPDATE alerts SET status = ? WHERE id = ? AND status IN ('unread', 'read')",
             (status, alert_id),
+        )
+        return cursor.rowcount > 0
+
+
+def unclear_read(alert_id: int, reason: str, db_path: Path | None = None) -> bool:
+    """Put back a card that left Needs you only because its reader opened it
+    (``resolved``, tidied up for ``reason``): open and ``read`` again, as it
+    was a moment before. False when it is missing or closed any other way."""
+    with _get_conn(db_path) as conn:
+        cursor = conn.execute(
+            "UPDATE alerts SET status = 'read', tidied_at = NULL, tidied_reason = '' "
+            "WHERE id = ? AND status = 'resolved' AND tidied_reason = ?",
+            (alert_id, reason),
         )
         return cursor.rowcount > 0
 

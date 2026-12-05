@@ -50,6 +50,7 @@ import logging
 import re
 import unicodedata
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
+from dataclasses import dataclass
 from typing import Any, TypeVar
 
 logger = logging.getLogger(__name__)
@@ -90,6 +91,10 @@ SCRIPT = "apps_script"
 # A click or typing on an email or chat site in the person's own browser
 # (``browser.tools``), where it can send a message.
 SEND_SITE = "send_site"
+# A Python job that names sites on the internet to reach
+# (``python_job.names_sites``): it reaches outside, so Careful waits on it and
+# Balanced and Hands-off run it.
+JOB_SITES = "job_sites"
 # What Balanced waits for when a feature notices it: words that tried to
 # give it instructions, outside text or mail the check couldn't check (on
 # Balanced a clean outside read never marks the turn, so OUTSIDE_READ there
@@ -104,7 +109,7 @@ BALANCED_WAITS: frozenset[str] = frozenset({
 })
 REASONS: frozenset[str] = frozenset({
     OUTSIDE, OUTSIDE_READ, OWN_MAIL, MAIL_FLAGGED, MAIL_UNCHECKED, MAIL_SHARED, PRIVATE, SHARED, READ_ONLY, NOT_OWNER, UNATTENDED, STRANGER,
-    NEW_PERSON, FILE_PLACE, URL_FETCH, SCRIPT, SEND_SITE,
+    NEW_PERSON, FILE_PLACE, URL_FETCH, SCRIPT, SEND_SITE, JOB_SITES,
 })
 
 # What the card says it waited for, in the owner's words.
@@ -126,7 +131,33 @@ _WHY: dict[str, str] = {
     URL_FETCH: "it has a service fetch a web address",
     SCRIPT: "it runs a script as your Executive's Google account",
     SEND_SITE: "it clicks or types on an email or chat site, where that can send a message",
+    JOB_SITES: "the job reaches sites on the internet",
 }
+# A step on a turn that answers a message from someone not in People: the
+# message is what it came from, and nobody on the turn asked for it
+# (``why``).
+_FROM_STRANGER = "it came from a message sent by someone outside your team"
+
+
+def why(reason: str, session: Any = None) -> str:
+    """What a card says a step waited for, in the owner's words. A
+    ``STRANGER`` step on a turn that answers someone's message (their mail,
+    read for the owner) came from that message: nobody there asked for it,
+    so the card says so rather than that someone outside the team asked.
+    Never raises."""
+    if reason == STRANGER:
+        try:
+            from openexecutive.orchestrator import outside_content
+
+            if session is None:
+                from openexecutive.orchestrator.schedule_tools import current_session
+
+                session = current_session.get()
+            if outside_content.answers_off_team_mail() and not unrostered_speaker(session):
+                return _FROM_STRANGER
+        except Exception:
+            logger.debug("levels: couldn't tell where a stranger's step came from", exc_info=True)
+    return _WHY.get(reason, "it needs your OK")
 
 # A step the owner approved on a card is being carried out
 # (``take_the_lead.carry_out``): their tap is the OK, so nothing waits again.
@@ -346,13 +377,17 @@ def stronger(current: str | None, new: str) -> str:
     levels: one that cards everywhere (``STRANGER``, ``NOT_OWNER``,
     ``READ_ONLY``), then ``BALANCED_WAITS``, then the rest. A step with a
     reason that waits on Balanced never runs there for another reason it
-    also has. On a tie the first stays."""
+    also has. On a tie the first stays, but never ``JOB_SITES``: what the
+    turn read (the owner's mail, outside text) is the reason a job that
+    reaches sites waits for, and its card names that (``_JOB_CARDS``)."""
     def rank(reason: str) -> int:
         if reason in (STRANGER, NOT_OWNER, READ_ONLY):
             return 2
         return 1 if reason in BALANCED_WAITS else 0
 
     if current is None or rank(new) > rank(current):
+        return new
+    if current == JOB_SITES and rank(new) == rank(current):
         return new
     return current
 
@@ -379,39 +414,214 @@ def decide(reason: str, *, mode: str | None = None) -> str:
         return CARD
 
 
+def known_texter_reply(session: Any, tool: str, tool_input: Any) -> bool:
+    """Whether this step is the reply back into the text conversation the
+    turn answers, whose number is on People (``Session.texts_reply_to``,
+    set by ``delegation.texts_watch``). Rufus (2026-12-03): that reply
+    follows the company's level, so Hands-off sends it; the turn is still
+    off the team for everything else, since a text's number can be faked
+    and only the reply is sure to reach the number's real owner. Never
+    raises."""
+    try:
+        conv = str(getattr(session, "texts_reply_to", "") or "")
+        return (
+            bool(conv)
+            and getattr(session, "answers_a_text", False) is True
+            and tool == "send_text"
+            and isinstance(tool_input, dict)
+            and str(tool_input.get("conversation_id") or "").strip() == conv
+        )
+    except Exception:
+        return False
+
+
+def outside_step(session: Any, tool: str, tool_input: Any, *, stranger: bool) -> tuple[str, str | None]:
+    """The reason and level a step the turn's outside read noticed is
+    decided with (``decide``): someone off the team asking (``STRANGER``)
+    or what was read (``outside_reason``), at the turn's level; the reply
+    to a texter on People at the company's level (``known_texter_reply``),
+    unless a read this turn was flagged.
+    Never raises."""
+    try:
+        if known_texter_reply(session, tool, tool_input):
+            from openexecutive.orchestrator import outside_content, outside_mode
+
+            reason = outside_reason()
+            # A flagged read drops the turn below Hands-off, the reply too.
+            if reason == OUTSIDE or getattr(outside_content.current(), "flags", None):
+                return reason, None
+            return reason, outside_mode.get_mode()
+    except Exception:
+        logger.debug("levels: couldn't read the company's level for a text reply", exc_info=True)
+    return (STRANGER if stranger else outside_reason()), None
+
+
+# Who is asking on a turn. This is the one place that answers it for the
+# rules engine: a feature that needs to know reads ``asking`` and keeps no
+# test of its own on the session's flags.
+OWNER = "owner"
+TEAMMATE = "teammate"
+# Someone who is not on the team: a contact, someone archived, a sign-in or
+# a sender matched to no one, mail from an address not on People.
+OUTSIDER = "outsider"
+# No one is there: a run nobody is watching, a turn private to the owner
+# that outside text started, or a turn with no surface at all.
+NOBODY = "nobody"
+
+
+@dataclass(frozen=True)
+class Asking:
+    """Who is asking on a turn (``asking``).
+
+    ``who`` is ``OWNER``, ``TEAMMATE``, ``OUTSIDER`` or ``NOBODY``.
+    ``person`` is their People row, when they have one that could be read
+    (an outsider's too: a contact, someone archived). ``proven`` says the
+    surface verified it is them (a sign-in, their own chat app, mail their
+    service authenticated), which their own words and settings need and a
+    step's run-or-wait does not. ``via`` is where the turn came from: "web",
+    "app" (another AI app), a chat or mail channel's name, or "" for none.
+    ``matched`` says the surface named a People entry at all, and
+    ``unsure`` that the People list couldn't be read, so the answer is the
+    safe one and not a known one.
+    """
+
+    who: str
+    person: Any = None
+    proven: bool = False
+    via: str = ""
+    matched: bool = False
+    unsure: bool = False
+
+    @property
+    def on_team(self) -> bool:
+        return self.who in (OWNER, TEAMMATE)
+
+    @property
+    def by_mail(self) -> bool:
+        """The turn answers an email."""
+        return self.via == "email"
+
+
+def _proven(session: Any) -> bool:
+    """Whether the turn's surface verified who is on it, as
+    ``speaker.speaker`` asks. Fails closed."""
+    from openexecutive.orchestrator.people_tools import _is_verified_speaker_surface
+    from openexecutive.utils.deployment import is_local_login
+
+    try:
+        if (
+            getattr(session, "from_web_chat", False) is True or getattr(session, "from_mcp_client", False) is True
+        ) and not (getattr(session, "web_caller_signed_in", False) is True or is_local_login()):
+            # A request that only holds the shared secret is not a sign-in.
+            return False
+        return _is_verified_speaker_surface(session)
+    except Exception:
+        logger.warning("levels: couldn't tell whether the surface proved who is asking", exc_info=True)
+        return False
+
+
+def _owner_row() -> Any:
+    from openexecutive.people.store import find_principal_person
+
+    try:
+        return find_principal_person()
+    except Exception:
+        return None
+
+
+def asking(session: Any) -> Asking:
+    """Who is asking on ``session``'s turn. Never raises: when it can't be
+    told (the People list can't be read), the answer is an outsider, who has
+    no level of their own."""
+    if (
+        session is None
+        or getattr(session, "unattended", False) is True
+        or getattr(session, "private_to_principal", False) is True
+    ):
+        return Asking(NOBODY)
+    channel = str(getattr(session, "origin_channel", "") or "")
+    if getattr(session, "from_web_chat", False) is True:
+        via = "web"
+    elif getattr(session, "from_mcp_client", False) is True:
+        via = "app"
+    else:
+        via = channel
+    person_id = getattr(session, "caller_person_id", None)
+    try:
+        if person_id is None:
+            if via == "web":
+                if getattr(session, "web_caller_signed_in", False) is True:
+                    # Signed in on nobody's People entry.
+                    return Asking(OUTSIDER, via=via)
+                # No sign-in at all: the one person running it for
+                # themselves.
+                return Asking(OWNER, _owner_row(), _proven(session), via)
+            # An AI app signed in as no one (a service, or a sign-in on
+            # nobody's entry; ``mcp_server`` names the principal itself
+            # when the request names no one in open mode), a chat-app
+            # sender matched to no one, or mail from an address not on
+            # People.
+            return Asking(OUTSIDER, via=via) if via else Asking(NOBODY)
+        found = _on_people(person_id)
+        if found.unsure:
+            logger.warning("levels: couldn't tell who is asking — treating them as not in People")
+            return Asking(OUTSIDER, via=via, matched=True, unsure=True)
+        if found.on_team:
+            return Asking(found.who, found.person, _proven(session), via, True)
+        return Asking(OUTSIDER, found.person, via=via, matched=True)
+    except Exception:
+        logger.warning("levels: couldn't tell who is asking — treating them as not in People", exc_info=True)
+        return Asking(OUTSIDER, via=via, matched=person_id is not None, unsure=True)
+
+
+def _on_people(person_id: Any) -> Asking:
+    """Where ``person_id`` stands on People: the owner, a teammate, someone
+    outside the team (a contact, someone archived, an id on nobody's entry)
+    or, for no id, nobody. Proves nothing about who is on the turn. Never
+    raises: ``unsure`` when the People list couldn't be read."""
+    if person_id is None:
+        return Asking(NOBODY)
+    try:
+        from openexecutive.people.store import get_person
+
+        person = get_person(int(person_id))
+    except Exception:
+        logger.warning("levels: couldn't read People for %r", person_id, exc_info=True)
+        return Asking(OUTSIDER, matched=True, unsure=True)
+    if person is None or person.archived:
+        return Asking(OUTSIDER, person, matched=True)
+    if person.is_principal:
+        return Asking(OWNER, person, matched=True)
+    if person.kind == "team":
+        return Asking(TEAMMATE, person, matched=True)
+    return Asking(OUTSIDER, person, matched=True)
+
+
+def turn_for(session: Any) -> Asking:
+    """Whose turn or run this is (``Session.caller_person_id``) on People,
+    whether or not they are there: an unattended run someone set up, or a
+    turn private to the owner, is still theirs. ``asking`` is who is
+    speaking right now; this is who the turn is for, which a card's
+    "asked by" and a step kept for its person read. ``proven`` and ``via``
+    are never set here. Never raises."""
+    if session is None:
+        return Asking(NOBODY)
+    return _on_people(getattr(session, "caller_person_id", None))
+
+
 def unrostered_speaker(session: Any) -> bool:
     """Whether someone not in People is speaking on this turn: a web sign-in
     on nobody's People entry (or an archived one), an AI app signed in as no
     one, or a chat-app sender matched to no one. They have no level of their own, so what they ask to
-    send or change is the owner's to approve (``STRANGER``). Email is left
-    out: its sender is marked by ``outside_content`` instead. Never raises:
-    an error is someone not in People."""
-    try:
-        if session is None or getattr(session, "unattended", False) is True:
-            return False
-        if getattr(session, "private_to_principal", False) is True:
-            return False
-        if getattr(session, "replay", False) is True:
-            # A graded turn replayed: its acting tools are faked.
-            return False
-        person_id = getattr(session, "caller_person_id", None)
-        if person_id is None:
-            if getattr(session, "from_web_chat", False) is True:
-                return getattr(session, "web_caller_signed_in", False) is True
-            if getattr(session, "from_mcp_client", False) is True:
-                # An AI app signed in as no one (a service, or a sign-in on
-                # nobody's entry): ``mcp_server`` names the principal itself
-                # when the request names no one in open mode.
-                return True
-            channel = str(getattr(session, "origin_channel", "") or "")
-            return bool(channel) and channel != "email"
-        from openexecutive.people.store import get_person
-
-        person = get_person(int(person_id))
-        return person is None or person.archived or (not person.is_principal and person.kind != "team")
-    except Exception:
-        logger.warning("levels: couldn't tell who is speaking — treating them as not in People", exc_info=True)
-        return True
+    send or change is the owner's to approve (``STRANGER``). Mail from an
+    address on nobody's entry is left out: its sender is marked by
+    ``outside_content`` instead. Never raises: an error is someone not in
+    People."""
+    if getattr(session, "replay", False) is True:
+        # A graded turn replayed: its acting tools are faked.
+        return False
+    who = asking(session)
+    return who.who == OUTSIDER and (who.matched or who.unsure or not who.by_mail)
 
 
 def acts(tool: str, tool_input: Any) -> bool:
@@ -430,7 +640,8 @@ def acts(tool: str, tool_input: Any) -> bool:
         return True
 
 
-# Steps that only look: opening a page in the person's own browser. A look
+# Steps that only look: opening a page in the person's own browser, or
+# reading one on the server (``web_page_tool``). A look
 # sends, shares and changes nothing, so it never waits for what the turn
 # read, whatever the source (their own mail, a page, a file, a connected
 # app), on any level below Careful. A web address can carry words out, so
@@ -444,7 +655,7 @@ def acts(tool: str, tool_input: Any) -> bool:
 # (``app_read_runs`` below).
 # This is the one place that says what a look is; features ask ``look_runs``
 # and keep no list of their own.
-PAGE_OPENS: frozenset[str] = frozenset({"browser_navigate", "browser_open_tab"})
+PAGE_OPENS: frozenset[str] = frozenset({"browser_navigate", "browser_open_tab", "read_web_page"})
 LOOKS: frozenset[str] = PAGE_OPENS
 
 
@@ -757,6 +968,8 @@ TURN_OWN: frozenset[str] = frozenset({
     "do_in_app",
     "forget_fact",
     "keep_figure",
+    "keep_skill",
+    "open_skill",
     "leave_out_of_brief",
     "mark_draft_sent",
     "move_followup",
@@ -767,13 +980,15 @@ TURN_OWN: frozenset[str] = frozenset({
 })
 
 
-def carriable(tool: str, *, mcp: bool) -> bool:
+def carriable(tool: str, *, mcp: bool, tool_input: Any = None, reason: str | None = None) -> bool:
     """Whether an Approve tap can carry out ``tool`` exactly: a connected
     app's call that sends or changes something, or a skill the Executive
     runs. A script, a new server, a connected app's look-up ("Search gmail
     messages": its answer is for the turn that asked, which has ended by the
     time anyone taps) or a step only the turn reads (``TURN_OWN``) is the
-    turn's own and can't wait on a card. An extension's tool marked ``card``
+    turn's own and can't wait on a card, except a Python job that reaches
+    sites, held for them or for what the turn read (``_carried_job``),
+    whose result the tap posts in its chat. An extension's tool marked ``card``
     too (``extensions.card_handler``). A note for review (``create_alert``)
     waits on a card like any send: the person reads what it says before it
     reaches anyone, and their tap raises it as theirs
@@ -782,7 +997,7 @@ def carriable(tool: str, *, mcp: bool) -> bool:
         from openexecutive.orchestrator import take_the_lead
 
         return take_the_lead.mcp_tool_acts(tool)
-    if tool in TURN_OWN:
+    if tool in TURN_OWN and not _carried_job(tool, tool_input, reason):
         return False
     try:
         from openexecutive.orchestrator import extensions
@@ -792,19 +1007,38 @@ def carriable(tool: str, *, mcp: bool) -> bool:
     return tool in _ALL_SKILL_HANDLERS or extensions.card_handler(tool) is not None
 
 
+# Why a job that reaches sites may wait on a card: the sites themselves, or
+# what the turn read before it (the owner's mail, outside text), which the
+# card then names. The person who asked reads that and decides.
+_JOB_CARDS: frozenset[str] = frozenset({
+    JOB_SITES, OUTSIDE, OUTSIDE_READ, OWN_MAIL, MAIL_FLAGGED, MAIL_UNCHECKED,
+})
+
+
+def _carried_job(tool: str, tool_input: Any, reason: str | None) -> bool:
+    """A Python job that reaches sites, held for them or for what the turn
+    read (``_JOB_CARDS``): a tap runs it later in the chat it was asked in
+    and posts its result there (``python_job._run_approved``), so it can
+    wait on a card although other jobs are the turn's own. Held for any
+    other reason (an unattended run, a stranger, a turn not the owner's),
+    it stays the turn's own, as before."""
+    if tool != "run_python_job" or reason not in _JOB_CARDS:
+        return False
+    from openexecutive.workflows import python_job
+
+    return python_job.names_sites(tool_input)
+
+
 def _requester(session: Any) -> Any:
     """Who the card says asked: the speaker on People, else the owner."""
     from openexecutive.people.models import Person
-    from openexecutive.people.store import find_principal_person, get_person
+    from openexecutive.people.store import find_principal_person
 
     pid = getattr(session, "caller_person_id", None)
     if isinstance(pid, int) and not isinstance(pid, bool):
-        try:
-            person = get_person(pid)
-            if person is not None:
-                return person
-        except Exception:
-            logger.debug("levels: speaker lookup failed", exc_info=True)
+        person = turn_for(session).person
+        if person is not None:
+            return person
     sender = str(getattr(session, "email_from", "") or "")
     if getattr(session, "sender_off_team", False) is True and sender:
         return Person(id=None, full_name=sender[:120])
@@ -815,13 +1049,16 @@ def _requester(session: Any) -> Any:
     return owner if owner is not None else Person(id=None, full_name="You")
 
 
-def _approver(requester: Any, reason: str, tool: str, tool_input: dict[str, Any]) -> int | None:
+def _approver(
+    requester: Any, reason: str, tool: str, tool_input: dict[str, Any], *, session: Any = None,
+    steps: list[dict[str, Any]] | None = None,
+) -> int | None:
     """Who taps Approve: for a step on someone's own device, them; the
-    teammate who asked, on their own turn, for a
-    step that stays inside the team (their level is theirs, like the
-    owner's); the owner for anything someone not in People asked, a tool
-    only the owner may use, or a step that reaches outside the team. Never
-    raises: an error is the owner."""
+    teammate who asked, on their own turn (their level is theirs, like the
+    owner's), whoever the step reaches when it is sure they asked
+    (``_their_own_ask``); the owner for anything someone not in People
+    asked or a tool only the owner may use. Never raises: an error is the
+    owner."""
     from openexecutive.orchestrator import take_the_lead
 
     # A step on someone's own device (a text from their phone) is theirs
@@ -837,12 +1074,36 @@ def _approver(requester: Any, reason: str, tool: str, tool_input: dict[str, Any]
             and getattr(requester, "is_principal", False) is not True
             and getattr(requester, "kind", "") == "team"
             and getattr(requester, "archived", False) is not True
-            and take_the_lead._team_only(tool, tool_input)
+            # Every call on the card: one tap carries them all out.
+            and (
+                all(take_the_lead._team_only(tool, step) for step in (steps or [tool_input]))
+                or _their_own_ask(session, requester)
+            )
         ):
             return int(requester.id)
     except Exception:
         logger.debug("levels: couldn't tell who approves — the owner", exc_info=True)
     return take_the_lead._principal_id()
+
+
+def _their_own_ask(session: Any, requester: Any) -> bool:
+    """Whether the turn is sure the teammate asked: a surface that proved
+    them (``asking``). A run nobody is watching never is. A From header naming them proves nothing, so a
+    step from such a turn that reaches outside the team is the owner's
+    card, as their tap would send it with the checks relaxed. Never
+    raises."""
+    try:
+        rid = getattr(requester, "id", None)
+        if rid is None or session is None:
+            return False
+        if getattr(session, "unattended", False) is True:
+            # Nobody is there to prove it on a run, and what queued it isn't
+            # recorded as proven: its outside steps stay the owner's, as before.
+            return False
+        who = asking(session)
+        return who.proven and who.person is not None and who.person.id == rid
+    except Exception:
+        return False
 
 
 def hold(
@@ -899,12 +1160,12 @@ def hold_many(
         from openexecutive.orchestrator.schedule_tools import current_session
 
         session = current_session.get()
-    why = _WHY.get(reason, "it needs your OK")
+    waited = why(reason, session)
     requester = _requester(session)
     verdict = department_gate.Verdict(
         run=False,
-        approver_person_id=_approver(requester, reason, tool, steps[0]),
-        reason=why,
+        approver_person_id=_approver(requester, reason, tool, steps[0], session=session, steps=steps),
+        reason=waited,
     )
     try:
         decision_id = department_gate.hold(
@@ -917,17 +1178,23 @@ def hold_many(
             held=True,
             more=steps[1:],
             offers=_rule_offers(tool, steps[0], reason, mcp=mcp) if len(steps) == 1 else None,
+            # Only a teammate's own card: the owner's tap is the OK anyway.
+            own_ask=(
+                verdict.approver_person_id == getattr(requester, "id", None)
+                and getattr(requester, "is_principal", False) is not True
+                and _their_own_ask(session, requester)
+            ),
         )
     except Exception:
         logger.exception("levels: couldn't put %s on a card", tool)
         return json.dumps({
-            "error": f"{tool} was not done and couldn't be put on an Approve card. Tell them what you would have done.",
+            "error": f"{tool} was not done and couldn't be put on a card for their OK. Tell them what you would have done.",
         })
     together = (
         f" It is one card for all {len(steps)} of these {tool} calls: one tap does them all."
         if len(steps) > 1 else ""
     )
-    return waiting_result(decision_id, why, together=together)
+    return waiting_result(decision_id, waited, together=together)
 
 
 def waiting_result(decision_id: int, why: str, *, together: str = "") -> str:
@@ -940,16 +1207,18 @@ def waiting_result(decision_id: int, why: str, *, together: str = "") -> str:
     unattended run's step waits on a teammate who isn't in this chat)."""
     whose = _card_approver_name(decision_id)
     if whose is None:
-        where = "it's on an Approve card for them (in this chat, on Today and in their chat app)"
+        where = "it's on a card for their OK (in this chat, on Today and in their chat app)"
         tell = "Tell them in one line it's waiting for their tap."
     else:
-        where = f"it's on an Approve card for {whose} (on their Today and in their chat app)"
+        where = f"it's on a card for {whose}'s OK (on their Today and in their chat app)"
         tell = f"Tell them in one line it's waiting on {whose}'s OK: they have no card to tap themselves."
     return json.dumps({
         "status": "waiting_for_approval",
         "decision_instance_id": decision_id,
         "message": (
-            f"Not done yet: {where}, because {why}. Tapping Approve does exactly this.{together} {tell} "
+            f"Not done yet: {where}, because {why}. "
+            "A yes on the card does exactly this: its button says the step (Send, Call) or Do it, never Approve."
+            f"{together} {tell} "
             "Say what it does only as what happens once it's approved "
             "(\"it will go from my account\"), never as sent or done. Do not retry or work around it."
         ),
@@ -1010,10 +1279,10 @@ def waiting_chip(result: str, *, label: str, iteration: int | None = None) -> di
 def not_carriable_error(tool: str, reason: str) -> str:
     """For a step a tap can't carry out (a script, a new server): what the
     model says instead. It is told, never silently dropped."""
-    why = _WHY.get(reason, "it needs your OK")
+    waited = why(reason)
     return json.dumps({
         "error": (
-            f"{tool} was not run here because {why}, and it can't wait on a card. "
+            f"{tool} was not run here because {waited}, and it can't wait on a card. "
             "Say in one line what you would have run and that they can ask for it again "
             "from the web app or their own chat. Do not retry it in this turn."
         )
