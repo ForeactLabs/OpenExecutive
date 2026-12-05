@@ -912,12 +912,14 @@ async def run_pass(email: str, inputs: Inputs) -> int:
 
 
 def _answered_none(raw: str) -> bool:
-    """Whether the reply is the model saying there is nothing to offer (an
-    empty array, with or without words around it), as against a reply with
-    no list in it at all: nothing came back, it was cut off mid-list, or an
-    offer in it didn't parse (an empty ``"preview": []`` inside a broken
-    offer is not an answer: a reply with any object in it never is)."""
-    return "{" not in raw and re.search(r"\[\s*\]", raw) is not None
+    """Whether a whole reply (not cut off) is the model saying there is
+    nothing to offer: an empty array, or words with no list at all ("Nothing
+    here calls for a step"), as against nothing back or an offer that didn't
+    parse (an empty ``"preview": []`` inside a broken offer is not an answer:
+    a reply with any object in it never is)."""
+    if not raw.strip() or "{" in raw:
+        return False
+    return "[" not in raw or re.search(r"\[\s*\]", raw) is not None
 
 
 # Passes in a row that got no answer, per person: past ``RETRIES`` the pass
@@ -934,8 +936,10 @@ def _retry_later(person: str) -> None:
     not after a day, up to ``RETRIES`` times in a row; then at the usual
     spacing, over the same inputs too. Never raises."""
     misses = _misses.get(person, 0) + 1
+    _misses[person] = misses
     if misses > RETRIES:
-        _misses.pop(person, None)
+        # The count stays until a pass gets a list, so a failure that keeps
+        # happening runs once each usual spacing, not RETRIES more times.
         try:
             # When it ran, but over nothing: ``due`` waits the usual spacing,
             # then runs it whatever the inputs.
@@ -943,7 +947,6 @@ def _retry_later(person: str) -> None:
         except Exception:  # noqa: BLE001 - the pass row stays as it was
             logger.warning("take_on_maker: couldn't mark the failed pass", exc_info=True)
         return
-    _misses[person] = misses
     try:
         take_on.forget_pass(person)
     except Exception:  # noqa: BLE001 - at worst it waits for the usual pass

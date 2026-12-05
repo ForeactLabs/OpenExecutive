@@ -553,7 +553,7 @@ async def _runs_again_later() -> None:
 async def test_a_pass_that_never_gets_a_list_stops_retrying(monkeypatch: pytest.MonkeyPatch) -> None:
     # The same failure every time (a reply with no list) waits for the usual
     # pass after RETRIES, instead of a call every CHECK_AGAIN.
-    _replying(monkeypatch, "Nothing here calls for a step today.")
+    _replying(monkeypatch, '[{"kind": "doc", "title": "I can draft the "Q3" plan"}]')
     for _ in range(maker.RETRIES):
         assert await maker.run_pass(ME, _inputs()) == 0
         assert take_on.last_pass(ME) == (None, "")
@@ -565,6 +565,10 @@ async def test_a_pass_that_never_gets_a_list_stops_retrying(monkeypatch: pytest.
     later = datetime.now(UTC) + maker.TOP_UP_EVERY + timedelta(seconds=1)
     assert maker.due(ME, _inputs(), now=later, short=True)
     assert not maker.due(ME, _inputs())
+    # Still failing an hour on: once, and back to the hour's spacing.
+    take_on.record_pass(ME, "")
+    assert await maker.run_pass(ME, _inputs()) == 0
+    assert take_on.last_pass(ME)[1] == ""
 
 
 async def test_a_pass_that_fails_after_its_reply_stops_retrying_too(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -587,8 +591,10 @@ async def test_a_pass_that_fails_after_its_reply_stops_retrying_too(monkeypatch:
     assert maker.due(ME, _inputs(), now=later, short=True)
 
 
-async def test_a_pass_that_found_nothing_to_offer_counts(monkeypatch: pytest.MonkeyPatch) -> None:
-    _replying(monkeypatch, "Nothing calls for a step today.\n[]")
+@pytest.mark.parametrize("reply", ["Nothing calls for a step today.\n[]", "Nothing here calls for a step today."])
+async def test_a_pass_that_found_nothing_to_offer_counts(monkeypatch: pytest.MonkeyPatch, reply: str) -> None:
+    # In words or as an empty list: an answer, so the same inputs aren't asked again.
+    _replying(monkeypatch, reply)
     assert await maker.run_pass(ME, _inputs()) == 0
     assert take_on.last_pass(ME)[1] == _inputs().hash
     assert not maker.due(ME, _inputs())
