@@ -750,13 +750,15 @@ def _note_page(person_id: int, chat: Any, name: str, result: dict[str, Any]) -> 
         return
     key = (person_id, chat)
     url, elements, _at = _PAGES.get(key, ("", "", 0.0))
-    if name in _NEW_PAGE:
+    reported = str(result.get("url"))[:2048] if _url_ok(result.get("url")) else ""
+    if name in _NEW_PAGE or (reported and reported != url):
+        # Another page: the old look's numbers name nothing there.
         elements = ""
     if name == "browser_look":
         listed = result.get("elements")
         elements = listed if isinstance(listed, str) else ""
-    if _url_ok(result.get("url")):
-        url = str(result.get("url"))[:2048]
+    if reported:
+        url = reported
     now = time.monotonic()
     _PAGES.pop(key, None)
     _PAGES[key] = (url, elements, now)

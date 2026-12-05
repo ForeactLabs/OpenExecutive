@@ -354,6 +354,10 @@ async def test_a_step_held_by_approvals_names_the_page_and_element_it_would_act_
         assert extensions.held_keys("browser_click", {"ref": 10}) == {"_at": other, "_chat": "chat-1", "_side": True}
     finally:
         current_session.reset(token)
+    # A step that reports another address drops them too (a link clicked).
+    browser_tools._note_page(7, "chat-3", "browser_look", {"url": page, "elements": elements})
+    browser_tools._note_page(7, "chat-3", "browser_click", {"url": "https://disneyworld.disney.go.com/help"})
+    assert browser_tools._PAGES[(7, "chat-3")][1] == ""
     # The card says it in words.
     assert take_the_lead.summarize(
         "browser_click", {"ref": 10, "doing": "Checking Wednesday, Dec 9", **keys}, quote=True,
