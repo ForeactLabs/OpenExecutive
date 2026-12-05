@@ -23,6 +23,7 @@ def _reset_route_state() -> None:
     chat_route._background_tasks.clear()
     chat_route._background_waiters.clear()
     chat_route._queued_turns.clear()
+    chat_route._queued_asks.clear()
 
 
 @pytest.fixture()
@@ -155,6 +156,12 @@ def test_a_turn_past_the_running_ones_waits_its_turn(
         waiting = more.json()["session_id"]
         assert [sid for sid, _ in chat_route.queued_turns(None)] == [waiting]
         assert chat_route.queued_turns(None)[0][1] == "One more."
+        # The same ask sent again while it waits (a retry, a double tap) is
+        # the turn already waiting, not another one.
+        again = client.post("/chat/background", json={"message": "One more."})
+        assert again.status_code == 202
+        assert again.json()["session_id"] == waiting
+        assert len(chat_route.queued_turns(None)) == 1
         client.portal.call(release.set)
         for session_id in [*ids, waiting]:
             _wait_for_answer(session_id, temp_db)
@@ -164,6 +171,7 @@ def test_a_turn_past_the_running_ones_waits_its_turn(
         assert chat_route._background_counts == {}
         assert chat_route._background_waiters == {}
         assert chat_route._queued_turns == {}
+        assert chat_route._queued_asks == {}
 
 
 def test_a_burst_runs_the_cap_at_once_and_the_rest_after(
@@ -190,7 +198,7 @@ def test_a_burst_runs_the_cap_at_once_and_the_rest_after(
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
                 replies = await asyncio.gather(
-                    *(c.post("/chat/background", json={"message": "Go."}) for _ in range(8))
+                    *(c.post("/chat/background", json={"message": f"Go {i}."}) for i in range(8))
                 )
             assert all(r.status_code == 202 for r in replies)
             return [r.json()["session_id"] for r in replies]

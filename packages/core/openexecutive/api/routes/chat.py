@@ -2630,6 +2630,10 @@ _background_waiters: dict[str, collections.deque[asyncio.Future[None]]] = {}
 # chat's session id, the chat's name until it runs), for the Working now list
 # (``GET /sessions/working``).
 _queued_turns: dict[str, tuple[int | None, str, str]] = {}
+# What each waiting turn was asked, by the same key: (caller key, words, the
+# chat it carries on in or None for a new chat) and its chat id, so the same
+# ask sent again while it waits is that turn rather than another.
+_queued_asks: dict[str, tuple[tuple[str, str, str | None], str]] = {}
 
 
 def _take_background_slot(owner: str) -> bool:
@@ -2847,9 +2851,24 @@ async def start_background_turn(
             except Exception:
                 logger.exception("chat.background_on_finished_failed session_id=%s", turn_id)
 
+    # The same words for a new chat, again in the same chat, or alongside
+    # the same chat are the same ask.
+    ask_key = (
+        owner,
+        message,
+        turn_id if carries_on else (f"alongside:{alongside_of}" if alongside_of else None),
+    )
+    if queued and on_finished is None:
+        # The same ask sent again while it still waits (a retried request, a
+        # double tap) is the turn already waiting, not a second one.
+        for key, waiting_sid in list(_queued_asks.values()):
+            if key == ask_key:
+                logger.info("chat.background_same_ask session_id=%s", waiting_sid)
+                return waiting_sid
     queue_key = str(uuid.uuid4())
     if queued:
         _queued_turns[queue_key] = (caller_person_id, turn_id, title or placeholder_title(message))
+        _queued_asks[queue_key] = (ask_key, turn_id)
 
     async def later() -> None:
         try:
@@ -2858,6 +2877,7 @@ async def start_background_turn(
                     await _wait_for_background_slot(owner)
                 finally:
                     _queued_turns.pop(queue_key, None)
+                    _queued_asks.pop(queue_key, None)
                 held["slot"] = True
             started = await start()
         except BaseException as exc:
