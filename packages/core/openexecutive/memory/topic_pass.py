@@ -48,6 +48,11 @@ _TIMEOUT_S = 45.0
 # A quote counts as their own words only when it has a few words and carries
 # the line: every number and every name in the line is in it.
 _QUOTE_MIN_WORDS = 3
+_SMALL_WORDS = frozenset({
+    "the", "and", "for", "with", "from", "that", "this", "their", "they", "them", "his", "her", "its",
+    "our", "your", "you", "has", "have", "had", "was", "were", "are", "is", "be", "been", "will", "would",
+    "on", "at", "in", "to", "of", "by", "about", "into", "over", "per", "via", "not", "but", "or",
+})
 SAID = "You said it in a chat"
 WORKED_OUT = "Worked out in a chat"
 FROM_STEP = "Found in a chat"
@@ -163,10 +168,12 @@ def _carries(text: str, quote: str) -> bool:
     message. The line's first word is a label ("Home:") and isn't checked."""
     if len(quote.split()) < _QUOTE_MIN_WORDS or not _numbers(text) <= _numbers(quote):
         return False
-    words = re.findall(r"[^\W\d_][\w'-]*", text)[1:]
-    names = {w.casefold() for w in words if w[0].isupper()}
-    have = set(re.findall(r"[^\W\d_][\w'-]*", quote))
-    return names <= have
+    # Every word of the line that says something (past its label) is in the
+    # quote, give or take an ending ("moving" for "moved"), so a short "yes
+    # go ahead" never backs a line it doesn't say.
+    words = [w.casefold() for w in re.findall(r"[^\W\d_][\w'-]*", text)[1:]]
+    have = {w[:4] for w in re.findall(r"[^\W\d_][\w'-]*", quote)}
+    return all(w[:4] in have for w in words if len(w) > 2 and w not in _SMALL_WORDS)
 
 
 def _numbers_hold(text: str, source: str) -> bool:
@@ -308,7 +315,7 @@ async def update_pages(
     # scheduler's sweep does it too).
     days = history.effective_retention(int(person.id), db_path=db_path)
     if days:
-        topics.drop_older(int(person.id), days=int(days), db_path=db_path)
+        await asyncio.to_thread(topics.drop_older, int(person.id), days=int(days), db_path=db_path)
     if not history.can_keep_notes(person) or not history.person_settings(int(person.id), db_path=db_path).reply_notes:
         return []
     # Nor from a chat they asked not to remember.
@@ -320,7 +327,7 @@ async def update_pages(
         words = "\n".join(str(r["message"]) for r in turns)
         content = (
             f"The person is {person.full_name}.\n\n"
-            + _pages_block(int(person.id), words, mail=mail, db_path=db_path)
+            + await asyncio.to_thread(_pages_block, int(person.id), words, mail=mail, db_path=db_path)
             + "\n\nTHE CHAT:\n\n" + rendered
         )
         response = await asyncio.wait_for(
@@ -338,16 +345,20 @@ async def update_pages(
                 payload = block.input if isinstance(block.input, dict) else {}
                 break
         outside = learned_skills.chat_read_outside(session_id, db_path=db_path)
-        changed: list[str] = []
-        for page in accept_update(payload, turns, outside=outside):
-            page_id = topics.save_update(
-                int(person.id), title=page["title"], kind=page["kind"], stands=page["stands"],
-                known=page["known"], done=page["done"], drop_known=page["no_longer"],
-                private=mail, outside=outside, session_id=session_id, db_path=db_path,
-            )
-            if page_id is not None:
-                changed.append(page["title"])
-        return changed
+
+        def save() -> list[str]:
+            changed: list[str] = []
+            for page in accept_update(payload, turns, outside=outside):
+                page_id = topics.save_update(
+                    int(person.id), title=page["title"], kind=page["kind"], stands=page["stands"],
+                    known=page["known"], done=page["done"], drop_known=page["no_longer"],
+                    private=mail, outside=outside, session_id=session_id, db_path=db_path,
+                )
+                if page_id is not None:
+                    changed.append(page["title"])
+            return changed
+
+        return await asyncio.to_thread(save)
     except Exception:
         logger.warning("topic_pass: couldn't update the pages", exc_info=True)
         return []
