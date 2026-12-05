@@ -2858,6 +2858,15 @@ async def start_background_turn(
             except Exception:
                 logger.exception("chat.background_on_finished_failed session_id=%s", turn_id)
 
+    name = title
+    if queued and name is None and carries_on:
+        # Carrying on in a chat they have: its own name, not the button's
+        # words. Read before the same-ask check, so nothing awaits between
+        # that check and the turn joining the queue.
+        from openexecutive.memory.session_store import get_session_metadata
+
+        with contextlib.suppress(Exception):
+            name = ((await asyncio.to_thread(get_session_metadata, turn_id)) or {}).get("title") or None
     # The same words for a new chat, again in the same chat, or alongside
     # the same chat are the same ask.
     ask_key = (
@@ -2874,14 +2883,6 @@ async def start_background_turn(
                 return waiting_sid
     queue_key = str(uuid.uuid4())
     if queued:
-        name = title
-        if name is None and carries_on:
-            # Carrying on in a chat they have: its own name, not the
-            # button's words.
-            from openexecutive.memory.session_store import get_session_metadata
-
-            with contextlib.suppress(Exception):
-                name = (get_session_metadata(turn_id) or {}).get("title") or None
         _queued_turns[queue_key] = (caller_person_id, turn_id, name or placeholder_title(message))
         _queued_asks[queue_key] = (ask_key, turn_id)
 

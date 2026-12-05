@@ -162,9 +162,17 @@ def test_a_turn_past_the_running_ones_waits_its_turn(
         assert again.status_code == 202
         assert again.json()["session_id"] == waiting
         assert len(chat_route.queued_turns(None)) == 1
+        # The same words in a chat of theirs are another ask, not that one.
+        elsewhere = client.post("/chat/background", json={"message": "One more.", "session_id": ids[0]})
+        assert elsewhere.status_code == 202
+        assert elsewhere.json()["session_id"] == ids[0]
+        assert len(chat_route.queued_turns(None)) == 2
         client.portal.call(release.set)
         for session_id in [*ids, waiting]:
             _wait_for_answer(session_id, temp_db)
+        # One turn ran for the ask sent twice.
+        user_rows = [m for m in session_store.load_messages(waiting, db_path=temp_db) if m["role"] == "user"]
+        assert len(user_rows) == 1
         deadline = time.monotonic() + 5
         while (chat_route._background_counts or chat_route._queued_turns) and time.monotonic() < deadline:
             time.sleep(0.05)
