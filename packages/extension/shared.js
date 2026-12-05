@@ -627,7 +627,8 @@
       if (hasYear(w) && hasYear(text)) return Math.sign(day(wd, wd[0]) - day(td, td[0]));
       if (hasYear(text)) return Math.sign(nearest(wd, td) - day(td, td[0]));
       if (hasYear(w)) return Math.sign(day(wd, wd[0]) - nearest(td, wd));
-      return Math.sign(day(wd, 2000) - day(td, 2000));
+      // No year either side: the nearest ("Jan 2" next to "Sat, Dec 26" is the January after).
+      return Math.sign(nearest(wd, [2000, td[1], td[2]]) - day(td, 2000));
     }
     const nn = now.number == null || now.number === "" ? null : Number(now.number);
     // A number it shows as words ("Medium") can't be compared; one it shows

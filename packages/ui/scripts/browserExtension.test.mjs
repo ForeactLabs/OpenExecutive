@@ -1789,6 +1789,9 @@ test("a custom slider is moved the right way until it reads the value", () => {
   // Across a new year, "December 30" is the one just before Jan 2, 2027.
   assert.equal(OE.stepToward({ number: null, text: "Jan 2, 2027" }, "December 30"), -1);
   assert.equal(OE.stepToward({ number: null, text: "December 30" }, "Jan 2, 2027"), 1);
+  assert.equal(OE.stepToward({ number: null, text: "Sat, Dec 26" }, "Jan 2"), 1);
+  assert.equal(OE.stepToward({ number: null, text: "Jan 2" }, "Dec 30"), -1);
+  assert.equal(OE.stepToward({ number: null, text: "Dec 9" }, "Dec 12"), 1);
   // Midnight past an evening is the day's end, not its start.
   assert.equal(OE.stepToward({ number: "1380", text: "11:00 PM" }, "midnight"), 1);
   assert.equal(OE.stepToward({ number: "1440", text: "12:00 AM" }, "11:00 PM"), -1);
