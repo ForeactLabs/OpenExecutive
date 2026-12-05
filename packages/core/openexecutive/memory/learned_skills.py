@@ -67,8 +67,9 @@ Approvals level. The screen shows it, and a person's edit can drop it.
 their names, and whether the site asks them to sign in (which they always do
 themselves; it is handed over). The Executive writes it in ``keep_skill``
 (``website``); it is kept only for a site the browser was on in that turn
-(``note_page``), with the address cut to its path when the query looks like
-it carries a sign-in or a code, and never a password, code or anything typed.
+where a step acted or a sign-in was handed over (``note_page``), as an address
+with no query, fragment or code-like part, and never a password, code or
+anything typed.
 Opening the skill gives the way there, so the next time goes straight to the
 start address and checks the page still has what it expects; when it doesn't
 (the site changed), it finds the way as usual and keeps the new one. The way
@@ -90,6 +91,7 @@ import logging
 import re
 import sqlite3
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -136,11 +138,11 @@ _NAME_MAX = 80
 MAX_CLICKS = 8
 _CLICK_MAX = 60
 _ADDRESS_MAX = 300
-# Query names that mark an address as carrying a sign-in, a code or a session.
-_SIGN_IN_QUERY = re.compile(
-    r"token|code|key|auth|session|sid|sig|secret|pass|otp|nonce|state|ticket|jwt|login|email|user",
-    re.IGNORECASE,
-)
+# Path words of a sign-in, invite or reset link: such an address isn't kept.
+_SIGN_IN_PATH = re.compile(
+    r"(^|/)(magic|verify|verification|invite|invitation|reset|confirm|activate|token|auth|oauth|sso|callback|"
+    r"login|signin|sign-in|logout|unsubscribe|share)(/|$|[-_.])", re.IGNORECASE)
+_UUID = re.compile(r"[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}", re.IGNORECASE)
 _WHEN_MAX = 200
 _LINE_MAX = 240
 
@@ -355,45 +357,62 @@ def _host(url: str) -> str:
         return ""
 
 
+def _looks_like_a_code(path: str) -> bool:
+    """Whether a part of ``path`` looks like a code, a token or a record id:
+    a word of 12+ characters mixing letters and digits, 16+ hex characters,
+    9+ digits, or an id like a UUID."""
+    if _UUID.search(path):
+        return True
+    for word in re.split(r"[/\-_.~%+=]", path):
+        if (len(word) >= 12 and re.search(r"[A-Za-z]", word) and re.search(r"\d", word)) \
+                or re.fullmatch(r"[0-9a-fA-F]{16,}", word) or re.fullmatch(r"\d{9,}", word):
+            return True
+    return False
+
+
 def _start_address(value: Any) -> str | None:
-    """``value`` as the address a website part starts at: http(s), no
-    user or password in it, no fragment, and no query when the query looks
-    like it carries a sign-in, a code or a session. None when it isn't one."""
-    from urllib.parse import parse_qsl, urlsplit, urlunsplit
+    """``value`` as the address a website part starts at: http(s), with no
+    user or password, no query, no fragment, no ``;`` parameters and no path
+    part that looks like a code or token. None when it isn't one."""
+    from urllib.parse import urlsplit, urlunsplit
 
     text = str(value or "").strip()
-    if not text.lower().startswith(("http://", "https://")) or any(c.isspace() for c in text):
+    if (not text.lower().startswith(("http://", "https://")) or any(c.isspace() for c in text)
+            or any(c in text for c in "<>\"'`\\;")):
         return None
     try:
         parts = urlsplit(text)
         host = parts.hostname
+        port = parts.port
     except ValueError:
         return None
     if not host or parts.username or parts.password:
         return None
-    query = parts.query
-    if query:
-        names = [k for k, _ in parse_qsl(query, keep_blank_values=True)]
-        if not names or any(_SIGN_IN_QUERY.search(k) for k in names) or _SECRET.search(query):
-            query = ""
-    netloc = host + (f":{parts.port}" if parts.port else "")
-    out = urlunsplit((parts.scheme.lower(), netloc, parts.path or "/", query, ""))
-    if len(out) > _ADDRESS_MAX or _SECRET.search(_NOT_SECRET.sub(" ", parts.path)) or _CODE_SECRET.search(out):
+    path = parts.path or "/"
+    if _looks_like_a_code(path) or _SIGN_IN_PATH.search(path) or _SECRET.search(_NOT_SECRET.sub(" ", path)):
+        return None
+    out = urlunsplit((parts.scheme.lower(), host + (f":{port}" if port else ""), path, "", ""))
+    if len(out) > _ADDRESS_MAX or _CODE_SECRET.search(out):
         return None
     return out
 
 
-def check_route(raw: Any, visited: set[str] | frozenset[str]) -> dict[str, Any] | None:
+SEEN, ACTED, SIGNED_IN = "seen", "acted", "sign_in"
+
+
+def check_route(raw: Any, visited: Mapping[str, frozenset[str] | set[str]]) -> dict[str, Any] | None:
     """``raw`` (``keep_skill``'s ``website``) as the way round a website to
-    keep, or None: a start address on a site the browser was on in this turn
-    (``visited``, host names), up to ``MAX_CLICKS`` short names of what to
-    click there, and whether the site asks them to sign in. A click name
-    that carries a secret, a code or a number is left out; an address that
-    can't be kept safely drops the whole part."""
+    keep, or None: a start address on a site the browser did something on
+    in this turn (``visited``: host -> what happened there, ``note_page``),
+    up to ``MAX_CLICKS`` short names of what to click there, and whether the
+    site asks them to sign in (only when a sign-in was handed over there).
+    A click name that carries a secret, a code or a number is left out; an
+    address that can't be kept safely drops the whole part."""
     if not isinstance(raw, dict) or not visited:
         return None
     start = _start_address(raw.get("start"))
-    if start is None or _host(start) not in visited:
+    marks = visited.get(_host(start)) if start else None
+    if start is None or not marks or not (marks & {ACTED, SIGNED_IN}):
         return None
     clicks: list[str] = []
     given = raw.get("clicks")
@@ -402,7 +421,7 @@ def check_route(raw: Any, visited: set[str] | frozenset[str]) -> dict[str, Any] 
         if 1 <= len(label) <= _CLICK_MAX and not _SECRET.search(_NOT_SECRET.sub(" ", label)) \
                 and not re.search(r"\d{4,}", label):
             clicks.append(label)
-    return {"start": start, "clicks": clicks, "sign_in": raw.get("sign_in") is True}
+    return {"start": start, "clicks": clicks, "sign_in": raw.get("sign_in") is True and SIGNED_IN in marks}
 
 
 def _route_json(route: dict[str, Any] | None) -> str:
@@ -1200,42 +1219,44 @@ def note_job(code: str) -> None:
         logger.debug("learned_skills: job not noted", exc_info=True)
 
 
-# The sites (host names) the browser was on in each turn (audit turn id), so a
-# skill's website part is kept only for one of them. Bounded, oldest out.
-_PAGES: dict[str, set[str]] = {}
+# The sites (host names) the browser was on in each turn (audit turn id), and
+# what happened on each (``SEEN``, ``ACTED``, ``SIGNED_IN``), so a skill's
+# website part is kept only for a site the job was done on. Bounded, oldest out.
+_PAGES: dict[str, dict[str, set[str]]] = {}
 _PAGES_LOCK = threading.Lock()
 _SITES_PER_TURN = 20
 
 
-def note_page(url: Any) -> None:
-    """Note the site of a page the browser was on in this turn
-    (``browser.tools``). Never raises."""
+def note_page(url: Any, what: str = SEEN) -> None:
+    """Note the site of a page the browser was on in this turn, and what
+    happened there (``browser.tools``). Never raises."""
     try:
         from openexecutive.audit.context import get_active_turn_id
 
         turn = get_active_turn_id()
         host = _host(str(url or "")) if str(url or "").lower().startswith(("http://", "https://")) else ""
-        if not turn or not host:
+        if not turn or not host or what not in (SEEN, ACTED, SIGNED_IN):
             return
         with _PAGES_LOCK:
             if turn not in _PAGES:
                 while len(_PAGES) >= _JOBS_REMEMBERED:
                     _PAGES.pop(next(iter(_PAGES)))
-                _PAGES[turn] = set()
-            if len(_PAGES[turn]) < _SITES_PER_TURN:
-                _PAGES[turn].add(host)
+                _PAGES[turn] = {}
+            sites = _PAGES[turn]
+            if host in sites or len(sites) < _SITES_PER_TURN:
+                sites.setdefault(host, set()).add(what)
     except Exception:
         logger.debug("learned_skills: page not noted", exc_info=True)
 
 
-def _pages_this_turn() -> frozenset[str]:
+def _pages_this_turn() -> dict[str, frozenset[str]]:
     from openexecutive.audit.context import get_active_turn_id
 
     turn = get_active_turn_id()
     if not turn:
-        return frozenset()
+        return {}
     with _PAGES_LOCK:
-        return frozenset(_PAGES.pop(turn, set()))
+        return {host: frozenset(marks) for host, marks in _PAGES.pop(turn, {}).items()}
 
 
 def _job_this_turn() -> str:

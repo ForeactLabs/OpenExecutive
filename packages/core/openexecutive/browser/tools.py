@@ -888,6 +888,11 @@ async def _hand_over(person_id: int, given: dict[str, Any], window: str | None) 
         browser_handover.finish(handover.id, person_id, "stop")
         return json.dumps({"error": str(result.get("error") or "That didn't work in the browser.")})
     handover.sign_in = result.get("sign_in") is True
+    # A sign-in handed over on this site: a skill kept this turn may say the
+    # site asks for one.
+    from openexecutive.memory import learned_skills
+
+    learned_skills.note_page(result.get("url"), learned_skills.SIGNED_IN)
     now = asyncio.Event()
     delay = browser_handover.CARD_AFTER_S if handover.in_chat else 0.0
     card = asyncio.create_task(_card_when_due(handover, delay, now, person_id, need, task, _site(result.get("url"))))
@@ -1233,7 +1238,7 @@ def _handler(name: str) -> Any:
         # The site it was on, so a skill kept this turn can keep the way there.
         from openexecutive.memory import learned_skills
 
-        learned_skills.note_page(result.get("url"))
+        learned_skills.note_page(result.get("url"), learned_skills.ACTED if name in ACTS else learned_skills.SEEN)
         shot = result.get("screenshot")
         save_as = _save_as(given) if name == "browser_look" else None
         if save_as:

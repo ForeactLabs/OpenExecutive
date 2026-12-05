@@ -65,9 +65,11 @@ def _keep(calls: list[tuple[str, str]], **kw: Any) -> list[int]:
     return ls.keep_turn_skills(calls, session=_session(), person_id=1, private=False, **kw)
 
 
-def _browsed(*urls: str) -> list[tuple[str, str]]:
+def _browsed(*urls: str, sign_in: bool = True) -> list[tuple[str, str]]:
     for url in urls:
-        ls.note_page(url)
+        ls.note_page(url, ls.ACTED)
+        if sign_in:
+            ls.note_page(url, ls.SIGNED_IN)
     return [("browser_open", "{}"), ("browser_click", "{}")]
 
 
@@ -90,22 +92,26 @@ def test_the_way_round_the_site_is_kept_and_given_back_on_open() -> None:
 
 def test_a_site_the_browser_was_not_on_keeps_no_way_there() -> None:
     with set_turn(session_id="s1", turn_id="other"):
-        ls.note_page(START)  # another turn's page
+        ls.note_page(START, ls.ACTED)  # another turn's page
     with set_turn(session_id="s1", turn_id="t1"):
         calls = _browsed("https://elsewhere.example/")
         [sid] = _keep([*calls, _noted()])
     assert ls.get_skill(sid, person_id=1)["route"] is None  # type: ignore[index]
 
 
+VISITED = {"portal.northwind.example": frozenset({ls.ACTED})}
+
+
 @pytest.mark.parametrize(("given", "kept"), [
     ("https://portal.northwind.example/a?token=abc123", "https://portal.northwind.example/a"),
-    ("https://portal.northwind.example/a?session_id=1&month=3", "https://portal.northwind.example/a"),
-    ("https://portal.northwind.example/a?month=3", "https://portal.northwind.example/a?month=3"),
+    ("https://portal.northwind.example/a?month=3", "https://portal.northwind.example/a"),
     ("https://portal.northwind.example/a#reset=xyz", "https://portal.northwind.example/a"),
     ("HTTPS://Portal.Northwind.example", "https://portal.northwind.example/"),
+    ("https://portal.northwind.example/reports/quarterly-summary-2024",
+     "https://portal.northwind.example/reports/quarterly-summary-2024"),
 ])
-def test_the_start_address_drops_a_sign_in_or_a_code(given: str, kept: str) -> None:
-    route = ls.check_route({"start": given}, frozenset({"portal.northwind.example"}))
+def test_the_start_address_keeps_no_query_or_fragment(given: str, kept: str) -> None:
+    route = ls.check_route({"start": given}, VISITED)
     assert route is not None and route["start"] == kept
 
 
@@ -115,16 +121,32 @@ def test_the_start_address_drops_a_sign_in_or_a_code(given: str, kept: str) -> N
     "portal.northwind.example/a",
     "https://portal.northwind.example/a b",
     "https://portal.northwind.example/" + "a" * 400,
+    "https://portal.northwind.example/home;jsessionid=8F2E1A9C3B7D4E6F",
+    "https://portal.northwind.example/invite/123e4567-e89b-12d3-a456-426614174000",
+    "https://portal.northwind.example/magic/verify/abcdefghijklmnop",
+    "https://portal.northwind.example/view/eyJhbGciOiJIUzI1NiJ9",
+    "https://portal.northwind.example/d/8f2e1a9c3b7d4e6f0a1b",
+    "https://portal.northwind.example/x><svg/onload=alert(1)>",
+    "https://portal.northwind.example:99999/",
     "",
 ])
 def test_an_address_that_cant_be_kept_safely_keeps_no_way_there(given: str) -> None:
-    assert ls.check_route({"start": given}, frozenset({"portal.northwind.example"})) is None
+    assert ls.check_route({"start": given}, VISITED) is None
+
+
+def test_a_site_only_looked_at_keeps_no_way_there_and_sign_in_needs_a_hand_over() -> None:
+    assert ls.check_route({"start": START}, {"portal.northwind.example": frozenset({ls.SEEN})}) is None
+    route = ls.check_route({"start": START, "sign_in": True}, VISITED)
+    assert route is not None and route["sign_in"] is False
+    route = ls.check_route({"start": START, "sign_in": True},
+                           {"portal.northwind.example": frozenset({ls.SEEN, ls.SIGNED_IN})})
+    assert route is not None and route["sign_in"] is True
 
 
 def test_clicks_drop_anything_typed_or_a_number_and_are_capped() -> None:
     clicks = ["Invoices", "Card 4111111111111111", "x" * 80, "", *[f"Step {c}" for c in "abcdefghij"]]
     route = ls.check_route({"start": START, "clicks": clicks, "sign_in": "yes"},
-                           frozenset({"portal.northwind.example"}))
+                           {"portal.northwind.example": frozenset({ls.ACTED, ls.SIGNED_IN})})
     assert route is not None
     assert route["clicks"][0] == "Invoices" and len(route["clicks"]) <= ls.MAX_CLICKS
     assert not any("4111" in c or len(c) > 60 for c in route["clicks"])
@@ -167,7 +189,9 @@ def test_note_page_keeps_only_web_pages_of_the_turn() -> None:
         ls.note_page("file:///etc/passwd")
         ls.note_page(None)
         ls.note_page("https://Portal.Northwind.example/x")
-        assert ls._pages_this_turn() == frozenset({"portal.northwind.example"})
-        assert ls._pages_this_turn() == frozenset()  # read once
+        ls.note_page("https://portal.northwind.example/y", ls.ACTED)
+        ls.note_page("https://portal.northwind.example/y", "made up")
+        assert ls._pages_this_turn() == {"portal.northwind.example": frozenset({ls.SEEN, ls.ACTED})}
+        assert ls._pages_this_turn() == {}  # read once
     ls.note_page(START)  # no turn: nothing noted
     assert not ls._PAGES

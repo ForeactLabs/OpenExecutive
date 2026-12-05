@@ -6157,9 +6157,12 @@ chat:
     browser step ran on (note_page, keyed by audit turn id). keep_skill takes
     an optional website part (start address, clicks by their words, sign_in);
     keep_turn_skills keeps it in the route column via check_route only when
-    the start address's host was one of those sites, with no user/password,
-    no fragment, the query dropped when it looks like a sign-in or code, and
-    click names with a secret or a 4+ digit number left out (MAX_CLICKS 8).
+    the start address's host is one where an acting step ran or a sign-in was
+    handed over that turn (note_page marks SEEN/ACTED/SIGNED_IN; sign_in is
+    kept only with a hand-over there). The address keeps no user/password,
+    query, fragment or ";" part, and none with a code-like path word (long
+    letters+digits, hex, UUID) or sign-in/invite/reset path words; click names
+    with a secret or a 4+ digit number are left out (MAX_CLICKS 8).
     Kept on from_outside skills too (it is the site's own text; opening one
     is still checked as QUOTED). render_skill tells the Executive to go
     straight to the start, check the page, hand over any sign-in, and when

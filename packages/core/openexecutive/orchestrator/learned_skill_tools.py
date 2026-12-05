@@ -75,7 +75,11 @@ KEEP_SKILL_TOOL: dict[str, Any] = {
                 "properties": {
                     "start": {
                         "type": "string",
-                        "description": "The page address to start at next time (the page after any sign-in).",
+                        "description": (
+                            "The page address to start at next time (the page after any sign-in). Never a "
+                            "sign-in, invite or reset link, or an address carrying a code; leave out anything "
+                            "after '?'."
+                        ),
                     },
                     "clicks": {
                         "type": "array",
