@@ -1004,6 +1004,25 @@ def test_a_finished_project_is_no_longer_in_play(roster: SimpleNamespace) -> Non
     assert [p["id"] for p in topics.own_projects(me, now=now)] == [page]
 
 
+def test_finishing_a_project_with_no_page_makes_no_page(roster: SimpleNamespace) -> None:
+    assert topics.save_update(roster.principal, title="Offsite", kind="project", finished=True) is None
+    assert topics.list_pages(roster.principal) == []
+
+
+def test_a_long_quiet_project_stays_on_the_weekly_review_until_finished(roster: SimpleNamespace) -> None:
+    from datetime import timedelta
+
+    now = datetime(2026, 12, 5, 15, 0, tzinfo=UTC)
+    me = roster.principal
+    page = topics.save_update(me, title="Pricing page", kind="project", stands="Drafting.",
+                              now=now - timedelta(days=45))
+    # Out of the brief after 30 days, but the review still sees it.
+    assert topics.own_projects(me, now=now) == []
+    assert [p["id"] for p in topics.own_projects(me, now=now, quiet_too=True)] == [page]
+    topics.save_update(me, title="Pricing page", kind="project", finished=True, now=now - timedelta(days=40))
+    assert topics.own_projects(me, now=now, quiet_too=True) == []
+
+
 def test_only_the_persons_own_chat_finishes_a_project() -> None:
     turns = [_turn("we shipped the website refresh yesterday", "Congrats!")]
     payload = {"pages": [{"title": "Website refresh", "kind": "project", "finished": True},

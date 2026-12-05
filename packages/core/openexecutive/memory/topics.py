@@ -219,7 +219,7 @@ def save_update(
             row = (conn.execute(f"SELECT * FROM {PAGES} WHERE person_id = ? AND kind = 'you' "  # noqa: S608
                                 "ORDER BY id LIMIT 1", (person_id,)).fetchone()
                    if kind == "you" else _page_row(conn, person_id, title))
-            if row is None and not (stands or known or done or finished):
+            if row is None and not (stands or known or done):
                 # Nothing to put on a page that doesn't exist yet.
                 return None
             if row is None:
@@ -715,18 +715,20 @@ def shared_pages(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def own_projects(person_id: int | None, *, now: datetime | None = None,
-                 db_path: Path | None = None) -> list[dict[str, Any]]:
+                 quiet_too: bool = False, db_path: Path | None = None) -> list[dict[str, Any]]:
     """The person's project pages still in play (changed within
     ``PROJECT_IN_PLAY``, not marked finished), for a read that goes to them alone (their morning
     brief, their weekly review): ``{id, title, updated_at}``, the least
     recently changed first. Only what isn't from their mailbox counts
     (``shared_part``), and a page named from outside text is left out. []
-    with pages off, no person, or nothing in play. Never raises."""
+    with pages off, no person, or nothing in play. ``quiet_too`` keeps
+    every unfinished project, however long it has been quiet (the weekly
+    review's quiet projects). Never raises."""
     if person_id is None or not enabled():
         return []
     try:
         current = now or _now()
-        cutoff = (current - PROJECT_IN_PLAY).isoformat()
+        cutoff = "" if quiet_too else (current - PROJECT_IN_PLAY).isoformat()
         pages = [p for p in shared_pages(list_pages(person_id, db_path=db_path, now=current))
                  if p["kind"] == "project" and not p["finished"] and not p["title_outside"]
                  and str(p["updated_at"]) >= cutoff]

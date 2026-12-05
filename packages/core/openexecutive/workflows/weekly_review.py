@@ -369,8 +369,8 @@ async def _review_area(
 
 
 def quiet_projects(now: datetime, *, days: int = QUIET_PROJECT_DAYS) -> list[dict[str, Any]]:
-    """The principal's own projects in play (their project topic pages,
-    ``memory.topics.own_projects``) with no change for at least ``days``,
+    """The principal's own unfinished projects (their project topic pages,
+    ``memory.topics.own_projects``, with no 30-day cutoff) with no change for at least ``days``,
     stalest first: ``{id, title, days}``. Topic pages are their person's
     alone, so only a review that goes to the principal alone reads them
     (``brief_reader``). Empty on a read failure."""
@@ -379,7 +379,8 @@ def quiet_projects(now: datetime, *, days: int = QUIET_PROJECT_DAYS) -> list[dic
     from openexecutive.memory.facts import brief_reader
 
     try:
-        projects = topics.own_projects(brief_reader(), now=now)
+        # However long it has been quiet: only marking it finished takes it off.
+        projects = topics.own_projects(brief_reader(), now=now, quiet_too=True)
     except Exception:
         logger.warning("weekly_review: project pages unreadable", exc_info=True)
         return []
