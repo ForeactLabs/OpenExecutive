@@ -693,3 +693,30 @@ def test_a_new_chat_sent_without_an_id_says_it_is_answering_while_it_runs(
     # winding down in the same process.
     assert [r.get(session_id) for r in running] == [1]
     assert not chat_route.turn_running(session_id)
+
+
+async def test_a_wait_cancelled_as_its_slot_arrives_gives_the_slot_back() -> None:
+    """A turn whose wait is cancelled just as a slot is handed to it passes
+    that slot on; one cancelled before leaves the queue. Either way the
+    caller's count comes back to what runs."""
+    owner = "someone"
+    chat_route._background_counts[owner] = chat_route._BACKGROUND_TURNS_PER_CALLER
+    first = asyncio.create_task(chat_route._wait_for_background_slot(owner))
+    second = asyncio.create_task(chat_route._wait_for_background_slot(owner))
+    await asyncio.sleep(0)
+    # A running turn ends: the slot goes to the first waiter, which is
+    # cancelled before it runs.
+    chat_route._release_background_slot(owner)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    # It passed the slot to the second, still waiting.
+    await asyncio.wait_for(second, timeout=1)
+    assert chat_route._background_counts[owner] == chat_route._BACKGROUND_TURNS_PER_CALLER
+    third = asyncio.create_task(chat_route._wait_for_background_slot(owner))
+    await asyncio.sleep(0)
+    third.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await third
+    assert owner not in chat_route._background_waiters
+    chat_route._background_counts.pop(owner, None)
