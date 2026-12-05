@@ -306,15 +306,17 @@ def get_working(request: Request) -> WorkingNow:
     out: list[WorkingChat] = []
     seen: set[str] = set()
 
-    def _own(session_id: str) -> dict[str, Any] | None:
-        if _is_channel_namespaced(session_id):
-            return None
-        if get_session_owner(session_id) != (True, caller):
-            return None
-        return get_session_metadata(session_id)
+    def _own(session_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """The caller's own chats among these, with their title and time, in
+        one read: this is polled while anything works, for every chat that
+        has a turn in this process."""
+        mine = [sid for sid in session_ids if not _is_channel_namespaced(sid)]
+        return {sid: m for sid, m in titles_and_times(mine).items() if m.get("owner") == caller}
 
-    for session_id in chat_route.running_chats():
-        meta = _own(session_id)
+    running = chat_route.running_chats()
+    owned = _own(running)
+    for session_id in running:
+        meta = owned.get(session_id)
         if meta is None:
             continue
         seen.add(session_id)
@@ -333,10 +335,11 @@ def get_working(request: Request) -> WorkingNow:
         logger.exception("sessions.working_cards_failed")
         cards = {}
     waiting_on_you: list[WorkingChat] = []
+    owned = _own([sid for sid in cards if sid not in seen])
     for session_id, n in cards.items():
         if session_id in seen:
             continue
-        meta = _own(session_id)
+        meta = owned.get(session_id)
         if meta is None:
             continue
         seen.add(session_id)

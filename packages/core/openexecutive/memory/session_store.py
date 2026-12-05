@@ -771,8 +771,9 @@ def delete_session(session_id: str, db_path: Path = DB_PATH) -> bool:
 
 
 def titles_and_times(session_ids: list[str], db_path: Path = DB_PATH) -> dict[str, dict[str, Any]]:
-    """Each listed chat's ``title`` and ``updated_at`` (UTC), read in a few
-    queries rather than one per chat. Chats with no row are left out."""
+    """Each listed chat's ``title``, ``updated_at`` (UTC) and ``owner`` (its
+    ``caller_person_id``), read in a few queries rather than one per chat.
+    Chats with no row are left out."""
     if not session_ids or not db_path.exists():
         return {}
     out: dict[str, dict[str, Any]] = {}
@@ -780,11 +781,16 @@ def titles_and_times(session_ids: list[str], db_path: Path = DB_PATH) -> dict[st
         for i in range(0, len(session_ids), _IN_BATCH):
             batch = session_ids[i : i + _IN_BATCH]
             rows = conn.execute(
-                f"SELECT session_id, title, updated_at FROM sessions WHERE session_id IN ({','.join('?' * len(batch))})",
+                "SELECT session_id, title, updated_at, caller_person_id FROM sessions "
+                f"WHERE session_id IN ({','.join('?' * len(batch))})",
                 batch,
             ).fetchall()
             for row in rows:
-                out[str(row["session_id"])] = _times_utc({"title": row["title"], "updated_at": row["updated_at"]})
+                owner = row["caller_person_id"]
+                out[str(row["session_id"])] = _times_utc({
+                    "title": row["title"], "updated_at": row["updated_at"],
+                    "owner": int(owner) if owner is not None else None,
+                })
     return out
 
 
