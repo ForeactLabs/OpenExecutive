@@ -1230,6 +1230,10 @@ def _handler(name: str) -> Any:
         out = _fit({k: v for k, v in result.items() if k not in ("ok", "screenshot")})
         out.setdefault("done", True)
         _ran_on(name, result.get("url"))
+        # The site it was on, so a skill kept this turn can keep the way there.
+        from openexecutive.memory import learned_skills
+
+        learned_skills.note_page(result.get("url"))
         shot = result.get("screenshot")
         save_as = _save_as(given) if name == "browser_look" else None
         if save_as:
