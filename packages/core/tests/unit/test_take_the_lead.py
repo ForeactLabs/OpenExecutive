@@ -112,6 +112,18 @@ def test_rules_belong_to_their_scope() -> None:
     assert ttl.list_rules([ttl.person_scope(4)]) == []
 
 
+def test_the_same_rule_twice_is_one_rule() -> None:
+    # Test lab 12-05: asked again for a domain someone already had a rule on,
+    # it added a copy and said "Added a rule"; the copy changed nothing.
+    first = ttl.add_rule(ttl.SCOPE_COMPANY, "domain", "harborline.example", created_by="t")
+    assert ttl.has_rule(ttl.SCOPE_COMPANY, "domain", "Harborline.example")
+    again = ttl.add_rule(ttl.SCOPE_COMPANY, "domain", "Harborline.example", created_by="u")
+    assert again.id == first.id
+    assert len(ttl.list_rules([ttl.SCOPE_COMPANY])) == 1
+    # A Goes rule on the same thing is a different rule.
+    assert not ttl.has_rule(ttl.SCOPE_COMPANY, "domain", "harborline.example", effect=ttl.EFFECT_GO)
+
+
 # ── the gate ──────────────────────────────────────────────────────────────────
 
 

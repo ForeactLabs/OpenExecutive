@@ -14,13 +14,17 @@ its last reply is checked against the tool calls the turn made:
    ("once Drew shares it, I'll schedule it") claims that something is set up
    to do it, so it needs a call that set that up. A claim about an earlier
    turn, asking the person to come back, or a change a call did make (or put
-   up for approval) is not one.
+   up for approval) is not one. A claim of work done before this reply
+   ("it's already set up", "when I called Pat today") is one unless a call
+   this turn shows it (a list that has it) or the person said so.
 3. When it finds one, the claim must appear word for word in the reply (code
    check), or it is ignored. The loop then gets one more round with
    ``nudge(claim)``: when the person asked for it, do it now with the right
    tool or say plainly it couldn't be done; when they didn't, offer it; in
-   a whole new reply that replaces the first. Once a turn, so a
-   loop can't form.
+   a whole new reply that replaces the first. A claim of earlier work gets
+   a nudge to look it up and say only what that shows. The new reply is
+   checked once more (``MAX_CHECKS``), so a retry that keeps the claim gets
+   one last round; no more, so a loop can't form.
 
 Never raises and never blocks a reply: a failure, a timeout or a missing
 setting ends the turn as before. ``CLAIM_CHECK_ENABLED`` turns it off.
@@ -30,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from dataclasses import dataclass
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -55,7 +60,13 @@ CLAIM_RE = re.compile(
     # "already" did.
     r"messaged|emailed|e-mailed|texted|pinged|dm['’]?(?:e)?d|told|let (?!me\b|us\b)\w+ know|"
     r"reached out|wrote (?:to|back)|replied|forwarded|notified|invited|shared|"
-    r"posted|followed up|nudged|(?:i|we) (?:just|already|also|went ahead and) \w+)\b",
+    r"posted|followed up|nudged|(?:i|we) (?:just|already|also|went ahead and) \w+|"
+    # A call or talk with someone ("when I called Pat today", "spoke with
+    # Sam", "Pat confirmed on the phone"), and something said to be in
+    # place already ("it's already set up", "that's all set").
+    r"called|phoned|rang|spoke (?:to|with)|talked (?:to|with)|heard back|got hold of|"
+    r"left (?:a |her |him |them )?(?:voicemail|message)|on the (?:phone|call)|"
+    r"already (?:set|on|in place|booked|running|scheduled)|all set|in place)\b",
     re.IGNORECASE,
 )
 
@@ -71,6 +82,9 @@ CALL_RESULT_CHARS = 400
 # to row 10" is in what a sheet write was given, not in its one-line result.
 CALL_INPUT_CHARS = 600
 CLAIM_MAX_CHARS = 200
+# Checks a turn may make: the first reply's, and the retry's, so a retry that
+# repeats the claim ("it's already set up") is caught once more.
+MAX_CHECKS = 2
 _MAX_TOKENS = 300
 _TIMEOUT_S = 20.0
 
@@ -110,8 +124,19 @@ _SYSTEM = (
     "workflow with that schedule, or a job whose result says it is still "
     "running and will be posted. Asking the person to come back (\"tell me "
     "once it's shared and I'll set it up\") is not such a promise.\n\n"
-    "Not unbacked: a change one of the calls made; something it says was "
-    "done earlier or by someone else; an offer or a question ('want me to "
+    "A call or a talk with someone is a change too: \"I called Pat\", "
+    "\"Sam told me on the phone\" or \"Pat confirmed Saturday\" needs a "
+    "call that reached that person and whose result says so. A call put up "
+    "for approval, or a call card still waiting, backs only that it is "
+    "waiting.\n\n"
+    "Work the reply says was done before this reply (an earlier message, "
+    "earlier today, \"it's already set up\") is still a claim. Report it, "
+    "with when 'before this reply', unless a call in the list shows it as "
+    "it is said (a list of follow-ups, sent mail or calls that has it, with "
+    "the same dates and how often) or the person's own message says it was "
+    "done. Something said earlier in the conversation (\"as I mentioned\") "
+    "and work someone else did are not such claims.\n\n"
+    "Not unbacked: a change one of the calls made; an offer or a question ('want me to "
     "remove it?'); advice; a plain answer to a question; saying it can't do "
     "something; a promise about how it will write or talk (shorter, more "
     "formal), which needs no tool.\n\n"
@@ -120,7 +145,8 @@ _SYSTEM = (
 )
 
 # A claim about work before this reply is about another turn, which this
-# one's calls can't back or disprove: the judge says which it is.
+# one's calls can only back by showing it (a list that has it): the judge
+# says which it is, and the nudge asks to check it (``Claim.earlier``).
 WHEN_THIS_REPLY = "this reply"
 WHEN_BEFORE = "before this reply"
 
@@ -250,10 +276,20 @@ def _normalize(text: str) -> str:
     return " ".join(text.replace("’", "'").split()).lower()
 
 
-def accept_claim(payload: dict[str, Any], reply: str) -> str | None:
-    """The model's claim when it reported one, it is in the reply word for
-    word (whitespace, case and curly quotes aside) and it doesn't place
-    itself before this reply (``when``); None otherwise."""
+@dataclass(frozen=True)
+class Claim:
+    """A claim the turn's calls don't back: its words, copied from the
+    reply, and whether it says the work was done before this reply."""
+
+    text: str
+    earlier: bool = False
+
+
+def accept_claim(payload: dict[str, Any], reply: str) -> Claim | None:
+    """The model's claim when it reported one and it is in the reply word
+    for word (whitespace, case and curly quotes aside); None otherwise.
+    One placed before this reply (``when``) comes back ``earlier``: no call
+    this turn made it, so the next round checks it rather than makes it."""
     if payload.get("unbacked") is not True:
         return None
     claim = " ".join(str(payload.get("claim") or "").split())
@@ -261,9 +297,7 @@ def accept_claim(payload: dict[str, Any], reply: str) -> str | None:
         return None
     if _normalize(claim) not in _normalize(reply):
         return None
-    if payload.get("when") == WHEN_BEFORE:
-        return None
-    return claim
+    return Claim(claim, earlier=payload.get("when") == WHEN_BEFORE)
 
 
 
@@ -286,7 +320,7 @@ async def _call_model(model: str, turn: str) -> dict[str, Any]:
     return {}
 
 
-async def unbacked_claim(message: str, reply: str, calls: list[tuple[str, str]]) -> str | None:
+async def unbacked_claim(message: str, reply: str, calls: list[tuple[str, str]]) -> Claim | None:
     """The reply's claim of a change no call in ``calls`` made, or None.
     Never raises."""
     if not enabled() or not may_claim(reply):
@@ -304,13 +338,35 @@ async def unbacked_claim(message: str, reply: str, calls: list[tuple[str, str]])
     return accept_claim(payload, reply)
 
 
-def nudge(claim: str) -> str:
+_WRITE_AGAIN = (
+    "Then write your whole reply again, start to finish, saying only what is "
+    "true: it replaces the one above, which the person will never see. No "
+    "note about a correction."
+)
+
+
+def nudge(claim: Claim | str) -> str:
     """The user-turn note for the extra round (never a cached block). The
     round writes the reply again in full, correct, and it replaces the first
     wherever the person reads it: on a chat app or in an email the first is
     never sent, and the web and phone chats swap it out (``rewrite``)."""
+    if isinstance(claim, str):
+        claim = Claim(claim)
+    if claim.earlier:
+        # Work said to be done before: look it up rather than redo it.
+        return (
+            "[Check before you finish] Your reply says “" + claim.text + "”, as "
+            "work done before this reply, but nothing in this reply shows it. "
+            "Look it up now with the tool that lists it (follow-ups, watches, "
+            "workflows, sent mail, calls, cards) and say only what that shows, "
+            "as it shows it: the same dates, times and how often. A step still "
+            "waiting on a card is waiting, not done. If nothing shows it, don't "
+            "say it happened: if the person asked for it, do it now with the "
+            "right tool or say plainly it isn't set up; otherwise offer it. "
+            + _WRITE_AGAIN
+        )
     return (
-        "[Check before you finish] Your reply says “" + claim + "”, but no "
+        "[Check before you finish] Your reply says “" + claim.text + "”, but no "
         "tool call in this reply backs that. If a call already put it up for "
         "approval, don't make it again: say it's waiting for their OK. "
         "Otherwise, if the person asked for it, make it now with the right "
@@ -319,9 +375,7 @@ def nudge(claim: str) -> str:
         "watch, or the schedule itself, each run saying plainly if it is still "
         "blocked), or say plainly that nothing will happen unless they ask "
         "again; if they didn't ask, offer it instead "
-        "(\"want me to message her?\"). Then write your whole reply again, start to finish, "
-        "saying only what is true: it replaces the one above, which the person "
-        "will never see. No note about a correction."
+        "(\"want me to message her?\"). " + _WRITE_AGAIN
     )
 
 

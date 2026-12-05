@@ -2898,7 +2898,9 @@ class Executive:
         # A round that spent its whole output thinking: later rounds think at
         # low effort, so the turn gets somewhere rather than thinking itself out.
         thought_out = False
-        claim_checked = False
+        # Claim checks made this turn (claim_check.MAX_CHECKS): the first
+        # reply's, and a retry's.
+        claim_checks = 0
         # Set once the person asks to finish the work themselves: the next
         # round writes up what the turn has, and runs no tool.
         handing_over = False
@@ -3220,9 +3222,9 @@ class Executive:
                     return
                 # Do what it says: a reply that claims a change no call this
                 # turn made gets one more round to make it or say it can't.
-                claim: str | None = None
-                if not (claim_checked or handing_over or repeating):
-                    claim_checked = True
+                claim: claim_check.Claim | None = None
+                if claim_checks < claim_check.MAX_CHECKS and not (handing_over or repeating):
+                    claim_checks += 1
                     reply_text = cut_text + "\n".join(
                         str(b.get("text", "")) for b in response_content if b.get("type") == "text"
                     )
@@ -3244,8 +3246,11 @@ class Executive:
                     session_id=getattr(current_session.get(), "session_id", None),
                     turn_id=turn_id,
                     actor="executive",
-                    details={"iteration": iteration, "calls": len(turn_calls)},
-                    full={"claim": claim},
+                    details={
+                        "iteration": iteration, "calls": len(turn_calls), "check": claim_checks,
+                        "earlier": claim.earlier,
+                    },
+                    full={"claim": claim.text},
                     private=private_turn,
                 )
                 current_messages.append({"role": "assistant", "content": response_content})

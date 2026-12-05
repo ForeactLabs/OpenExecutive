@@ -1159,11 +1159,15 @@ async def _add_rule(request: Any, item_id: str, value: str, *, effect: str) -> s
     from openexecutive.orchestrator import take_the_lead
 
     kind, what = _rule_parts(value)
-    await _signed(lead_route.add_company_rule, request, lead_route.RuleIn(kind=kind, value=what, effect=effect))
     rule = take_the_lead.Rule(id=0, scope=take_the_lead.SCOPE_COMPANY, kind=kind, value=what, created_at="",
                               effect=effect)
-    said = take_the_lead.rule_text(rule)
-    return f"Added a rule: {said} {'goes on its own' if effect == take_the_lead.EFFECT_GO else 'always waits'}"
+    said = f"{take_the_lead.rule_text(rule)} {'goes on its own' if effect == take_the_lead.EFFECT_GO else 'always waits'}"
+    # Already there (someone else asked for it before): nothing is added, and
+    # the reply must not say it was.
+    if await asyncio.to_thread(take_the_lead.has_rule, take_the_lead.SCOPE_COMPANY, kind, what, effect=effect):
+        return f"Nothing added: Your rules already had this rule: {said}"
+    await _signed(lead_route.add_company_rule, request, lead_route.RuleIn(kind=kind, value=what, effect=effect))
+    return f"Added a rule: {said}"
 
 
 async def _remove_rule(request: Any, rule_id: str, value: str) -> str:
