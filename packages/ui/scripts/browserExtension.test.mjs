@@ -430,6 +430,15 @@ test("clicks and types on email and chat sites only on an approved step", () => 
   const left = OE.sendingStop("https://shop.example/pay", { at: page });
   assert.equal(left.ok, false);
   assert.equal(left.sending_site, undefined);
+  // `at` is the tab's address: a frame (a booking widget) acts without it,
+  // the background having checked it against the tab.
+  const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
+  assert.ok(content.includes("const args = TOP ? msg.args : { ...(msg.args || {}), at: undefined };"));
+  assert.ok(content.includes("OE.sendingStop(here, args)"));
+  const bg = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
+  assert.ok(bg.includes("OE.sendingStop(tab.url, args)"));
+  const framed = OE.sendingStop("https://widget.opentable.com/book", { ...{ at: page }, at: undefined });
+  assert.equal(framed, null);
 });
 
 test("an Open Executive page opens in the tab they are working in, never the extension's own window", () => {

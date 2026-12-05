@@ -979,7 +979,10 @@
       }
       if (OE.blockedUrl(here)) return { now: { ok: false, error: "That page can't be used by the extension." } };
       if (!shows) {
-        const stop = OE.sendingStop(here, msg.args);
+        // `at` is the tab's address: a frame (its own address) leaves that
+        // to the background, which checks it against the tab.
+        const args = TOP ? msg.args : { ...(msg.args || {}), at: undefined };
+        const stop = OE.sendingStop(here, args);
         if (stop) return { now: stop };
         // A step approved on a card acts only on the element it was approved for.
         const expected = (msg.args || {}).element;
