@@ -1804,6 +1804,10 @@ test("a plain field's value is checked against its min and max", () => {
   assert.match(OE.nativeSetValue("date", "2027-03-01", { min: "2026-12-01", max: "2027-02-28" }).error, /outside/);
   assert.equal(OE.nativeSetValue("date", "2027-01-15", { min: "2026-12-01", max: "2027-02-28" }).value, "2027-01-15");
   assert.match(OE.nativeSetValue("time", "5:00 AM", { min: "06:00", max: "23:00" }).error, /outside/);
+  // A late-night range past midnight.
+  assert.equal(OE.nativeSetValue("time", "11:00 PM", { min: "22:00", max: "02:00" }).value, "23:00");
+  assert.equal(OE.nativeSetValue("time", "1:00 AM", { min: "22:00", max: "02:00" }).value, "01:00");
+  assert.match(OE.nativeSetValue("time", "5:00 PM", { min: "22:00", max: "02:00" }).error, /outside/);
   assert.match(OE.nativeSetValue("number", "six", {}).error, /can't take/);
   // Snapped to a step: within one step is landed, "any" means exactly.
   assert.equal(OE.landedOn("17", "17.5", null), true);

@@ -651,7 +651,12 @@
     // Numbers compare as numbers; dates and times as their written form,
     // which sorts the same way.
     const below = (a, b) => (type === "range" || type === "number" ? Number(a) < Number(b) : String(a) < String(b));
-    if ((has(min) && below(value, min)) || (has(max) && below(max, value))) {
+    // A time field whose max is before its min runs past midnight (22:00 to 02:00).
+    const wraps = type === "time" && has(min) && has(max) && below(max, min);
+    const outside = wraps
+      ? below(value, min) && below(max, value)
+      : (has(min) && below(value, min)) || (has(max) && below(max, value));
+    if (outside) {
       return { error: `It goes from ${has(min) ? min : "any"} to ${has(max) ? max : "any"}; ${asked} is outside that.` };
     }
     return { value };
