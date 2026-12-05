@@ -10,6 +10,7 @@ the person who set it, and nothing runs when it fires.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from datetime import UTC, datetime, time, timedelta
@@ -100,7 +101,7 @@ async def handle_remind_me(tool_input: dict[str, Any]) -> str:
         and getattr(turn, "session_id", None) else None
     )
     # Only their own chat that nobody else reads: a reminder goes to them alone.
-    if chat_id is not None and not _quiet(own_private_chat, writer.person, chat_id):
+    if chat_id is not None and not await asyncio.to_thread(_quiet, own_private_chat, writer.person, chat_id):
         chat_id = None
     reachable = bool(delivery_order(writer.person, email_ready=email_ready()))
     if chat_id is None and not reachable:
