@@ -97,7 +97,7 @@ import {
   type QueuedMessage,
 } from "@/lib/queuedMessages";
 import { newClientTurnId } from "@/lib/turn-id";
-import { nudgeWorkingNow } from "@/lib/workingNow";
+import { nudgeWorkingNow, useWorkingNow } from "@/lib/workingNow";
 import RepeatOfferCard from "@/components/jobs/RepeatOfferCard";
 import { RunningJobs } from "@/components/RunningJobs";
 import type { RepeatOffer } from "@/lib/api";
@@ -766,6 +766,13 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   const [alongsideBusy, setAlongsideBusy] = useState(false);
   // The chat just started alongside, for its "Started alongside · Open" line.
   const [startedAlongside, setStartedAlongside] = useState<{ sessionId: string; text: string } | null>(null);
+  const workingNow = useWorkingNow();
+  // A chat started alongside while three already run waits its turn: it has
+  // nothing to open until it starts.
+  const alongsideWaits = Boolean(
+    startedAlongside &&
+      workingNow.chats.some((c) => c.session_id === startedAlongside.sessionId && c.state === "waiting"),
+  );
   // Only while the turn runs and there is something typed to place.
   const showChoice = choiceOpen && isLoading && Boolean(input.trim());
 
@@ -2046,7 +2053,8 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
               <span className="min-w-0 flex-1 truncate">
                 Started alongside: <span className="text-fg-muted">{startedAlongside.text}</span>
               </span>
-              {onOpenChat && (
+              {alongsideWaits && <span className="flex-shrink-0 text-xs text-fg-subtle">Starts soon</span>}
+              {onOpenChat && !alongsideWaits && (
                 <button
                   type="button"
                   onClick={() => {
