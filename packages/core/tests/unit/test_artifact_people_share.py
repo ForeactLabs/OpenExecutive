@@ -66,6 +66,7 @@ def _deck(db: dict[str, Any], owner: int | None = 2, key: str = "d1") -> str:
     aid = alerts_store.insert_alert(
         source="artifact", external_id=key, severity="medium", headline="Q4 deck",
         body="# Q4 deck\nSlides.", topic_tags=["artifact"], owner_person_id=owner, db_path=db["path"],
+        suggested_action="You said Dan's numbers worry you.",
     )
     assert aid is not None
     return f"alert:{aid}"
@@ -91,6 +92,8 @@ async def test_a_shared_deck_lists_and_opens_for_the_teammate_read_only(db: dict
     assert not theirs.can_share and theirs.shared_with == []
     detail = await artifacts_route.get_artifact(deck, _REQ)
     assert "Slides" in detail.body and detail.shared_by == "Alex Teammate"
+    # Why it was worth her time was written for her alone.
+    assert detail.rationale is None and "worry" not in detail.model_dump_json()
     # Read only: archive and delete stay hers.
     with pytest.raises(HTTPException) as no:
         await artifacts_route.archive_artifact(deck, _REQ)
@@ -117,6 +120,19 @@ async def test_stopping_or_archiving_takes_it_away(db: dict[str, Any]) -> None:
     assert deck not in await _listed(db, OWNER)
     with pytest.raises(ArtifactNotFound):
         artifact_shares.open_for(deck, viewer=OWNER)
+
+
+async def test_a_stale_sharer_ends_only_their_own_shares(db: dict[str, Any]) -> None:
+    team = _deck(db, owner=None)
+    artifact_shares.share_with(team, 2, viewer=OWNER)
+    with artifact_shares._get_conn() as conn:
+        conn.execute(
+            "INSERT INTO artifact_people (artifact_id, person_id, shared_by, created_at) VALUES (?, 3, 2, 'x')",
+            (team,),
+        )
+    assert team not in await _listed(db, DAN)  # Alex can't share the team's
+    assert artifact_shares.people_shared_with([team]) == {team: [2]}
+    assert team in await _listed(db, ALEX)
 
 
 async def test_it_ends_when_the_sharer_leaves(db: dict[str, Any]) -> None:
@@ -161,6 +177,6 @@ async def test_the_executive_reads_and_lists_what_was_shared(
     monkeypatch.setattr(artifact_tools, "current_viewer", lambda: OWNER)
     monkeypatch.setattr("openexecutive.orchestrator.artifact_records.current_viewer", lambda: OWNER)
     got = json.loads(await artifact_tools.handle_get_artifact({"id": deck}))
-    assert "Slides" in got["content"]
+    assert "Slides" in got["content"] and "rationale" not in got
     listed = json.loads(await artifact_tools.handle_list_artifacts({}))
     assert [a.get("shared_with_you_by") for a in listed["artifacts"] if a["id"] == deck] == ["Alex Teammate"]

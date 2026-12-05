@@ -150,6 +150,30 @@ def test_message_person_shares_a_document_with_a_teammate() -> None:
     assert open_for(cid, viewer=viewer_for_person(teammate)).id == cid
 
 
+def test_message_person_shares_nothing_when_the_message_did_not_go() -> None:
+    from openexecutive.orchestrator.artifact_shares import people_shared_with
+
+    cid = _artifact()
+    teammate = people_store.upsert_person(
+        full_name="Sam", discord_user_id="100000000000000002", preferred_channel="discord",
+    )
+    with patch(
+        "openexecutive.orchestrator.schedule_tools._alert_undeliverable_person",
+        AsyncMock(return_value=json.dumps({"error": "could not deliver"})),
+    ):
+        send = AsyncMock(side_effect=RuntimeError("discord down"))
+        with (
+            patch("openexecutive.config.get_settings", return_value=_dm_settings()),
+            patch("openexecutive.integrations.discord_bot.send_dm", send),
+            patch("openexecutive.orchestrator.schedule_tools._record_send_to_activity"),
+        ):
+            result = json.loads(asyncio.run(handle_message_person(
+                {"person_id": teammate, "text": "hi", "artifact_id": cid},
+            )))
+    assert "error" in result
+    assert people_shared_with([cid]) == {}
+
+
 def test_message_person_refuses_a_link_a_contact_cannot_open() -> None:
     cid = _artifact()
     contact = people_store.upsert_person(

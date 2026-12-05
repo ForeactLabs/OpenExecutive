@@ -1730,17 +1730,6 @@ async def message_person(tool_input: dict[str, Any], *, alert_fallback: bool = T
             "lookup_person to get a valid person_id."
         )})
 
-    if share_first is not None:
-        # Sending a teammate one of your documents shares it with them, so
-        # its link opens for them.
-        from openexecutive.orchestrator.artifact_records import current_viewer
-        from openexecutive.orchestrator.artifact_shares import ShareRefused, share_with
-
-        try:
-            share_with(share_first, person_id, viewer=current_viewer())
-        except (ShareRefused, LookupError) as exc:
-            return json.dumps({"error": f"artifact_id: {exc}"})
-
     configured = configured_integrations(get_settings())
 
     # Candidate channels for this person, each a (channel, the person's stored
@@ -1780,7 +1769,7 @@ async def message_person(tool_input: dict[str, Any], *, alert_fallback: bool = T
         if parsed.get("status") in ("sent", "held"):
             # Held: saved for when they asked to hear (quiet hours, their
             # brief) — trying the next channel would hold it twice.
-            return result
+            return _share_once_sent(result, share_first, person_id)
         last_error = parsed.get("error") or last_error
 
     if is_contact:
@@ -1803,7 +1792,31 @@ async def message_person(tool_input: dict[str, Any], *, alert_fallback: bool = T
     # No channel delivered (none usable, or every attempt failed). Don't drop
     # the finding — surface it as a briefing alert routed to that person so it
     # still reaches their / the principal's "Needs you" queue.
-    return await _alert_undeliverable_person(person, person_id, text, last_error)
+    return _share_once_sent(
+        await _alert_undeliverable_person(person, person_id, text, last_error), share_first, person_id,
+    )
+
+
+def _share_once_sent(result: str, artifact_id: str | None, person_id: int) -> str:
+    """Sending a teammate one of your documents shares it with them, so its
+    link opens for them: only once the message is on its way (sent, held, or
+    on their Home), never for one that didn't go. ``result`` as it was."""
+    if artifact_id is None:
+        return result
+    try:
+        parsed = json.loads(result)
+    except (ValueError, TypeError):
+        return result
+    if not isinstance(parsed, dict) or "error" in parsed or parsed.get("status") == "suppressed":
+        return result
+    from openexecutive.orchestrator.artifact_records import current_viewer
+    from openexecutive.orchestrator.artifact_shares import ShareRefused, share_with
+
+    try:
+        share_with(artifact_id, person_id, viewer=current_viewer())
+    except (ShareRefused, LookupError) as exc:
+        logger.warning("message_person: couldn't share %s with person %s: %s", artifact_id, person_id, exc)
+    return result
 
 
 def _artifact_link_line(artifact_id: str, ui_base_url: str, recipient_id: int) -> tuple[str, str | None]:

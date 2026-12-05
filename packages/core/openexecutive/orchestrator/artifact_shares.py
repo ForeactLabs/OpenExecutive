@@ -44,6 +44,7 @@ import re
 import secrets
 import sqlite3
 from collections.abc import Iterable
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -204,14 +205,17 @@ def forget(artifact_id: str) -> bool:
         raise
 
 
-def _forget_people(artifact_id: str, person_id: int | None = None) -> bool:
-    """Stop sharing ``artifact_id`` with ``person_id`` (None: with everyone).
-    True when it was shared with them."""
+def _forget_people(artifact_id: str, person_id: int | None = None, *, shared_by: int | None = None) -> bool:
+    """Stop sharing ``artifact_id`` with ``person_id`` (None: with everyone),
+    or only the shares ``shared_by`` made. True when one was dropped."""
     sql = "DELETE FROM artifact_people WHERE artifact_id = ?"
     args: tuple[object, ...] = (artifact_id,)
     if person_id is not None:
         sql += " AND person_id = ?"
-        args = (artifact_id, person_id)
+        args = (*args, person_id)
+    if shared_by is not None:
+        sql += " AND shared_by = ?"
+        args = (*args, shared_by)
     try:
         with _get_conn() as conn:
             return conn.execute(sql, args).rowcount > 0
@@ -313,19 +317,21 @@ def _shared_rec(artifact_id: str, shared_by: int) -> ArtifactRecord | None:
     if sharer is None:
         return None
     if sharer is False:
-        _forget_people(artifact_id)
+        _forget_people(artifact_id, shared_by=shared_by)
         return None
     try:
         rec = load_artifact(artifact_id, viewer=sharer)
     except (ArtifactNotFound, MalformedArtifactId):
-        _forget_people(artifact_id)
+        _forget_people(artifact_id, shared_by=shared_by)
         return None
     if not may_share(rec, sharer):
-        _forget_people(artifact_id)
+        _forget_people(artifact_id, shared_by=shared_by)
         return None
     if rec.archived_at is not None:
         return None
-    return rec
+    # What was written for its owner alone stays theirs: why it was worth
+    # their time, and the earlier version it replaced.
+    return replace(rec, rationale=None, supersedes_id=None)
 
 
 def _shared_by(artifact_id: str, person_id: int) -> int | None:
