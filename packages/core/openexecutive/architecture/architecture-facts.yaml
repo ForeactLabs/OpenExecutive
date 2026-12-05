@@ -2686,6 +2686,22 @@ memory:
     (Session.carried_background), in the user turn, never a cached block.
     Undo puts the rows back while the new chat holds only what moved. Web
     chats only, like Try again, and the owner's alone, like rename.
+  chat_alongside: |
+    Parallel work, the person's choice. Sending a message while the
+    Executive is still working in a chat asks Add to this (POST /chat/add,
+    folded into the running turn) or Start alongside (POST /chat/background
+    with alongside_of): a new chat that works on it at the same time. The
+    model never splits work off by itself (an automatic split misread
+    follow-ups before). The new chat keeps a chat_alongside row
+    (memory/chat_alongside.py) with the person's own latest ask in the chat
+    it came from, read as background before its first message
+    (Session.carried_background, carried_source), in the user turn, never a
+    cached block. Background turns past three per person wait their turn in
+    order and start when one ends; nothing asked for is turned away. GET
+    /sessions/working is the Working now list (own web chats only: working
+    with its latest step label, waiting, needs your OK from open cards by
+    origin_session_id, done and not opened in the last day), shown in the
+    side menu, on Chats, and as a notice when one finishes elsewhere.
   chat_topics: |
     The Chats page groups a person's own chats by date or by topic
     (memory/chat_topics.py, utils/chat_topics.py). Topics are per owner

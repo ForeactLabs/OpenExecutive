@@ -21,6 +21,7 @@ import {
 } from "@/components/shell/navConfig";
 import { CHATS_READ_EVENT, getReviewStats, getTexts, getUnreadChats, listMemoryChanges, listUnansweredQuestions, TEXTS_CHANGED_EVENT } from "@/lib/api";
 import { MEMORY_VISITED_EVENT, readLastVisit, writeLastVisit } from "@/lib/memoryChanges";
+import { WorkingNowNotice, WorkingNowSidebar } from "@/components/sessions/WorkingNow";
 
 /**
  * Wiring the chat home passes in. `/` keeps its state in memory (mode,
@@ -33,6 +34,8 @@ export interface SidebarHomeControls {
   activeSessionId?: string;
   onBriefing: () => void;
   onNewChat: () => void;
+  /** Opens one of the person's chats in place (Working now). */
+  onOpenChat?: (sessionId: string) => void;
 }
 
 interface AppSidebarProps {
@@ -95,6 +98,14 @@ export default function AppSidebar({
   const sections = groupBySection(destinations);
   const [folded, toggleFolded] = useFoldedSections();
   const newChatActive = home ? home.mode === "chat" && home.activeSessionId === undefined : false;
+  // Opening a chat from Working now: in place on Home, else a link; either
+  // way the menu closes on a phone.
+  const openChat = home?.onOpenChat
+    ? (sessionId: string) => {
+        home.onOpenChat?.(sessionId);
+        onClose();
+      }
+    : undefined;
 
   return (
     <aside
@@ -145,6 +156,12 @@ export default function AppSidebar({
           New chat
         </SidebarEntry>
       </div>
+
+      {/* What is working now, alongside whatever chat is open. */}
+      <div className="flex-shrink-0">
+        <WorkingNowSidebar activeSessionId={home?.activeSessionId} onOpen={openChat} />
+      </div>
+      <WorkingNowNotice activeSessionId={home?.activeSessionId} onOpen={home?.onOpenChat} />
 
       {/* The six places. Everything else is a tab inside one of them, or a
           tool on Settings. */}

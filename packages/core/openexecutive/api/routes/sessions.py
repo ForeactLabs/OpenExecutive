@@ -17,7 +17,7 @@ from openexecutive.api import (
     chat_live,
     path_ids,  # noqa: F401  (registers the {…:session} convertor)
 )
-from openexecutive.api.models import CarriedFrom, MovedOut, SessionSummary
+from openexecutive.api.models import AlongsideOf, CarriedFrom, MovedOut, SessionSummary
 from openexecutive.api.routes import chat as chat_route
 from openexecutive.api.routes.chat import (
     _SSE_KEEPALIVE,
@@ -30,7 +30,7 @@ from openexecutive.api.routes.chat import (
     chat_people,
     forget_session,
 )
-from openexecutive.memory import chat_branch, chat_export, chat_topics
+from openexecutive.memory import chat_alongside, chat_branch, chat_export, chat_topics
 from openexecutive.memory.session_store import (
     delete_session,
     get_session_metadata,
@@ -268,6 +268,111 @@ def get_unread(request: Request) -> UnreadChats:
     return UnreadChats(chats=unread_chat_count(caller))
 
 
+class WorkingChat(BaseModel):
+    """One of the caller's chats on the Working now list: ``working`` (a
+    turn is running, ``doing`` its latest step), ``waiting`` (it starts when
+    one of theirs ends), ``needs_you`` (it left them ``cards`` to answer) or
+    ``done`` (a reply they haven't read yet, from the last day)."""
+
+    session_id: str
+    title: str
+    state: Literal["working", "waiting", "needs_you", "done"]
+    doing: str | None = None
+    cards: int = 0
+    updated_at: str | None = None
+
+
+class WorkingNow(BaseModel):
+    chats: list[WorkingChat] = Field(default_factory=list)
+
+
+# How far back a finished chat stays on Working now until it is opened, and
+# how many finished ones it lists.
+_WORKING_DONE_HOURS = 24
+_WORKING_DONE_MAX = 5
+
+
+@router.get("/sessions/working", response_model=WorkingNow, response_model_exclude_none=True)
+def get_working(request: Request) -> WorkingNow:
+    """The caller's Working now list: their own chats that are working, waiting
+    their turn, waiting on them, or done and not opened yet. Only their own
+    chats; one in a chat app is read there and left out."""
+    from openexecutive.alerts.store import open_cards_by_chat
+    from openexecutive.memory.session_store import unread_chats
+
+    caller = _resolve_caller_person_id(request)
+    if caller is None:
+        return WorkingNow()
+    out: list[WorkingChat] = []
+    seen: set[str] = set()
+
+    def _own(session_id: str) -> dict[str, Any] | None:
+        if _is_channel_namespaced(session_id):
+            return None
+        if get_session_owner(session_id) != (True, caller):
+            return None
+        return get_session_metadata(session_id)
+
+    for session_id in chat_route.running_chats():
+        meta = _own(session_id)
+        if meta is None:
+            continue
+        seen.add(session_id)
+        out.append(WorkingChat(
+            session_id=session_id, title=meta["title"], state="working",
+            doing=chat_route.turn_doing(session_id), updated_at=meta["updated_at"],
+        ))
+    for session_id, title in chat_route.queued_turns(caller):
+        if session_id in seen:
+            continue
+        seen.add(session_id)
+        out.append(WorkingChat(session_id=session_id, title=title, state="waiting"))
+    try:
+        cards = open_cards_by_chat(caller)
+    except Exception:
+        logger.exception("sessions.working_cards_failed")
+        cards = {}
+    waiting_on_you: list[WorkingChat] = []
+    for session_id, n in cards.items():
+        if session_id in seen:
+            continue
+        meta = _own(session_id)
+        if meta is None:
+            continue
+        seen.add(session_id)
+        waiting_on_you.append(WorkingChat(
+            session_id=session_id, title=meta["title"], state="needs_you", cards=n, updated_at=meta["updated_at"],
+        ))
+    waiting_on_you.sort(key=lambda c: c.updated_at or "", reverse=True)
+    out.extend(waiting_on_you)
+    cutoff = datetime.now(UTC).timestamp() - _WORKING_DONE_HOURS * 3600
+    done: list[WorkingChat] = []
+    for session_id in unread_chats(caller):
+        if session_id in seen:
+            continue
+        meta = get_session_metadata(session_id)
+        if meta is None or not _recent(meta.get("updated_at"), cutoff):
+            continue
+        done.append(WorkingChat(
+            session_id=session_id, title=meta["title"], state="done", updated_at=meta["updated_at"],
+        ))
+    done.sort(key=lambda c: c.updated_at or "", reverse=True)
+    out.extend(done[:_WORKING_DONE_MAX])
+    return WorkingNow(chats=out)
+
+
+def _recent(when: Any, cutoff: float) -> bool:
+    """Whether a stored time (ISO, with or without an offset; naive is UTC)
+    is after ``cutoff`` (a timestamp)."""
+    try:
+        at = datetime.fromisoformat(str(when))
+    except ValueError:
+        return False
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=UTC)
+    return at.timestamp() >= cutoff
+
+
 @router.get("/sessions/topics", response_model=ChatTopics, response_model_exclude_none=True)
 async def get_topics(request: Request) -> ChatTopics:
     """The caller's chat topics. The first time, and whenever chats are
@@ -501,6 +606,13 @@ def get_session(session_id: str, request: Request) -> SessionSummary:
     moved = [m for m in chat_branch.moves_out(session_id) if _can_open(m.get("session_id"))]
     if moved:
         summary.moved_out = [MovedOut(**m) for m in moved]
+    beside = chat_alongside.started_from(session_id)
+    if beside is not None:
+        opens = beside["session_id"] is not None and _can_open(beside["session_id"])
+        summary.alongside_of = AlongsideOf(
+            session_id=beside["session_id"] if opens else None,
+            title=beside["title"] if opens else None,
+        )
     if member:
         # Only the owner pins, so a member never sees the owner's pin.
         _, owner = get_session_owner(session_id)

@@ -1323,6 +1323,8 @@ export interface SessionSummary {
   /** Read by id: where this chat came from, and where its messages went. */
   carried_from?: CarriedFrom;
   moved_out?: MovedOut[];
+  /** Read by id only: the chat this one was started alongside. */
+  alongside_of?: AlongsideOf;
 }
 
 /** One of the caller's chat topics (the Topic view on Chats). */
@@ -1468,6 +1470,29 @@ export async function getUnreadChats(): Promise<number> {
 /** Fired after a chat is opened, so the Chats badge reads again now. */
 export const CHATS_READ_EVENT = "oe:chats-read";
 
+/** One of the person's chats on Working now: `working` (`doing` is its
+ *  latest step), `waiting` (it starts when one of theirs finishes),
+ *  `needs_you` (it left them `cards` to answer) or `done` (not opened yet). */
+export interface WorkingChat {
+  session_id: string;
+  title: string;
+  state: "working" | "waiting" | "needs_you" | "done";
+  doing?: string;
+  cards?: number;
+  updated_at?: string;
+}
+
+/** The person's Working now list (GET /sessions/working). */
+export async function getWorkingNow(): Promise<WorkingChat[]> {
+  const res = await fetch(`${API_BASE}/sessions/working`);
+  if (!res.ok) throw new Error("Failed to load what is working");
+  const body = (await res.json()) as { chats?: WorkingChat[] };
+  return Array.isArray(body.chats) ? body.chats : [];
+}
+
+/** Fired when something starts alongside, so Working now reads again now. */
+export const WORKING_CHANGED_EVENT = "oe:working-changed";
+
 /** The caller's own chats whose title or messages contain `query`. */
 export async function searchSessions(query: string, signal?: AbortSignal): Promise<SessionSummary[]> {
   const res = await fetch(`${API_BASE}/sessions?q=${encodeURIComponent(query)}`, { signal });
@@ -1479,11 +1504,18 @@ export async function searchSessions(query: string, signal?: AbortSignal): Promi
  * not anyone stays to watch (POST /chat/background). `sessionId` carries on in
  * that chat of the caller's (an answer to what it asked); the chat it runs in
  * comes back. */
-export async function startBackgroundChat(message: string, sessionId?: string): Promise<string> {
+export async function startBackgroundChat(
+  message: string,
+  sessionId?: string,
+  { alongsideOf }: { alongsideOf?: string } = {},
+): Promise<string> {
+  const payload: Record<string, string> = { message };
+  if (sessionId) payload.session_id = sessionId;
+  else if (alongsideOf) payload.alongside_of = alongsideOf;
   const res = await fetch(`${API_BASE}/chat/background`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(sessionId ? { message, session_id: sessionId } : { message }),
+    body: JSON.stringify(payload),
   });
   if (!res.ok) {
     let detail = "";
@@ -8555,6 +8587,13 @@ export async function getBrowserStarters(signal?: AbortSignal): Promise<string[]
 /** The chat this one was moved out of when the talk changed topic: its id
  *  and title (absent once deleted), the background carried over, and the
  *  move's id for Undo. */
+/** The chat a chat was started alongside (Start alongside), while that one
+ *  was still working; no id or title once it is deleted. */
+export interface AlongsideOf {
+  session_id?: string;
+  title?: string;
+}
+
 export interface CarriedFrom {
   move_id: number;
   session_id?: string;

@@ -21,6 +21,8 @@ def _reset_route_state() -> None:
     chat_route._sessions.clear()
     chat_route._background_counts.clear()
     chat_route._background_tasks.clear()
+    chat_route._background_waiters.clear()
+    chat_route._queued_turns.clear()
 
 
 @pytest.fixture()
@@ -65,6 +67,9 @@ def _executive(monkeypatch: pytest.MonkeyPatch, release: asyncio.Event | None = 
         async def stream_chat(self, *, user_message: str, **kwargs: Any) -> AsyncIterator[str]:
             seen["message"] = user_message
             seen["memory_text"] = kwargs.get("memory_text")
+            session = kwargs.get("session")
+            seen["background"] = getattr(session, "carried_background", "")
+            seen["source"] = getattr(session, "carried_source", "")
             yield "Done: "
             if release is not None:
                 await release.wait()
@@ -129,9 +134,11 @@ def test_background_turn_keeps_going_when_the_request_reports_a_disconnect(
     assert history[-1]["content"] == "Done: sent the plan to Finance."
 
 
-def test_background_turns_are_capped_per_caller(
+def test_a_turn_past_the_running_ones_waits_its_turn(
     temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Nothing asked for is turned away: past the turns that run at once, a
+    turn waits (Working now shows it) and starts when one of them ends."""
     app = FastAPI()
     app.include_router(chat_route.router)
     with TestClient(app) as client:
@@ -143,23 +150,27 @@ def test_background_turns_are_capped_per_caller(
             assert resp.status_code == 202
             ids.append(resp.json()["session_id"])
         assert len(set(ids)) == len(ids)
-        refused = client.post("/chat/background", json={"message": "One more."})
-        assert refused.status_code == 429
+        more = client.post("/chat/background", json={"message": "One more."})
+        assert more.status_code == 202
+        waiting = more.json()["session_id"]
+        assert [sid for sid, _ in chat_route.queued_turns(None)] == [waiting]
+        assert chat_route.queued_turns(None)[0][1] == "One more."
         client.portal.call(release.set)
-        for session_id in ids:
+        for session_id in [*ids, waiting]:
             _wait_for_answer(session_id, temp_db)
-        # Once they finish, the caller can start another.
         deadline = time.monotonic() + 5
-        while chat_route._background_counts and time.monotonic() < deadline:
+        while (chat_route._background_counts or chat_route._queued_turns) and time.monotonic() < deadline:
             time.sleep(0.05)
-        assert client.post("/chat/background", json={"message": "Next."}).status_code == 202
+        assert chat_route._background_counts == {}
+        assert chat_route._background_waiters == {}
+        assert chat_route._queued_turns == {}
 
 
-def test_a_burst_cannot_get_past_the_cap(
+def test_a_burst_runs_the_cap_at_once_and_the_rest_after(
     temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The slot is taken before the slow pre-stream work, so requests that
-    arrive together are counted together."""
+    arrive together are counted together: the cap runs, the rest wait."""
     app = FastAPI()
     app.include_router(chat_route.router)
     with TestClient(app) as client:
@@ -173,7 +184,7 @@ def test_a_burst_cannot_get_past_the_cap(
 
         monkeypatch.setattr(chat_route, "_run_chat_turn", _slow)
 
-        async def _burst() -> list[int]:
+        async def _burst() -> list[str]:
             import httpx
 
             transport = httpx.ASGITransport(app=app)
@@ -181,12 +192,51 @@ def test_a_burst_cannot_get_past_the_cap(
                 replies = await asyncio.gather(
                     *(c.post("/chat/background", json={"message": "Go."}) for _ in range(8))
                 )
-            return sorted(r.status_code for r in replies)
+            assert all(r.status_code == 202 for r in replies)
+            return [r.json()["session_id"] for r in replies]
 
-        codes = client.portal.call(_burst)
-        assert codes.count(202) == chat_route._BACKGROUND_TURNS_PER_CALLER
-        assert codes.count(429) == 8 - chat_route._BACKGROUND_TURNS_PER_CALLER
+        ids = client.portal.call(_burst)
+        assert max(chat_route._background_counts.values()) == chat_route._BACKGROUND_TURNS_PER_CALLER
+        assert len(chat_route._queued_turns) == 8 - chat_route._BACKGROUND_TURNS_PER_CALLER
         client.portal.call(release.set)
+        for session_id in ids:
+            _wait_for_answer(session_id, temp_db)
+
+
+def test_a_chat_started_alongside_carries_the_persons_ask(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Start alongside: the new chat reads the person's latest ask in the
+    chat it was started from, and says which chat that was."""
+    from openexecutive.api.routes import sessions as sessions_route
+
+    session_store.create_session("flights", "Flights to Denver", "2026-12-05T10:00:00+00:00", db_path=temp_db)
+    session_store.save_message("flights", "user", "Find flights to Denver on the 12th", db_path=temp_db)
+    # The person's own chat, started in this process (an unresolved caller's).
+    real_access = chat_route._turn_access
+    monkeypatch.setattr(
+        chat_route,
+        "_turn_access",
+        lambda request, sid, caller: ("allowed", False) if sid == "flights" else real_access(request, sid, caller),
+    )
+    seen = _executive(monkeypatch)
+    app = FastAPI()
+    app.include_router(chat_route.router)
+    app.include_router(sessions_route.router)
+    with TestClient(app) as client:
+        resp = client.post(
+            "/chat/background", json={"message": "Book a hotel there too", "alongside_of": "flights"}
+        )
+        assert resp.status_code == 202
+        new_id = resp.json()["session_id"]
+        assert new_id != "flights"
+        _wait_for_answer(new_id, temp_db)
+        summary = client.get(f"/sessions/{new_id}").json()
+    assert "Find flights to Denver on the 12th" in seen["background"]
+    assert "Flights to Denver" in seen["background"]
+    assert seen["source"] == "the chat this one was started alongside"
+    assert summary["alongside_of"] == {"session_id": "flights", "title": "Flights to Denver"}
+    assert summary["title"] == "Book a hotel there too"
 
 
 def test_a_refused_turn_gives_its_slot_back(

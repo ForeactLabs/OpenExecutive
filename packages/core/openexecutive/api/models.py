@@ -108,6 +108,10 @@ class BackgroundChatRequest(BaseModel):
     # asked) instead of a new one. An id the caller can't write in starts a
     # new chat, as /chat does; the response says which chat it is.
     session_id: str | None = Field(None, min_length=1, max_length=200)
+    # Start alongside: the caller's chat that is still working, which this
+    # new chat runs beside (``memory.chat_alongside``). It carries the
+    # person's latest ask there, so the new chat knows what it was about.
+    alongside_of: str | None = Field(None, min_length=1, max_length=200)
 
 
 class BackgroundChatResponse(BaseModel):
@@ -261,6 +265,14 @@ class MovedOut(BaseModel):
     moved_at: str
 
 
+class AlongsideOf(BaseModel):
+    """The chat this one was started alongside: its id and title, both
+    absent once it is deleted or can't be opened by the reader."""
+
+    session_id: str | None = None
+    title: str | None = None
+
+
 class SessionSummary(BaseModel):
     session_id: str
     title: str
@@ -298,6 +310,9 @@ class SessionSummary(BaseModel):
     # whose messages went elsewhere says where (`moved_out`).
     carried_from: CarriedFrom | None = None
     moved_out: list[MovedOut] | None = None
+    # Read by id, a chat started alongside another one that was still working
+    # (memory.chat_alongside) names it, for its "Started alongside" line.
+    alongside_of: AlongsideOf | None = None
 
 
 class TargetCustomerData(BaseModel):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import collections
 import contextlib
 import json
 import logging
@@ -609,6 +610,23 @@ _session_turn_locks: dict[str, asyncio.Lock] = {}
 # False until it runs, so "not locked" alone would drop a lock someone still
 # queues on, and the next turn would make a fresh one and run beside them.
 _session_turn_users: dict[str, int] = {}
+# What the turn running in each chat is doing now: the label of its latest
+# step ("Searching your email"), for the Working now list
+# (``GET /sessions/working``). Dropped with the chat's turn lock.
+_turn_doing: dict[str, str] = {}
+
+
+def turn_doing(session_id: str) -> str | None:
+    """The latest step of the turn running in this chat, in plain words, or
+    None when it has not reported one (or nothing is running)."""
+    if not turn_running(session_id):
+        return None
+    return _turn_doing.get(session_id) or None
+
+
+def running_chats() -> list[str]:
+    """The chats with a turn holding or waiting on them now, in this process."""
+    return [sid for sid, n in _session_turn_users.items() if n > 0]
 
 
 def turn_running(session_id: str) -> bool:
@@ -661,6 +679,7 @@ def _leave_session_turn(session_id: str) -> None:
     # conversations only.
     _session_turn_users.pop(session_id, None)
     _session_turn_locks.pop(session_id, None)
+    _turn_doing.pop(session_id, None)
 
 
 def _release_session_turn(session_id: str, lock: asyncio.Lock | None) -> None:
@@ -1039,6 +1058,11 @@ async def _get_or_create_session(session_id: str | None, request: Request) -> An
         if history:
             session.conversation_history = history
         session.carried_background = await asyncio.to_thread(_carried_background, session_id)
+        if not session.carried_background:
+            alongside = await asyncio.to_thread(_alongside_background, session_id)
+            if alongside:
+                session.carried_background = alongside
+                session.carried_source = "the chat this one was started alongside"
 
     _sessions[new_id] = session
     return session
@@ -1096,6 +1120,33 @@ def _carried_background(session_id: str) -> str:
         return ""
     title = came["title"] or "an earlier chat"
     return f"Earlier chat: {title}\n{came['summary']}"
+
+
+def _start_alongside(session_id: str, alongside: tuple[str, dict[str, str]], owner: int | None) -> str:
+    """Note a new chat as started alongside another (``alongside``: its id
+    and what ``chat_alongside.snapshot`` took) and return what it carries
+    over. A failure never blocks the turn: the chat simply starts without it."""
+    from openexecutive.memory import chat_alongside
+
+    try:
+        chat_alongside.start(session_id, alongside[0], owner, alongside[1])
+        return chat_alongside.background(session_id)
+    except Exception:
+        logger.exception("chat.alongside_start_failed session_id=%s", session_id)
+        return ""
+
+
+def _alongside_background(session_id: str) -> str:
+    """What a chat started alongside another one carries over from it
+    (``memory.chat_alongside``). Empty for any other chat, and when the read
+    fails (the turn goes on without)."""
+    from openexecutive.memory import chat_alongside
+
+    try:
+        return chat_alongside.background(session_id)
+    except Exception:
+        logger.exception("chat.alongside_read_failed session_id=%s", session_id)
+        return ""
 
 
 def _extract_sources(text: str) -> list[str]:
@@ -1287,6 +1338,7 @@ async def _run_chat_turn(
     notes_context: str = "",
     focus_area_id: int | None = None,
     focus_offer_topic_id: int | None = None,
+    alongside_of: tuple[str, dict[str, str]] | None = None,
 ) -> StreamingResponse:
     """Shared streaming-chat handler for both the JSON and multipart routes.
 
@@ -1608,6 +1660,15 @@ async def _run_chat_turn(
         logger.exception("chat.session_persist_failed turn_id=%s", turn_id)
     if focus_area_id is not None and is_first_turn and bind_owner and caller_person_id is not None:
         await asyncio.to_thread(_file_in_focus_area, session.session_id, caller_person_id, focus_area_id)
+    if alongside_of is not None and is_first_turn and bind_owner:
+        # Started alongside a chat still working (checked by the caller):
+        # note it now the new chat's row exists, and read what it carries.
+        background_text = await asyncio.to_thread(
+            _start_alongside, session.session_id, alongside_of, caller_person_id
+        )
+        if background_text and not session.carried_background:
+            session.carried_background = background_text
+            session.carried_source = "the chat this one was started alongside"
     session.focus_offer_context = (
         await asyncio.to_thread(_focus_offer_yes, session.session_id, caller_person_id, focus_offer_topic_id)
         if focus_offer_topic_id is not None and bind_owner and caller_person_id is not None
@@ -2197,6 +2258,10 @@ async def _run_chat_turn(
                                 chat_live.turn_event(session.session_id, live_key, live_evt)
                             yield f"data: {json.dumps(live_evt)}\n\n"
                         else:
+                            if isinstance(item, dict) and item.get("type") == "activity":
+                                label = item.get("label")
+                                if isinstance(label, str) and label.strip():
+                                    _turn_doing[session.session_id] = label.strip()[:200]
                             if isinstance(item, dict) and item.get("type") == "action_taken":
                                 # A draft written again in this reply replaces
                                 # the earlier one's chip and card.
@@ -2534,18 +2599,70 @@ def _app_seeded(memory_text: str | None) -> str | None:
 # reference that keeps one from being collected mid-turn, as `_rename_tasks`).
 _background_counts: dict[str, int] = {}
 _background_tasks: set[asyncio.Task[None]] = set()
-# How many of one caller's background turns may run at once. Each is a full
-# turn with nobody holding a connection open, so without a cap one caller
-# could start any number of them.
+# How many of one caller's background turns run at once. Each is a full turn
+# with nobody holding a connection open; one asked for while that many are
+# running waits its turn (`_background_waiters`) and starts as soon as one of
+# them ends, so nothing asked for is ever turned away.
 _BACKGROUND_TURNS_PER_CALLER = 3
+# Turns waiting for one of their caller's running turns to end, in the order
+# they were asked for: each future is handed a slot when one frees up.
+_background_waiters: dict[str, collections.deque[asyncio.Future[None]]] = {}
+# The turns waiting their turn: a key per turn -> (whose ask it is, its
+# chat's session id, the chat's name until it runs), for the Working now list
+# (``GET /sessions/working``).
+_queued_turns: dict[str, tuple[int | None, str, str]] = {}
+
+
+def _take_background_slot(owner: str) -> bool:
+    """Take one of the caller's running slots, if one is free."""
+    if _background_counts.get(owner, 0) >= _BACKGROUND_TURNS_PER_CALLER:
+        return False
+    _background_counts[owner] = _background_counts.get(owner, 0) + 1
+    return True
+
+
+async def _wait_for_background_slot(owner: str) -> None:
+    """Wait until a running turn of the caller's ends and hands its slot on."""
+    fut: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+    _background_waiters.setdefault(owner, collections.deque()).append(fut)
+    try:
+        await fut
+    except asyncio.CancelledError:
+        if fut.done() and not fut.cancelled():
+            # The slot was handed over just as this wait was cancelled.
+            _release_background_slot(owner)
+        else:
+            waiters = _background_waiters.get(owner)
+            if waiters is not None:
+                with contextlib.suppress(ValueError):
+                    waiters.remove(fut)
+                if not waiters:
+                    _background_waiters.pop(owner, None)
+        raise
 
 
 def _release_background_slot(owner: str) -> None:
+    """Give a slot back: to the turn waiting longest, or free it."""
+    waiters = _background_waiters.get(owner)
+    while waiters:
+        fut = waiters.popleft()
+        if not fut.done():
+            if not waiters:
+                _background_waiters.pop(owner, None)
+            fut.set_result(None)
+            return
+    _background_waiters.pop(owner, None)
     left = _background_counts.get(owner, 0) - 1
     if left > 0:
         _background_counts[owner] = left
     else:
         _background_counts.pop(owner, None)
+
+
+def queued_turns(person_id: int | None) -> list[tuple[str, str]]:
+    """This person's background turns waiting for one of theirs to end:
+    (session id, the chat's name until it runs), oldest first."""
+    return [(sid, title) for who, sid, title in _queued_turns.values() if who == person_id]
 
 
 class _StaysConnected(Request):
@@ -2619,39 +2736,60 @@ async def start_background_turn(
     title: str | None = None,
     notes_text: str | None = None,
     notes_context: str = "",
+    alongside_of: str | None = None,
 ) -> str:
     """Start a new chat for the caller of ``request`` and answer it on the
     server, to the end, or carry on in ``session_id`` when it is a chat the
     caller may write in (``_turn_access``; any other id gets a new chat, as
-    /chat does). Returns the chat's session id. Raises 429 when the caller
-    already has as many running as they may, and any refusal of the turn
-    itself (who is calling, their access) as this call's error, except in a
-    chat with a turn still answering: this one then waits inside the task,
-    and anything it is turned down for once it gets the chat is logged.
+    /chat does). Returns the chat's session id. When the caller already has
+    as many running as run at once, this one waits its turn and starts as
+    soon as one of theirs ends. Any refusal of the turn itself (who is
+    calling, their access) is this call's error, except for a turn that
+    waits (its turn, or a chat with a turn still answering): it waits inside
+    the task, and anything it is turned down for once it starts is logged.
     ``on_finished`` is called once the turn has ended, with whether it
     answered. ``title`` names a new chat until its first answer does
     (``_run_chat_turn``). ``notes_text`` is what chat notes read as the
     person's words: "" when a button speaks for them (``Session.notes_text``),
-    and ``notes_context`` what they were answering (``Session.notes_context``)."""
+    and ``notes_context`` what they were answering (``Session.notes_context``).
+    ``alongside_of``: a chat of the caller's still working, which the new
+    chat was started alongside (``memory.chat_alongside``); ignored when the
+    caller may not write in it, or when this carries on in a chat."""
     caller_person_id = _resolve_caller_person_id(request)
     owner = _stop_owner_key(request, caller_person_id)
-    # Claim the slot before the first await: the pre-stream work below takes
+    # Claim a slot before the first await: the pre-stream work below takes
     # long enough for a burst of requests to all pass a check made earlier.
-    if _background_counts.get(owner, 0) >= _BACKGROUND_TURNS_PER_CALLER:
-        raise HTTPException(
-            status_code=429,
-            detail="A few things are already being worked on. Try again when one has finished.",
-        )
-    _background_counts[owner] = _background_counts.get(owner, 0) + 1
+    # With none free, the turn waits for one (``later``).
+    held = {"slot": _take_background_slot(owner)}
+    queued = not held["slot"]
     # The id returned must be the one the turn uses, so it is settled here:
     # the caller's own chat (or one shared with them) as asked, else a fresh
     # one minted here, where /chat would swap it for another.
     try:
         requested = _clean_session_id(session_id) if session_id else None
-        if requested is None or _turn_access(request, requested, caller_person_id)[0] != "allowed":
+        carries_on = requested is not None and _turn_access(request, requested, caller_person_id)[0] == "allowed"
+        if not carries_on:
             requested = str(uuid.uuid4())
+        assert requested is not None
         session_id = requested
         turn_id = session_id
+        # What a chat started alongside carries is taken now, while the
+        # caller's access to that chat is the one just checked. Not from a
+        # chat-app conversation, and a host origin's page takes nothing out
+        # of the person's own chats (as /chat keeps it out of them).
+        source = _clean_session_id(alongside_of) if alongside_of and not carries_on else None
+        alongside: tuple[str, dict[str, str]] | None = None
+        if (
+            source is not None
+            and not _is_channel_namespaced(source)
+            and _turn_access(request, source, caller_person_id)[0] == "allowed"
+            and not (api_caller.from_host(request) and await asyncio.to_thread(_exists_without_host, source))
+        ):
+            from openexecutive.memory import chat_alongside
+
+            taken = await asyncio.to_thread(chat_alongside.snapshot, source, caller_person_id)
+            if taken is not None:
+                alongside = (source, taken)
 
         async def start() -> Any:
             return await _run_chat_turn(
@@ -2665,29 +2803,45 @@ async def start_background_turn(
                 title=title,
                 notes_text=notes_text,
                 notes_context=notes_context,
+                alongside_of=alongside,
             )
 
-        # A chat with a turn still answering: this one waits its turn inside
-        # the task, so the request returns now rather than once that turn
-        # ends. The caller was checked above; anything the turn itself turns
-        # down is then only logged, as a stream's error is.
+        # A chat with a turn still answering, or a turn waiting for one of
+        # the caller's to end: it waits inside the task, so the request
+        # returns now. The caller was checked above; anything the turn itself
+        # turns down is then only logged, as a stream's error is.
         busy = _session_turn_users.get(session_id, 0) > 0
-        response = None if busy else await start()
+        response = None if busy or queued else await start()
     except BaseException:
-        _release_background_slot(owner)
+        if held["slot"]:
+            held["slot"] = False
+            _release_background_slot(owner)
         raise
+
+    def _finished(answered: bool) -> None:
+        if on_finished is not None:
+            try:
+                on_finished(answered)
+            except Exception:
+                logger.exception("chat.background_on_finished_failed session_id=%s", turn_id)
+
+    queue_key = str(uuid.uuid4())
+    if queued:
+        _queued_turns[queue_key] = (caller_person_id, turn_id, title or placeholder_title(message))
 
     async def later() -> None:
         try:
+            if queued:
+                try:
+                    await _wait_for_background_slot(owner)
+                finally:
+                    _queued_turns.pop(queue_key, None)
+                held["slot"] = True
             started = await start()
         except BaseException as exc:
             if not isinstance(exc, asyncio.CancelledError):
                 logger.exception("chat.background_failed session_id=%s", turn_id)
-            if on_finished is not None:
-                try:
-                    on_finished(False)
-                except Exception:
-                    logger.exception("chat.background_on_finished_failed session_id=%s", turn_id)
+            _finished(False)
             if isinstance(exc, Exception):
                 return
             raise
@@ -2700,10 +2854,12 @@ async def start_background_turn(
 
     def _done(t: asyncio.Task[None]) -> None:
         _background_tasks.discard(t)
-        _release_background_slot(owner)
+        if held["slot"]:
+            held["slot"] = False
+            _release_background_slot(owner)
 
     task.add_done_callback(_done)
-    logger.info("chat.background_started session_id=%s", session_id)
+    logger.info("chat.background_started session_id=%s queued=%s", session_id, queued)
     return session_id
 
 
@@ -2718,11 +2874,14 @@ async def chat_background(body: BackgroundChatRequest, request: Request) -> Back
     access, the session) is checked here as /chat checks it, so a refusal is
     this request's error rather than a silent no-op later. An answer to a
     chat still answering is the exception: the caller is checked here, and
-    the turn waits for the chat on the server (``start_background_turn``).
+    the turn waits for the chat on the server (``start_background_turn``),
+    as does one asked for while the caller already has as many running as
+    run at once. ``alongside_of`` starts it alongside a chat of theirs that
+    is still working (Start alongside in the web chat).
     """
     session_id = await start_background_turn(
         request, message=body.message, memory_text=body.memory_text, session_id=body.session_id,
-        notes_text=_app_seeded(body.memory_text),
+        notes_text=_app_seeded(body.memory_text), alongside_of=body.alongside_of,
     )
     return BackgroundChatResponse(session_id=session_id)
 

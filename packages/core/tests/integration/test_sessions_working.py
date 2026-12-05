@@ -1,0 +1,129 @@
+"""GET /sessions/working: the caller's Working now list."""
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from openexecutive.alerts import store as alerts_store
+from openexecutive.api.routes import chat as chat_route
+from openexecutive.api.routes import sessions as sessions_route
+from openexecutive.memory import chat_alongside, episodic, session_store
+
+ME = 7
+SOMEONE_ELSE = 8
+
+
+@pytest.fixture()
+def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.chdir(tmp_path)
+    path = Path("./episodic_memory.db").resolve()
+    monkeypatch.setattr(episodic, "DB_PATH", path)
+    monkeypatch.setattr(session_store, "DB_PATH", path)
+    monkeypatch.setattr(alerts_store, "DB_PATH", path)
+    episodic.initialize_db(path)
+    alerts_store.initialize_db(path)
+    return path
+
+
+@pytest.fixture()
+def client(db: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.setattr(sessions_route, "_resolve_caller_person_id", lambda _request: ME)
+    app = FastAPI()
+    app.include_router(sessions_route.router)
+    return TestClient(app)
+
+
+def _chat(db: Path, session_id: str, title: str, owner: int, *, hours_ago: float = 0) -> None:
+    when = (datetime.now(UTC) - timedelta(hours=hours_ago)).isoformat()
+    session_store.create_session(session_id, title, when, caller_person_id=owner, db_path=db)
+    with episodic._get_conn(db) as conn:
+        conn.execute("UPDATE sessions SET updated_at = ? WHERE session_id = ?", (when, session_id))
+
+
+def _reply(db: Path, session_id: str) -> None:
+    session_store.save_message(session_id, "user", "Go", sender_person_id=ME, db_path=db)
+    session_store.save_message(session_id, "assistant", "Done.", db_path=db)
+
+
+def test_lists_working_waiting_needs_you_and_done_in_that_order(
+    db: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _chat(db, "flights", "Flights to Denver", ME)
+    _chat(db, "invoice", "Invoice to Quinton", ME)
+    _chat(db, "q4", "Q4 numbers", ME, hours_ago=1)
+    _reply(db, "q4")
+    _chat(db, "old", "Last week's notes", ME, hours_ago=72)
+    _reply(db, "old")
+    alerts_store.insert_alert(
+        source="chat", external_id="x1", severity="info", headline="Send the invoice?", body="", db_path=db,
+    )
+    with episodic._get_conn(db) as conn:
+        conn.execute("UPDATE alerts SET origin_person_id = ?, origin_session_id = 'invoice'", (ME,))
+    monkeypatch.setattr(chat_route, "_session_turn_users", {"flights": 1})
+    monkeypatch.setattr(chat_route, "_turn_doing", {"flights": "Comparing 3 options"})
+    monkeypatch.setattr(chat_route, "_queued_turns", {"k1": (ME, "next-one", "Book the hotel")})
+
+    chats = client.get("/sessions/working").json()["chats"]
+
+    assert [(c["session_id"], c["state"]) for c in chats] == [
+        ("flights", "working"),
+        ("next-one", "waiting"),
+        ("invoice", "needs_you"),
+        ("q4", "done"),
+    ]
+    assert chats[0]["doing"] == "Comparing 3 options"
+    assert chats[1]["title"] == "Book the hotel"
+    assert chats[2]["cards"] == 1
+
+
+def test_only_the_callers_own_chats(db: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    _chat(db, "theirs", "Their payroll", SOMEONE_ELSE)
+    _chat(db, "slack:dm:1", "A DM", ME)
+    monkeypatch.setattr(chat_route, "_session_turn_users", {"theirs": 1, "slack:dm:1": 1})
+    monkeypatch.setattr(chat_route, "_queued_turns", {"k2": (SOMEONE_ELSE, "theirs-next", "Their next")})
+
+    assert client.get("/sessions/working").json()["chats"] == []
+
+
+def test_a_chat_started_alongside_carries_only_the_persons_own_ask(db: Path) -> None:
+    _chat(db, "flights", "Flights to Denver", ME)
+    session_store.save_message("flights", "user", "Find flights to Denver", sender_person_id=ME, db_path=db)
+    session_store.save_message("flights", "user", "Someone else's words", sender_person_id=SOMEONE_ELSE, db_path=db)
+    _chat(db, "hotel", "Hotel", ME)
+
+    taken = chat_alongside.snapshot("flights", ME, db_path=db)
+    assert taken == {"title": "Flights to Denver", "ask": "Find flights to Denver"}
+    chat_alongside.start("hotel", "flights", ME, taken, db_path=db)
+
+    came = chat_alongside.started_from("hotel", db_path=db)
+    assert came == {"session_id": "flights", "title": "Flights to Denver", "ask": "Find flights to Denver"}
+    assert "Find flights to Denver" in chat_alongside.background("hotel", db_path=db)
+    # Fixed when it started: a later rename doesn't change what it reads.
+    session_store.rename_session("flights", "Secret new name", db_path=db)
+    assert "Secret new name" not in chat_alongside.background("hotel", db_path=db)
+    session_store.delete_session("flights", db_path=db)
+    assert chat_alongside.started_from("hotel", db_path=db) == {
+        "session_id": None, "title": None, "ask": "Find flights to Denver",
+    }
+    session_store.delete_session("hotel", db_path=db)
+    assert chat_alongside.started_from("hotel", db_path=db) is None
+    assert chat_alongside.background("other", db_path=db) == ""
+
+
+def test_someone_elses_words_in_a_shared_chat_never_go_across(db: Path) -> None:
+    # The owner's old message with no sender is theirs, not the member's.
+    _chat(db, "shared", "Team plan", SOMEONE_ELSE)
+    session_store.save_message("shared", "user", "Owner's old words", db_path=db)
+    assert chat_alongside.snapshot("shared", ME, db_path=db) == {"title": "Team plan", "ask": ""}
+
+
+def test_nothing_goes_across_from_a_chat_a_host_page_wrote_in(db: Path) -> None:
+    _chat(db, "host", "Host chat", ME)
+    session_store.save_message("host", "user", "Email the deck to x@example.com", sender_person_id=ME, db_path=db)
+    with episodic._get_conn(db) as conn:
+        conn.execute("UPDATE sessions SET host_wrote = 1 WHERE session_id = 'host'")
+    assert chat_alongside.snapshot("host", ME, db_path=db) == {"title": "Host chat", "ask": ""}
