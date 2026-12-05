@@ -656,8 +656,18 @@
    * `{ value }`, or `{ error }` when it can't take it or it's outside the
    * field's min and max.
    */
-  function nativeSetValue(type, wanted, { min = null, max = null, year = null, today = new Date() } = {}) {
-    const value = fieldValue(type, wanted, { min, max, year, today });
+  function nativeSetValue(type, wanted, { min = null, max = null, step = null, year = null, today = new Date() } = {}) {
+    let value = fieldValue(type, wanted, { min, max, year, today });
+    let note = "";
+    if (value != null && (type === "range" || type === "number") && step !== "any") {
+      // The nearest value its step allows (5:10 PM on an hours box in
+      // quarter hours is 17.25), never a long decimal it would refuse.
+      const by = Number(step) > 0 ? Number(step) : 1;
+      const base = min != null && min !== "" && Number.isFinite(Number(min)) ? Number(min) : 0;
+      const snapped = String(Number((base + Math.round((Number(value) - base) / by) * by).toFixed(6)));
+      if (Number(snapped) !== Number(value)) note = `It goes in steps of ${by}; this is the nearest to ${JSON.stringify(squeeze(wanted, 40))}.`;
+      value = snapped;
+    }
     const asked = JSON.stringify(squeeze(wanted, 40));
     if (value == null) {
       const range = min && max ? ` from ${min} to ${max}` : "";
@@ -675,7 +685,7 @@
     if (outside) {
       return { error: `It goes from ${has(min) ? min : "any"} to ${has(max) ? max : "any"}; ${asked} is outside that.` };
     }
-    return { value };
+    return note ? { value, note } : { value };
   }
 
   /** Whether a slider set to `asked` landed on it, give or take one of its steps ("any": exactly). */

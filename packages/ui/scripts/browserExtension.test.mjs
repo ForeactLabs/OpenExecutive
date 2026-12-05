@@ -1827,6 +1827,13 @@ test("a plain field's value is checked against its min and max", () => {
   assert.equal(OE.nativeSetValue("time", "1:00 AM", { min: "22:00", max: "02:00" }).value, "01:00");
   assert.match(OE.nativeSetValue("time", "5:00 PM", { min: "22:00", max: "02:00" }).error, /outside/);
   assert.match(OE.nativeSetValue("number", "six", {}).error, /can't take/);
+  // Snapped to its step, never a long decimal.
+  const tenPast = OE.nativeSetValue("number", "5:10 PM", { min: "6", max: "24", step: "0.25" });
+  assert.equal(tenPast.value, "17.25");
+  assert.match(tenPast.note, /steps of 0.25/);
+  assert.equal(OE.nativeSetValue("number", "5:10 PM", { min: "6", max: "24" }).value, "17");
+  assert.equal(OE.nativeSetValue("range", "5:30 PM", { min: "6", max: "24", step: "0.5" }).note, undefined);
+  assert.equal(OE.nativeSetValue("range", "17.3", { min: "6", max: "24", step: "any" }).value, "17.3");
   // Snapped to a step: within one step is landed, "any" means exactly.
   assert.equal(OE.landedOn("17", "17.5", null), true);
   assert.equal(OE.landedOn("17", "19", "1"), false);

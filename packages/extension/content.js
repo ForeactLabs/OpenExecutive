@@ -829,7 +829,7 @@
       return { now: { ok: false, error: "That field can't be changed on the page; it only shows a value. Look for the control that sets it." } };
     }
     if (tag === "INPUT" && NATIVE_SET.includes(type)) {
-      const plan = OE.nativeSetValue(type, wanted, { min: el.getAttribute("min"), max: el.getAttribute("max") });
+      const plan = OE.nativeSetValue(type, wanted, { min: el.getAttribute("min"), max: el.getAttribute("max"), step: el.getAttribute("step") });
       if (plan.error) return { now: { ok: false, error: plan.error } };
       const value = plan.value;
       el.scrollIntoView({ block: "center" });
@@ -843,7 +843,8 @@
       if (el.value !== value && type !== "range") {
         return { now: { ok: false, error: `It didn't take ${JSON.stringify(value)}; it reads ${JSON.stringify(el.value)}. Look again.` } };
       }
-      return { now: { ok: true, done: true, reads: readingOf(el) || el.value } };
+      const done = { ok: true, done: true, reads: readingOf(el) || el.value };
+      return { now: plan.note ? { ...done, note: plan.note } : done };
     }
     if (role === "slider" || role === "spinbutton" || el.hasAttribute("aria-valuenow")) {
       el.scrollIntoView({ block: "center" });
