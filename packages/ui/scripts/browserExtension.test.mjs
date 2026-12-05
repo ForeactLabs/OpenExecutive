@@ -1714,3 +1714,14 @@ test("only the person's chat form picks an account, never the Executive's steps"
   assert.ok(background.includes('action === "signin_pick"'), "the form's pick goes through handoverForm");
   assert.ok(content.includes('if (action === "pick") return pickAccount(args);'));
 });
+
+test("a Choose an account page counts as a sign-in step, so leaving it for the site finishes the hand-over", () => {
+  const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
+  const has = content.slice(content.indexOf("function hasSignIn"), content.indexOf("let handBar"));
+  assert.ok(has.includes("return TOP && accountChoices().accounts.length > 0;"), "a page with accounts to pick is a sign-in page");
+  // The page itself is never "past" the sign-in; a page after it with no form is.
+  const start = "https://accounts.google.com/v3/signin/accountchooser?continue=x";
+  assert.equal(OE.pastSignIn(start, start, true), false);
+  assert.equal(OE.pastSignIn(start, "https://accounts.google.com/v3/signin/challenge/pwd", true), false);
+  assert.equal(OE.pastSignIn(start, "https://shop.example.com/account", false), true);
+});

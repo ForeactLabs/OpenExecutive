@@ -444,7 +444,7 @@
       // One row per account: the innermost element that holds it, the one
       // a person's click lands on.
       const same = rows.find((r) => r.email === row.email);
-      if (same && OE.composedContains(same.el, el)) same.el = el;
+      if (same && OE.composedContains(same.el, el)) Object.assign(same, row, { el });
       else if (!same && rows.length < MAX_ACCOUNTS) rows.push({ ...row, el });
     }
     if (!rows.length) return none;
