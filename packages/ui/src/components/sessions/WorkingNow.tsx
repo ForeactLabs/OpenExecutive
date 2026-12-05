@@ -7,6 +7,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { createPortal } from "react-dom";
 import { chatHref } from "@/lib/approvals";
 import type { WorkingChat } from "@/lib/api";
 import { onWorkingFinished, useWorkingNow, workingLine, type Finished } from "@/lib/workingNow";
@@ -169,9 +170,11 @@ export function WorkingNowNotice({
     const t = setTimeout(() => setShown(null), NOTICE_MS);
     return () => clearTimeout(t);
   }, [shown]);
-  if (!shown) return null;
+  if (!shown || typeof document === "undefined") return null;
   const what = shown.state === "needs_you" ? "needs your OK" : "is done";
-  return (
+  // On the page itself: the side menu moves with a transform, and a fixed
+  // box inside a transformed one would sit and clip inside the menu.
+  return createPortal(
     <div
       role="status"
       className="fixed right-4 top-12 z-50 flex max-w-sm items-center gap-3 rounded-xl bg-zinc-900 px-4 py-2.5 text-sm text-zinc-50 shadow-lg dark:bg-zinc-100 dark:text-zinc-900"
@@ -207,6 +210,7 @@ export function WorkingNowNotice({
       >
         ×
       </button>
-    </div>
+    </div>,
+    document.body,
   );
 }
