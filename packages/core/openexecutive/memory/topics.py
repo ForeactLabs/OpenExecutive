@@ -21,7 +21,9 @@ for earlier chats.
 govern what is written: with it off, no new page or line is kept, while
 the pages already there stay in use until they expire or the person
 removes them, the way a page they wrote by hand would. "Don't remember
-this" on a chat, or deleting it, takes off what that chat put on a page.
+this" on a chat, or deleting it, takes off what that chat put on a page;
+a page that chat named and nothing else is on goes too, and one that
+other chats added to keeps that name private until the person renames it.
 
 Privacy: a page is its person's alone; nobody else reads it, the principal
 included, and it is read only on a turn that is theirs alone
@@ -353,8 +355,7 @@ def drop_older(person_id: int, *, days: int, now: datetime | None = None, db_pat
         conn.execute(f"UPDATE {PAGES} SET stands = '', stands_outside = 0, stands_private = 0, "  # noqa: S608
                      "stands_session = '' WHERE person_id = ? AND stands_session != '' AND stands_at < ?",
                      (person_id, cutoff))
-        conn.execute(f"UPDATE {PAGES} SET private = 0, private_session = '' WHERE person_id = ? "  # noqa: S608
-                     "AND private_session != '' AND created_at < ?", (person_id, cutoff))
+        # A page a mail chat named keeps that name private until they rename it.
         _drop_emptied(conn, touched)
         conn.commit()
     except sqlite3.OperationalError:
@@ -401,13 +402,13 @@ def forget_session(session_id: str, *, db_path: Path | None = None) -> None:
     try:
         sid = str(session_id)
         touched = _page_ids(conn, f"SELECT page_id FROM {LINES} WHERE session_id = ? AND by != 'person' "  # noqa: S608
-                            f"UNION SELECT id FROM {PAGES} WHERE stands_session = ?", (sid, sid))
+                            f"UNION SELECT id FROM {PAGES} WHERE stands_session = ? "
+                            f"UNION SELECT id FROM {PAGES} WHERE private_session = ?", (sid, sid, sid))
         conn.execute(f"DELETE FROM {LINES} WHERE session_id = ? AND by != 'person'", (sid,))  # noqa: S608
         conn.execute(f"UPDATE {PAGES} SET stands = '', stands_outside = 0, stands_private = 0, "  # noqa: S608
                      "stands_session = '' WHERE stands_session = ?", (sid,))
-        # A name a mail chat gave the page is no longer private once it goes.
-        conn.execute(f"UPDATE {PAGES} SET private = 0, private_session = '' WHERE private_session = ?",  # noqa: S608
-                     (sid,))
+        # A page that chat named keeps that name private until they rename it
+        # (and goes if nothing else is on it).
         _drop_emptied(conn, touched)
         conn.commit()
     except sqlite3.OperationalError:
@@ -498,8 +499,8 @@ def _page_out(row: sqlite3.Row, lines: list[sqlite3.Row], now: datetime) -> dict
         "stands_outside": bool(row["stands_outside"]),
         "title_outside": bool(row["title_outside"]),
         # Private while something from their mailbox is on it: a line, where
-        # it stands, or its name (a page a mail chat started). Once those go,
-        # so does the mark.
+        # it stands, or its name (a page a mail chat started, until they
+        # rename it).
         "private": bool(row["private"]) or (bool(row["stands_private"]) and bool(str(row["stands"])))
         or any(x["private"] for x in out),
         "created_at": str(row["created_at"]), "updated_at": str(row["updated_at"]),

@@ -689,13 +689,21 @@ def test_you_lines_never_land_on_a_page_renamed_you(db: Any) -> None:
     assert topics.get_page(pid, person_id=1)["known"] == []
 
 
-def test_a_page_named_from_mail_stops_being_private_when_that_chat_goes(db: Any) -> None:
+def test_a_page_named_from_mail_keeps_its_name_private_when_that_chat_goes(db: Any) -> None:
     pid = topics.save_update(1, title="Move", kind="errand", session_id="mail-chat", private=True, stands="Packing")
     topics.save_update(1, title="Move", kind="errand", session_id="plain-chat", known=[
         {"text": "Truck: Saturday", "source": topic_pass.SAID, "at": "", "from_outside": False}])
     assert pid is not None and topics.get_page(pid, person_id=1)["private"] is True
     topics.forget_session("mail-chat")
-    assert topics.get_page(pid, person_id=1)["private"] is False
+    page = topics.get_page(pid, person_id=1)
+    assert page["private"] is True and page["stands"] == ""
+
+
+def test_a_page_only_a_mail_chat_named_goes_with_that_chat(db: Any) -> None:
+    pid = topics.save_update(1, title="Move", kind="errand", session_id="mail-chat", private=True, stands="Packing")
+    assert pid is not None
+    topics.forget_session("mail-chat")
+    assert topics.get_page(pid, person_id=1) is None
 
 
 def test_what_a_pass_copies_from_shown_outside_text_stays_outside(
