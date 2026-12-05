@@ -840,6 +840,11 @@
       if (type === "range" && !OE.landedOn(value, el.value, el.getAttribute("step"))) {
         return { now: { ok: false, error: `It reads ${JSON.stringify(el.value)}, not ${JSON.stringify(value)}. Look again.` } };
       }
+      // The page's own check: a value off its step (49.99 in a whole-number
+      // box, 5:10 PM in quarter hours) would be refused when the form goes.
+      if (el.validity && (el.validity.stepMismatch || el.validity.rangeUnderflow || el.validity.rangeOverflow)) {
+        return { now: { ok: false, error: `It holds ${JSON.stringify(el.value)}, but the page won't take it: ${OE.squeeze(el.validationMessage || "it's off the steps it allows", 120)}` } };
+      }
       if (el.value !== value && type !== "range") {
         return { now: { ok: false, error: `It didn't take ${JSON.stringify(value)}; it reads ${JSON.stringify(el.value)}. Look again.` } };
       }

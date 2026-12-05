@@ -1859,6 +1859,8 @@ test("the page sets sliders, dates and times through the shared helpers", () => 
   assert.ok(content.includes("OE.nativeSetValue(type, wanted,"));
   assert.ok(content.includes('OE.landedOn(value, el.value, el.getAttribute("step"))'));
   assert.ok(content.includes("await OE.pressToward({"));
+  // A value the page marks as off its steps isn't answered as set.
+  assert.ok(content.includes("el.validity.stepMismatch || el.validity.rangeUnderflow || el.validity.rangeOverflow"));
   // An hours slider whose text is just its number still takes a time.
   assert.ok(content.includes('shown && !/^-?\\d+(\\.\\d+)?$/.test(shown.trim()) ? null : OE.fieldValue("range", wanted, { min, max })'));
   assert.ok(content.includes('el.readOnly || el.getAttribute("aria-readonly") === "true"'));
