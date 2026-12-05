@@ -783,7 +783,16 @@
     return now ? OE.squeeze(now, 60) : "";
   }
 
-  const settle = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 40)));
+  // A frame for the page to redraw, or a short wait where Chrome draws no
+  // frames (a minimized window, a tab in the background), as a look does.
+  const settle = () =>
+    new Promise((done) => {
+      const t = setTimeout(done, 120);
+      requestAnimationFrame(() => {
+        clearTimeout(t);
+        setTimeout(done, 40);
+      });
+    });
 
   // Puts a slider, a number box or a date or time field at `wanted` in one
   // step: a plain field takes the value; a custom slider is pressed toward
