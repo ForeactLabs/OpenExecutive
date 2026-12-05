@@ -1355,10 +1355,12 @@ async def _execute_action(
             )
         if in_chat and owner is not None:
             text = str(reply or "").strip()
-            if text:
-                posted = await post_in_chat(owner, action.channel_ref, text)
-                if not posted.ok:
-                    raise RuntimeError(f"couldn't post the follow-up: {posted.detail}")
+            if not text:
+                # Retried like any failed run, never counted as delivered.
+                raise RuntimeError("the Executive wrote no message")
+            posted = await post_in_chat(owner, action.channel_ref, text)
+            if not posted.ok:
+                raise RuntimeError(f"couldn't post the follow-up: {posted.detail}")
 
     except Exception as exc:
         logger.exception("scheduler: action %d failed", action.id)

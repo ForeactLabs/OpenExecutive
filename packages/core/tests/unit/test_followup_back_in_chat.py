@@ -301,3 +301,14 @@ def test_a_chat_follow_up_set_aside_says_so_in_that_chat(db: Path, roster: Simpl
     deliver.assert_not_called()
     said = [m["content"] for m in load_messages("web-chat-7", db_path=db)]
     assert len(said) == 1 and "Pat Kim" in said[0]
+
+
+def test_the_owners_chat_follow_up_with_no_message_is_not_counted_as_sent(
+    db: Path, roster: SimpleNamespace
+) -> None:
+    create_session("web-chat-7", "t", _iso(-timedelta(hours=1)), caller_person_id=roster.owner.id, db_path=db)
+    action_id = _hourly(roster.owner.id, channel="chat", ref="web-chat-7", session_id="web-chat-7")
+    _fire(action_id, AsyncMock(return_value="  "))
+    assert load_messages("web-chat-7", db_path=db) == []
+    row = episodic.get_scheduled_action(action_id)
+    assert row is not None and row.status != "done"
