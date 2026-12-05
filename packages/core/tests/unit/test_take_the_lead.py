@@ -3616,9 +3616,15 @@ async def test_a_click_held_on_a_teammates_own_follow_up_is_theirs_and_runs_in_t
             "browser_click", {"ref": 4, "_at": "https://elsewhere.example/"},
             mcp=False, reason=levels.OUTSIDE_READ,
         ))["decision_instance_id"]
-        # A Waits rule or In training is the owner's say-so: their card.
-        for hit in (ttl.Hit("rule", "Your rule: always wait", rule_id=3), ttl.Hit(ttl.TRAINING, "new kind")):
-            assert ttl.card_of("browser_click", {"ref": 4}, hit, source="scheduled") == owner.id
+        # A Waits rule or In training is the owner's say-so, and money goes
+        # to whoever holds that approval range: never the setter's card.
+        monkeypatch.setattr(ttl, "_approver_for", lambda kind, text, reason: 99 if kind == ttl.MONEY else owner.id)
+        for hit, whose in (
+            (ttl.Hit("rule", "Your rule: always wait", rule_id=3), owner.id),
+            (ttl.Hit(ttl.TRAINING, "new kind"), owner.id),
+            (ttl.Hit(ttl.MONEY, "it's about money"), 99),
+        ):
+            assert ttl.card_of("browser_type", {"ref": 4, "text": "Pay $12,000"}, hit, source="scheduled") == whose
         # Held by the browser on a site that sends.
         sent = json.loads(levels.hold(
             "browser_click", {"ref": 5, "_own": True, "_at": page, "_chat": "run-1"},

@@ -3426,14 +3426,14 @@ def card_of(tool: str, tool_input: dict[str, Any], hit: Hit, *, source: str) -> 
     if isinstance(acting, int) and not isinstance(acting, bool):
         return acting
     # So is a step in their own browser on a follow-up they set for
-    # themselves that their level held: it does only what they could do
-    # there themselves. A Waits rule or In training is the owner's say-so,
-    # so it stays on the owner's list (their tap still runs it as the
-    # setter's, ``carry_out``).
+    # themselves that their level (Careful) held: it does only what they
+    # could do there themselves. Anything else (a Waits rule, In training, a
+    # topic whose card goes to whoever holds its approval range, like money)
+    # goes where it always does; that tap still runs it as the setter's
+    # (``carry_out``).
     from openexecutive.orchestrator import extensions
 
-    setter = extensions.own_run_step(tool)
-    if setter is not None and hit.kind != TRAINING and hit.rule_id is None and hit.kind != "rule":
+    if hit.kind == "level" and (setter := extensions.own_run_step(tool)) is not None:
         return setter
     if hit.kind == TRAINING or (hit.kind == "level" and source == "chat"):
         # Teaching it is the principal's: only they can allow anything. So is
