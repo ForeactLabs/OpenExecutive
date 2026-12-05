@@ -737,3 +737,17 @@ def test_a_label_must_be_plain_or_in_the_quote() -> None:
     assert topic_pass._carries("Home: 12 Oak Lane", "my place, 12 oak lane")
     assert topic_pass._carries("Daughter's school: Pine Ridge", "she goes to pine ridge")
     assert topic_pass._carries("Lake trip budget: under $300", "the lake trip has to stay under $300")
+
+
+def test_dont_remember_this_drops_only_that_persons_pages_from_a_shared_chat(db: Any) -> None:
+    from openexecutive.memory import history as h
+
+    line = {"text": "Truck: Saturday", "source": topic_pass.SAID, "at": "", "from_outside": False}
+    mine = topics.save_update(1, title="Move", kind="errand", stands="Packing", known=[line], session_id="shared")
+    theirs = topics.save_update(2, title="Move", kind="errand", stands="Packing", known=[line], session_id="shared")
+    topics.forget_conversation(1, "web", h.conversation_key("web", "shared"))
+    assert topics.get_page(mine, person_id=1) is None
+    page = topics.get_page(theirs, person_id=2)
+    assert page is not None and page["stands"] == "Packing" and len(page["known"]) == 1
+    topics.forget_session("shared")
+    assert topics.get_page(theirs, person_id=2) is None

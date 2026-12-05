@@ -332,7 +332,7 @@ def forget_conversation(person_id: int, channel: str, key: str, *, db_path: Path
         conn.close()
     for sid in sessions:
         if history.conversation_key(channel, sid) == key:
-            forget_session(sid, db_path=db_path)
+            forget_session(sid, person_id=person_id, db_path=db_path)
 
 
 def drop_older(person_id: int, *, days: int, now: datetime | None = None, db_path: Path | None = None) -> None:
@@ -389,10 +389,12 @@ def sweep_expired(*, now: datetime | None = None, db_path: Path | None = None) -
         logger.warning("topics: expiry sweep failed", exc_info=True)
 
 
-def forget_session(session_id: str, *, db_path: Path | None = None) -> None:
-    """Drop what the look-back kept from one chat when it is deleted: its
-    lines (not ones the person rewrote, which are theirs), where it stands
-    when that chat set it last, and a page left with nothing on it."""
+def forget_session(session_id: str, *, person_id: int | None = None, db_path: Path | None = None) -> None:
+    """Drop what the look-back kept from one chat: its lines (not ones the
+    person rewrote, which are theirs), where it stands when that chat set it
+    last, and a page left with nothing on it. Deleting a chat drops it for
+    everyone in it; ``person_id`` keeps it to one person ("Don't remember
+    this" is their own choice)."""
     if not session_id:
         return
     try:
@@ -401,12 +403,17 @@ def forget_session(session_id: str, *, db_path: Path | None = None) -> None:
         return
     try:
         sid = str(session_id)
-        touched = _page_ids(conn, f"SELECT page_id FROM {LINES} WHERE session_id = ? AND by != 'person' "  # noqa: S608
-                            f"UNION SELECT id FROM {PAGES} WHERE stands_session = ? "
-                            f"UNION SELECT id FROM {PAGES} WHERE private_session = ?", (sid, sid, sid))
-        conn.execute(f"DELETE FROM {LINES} WHERE session_id = ? AND by != 'person'", (sid,))  # noqa: S608
+        whose = "" if person_id is None else " AND person_id = ?"
+        one: tuple[Any, ...] = () if person_id is None else (int(person_id),)
+        touched = _page_ids(
+            conn, f"SELECT page_id FROM {LINES} WHERE session_id = ? AND by != 'person'{whose} "  # noqa: S608
+            f"UNION SELECT id FROM {PAGES} WHERE stands_session = ?{whose} "
+            f"UNION SELECT id FROM {PAGES} WHERE private_session = ?{whose}",
+            (sid, *one, sid, *one, sid, *one))
+        conn.execute(f"DELETE FROM {LINES} WHERE session_id = ? AND by != 'person'{whose}",  # noqa: S608
+                     (sid, *one))
         conn.execute(f"UPDATE {PAGES} SET stands = '', stands_outside = 0, stands_private = 0, "  # noqa: S608
-                     "stands_session = '' WHERE stands_session = ?", (sid,))
+                     f"stands_session = '' WHERE stands_session = ?{whose}", (sid, *one))
         # A page that chat named keeps that name private until they rename it
         # (and goes if nothing else is on it).
         _drop_emptied(conn, touched)

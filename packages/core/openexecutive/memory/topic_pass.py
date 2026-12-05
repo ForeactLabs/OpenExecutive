@@ -413,7 +413,7 @@ async def update_pages(
                     changed.append(page["title"])
             # And if that happened while these were written, take them back.
             if changed and not wanted():
-                topics.forget_session(session_id, db_path=db_path)
+                topics.forget_session(session_id, person_id=int(person.id), db_path=db_path)
                 return []
             return changed
 
