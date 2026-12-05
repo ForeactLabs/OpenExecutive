@@ -2,11 +2,6 @@
 // already returns (memory/lessons, memory/replay). Pure, so
 // scripts/learning.test.mjs runs it.
 
-/** The misses whose last nightly replay went right: the "Now gets right" list. */
-export function nowRight<T extends { replay_state: string }>(misses: T[]): T[] {
-  return misses.filter((m) => m.replay_state === "closed");
-}
-
 /** Live lessons whose chats so far went worse more often than fine. The
  * review retires one on its own once it has reached enough chats; these are
  * the ones heading that way. */

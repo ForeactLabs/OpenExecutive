@@ -1,16 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DeferredForget, nowRight, toggleAll, unhelpfulLessonIds } from "../src/lib/learning.ts";
-
-test("Now gets right lists only the misses the nightly recheck passed", () => {
-  const misses = [
-    { id: 1, replay_state: "closed" },
-    { id: 2, replay_state: "open" },
-    { id: 3, replay_state: "evidence" },
-    { id: 4, replay_state: "closed" },
-  ];
-  assert.deepEqual(nowRight(misses).map((m) => m.id), [1, 4]);
-});
+import { DeferredForget, toggleAll, unhelpfulLessonIds } from "../src/lib/learning.ts";
 
 test("the quick pick: lessons that aren't helping", () => {
   const lesson = (id, fine_after, miss_after, retired_at = null) => ({ id, fine_after, miss_after, retired_at });
