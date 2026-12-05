@@ -452,3 +452,91 @@ def test_a_retry_after_a_move_it_couldnt_make_still_doesnt_see_the_ask(db: Path,
     assert retry is not None
     assert runner._since_lines(retry, roster.emerson) == ""
     assert runner._since_lines(retry, roster.emerson, for_decision=True) == ""
+
+
+def test_a_post_in_chat_tells_its_listeners(
+    db: Path, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """"Notify me" from the app's chat: a deployment hears each message a
+    follow-up or reminder posts there, so it can let the person know."""
+    heard: list[runner.ChatPost] = []
+
+    async def listener(post: runner.ChatPost) -> None:
+        heard.append(post)
+
+    async def broken(post: runner.ChatPost) -> None:
+        raise RuntimeError("no phone today")
+
+    monkeypatch.setattr(runner, "_chat_post_listeners", [])
+    runner.on_posted_in_chat(broken)
+    runner.on_posted_in_chat(listener)
+    create_session("web-chat-7", "t", _iso(-timedelta(hours=1)), caller_person_id=roster.emerson.id, db_path=db)
+    async def post_and_settle() -> Any:
+        result = await runner.post_in_chat(roster.emerson, "web-chat-7", "Storms moved up.", label="Reminder")
+        await asyncio.gather(*runner._chat_post_tasks)
+        return result
+
+    assert asyncio.run(post_and_settle()).ok
+    assert heard == [
+        runner.ChatPost(person_id=roster.emerson.id, session_id="web-chat-7", text="Storms moved up.", label="Reminder")
+    ]
+
+
+def test_a_post_that_goes_on_their_channel_instead_tells_no_listener(
+    db: Path, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    listener = AsyncMock()
+    monkeypatch.setattr(runner, "_chat_post_listeners", [listener])
+    create_session("web-old", "t", _iso(-timedelta(days=7)), db_path=db)
+    deliver = AsyncMock(return_value=SimpleNamespace(ok=True, detail="", channel="email"))
+    with patch.object(runner, "deliver_to_person", new=deliver):
+        asyncio.run(runner.post_in_chat(roster.owner, "web-old", "Pat wrote back."))
+    listener.assert_not_called()
+
+
+def test_the_chat_channel_says_it_notifies_only_where_a_deployment_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import copy
+
+    from openexecutive.orchestrator import schedule_tools
+
+    monkeypatch.setattr(
+        schedule_tools, "SCHEDULE_FOLLOWUP_TOOL", copy.deepcopy(schedule_tools.SCHEDULE_FOLLOWUP_TOOL)
+    )
+
+    def words() -> str:
+        return str(schedule_tools.SCHEDULE_FOLLOWUP_TOOL["input_schema"]["properties"]["channel"]["description"])
+
+    assert "notify me" not in words()
+    schedule_tools.chat_follow_ups_notify()
+    schedule_tools.chat_follow_ups_notify()
+    assert words().count("notify me") == 1
+    assert "never make a card just to notify them" in words()
+
+
+def test_a_slow_listener_never_holds_the_post(
+    db: Path, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The post returns before a slow notifier finishes, so the follow-up is
+    marked done at once; one that hangs is given up on."""
+    finished: list[str] = []
+
+    async def slow(post: runner.ChatPost) -> None:
+        await asyncio.sleep(0.2)
+        finished.append("slow")
+
+    async def hangs(post: runner.ChatPost) -> None:
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(runner, "CHAT_POST_LISTENER_TIMEOUT_S", 0.5)
+    monkeypatch.setattr(runner, "_chat_post_listeners", [hangs, slow])
+    create_session("web-chat-7", "t", _iso(-timedelta(hours=1)), caller_person_id=roster.emerson.id, db_path=db)
+
+    async def post() -> None:
+        assert (await runner.post_in_chat(roster.emerson, "web-chat-7", "Storms moved up.")).ok
+        assert finished == []
+        await asyncio.gather(*runner._chat_post_tasks)
+        assert finished == ["slow"]
+
+    asyncio.run(post())

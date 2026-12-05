@@ -579,6 +579,24 @@ SCHEDULE_FOLLOWUP_TOOL: dict[str, Any] = {
 }
 
 
+# What ``chat_follow_ups_notify`` adds to the ``chat`` channel's text.
+CHAT_NOTIFIES_WORDS = (
+    " A follow-up in 'chat' also notifies them (their phone or browser), so use it too "
+    "when they asked here to be notified (\"notify me\", \"send me a notification\"), "
+    "and never make a card just to notify them."
+)
+
+
+def chat_follow_ups_notify() -> None:
+    """Say in ``schedule_followup``'s ``chat`` channel that a follow-up posted
+    there notifies the person. Called once at startup by a deployment that
+    sends that notification (``runner.on_posted_in_chat``), before any turn:
+    the tool block is cached, so its text must not change between turns."""
+    channel = SCHEDULE_FOLLOWUP_TOOL["input_schema"]["properties"]["channel"]
+    if not channel["description"].endswith(CHAT_NOTIFIES_WORDS):
+        channel["description"] += CHAT_NOTIFIES_WORDS
+
+
 SEND_TELEGRAM_MESSAGE_TOOL: dict[str, Any] = {
     "name": "send_telegram_message",
     "description": (

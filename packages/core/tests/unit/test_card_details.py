@@ -592,6 +592,8 @@ def test_a_browser_step_is_named_by_what_it_does() -> None:
     assert take_the_lead.summarize("browser_click_at", click, quote=False) == "Click on vrbo.com"
     # Where it clicks and its own line are not details: the title says it.
     assert card_details.plain("browser_click_at", {"x": 525, "y": 327, "doing": "Setting the dates"}) == []
+    # Nor the number its last look gave the element: the title names it.
+    assert card_details.plain("browser_click", {"ref": 10, "doing": "Checking Wednesday, Dec 9"}) == []
     assert card_details.plain("browser_navigate", go) == [
         {"field": "Url", "value": "https://www.vrbo.com/trips?token=abc"},
     ]

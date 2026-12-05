@@ -56,9 +56,10 @@ _HIDDEN = frozenset({
     # How sure the model was, and whether the owner is invited: not what it does.
     "confidence", "include_principal",
 })
-# A browser step's own plumbing: where on the page it clicks, and its line
-# for what it is doing, which is the card's title.
-_BROWSER_PLUMBING = frozenset({"x", "y", "doing"})
+# A browser step's own plumbing: where on the page it clicks or the number
+# its last look gave the element (the title names the element in words), and
+# its line for what it is doing, which is in the card's title.
+_BROWSER_PLUMBING = frozenset({"x", "y", "ref", "doing"})
 # An event's times, shown as one "When" in the company's time zone.
 _STARTS = ("start", "start_time")
 _ENDS = ("end", "end_time")

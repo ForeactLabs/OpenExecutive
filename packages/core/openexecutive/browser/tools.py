@@ -796,6 +796,104 @@ def _ran_on(name: str, url: Any) -> None:
             turn_live.post({"type": "step_site", "site": site})
 
 
+# The page each chat's browser steps last saw, by (person, chat): its
+# address, the numbered elements its last look listed, and when. A step held
+# by Approvals names from it what it would act on (``held_keys``): the card
+# says it in words, and its tap acts only there.
+_PAGES: dict[tuple[int, str], tuple[str, str, float]] = {}
+# How long a page seen stays known, and how many are kept.
+PAGE_KEPT_S = 60 * 60
+_PAGES_KEPT = 500
+# One numbered element of a look, as the page names it: ``[12] button "Next"``
+# and anything after the name (its value, state, link).
+_ELEMENT = re.compile(r'^\[(\d+)\] ([^"\n]*"(?:[^"\\\n]|\\.)*")', re.MULTILINE)
+# Steps that leave the page their numbers were listed on.
+_NEW_PAGE = frozenset({"browser_navigate", "browser_open_tab", "browser_switch_tab"})
+
+
+# An approved step whose page isn't open any more.
+PAGE_CHANGED = "The page changed since this was approved. Look again."
+
+
+def _chat_of() -> str:
+    """The chat this turn's browser steps belong to (as ``args["chat"]``), or ""."""
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    chat = getattr(current_session.get(), "session_id", None)
+    return chat[:100] if isinstance(chat, str) else ""
+
+
+def _note_page(person_id: int, chat: Any, name: str, result: dict[str, Any]) -> None:
+    """Remember the page a step that ran was on (``_PAGES``): a look's
+    numbered elements, any step's address. Never raises."""
+    if not isinstance(chat, str) or not chat:
+        return
+    key = (person_id, chat)
+    if name in ACTS:
+        # A click or typing may move the page without saying where (a
+        # single-page site), so what was looked at is unknown until the next look.
+        _PAGES.pop(key, None)
+        return
+    url, elements, _at = _PAGES.get(key, ("", "", 0.0))
+    reported = str(result.get("url"))[:2048] if _url_ok(result.get("url")) else ""
+    if name in _NEW_PAGE or (reported and reported != url):
+        # Another page: the old look's numbers name nothing there.
+        elements = ""
+    if name == "browser_look":
+        listed = result.get("elements")
+        elements = listed if isinstance(listed, str) else ""
+    if reported:
+        url = reported
+    elif isinstance(result.get("url"), str) and result.get("url"):
+        # A page we can't pin (blob:, file:, about:): its numbers name no page.
+        url = ""
+    now = time.monotonic()
+    _PAGES.pop(key, None)
+    _PAGES[key] = (url, elements, now)
+    for old in [k for k, (_, _, at) in _PAGES.items() if now - at > PAGE_KEPT_S]:
+        _PAGES.pop(old, None)
+    while len(_PAGES) > _PAGES_KEPT:
+        _PAGES.pop(next(iter(_PAGES)))
+
+
+def _named(elements: str, ref: Any) -> str:
+    """What element ``ref`` is on a look's list, as the page names it
+    (``button "Next"``), or ""."""
+    if not isinstance(ref, int) or isinstance(ref, bool):
+        return ""
+    for match in _ELEMENT.finditer(elements or ""):
+        if int(match.group(1)) == ref:
+            return match.group(2)[:200]
+    return ""
+
+
+def held_keys(given: dict[str, Any]) -> dict[str, Any]:
+    """The keys a click or typing held by Approvals carries (``ExtraTool.held_keys``):
+    the page this chat's steps were last on (``_at``) and what the step's
+    number names there (``_element``), from what the browser itself
+    reported, never from the model. The same keys a sending site's hold
+    sets, so the tap acts only on that page and element. With no page known
+    (none looked at since the last click), only the chat and its window."""
+    person_id = _speaker()
+    chat = _chat_of()
+    if person_id is None or not chat:
+        return {}
+    # The chat and its window, known even when the page isn't (after a click).
+    keys: dict[str, Any] = {"_chat": chat}
+    if _away():
+        keys["_own"] = True
+    elif _in_chat():
+        keys["_side"] = True
+    url, elements, at = _PAGES.get((person_id, chat), ("", "", 0.0))
+    if not _url_ok(url) or time.monotonic() - at > PAGE_KEPT_S:
+        return keys
+    keys["_at"] = url
+    element = _named(elements, given.get("ref"))
+    if element:
+        keys["_element"] = element
+    return keys
+
+
 def _site(url: Any) -> str:
     from urllib.parse import urlsplit
 
@@ -1286,6 +1384,22 @@ def _handler(name: str) -> Any:
                 element = given.get("_element")
                 if isinstance(element, str) and element.strip():
                     args["element"] = element[:200]
+        if "at" in args:
+            # The extension holds an approved step to its page as it acts
+            # (0.4.21 on); one from before did so only on an email or chat
+            # site, so ask which page is open first (named only, nothing
+            # done) and go only if it is still that one. The relay doesn't
+            # say which extension it is, so this runs for every one; it can
+            # go once no extension older than 0.4.21 is in use.
+            try:
+                here = await browser_relay.run(person_id, action, {**args, "hold": True})
+            except browser_relay.Busy:
+                return json.dumps({"error": browser_relay.BUSY})
+            except browser_relay.NotConnected:
+                _mark_needed()
+                return json.dumps({"error": NOT_CONNECTED_AWAY if away else not_connected()})
+            if here.get("held") is True and str(here.get("url") or "") != args["at"]:
+                return json.dumps({"error": PAGE_CHANGED})
         try:
             result = await browser_relay.run(person_id, action, args)
         except browser_relay.Busy:
@@ -1314,6 +1428,7 @@ def _handler(name: str) -> Any:
         out = _fit({k: v for k, v in result.items() if k not in ("ok", "screenshot")})
         out.setdefault("done", True)
         _ran_on(name, result.get("url"))
+        _note_page(person_id, args.get("chat"), name, result)
         if own_run is not None:
             _note_run_page(result)
         # The site it was on, so a skill kept this turn can keep the way there.
@@ -1392,6 +1507,8 @@ def register() -> None:
             # A step held below Hands-off waits on the Approve card, and a
             # tap carries it out.
             card=name in CARDS,
+            # What a held click or typing would act on, from the page.
+            held_keys=held_keys if name in ACTS else None,
             # A saved workflow's step uses its creator's browser (see module doc).
             workflow=name != "browser_show_page",
             # Every browser action counts toward a step's own limit, from a

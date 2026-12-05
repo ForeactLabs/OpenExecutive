@@ -141,6 +141,12 @@ class ExtraTool:
     # handler runs again inside ``levels.approved()`` and must take that tap
     # as the OK it was waiting for.
     card: bool = False
+    # For a ``card`` tool: the keys of its own (``_`` keys) a call held by
+    # Approvals carries on its card, from what the tool itself knows of the
+    # call (the page a browser step is on and what its number names there),
+    # never anything the model wrote. Its handler reads them when the card's
+    # tap carries the call out. None, ``{}`` or an error adds nothing.
+    held_keys: Callable[[dict[str, Any]], dict[str, Any]] | None = None
     # Also offered on an unattended run a team person set up themselves (see
     # module doc); it must be read_only.
     unattended_read: bool = False
@@ -443,6 +449,24 @@ def card_handler(tool_name: str) -> Callable[[dict[str, Any]], Awaitable[str]] |
     load()
     tool = _tools.get(tool_name)
     return tool.handler if tool is not None and tool.card else None
+
+
+def held_keys(tool_name: str, tool_input: dict[str, Any]) -> dict[str, Any]:
+    """The ``_`` keys registered ``card`` tool ``tool_name`` adds to a held
+    call (``ExtraTool.held_keys``); ``{}`` for any other tool. Only keys that
+    start with ``_`` are kept. Never raises."""
+    load()
+    tool = _tools.get(tool_name)
+    if tool is None or not tool.card or tool.held_keys is None:
+        return {}
+    try:
+        keys = tool.held_keys(dict(tool_input or {}))
+    except Exception:
+        logger.debug("extensions: %s couldn't name what a held call acts on", tool_name, exc_info=True)
+        return {}
+    if not isinstance(keys, dict):
+        return {}
+    return {k: v for k, v in keys.items() if isinstance(k, str) and k.startswith("_")}
 
 
 def asks_through_approvals(tool_name: str) -> bool:
