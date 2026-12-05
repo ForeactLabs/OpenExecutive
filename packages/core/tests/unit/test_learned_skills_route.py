@@ -124,13 +124,14 @@ def test_a_picker_step_drops_the_value_it_was_set_to_last_time() -> None:
     website = {"start": START, "clicks": [
         "Set Time to 5:00 PM (picker)", "Set Date to Dec 9 (picker)",
         "Set Return to Office Date (picker)", "Set Return to Office Date to May 4 (picker)",
-        "Set Assign to Marketing Team (picker)", "Search"]}
+        "Set Assign to Marketing Team (picker)", "Set Time Range to 5 PM to 7 PM (picker)",
+        "Set Ages 2 to 5 (picker)", "Search"]}
     route = ls.check_route(website, visited)
     assert route is not None
     assert route["clicks"] == [
         "Set Time (picker)", "Set Date (picker)",
         "Set Return to Office Date (picker)", "Set Return to Office Date (picker)",
-        "Set Assign to Marketing Team (picker)", "Search"]
+        "Set Assign to Marketing Team (picker)", "Set Time Range (picker)", "Set Ages (picker)", "Search"]
 
 
 def test_a_site_the_browser_was_not_on_keeps_no_way_there() -> None:

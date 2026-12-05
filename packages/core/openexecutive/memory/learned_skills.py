@@ -141,12 +141,15 @@ MAX_CLICKS = 8
 # Minimum (picker)"): never a button's own words, so a "Set as default"
 # button is still clicked.
 PICKER_MARK = " (picker)"
-# " to <a value>" at the end of a picker step: a number, a month or a time
-# word after the last " to " (not "Return to Office Date").
+# " to <a value>" in a picker step: from the first " to " that a number, a
+# month or a time word follows ("Set Time Range to 5 PM to 7 PM", not
+# "Return to Office Date"), and a number left at the end ("Set Ages 2").
 _PICKER_VALUE = re.compile(
-    r"\s+to\s+(?!.*\sto\s)(?=.*(?:\d|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b|\b(?:noon|midnight|am|pm)\b)).*$",
+    r"\s+to\s+(?=\d|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+    r"|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|noon|midnight)\b).*$",
     re.IGNORECASE,
 )
+_PICKER_NUMBER_END = re.compile(r"(?:\s+\d[\d:.,]*(?:\s*(?:am|pm))?)+$", re.IGNORECASE)
 _CLICK_MAX = 60
 _ADDRESS_MAX = 300
 # Path words of a sign-in, invite or reset link: such an address isn't kept.
@@ -432,7 +435,8 @@ def check_route(raw: Any, visited: Mapping[str, frozenset[str] | set[str]]) -> d
         label = " ".join(str(item or "").split())
         if label.endswith(PICKER_MARK):
             # A picker step is kept by its name; its value is each request's own.
-            label = _PICKER_VALUE.sub("", label[: -len(PICKER_MARK)]) + PICKER_MARK
+            name = _PICKER_NUMBER_END.sub("", _PICKER_VALUE.sub("", label[: -len(PICKER_MARK)]))
+            label = name + PICKER_MARK
         if 1 <= len(label) <= _CLICK_MAX and not _SECRET.search(_NOT_SECRET.sub(" ", label)) \
                 and not re.search(r"\d{4,}", label):
             clicks.append(label)

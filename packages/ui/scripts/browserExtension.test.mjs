@@ -1812,6 +1812,22 @@ test("a plain field's value is checked against its min and max", () => {
   assert.equal(OE.landedOn("17.25", "17", "any"), false);
 });
 
+test("the page sets sliders, dates and times through the shared helpers", () => {
+  const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
+  // A field that isn't a dropdown is set in one step.
+  assert.ok(content.includes("if (el.tagName !== \"SELECT\") return setControl(el, String(args.option || \"\"));"));
+  // A plain slider or number box is stepped as the key would; a number box on Up/Down only.
+  assert.ok(content.includes('el.getAttribute("type").toLowerCase() === "range" || args.key === "ArrowUp" || args.key === "ArrowDown"'));
+  // Right lowers a slider on a right-to-left page.
+  assert.ok(content.includes("stepNative(el, rtl ? -arrow : arrow)"));
+  assert.ok(content.includes('getComputedStyle(el).direction === "rtl"'));
+  // Plain fields: min/max and the snap check; custom sliders: the press loop.
+  assert.ok(content.includes("OE.nativeSetValue(type, wanted,"));
+  assert.ok(content.includes('OE.landedOn(value, el.value, el.getAttribute("step"))'));
+  assert.ok(content.includes("await OE.pressToward({"));
+  assert.ok(content.includes('el.readOnly || el.getAttribute("aria-readonly") === "true"'));
+});
+
 // A made-up slider for pressToward: `up` is what each key does to its value.
 function fakeSlider({ value, min = 0, max = 100, step = 1, keys = { ArrowUp: 1, ArrowDown: -1, ArrowRight: 1, ArrowLeft: -1 }, text = (v) => "" }) {
   const s = { value, presses: [] };
