@@ -523,6 +523,7 @@ def _replying(monkeypatch: pytest.MonkeyPatch, reply: str | Exception, stop: str
     monkeypatch.setattr(take_on.hooks, "background_on", lambda: True)
     monkeypatch.setattr(maker, "_checked", {})
     monkeypatch.setattr(maker, "_misses", {})
+    monkeypatch.setattr(maker, "_unparsed", {})
 
 
 @pytest.mark.parametrize("reply", [
@@ -572,6 +573,18 @@ async def test_a_pass_that_never_gets_a_list_stops_retrying(monkeypatch: pytest.
         assert take_on.last_pass(ME)[1] == ""
     assert await maker.run_pass(ME, _inputs()) == 0
     assert take_on.last_pass(ME)[1] == _inputs().hash
+
+
+@pytest.mark.parametrize("reply", [RuntimeError("overloaded"), '[{"kind": "email", "title": "I can se'])
+async def test_an_outage_never_settles_the_pass(monkeypatch: pytest.MonkeyPatch, reply: Any) -> None:
+    # Failed calls and cut-off replies may go another way next time, so past
+    # GIVE_UP they still run again at the usual spacing over the same inputs.
+    _replying(monkeypatch, reply, stop="max_tokens")
+    for _ in range(maker.GIVE_UP + 2):
+        assert await maker.run_pass(ME, _inputs()) == 0
+        assert take_on.last_pass(ME)[1] == ""
+    later = datetime.now(UTC) + maker.TOP_UP_EVERY + timedelta(seconds=1)
+    assert maker.due(ME, _inputs(), now=later, short=True)
 
 
 async def test_a_pass_that_fails_after_its_reply_stops_retrying_too(monkeypatch: pytest.MonkeyPatch) -> None:
