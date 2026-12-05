@@ -137,6 +137,10 @@ RETIRE_AFTER = 5
 _NAME_MAX = 80
 # The way round a website a skill keeps (``check_route``).
 MAX_CLICKS = 8
+# How a route marks a slider, date or time it set in one step ("Set Time
+# Minimum (picker)"): never a button's own words, so a "Set as default"
+# button is still clicked.
+PICKER_MARK = " (picker)"
 _CLICK_MAX = 60
 _ADDRESS_MAX = 300
 # Path words of a sign-in, invite or reset link: such an address isn't kept.
@@ -1031,8 +1035,8 @@ def render_skill(skill: dict[str, Any]) -> str:
         clicks = " → ".join(str(c) for c in route.get("clicks") or [])
         parts.append(f"On the website, from last time: start at {route['start']}"
                      + (f", then click {clicks}" if clicks else "") + "."
-                     + (" A \"Set ...\" step is a slider, date or time field: set it to this request's "
-                        "value in one step (browser_select)." if any(str(c).startswith("Set ") for c in route.get("clicks") or []) else ""))
+                     + (" A step marked (picker) is a slider, date or time field: set it to this request's "
+                        "value in one step (browser_select)." if any(str(c).endswith(PICKER_MARK) for c in route.get("clicks") or []) else ""))
         if route.get("sign_in"):
             parts.append("The site asks them to sign in: hand that over to them (browser_hand_over).")
         parts.append("Go straight to that address and check the page has what this expects. If it doesn't, "

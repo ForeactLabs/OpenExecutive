@@ -688,6 +688,8 @@
       }
       const arrow = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[args.key];
       if (arrow && nativeStepper(el)) {
+        if (OE.sensitiveField(attrs(el))) return { now: { ok: false, error: "That's a sensitive field. Ask them to do it." } };
+        if (el.disabled || el.readOnly) return { now: { ok: false, error: "That field is turned off on the page right now. Look again." } };
         // A key the page script sends never moves a plain slider or number
         // box by itself (only a person's does), so step it as the key would.
         stepNative(el, arrow);
@@ -813,10 +815,22 @@
         const range = el.getAttribute("min") && el.getAttribute("max") ? ` from ${el.getAttribute("min")} to ${el.getAttribute("max")}` : "";
         return { now: { ok: false, error: `That ${type} field can't take ${JSON.stringify(OE.squeeze(wanted, 40))}. Give it a value it shows${range}.` } };
       }
+      if (type === "range" || type === "number") {
+        // Out of its range a slider clamps to its end and a number box keeps
+        // a value the site refuses: neither is what was asked.
+        const lo = el.getAttribute("min");
+        const hi = el.getAttribute("max");
+        if ((lo !== null && lo !== "" && Number(value) < Number(lo)) || (hi !== null && hi !== "" && Number(value) > Number(hi))) {
+          return { now: { ok: false, error: `It goes from ${lo || "any"} to ${hi || "any"}; ${JSON.stringify(OE.squeeze(wanted, 40))} is outside that.` } };
+        }
+      }
       el.scrollIntoView({ block: "center" });
       el.focus();
       setValue(el, value);
       await settle();
+      if (type === "range" && Math.abs(Number(el.value) - Number(value)) > Number(el.getAttribute("step") || 1)) {
+        return { now: { ok: false, error: `It reads ${JSON.stringify(el.value)}, not ${JSON.stringify(value)}. Look again.` } };
+      }
       if (el.value !== value && type !== "range") {
         return { now: { ok: false, error: `It didn't take ${JSON.stringify(value)}; it reads ${JSON.stringify(el.value)}. Look again.` } };
       }

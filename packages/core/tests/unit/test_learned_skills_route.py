@@ -92,8 +92,8 @@ def test_the_way_round_the_site_is_kept_and_given_back_on_open() -> None:
     assert "browser_select" not in out["skill"]
 
 
-def test_a_picker_set_in_one_step_is_kept_by_name_and_set_again_next_time() -> None:
-    website = {"start": START, "clicks": ["Set Time Minimum", "Search"], "sign_in": False}
+def test_a_button_that_starts_with_set_is_not_taken_for_a_picker() -> None:
+    website = {"start": START, "clicks": ["Set as default", "Save"], "sign_in": False}
     with set_turn(session_id="s1", turn_id="t1"):
         calls = _browsed(START, sign_in=False)
         [sid] = _keep([*calls, _noted(website)])
@@ -102,7 +102,20 @@ def test_a_picker_set_in_one_step_is_kept_by_name_and_set_again_next_time() -> N
         out = json.loads(asyncio.run(tools.handle_open_skill({"id": sid})))
     finally:
         current_session.reset(token)
-    assert "then click Set Time Minimum → Search" in out["skill"]
+    assert "then click Set as default → Save" in out["skill"] and "browser_select" not in out["skill"]
+
+
+def test_a_picker_set_in_one_step_is_kept_by_name_and_set_again_next_time() -> None:
+    website = {"start": START, "clicks": ["Set Time Minimum (picker)", "Search"], "sign_in": False}
+    with set_turn(session_id="s1", turn_id="t1"):
+        calls = _browsed(START, sign_in=False)
+        [sid] = _keep([*calls, _noted(website)])
+    token = current_session.set(_session())
+    try:
+        out = json.loads(asyncio.run(tools.handle_open_skill({"id": sid})))
+    finally:
+        current_session.reset(token)
+    assert "then click Set Time Minimum (picker) → Search" in out["skill"]
     assert "this request's value in one step (browser_select)" in out["skill"]
 
 
