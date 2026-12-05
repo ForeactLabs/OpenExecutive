@@ -498,7 +498,7 @@ def test_a_replay_is_offered_no_act_as_me_history_or_extension_tools() -> None:
 
     src = inspect.getsource(Executive._stream_agent_loop)
     assert "not mcp_client and not replaying\n            and pinned_delegation is not None" in src
-    assert "not mcp_client and not replaying and recall_person(" in src
+    assert "not mcp_client and not replaying and search_person(" in src
     assert "and not mcp_client and not replaying:\n            extra_tools = (\n" in src
     assert "extensions.offered_unattended_tools(" in src and "extensions.offered_tools(" in src
 
