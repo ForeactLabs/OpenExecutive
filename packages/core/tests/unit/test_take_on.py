@@ -537,8 +537,12 @@ async def test_a_pass_that_got_no_list_runs_again_later(monkeypatch: pytest.Monk
     await _runs_again_later()
 
 
-async def test_a_whole_reply_with_a_broken_offer_runs_again_later(monkeypatch: pytest.MonkeyPatch) -> None:
-    _replying(monkeypatch, '[{"kind": "doc", "title": "I can draft the "Q3" plan", "preview": []}]')
+@pytest.mark.parametrize("reply", [
+    '[{"kind": "doc", "title": "I can draft the "Q3" plan", "preview": []}]',
+    '["I can send Lee the budget", "I can draft the Q3 plan"]',
+])
+async def test_a_whole_reply_with_a_broken_offer_runs_again_later(monkeypatch: pytest.MonkeyPatch, reply: str) -> None:
+    _replying(monkeypatch, reply)
     await _runs_again_later()
 
 

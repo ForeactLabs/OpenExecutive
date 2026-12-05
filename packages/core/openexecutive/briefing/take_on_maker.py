@@ -925,8 +925,13 @@ def _answered_none(raw: str) -> bool:
     nothing to offer: an empty array, or words with no list at all ("Nothing
     here calls for a step"), as against nothing back or an offer that didn't
     parse (an empty ``"preview": []`` inside a broken offer is not an answer:
-    a reply with any object in it never is)."""
-    return bool(raw.strip()) and "{" not in raw
+    a reply with any object, or a list of plain strings, in it never is)."""
+    return bool(raw.strip()) and "{" not in raw and not _STRING_LIST.search(raw)
+
+
+# A list of plain strings (offers written without their fields) is a list
+# that didn't parse, not an answer of none.
+_STRING_LIST = re.compile(r'\[\s*"')
 
 
 # Passes in a row that got no answer, per person: past ``RETRIES`` the pass
