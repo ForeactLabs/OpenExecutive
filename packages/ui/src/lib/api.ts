@@ -8459,12 +8459,23 @@ export interface LearnedSkill {
   retired_at?: string | null;
   /** The code of the workbench job that did it last time; "" when none. */
   job?: string;
+  /** How it got around the website it was done on: the address to start
+   *  at, what to click there, and whether the site asks them to sign in. */
+  route?: LearnedSkillRoute | null;
   changes: LearnedSkillChange[];
+}
+
+export interface LearnedSkillRoute {
+  start: string;
+  clicks?: string[];
+  sign_in?: boolean;
 }
 
 export type LearnedSkillEdit = Partial<Pick<LearnedSkill, "name" | "when_to_use" | "steps" | "watch_out" | "check">> & {
   /** Take the job that worked off it. */
   drop_job?: boolean;
+  /** Take the website part off it. */
+  drop_route?: boolean;
 };
 
 async function learnedSkillError(res: Response, fallback: string): Promise<Error> {

@@ -13,7 +13,7 @@ import {
   undoLearnedSkill,
   type LearnedSkill,
 } from "@/lib/api";
-import { changeLine, linesOf, shortWhen, skillBadge, skillUseLine } from "@/lib/skillLines";
+import { changeLine, linesOf, shortWhen, siteAddress, skillBadge, skillUseLine } from "@/lib/skillLines";
 
 import { EmptyState } from "./shared";
 
@@ -166,6 +166,12 @@ function SkillRow({
       "Couldn't take it off.",
     );
 
+  const dropRoute = () =>
+    run(
+      async () => changed(await editLearnedSkill(skill.id, { drop_route: true }, shown.changes?.[0]?.id)),
+      "Couldn't take it off.",
+    );
+
   const bringBack = () =>
     run(async () => changed(await bringBackLearnedSkill(skill.id)), "Couldn't bring it back.");
 
@@ -206,6 +212,32 @@ function SkillRow({
 
       {open && (
         <div className="mt-3 space-y-4">
+          {shown.route?.start && (
+            <div>
+              <h4 className="text-sm font-semibold text-fg-muted">On the website</h4>
+              <div className="mt-1 space-y-1 text-[15px] text-fg">
+                <div className="break-words">
+                  Starts at <span className="font-medium">{siteAddress(shown.route.start)}</span>
+                </div>
+                {(shown.route.clicks?.length ?? 0) > 0 && (
+                  <div className="break-words">
+                    Then: <span className="font-medium">{shown.route.clicks!.join(" → ")}</span>
+                  </div>
+                )}
+                {shown.route.sign_in && (
+                  <div className="text-sm text-fg-muted">You sign in yourself when it asks (I hand it over).</div>
+                )}
+              </div>
+              <button
+                type="button"
+                className="text-sm text-fg-muted underline underline-offset-2 min-h-10 disabled:opacity-50"
+                disabled={busy || !full}
+                onClick={() => void dropRoute()}
+              >
+                Take the website part off
+              </button>
+            </div>
+          )}
           {shown.steps.length > 0 && (
             <div>
               <h4 className="text-sm font-semibold text-fg-muted">Steps</h4>

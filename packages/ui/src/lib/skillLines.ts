@@ -51,3 +51,12 @@ export function changeLine(change: { by: string; note: string }): string {
   if (change.by === "person") return change.note || "You edited it.";
   return change.note || "I updated the steps.";
 }
+
+/** A website part's start address as people read it: no "https://", no
+ *  "www.", no trailing slash ("portal.example.com/billing/invoices"). */
+export function siteAddress(url: string): string {
+  return url
+    .replace(/^https?:\/\//i, "")
+    .replace(/^www\./i, "")
+    .replace(/\/$/, "");
+}

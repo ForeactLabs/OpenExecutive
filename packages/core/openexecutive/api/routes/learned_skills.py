@@ -37,6 +37,14 @@ class SkillChangeOut(BaseModel):
     made: bool
 
 
+class SkillRouteOut(BaseModel):
+    # The address to start at, the buttons and links to click there, and
+    # whether the site asks them to sign in.
+    start: str
+    clicks: list[str] = []
+    sign_in: bool = False
+
+
 class SkillOut(BaseModel):
     id: int
     name: str
@@ -54,6 +62,8 @@ class SkillOut(BaseModel):
     retired_at: str | None = None
     # The code of the workbench job that did it last time; "" when none.
     job: str = ""
+    # How it got around the website it was done on; None when none.
+    route: SkillRouteOut | None = None
     changes: list[SkillChangeOut] = []
 
 
@@ -69,6 +79,8 @@ class SkillEdit(BaseModel):
     check: str | None = None
     # True: take the job that worked off it.
     drop_job: bool | None = None
+    # True: take the website part off it.
+    drop_route: bool | None = None
 
 
 class UndoOut(BaseModel):
