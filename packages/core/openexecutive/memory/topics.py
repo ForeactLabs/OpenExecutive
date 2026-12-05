@@ -510,6 +510,8 @@ def _page_out(row: sqlite3.Row, lines: list[sqlite3.Row], now: datetime) -> dict
         # rename it).
         "private": bool(row["private"]) or (bool(row["stands_private"]) and bool(str(row["stands"])))
         or any(x["private"] for x in out),
+        # Its name came from their mailbox: the whole page is theirs alone.
+        "name_private": bool(row["private"]),
         "created_at": str(row["created_at"]), "updated_at": str(row["updated_at"]),
         "known": [x for x in out if x["section"] == "known"],
         "done": [x for x in out if x["section"] == "done"],
@@ -580,6 +582,30 @@ def pages_for(person_id: int, query: str, *, limit: int = MAX_FOUND, db_path: Pa
     return [p for _, _, p in sorted(shared + private, key=lambda t: (t[0], t[1]), reverse=True)]
 
 
+def shared_part(page: dict[str, Any]) -> dict[str, Any] | None:
+    """The page without what came from their mailbox (its private lines,
+    and where it stands when a mail chat set it), for a reader that can't
+    keep the turn theirs. None when its name came from mail, or nothing is
+    left."""
+    if not page["private"]:
+        return page
+    if page["name_private"]:
+        return None
+    out = dict(page)
+    out["known"] = [x for x in page["known"] if not x["private"]]
+    out["done"] = [x for x in page["done"] if not x["private"]]
+    if page["stands_private"]:
+        out["stands"], out["stands_private"], out["stands_outside"] = "", False, False
+    out["private"] = False
+    if not (out["stands"] or out["known"] or out["done"]):
+        return None
+    return out
+
+
+def shared_pages(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [s for p in pages if (s := shared_part(p)) is not None]
+
+
 def render_page(page: dict[str, Any], *, outside_ok: bool = True) -> tuple[str, str]:
     """(the page as plain lines, the lines from outside text as plain
     lines). Lines from outside go in the second part, for the caller to wrap
@@ -609,8 +635,8 @@ def index_block(person_id: int | None, session: Any, *, db_path: Path | None = N
     """The body of the turn's ``<topics>`` block: the titles of the
     speaker's own pages, newest first, so the Executive knows what memory
     holds before it searches earlier chats. Only on a turn that is theirs
-    alone; a page kept from their mailbox is left out (recall reads it, and
-    keeps the turn theirs). "" when there are none. Never raises."""
+    alone; a page named from their mailbox is left out (recall reads it,
+    and keeps the turn theirs). "" when there are none. Never raises."""
     try:
         from openexecutive.memory import replay as chat_replay
         from openexecutive.memory.worked_out import _their_own_turn
@@ -622,10 +648,11 @@ def index_block(person_id: int | None, session: Any, *, db_path: Path | None = N
         speaker = search_person(session)
         if speaker is None or speaker.id != person_id or not _their_own_turn(session, person_id):
             return ""
-        # Left out: a page kept from their mailbox (recall reads it, and keeps
-        # the turn theirs) and one named from outside text.
+        # Left out: a page named from their mailbox (recall reads it, and
+        # keeps the turn theirs) and one named from outside text. A page with
+        # only some lines from mail is listed: its title isn't from mail.
         pages = [p for p in list_pages(person_id, db_path=db_path)
-                 if not p["private"] and not p["title_outside"]][:INDEX_SHOWN]
+                 if not p["name_private"] and not p["title_outside"]][:INDEX_SHOWN]
         if not pages:
             return ""
         from openexecutive.utils.prompt_blocks import no_tags

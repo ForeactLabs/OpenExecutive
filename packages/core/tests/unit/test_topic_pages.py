@@ -751,3 +751,42 @@ def test_dont_remember_this_drops_only_that_persons_pages_from_a_shared_chat(db:
     assert page is not None and page["stands"] == "Packing" and len(page["known"]) == 1
     topics.forget_session("shared")
     assert topics.get_page(theirs, person_id=2) is None
+
+
+def test_one_line_from_mail_hides_only_that_line(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
+    me = roster.principal
+    topics.save_update(me, title="You", kind="you", known=[
+        {"text": "Home: 12 Oak Lane", "source": topic_pass.SAID, "at": AT, "from_outside": False}], session_id="a")
+    topics.save_update(me, title="You", kind="you", private=True, session_id="mail", known=[
+        {"text": "Flight: BA 117 on 2026-12-20", "source": topic_pass.FROM_STEP, "at": AT, "from_outside": False}])
+    [page] = topics.list_pages(me)
+    assert page["private"] is True and page["name_private"] is False
+    # Still listed by title, and the rest of it shown where mail can't be.
+    assert "- You" in topics.index_block(me, _web(me))
+    shared = topics.shared_part(page)
+    assert shared is not None and [x["text"] for x in shared["known"]] == ["Home: 12 Oak Lane"]
+    person = SimpleNamespace(id=me, full_name="Olivia Owner", kind="team")
+    _, provider = _run_pass(monkeypatch, person, [_turn("hi", "hi")], {"pages": []})
+    seen = provider.calls[0]["messages"][0]["content"]
+    assert "12 Oak Lane" in seen and "BA 117" not in seen
+    _, provider = _run_pass(monkeypatch, person, [_turn("hi", "hi")], {"pages": []}, mail=True)
+    assert "BA 117" in provider.calls[0]["messages"][0]["content"]
+
+
+def test_a_page_named_from_mail_is_still_held_back_whole(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    topics.save_update(me, title="Biopsy results", kind="errand", private=True, session_id="mail",
+                       stands="Waiting on the lab")
+    topics.save_update(me, title="Biopsy results", kind="errand", session_id="plain", known=[
+        {"text": "Lab: Northside", "source": topic_pass.SAID, "at": AT, "from_outside": False}])
+    [page] = topics.list_pages(me)
+    assert page["name_private"] is True and topics.shared_part(page) is None
+    assert topics.index_block(me, _web(me)) == ""
+
+
+def test_a_page_with_only_mail_lines_has_no_shared_part(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", private=True, session_id="mail", known=[
+        {"text": "Flight: BA 117", "source": topic_pass.FROM_STEP, "at": AT, "from_outside": False}])
+    [page] = topics.list_pages(1)
+    assert topics.shared_part(page) is None

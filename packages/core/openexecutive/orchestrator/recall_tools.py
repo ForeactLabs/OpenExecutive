@@ -226,7 +226,7 @@ def _gather(session: Any, reader: int, query: str, due: bool, may_read_notes: bo
 
 
 async def handle_recall(tool_input: dict[str, Any]) -> str:
-    from openexecutive.memory import links
+    from openexecutive.memory import links, topics
     from openexecutive.memory.topics import render_page as topics_render
     from openexecutive.orchestrator.chat_search_tools import search_person
     from openexecutive.orchestrator.content_trust import wrap_untrusted
@@ -280,7 +280,7 @@ async def handle_recall(tool_input: dict[str, Any]) -> str:
         held_back = len(notes) + sum(1 for c in chats if c["mail_private"]) + sum(1 for p in pages if p["private"])
         notes = []
         chats = [c for c in chats if not c["mail_private"]]
-        pages = [p for p in pages if not p["private"]]
+        pages = topics.shared_pages(pages)
     # A note, a chat that read the speaker's mailbox, or a topic page kept
     # from one, enters the turn only once the turn is kept theirs. Where it
     # can't be, those rows stay out and the rest still answers.
@@ -290,7 +290,7 @@ async def handle_recall(tool_input: dict[str, Any]) -> str:
         kept_out = True
         notes = []
         chats = [c for c in chats if not c["mail_private"]]
-        pages = [p for p in pages if not p["private"]]
+        pages = topics.shared_pages(pages)
     # Cited documents only of the chats that stay in, after the filter.
     documents: list[str] = []
     if chats:

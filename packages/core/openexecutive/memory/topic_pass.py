@@ -281,10 +281,11 @@ def _pages_block(person_id: int, words: str, *, mail: bool, db_path: Path | None
         return "THEIR PAGES: none yet.", False
     full = {p["id"] for p in topics.pages_for(person_id, words, limit=SHOWN_IN_FULL, db_path=db_path)}
     full |= {p["id"] for p in pages if p["kind"] == "you"}
-    # A page kept from their mailbox is shown, title included, only to a
-    # look-back over a chat that read it too, so nothing from it is copied
-    # into a page that isn't private.
-    pages = [p for p in pages if mail or not p["private"]]
+    # What came from their mailbox (lines, where it stands, a name) is shown
+    # only to a look-back over a chat that read it too, so nothing from it is
+    # copied into a page that isn't private. The rest of the page is shown.
+    if not mail:
+        pages = topics.shared_pages(pages)
     if not pages:
         return "THEIR PAGES: none yet.", False
     own_titles = [f"{p['title']} ({p['kind']})" for p in pages[:TITLES_SHOWN] if not p["title_outside"]]
