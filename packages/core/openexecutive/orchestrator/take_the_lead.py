@@ -3653,6 +3653,50 @@ _FAILED_WHY: tuple[tuple[re.Pattern[str], str], ...] = tuple(
 )
 
 
+# A failed result that may still have gone through (it timed out, or the
+# gateway's own "did not answer within ... It may still have run",
+# ``"timed_out": true``, a server error or a dropped connection, which can
+# come back after the app applied it): never "try again", or a retry could
+# do it twice.
+_MAYBE_WENT_RE = re.compile(
+    r"time[sd]?[\s_-]?out|did not answer|may still have run|may not have gone|\b5\d\d\b|disconnect"
+    r"|connection (?:reset|closed|aborted)|closed connection|unavailable|backend error|\beof\b|broken pipe"
+    r"|incomplete",
+    re.IGNORECASE,
+)
+# What an app says when it turned a call down before doing anything: a
+# client error (4xx, but not 408 "request timeout"), a sign-in, permission,
+# not-found, validation or rate-limit refusal, or "nothing was ..." in our
+# own tools' words. Only these put a card back for another try: any other
+# failure may have gone through.
+_REFUSED_RE = re.compile(
+    r"\b4(?!08)\d\d\b|invalid|unauthori[sz]ed|forbidden|permission|insufficient|not[\s_-]?found|required"
+    r"|missing|must be|bad request|conflict|rate.?limit|quota|limit for today|daily.?limit|revoked|reconnect"
+    r"|sign in again|nothing (?:was|went|changed)|can't be done from here|isn't running",
+    re.IGNORECASE,
+)
+
+
+def nothing_went(result: str) -> bool:
+    """Whether a failed step's result (``result_failed``) says none of it
+    went through: the app refused it before doing anything
+    (``_REFUSED_RE``), no step of a card for several did, and nothing says
+    it may have run (``_DID_RUN_RE``, ``_MAYBE_WENT_RE``: a timeout, a
+    server error, a dropped connection). Then the card can simply be tried
+    again. Anything else may have gone, so it is never offered again.
+    Never raises."""
+    text = result if isinstance(result, str) else str(result)
+    if _DID_RUN_RE.search(text) or _MAYBE_WENT_RE.search(text) or not _REFUSED_RE.search(text):
+        return False
+    with contextlib.suppress(TypeError, ValueError):
+        parsed = json.loads(text)
+        if isinstance(parsed, dict):
+            done = parsed.get("done")
+            if (isinstance(done, int) and done > 0) or parsed.get("timed_out") or parsed.get("raised"):
+                return False
+    return True
+
+
 def failure_words(tool: str, result: str) -> str:
     """What a card says when its step ran and the app turned it down
     (``result_failed``): one plain sentence naming the app. Never the app's
@@ -4180,12 +4224,16 @@ async def carry_out(
                 # after a failure runs and the result says which went through.
                 results: list[str] = []
                 failure = ""
+                raised = False
                 for step in steps:
                     try:
                         text = _as_text(await run(step))
                     except Exception as exc:  # noqa: BLE001 - reported on the card
                         text = str(exc) or type(exc).__name__
                         failure = text
+                        # The call broke rather than being turned down: it
+                        # may have reached the app (``nothing_went``).
+                        raised = True
                         break
                     if result_failed(text):
                         failure = text
@@ -4200,6 +4248,7 @@ async def carry_out(
                         ),
                         "done": done,
                         "of": len(steps),
+                        **({"raised": True} if raised else {}),
                     })
                     if failure else json.dumps({"done": done, "results": [r[:300] for r in results]})
                 )

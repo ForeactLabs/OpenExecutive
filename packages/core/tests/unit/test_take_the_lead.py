@@ -812,8 +812,112 @@ def test_a_step_the_app_turns_down_says_why_in_plain_words(
     response = client.post(f"/decisions/{decision_id}/approve", json={})
     assert response.status_code == 502
     detail = response.json()["detail"]
-    assert detail == "It couldn't do that. Google Docs turned that step down, so nothing changed."
+    assert detail == (
+        "It couldn't do that. Google Docs turned that step down, so nothing changed. "
+        "It's still here, so you can try again, change it or skip it."
+    )
     assert "start_index" not in detail
+
+
+def test_a_step_that_went_nowhere_stays_on_its_card(
+    client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Approved, but the app turned it down before anything went: the card
+    stays waiting with the reason on it, so it can be tried again, instead
+    of vanishing with nothing done."""
+    from openexecutive.alerts import card_talk
+
+    tries: list[str] = []
+
+    async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bool = False, own_ask: bool = False) -> str:
+        tries.append(payload["input"]["summary"])
+        return "Error: HttpError 400 Invalid start time" if len(tries) == 1 else json.dumps({"id": "ev1"})
+
+    monkeypatch.setattr(ttl, "carry_out", carry_out)
+    decision_id = ttl.hold("google_workspace__create_event", {"summary": "Prep", "start_time": "2026-12-05T10:00:00Z"},
+                           ttl.Hit("level", "Approvals is on Careful"), source="reflection", mcp=True)
+    assert client.post(f"/decisions/{decision_id}/approve", json={}).status_code == 502
+    assert ledger.get_decision_instance(decision_id).status == ledger.STATUS_PROPOSED
+    [alert] = alerts_store.list_alerts(limit=10, status="unread")
+    assert alert.external_id == f"decision:{decision_id}"
+    [turn] = card_talk.read([alert])[alert.id].turns
+    assert turn.who == "me" and "didn't go through" in turn.text and "try again" in turn.text
+    # Tried again, it goes, once.
+    response = client.post(f"/decisions/{decision_id}/approve", json={})
+    assert response.status_code == 200, response.text
+    assert ledger.get_decision_instance(decision_id).status == ledger.STATUS_APPROVED_UNCHANGED
+    assert tries == ["Prep", "Prep"]
+
+
+def test_an_edit_made_on_a_tap_that_went_nowhere_is_kept(
+    client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tries: list[str] = []
+
+    async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bool = False, own_ask: bool = False) -> str:
+        tries.append(payload["input"]["text"])
+        return "Error: channel_not_found" if len(tries) == 1 else json.dumps({"status": "sent"})
+
+    monkeypatch.setattr(ttl, "carry_out", carry_out)
+    decision_id = _held(owner)
+    edited = {"edits": {"input": {"text": "Pay it Friday"}}}
+    assert client.post(f"/decisions/{decision_id}/approve", json=edited).status_code == 502
+    after = ledger.get_decision_instance(decision_id)
+    assert after is not None and after.status == ledger.STATUS_PROPOSED
+    assert json.loads(after.proposed_payload_json)["input"]["text"] == "Pay it Friday"
+    response = client.post(f"/decisions/{decision_id}/approve", json={})
+    assert response.status_code == 200, response.text
+    # Still recorded as approved with the edit made on the first tap.
+    assert response.json()["status"] == ledger.STATUS_APPROVED_WITH_EDIT
+    assert tries == ["Pay it Friday", "Pay it Friday"]
+
+
+def test_a_card_for_several_whose_call_broke_says_it_may_have_gone() -> None:
+    """``carry_out`` marks a call that raised, so ``nothing_went`` never
+    offers it again."""
+    assert ttl.nothing_went("Error: HttpError 400 bad request")
+    assert ttl.nothing_went("Error: invalid_grant: Token has been expired or revoked.")
+    assert ttl.nothing_went(json.dumps({"error": "Nothing was booked: that time has passed."}))
+    assert not ttl.nothing_went(json.dumps({"error": "x", "done": 0, "of": 2, "raised": True}))
+
+
+@pytest.mark.parametrize("result", [
+    "Error: the request timed out",
+    # The gateway's own timeout, exactly as it returns it.
+    json.dumps({
+        "error": "google_workspace__send_gmail_message did not answer within 60s. It may still have run: check its "
+                 "effect before calling it again.",
+        "timed_out": True,
+    }),
+    json.dumps({"error": "1 of 2 went through, then step 2 didn't: no", "done": 1, "of": 2}),
+    # A card for several whose first call broke rather than being turned down.
+    json.dumps({"error": "0 of 2 went through, then step 1 didn't: Server disconnected", "done": 0, "of": 2,
+                "raised": True}),
+    "Error: It did run, but its result was withheld.",
+    "Error: <HttpError 500 Backend Error>",
+    "Error: 503 Service Unavailable",
+    "Error: Server disconnected without sending a response",
+    "Error: peer closed connection without sending complete message body (incomplete chunked read)",
+    "Error: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol",
+    "Error: [Errno 32] Broken pipe",
+    # Not known to be a refusal: it may have gone.
+    "Error: something odd happened",
+    "Error: HttpError 408 Request Timeout",
+])
+def test_a_step_that_may_have_gone_closes_as_failed(
+    client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch, result: str
+) -> None:
+    """A step that may have gone through, even partly, is never offered
+    again: a retry could do it twice."""
+    async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bool = False, own_ask: bool = False) -> str:
+        return result
+
+    monkeypatch.setattr(ttl, "carry_out", carry_out)
+    decision_id = ttl.hold("google_workspace__create_event", {"summary": "Prep", "start_time": "2026-12-05T10:00:00Z"},
+                           ttl.Hit("level", "Approvals is on Careful"), source="reflection", mcp=True)
+    response = client.post(f"/decisions/{decision_id}/approve", json={})
+    assert response.status_code == 502
+    assert "still here" not in response.json()["detail"]
     assert ledger.get_decision_instance(decision_id).status == ledger.STATUS_FAILED
 
 
