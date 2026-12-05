@@ -1100,6 +1100,7 @@ def test_pages_made_before_finished_existed_get_the_column(db: Any, roster: Simp
     topics.save_update(me, title="Old project", kind="project", stands="Going.")
     with sqlite3.connect(str(_resolve_db_path(None))) as conn:
         conn.execute(f"ALTER TABLE {topics.PAGES} DROP COLUMN finished_at")
+        conn.execute(f"ALTER TABLE {topics.PAGES} DROP COLUMN finished_session")
     assert [p["title"] for p in topics.own_projects(me)] == ["Old project"]
 
 
@@ -1112,6 +1113,7 @@ def test_two_connections_adding_the_column_at_once_both_go_on(db: Any, roster: S
     path = str(_resolve_db_path(None))
     with sqlite3.connect(path) as conn:
         conn.execute(f"ALTER TABLE {topics.PAGES} DROP COLUMN finished_at")
+        conn.execute(f"ALTER TABLE {topics.PAGES} DROP COLUMN finished_session")
     # This connection looks first, then another adds the column before it does.
     slow = sqlite3.connect(path)
     looks = 0
@@ -1138,3 +1140,17 @@ def test_two_connections_adding_the_column_at_once_both_go_on(db: Any, roster: S
     slow.close()
     assert looks == 2
     assert [p["title"] for p in topics.own_projects(roster.principal)] == ["Old project"]
+
+
+def test_forgetting_the_chat_that_finished_a_project_puts_it_back(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    page = topics.save_update(me, title="Pricing page", kind="project", stands="Drafting.", session_id="s1")
+    topics.save_update(me, title="Pricing page", kind="project", finished=True, session_id="s2")
+    assert topics.own_projects(me) == []
+    topics.forget_session("s2", person_id=me)
+    assert topics.get_page(page, person_id=me)["finished"] is False
+    assert [p["id"] for p in topics.own_projects(me)] == [page]
+    # Marked finished by the person on the page: no chat takes that back.
+    assert page is not None and topics.edit_page(page, person_id=me, finished=True)
+    topics.forget_session("s2", person_id=me)
+    assert topics.get_page(page, person_id=me)["finished"] is True

@@ -97,20 +97,20 @@ def _connect(db_path: Path | None) -> sqlite3.Connection:
 
 
 def _add_finished_column(conn: sqlite3.Connection) -> None:
-    """Pages made before a project could be marked finished get the column."""
-    def has_it() -> bool:
-        return "finished_at" in {str(r[1]) for r in conn.execute(f"PRAGMA table_info({PAGES})")}
+    """Pages made before a project could be marked finished get the columns."""
+    def missing() -> list[str]:
+        cols = {str(r[1]) for r in conn.execute(f"PRAGMA table_info({PAGES})")}
+        return [c for c in ("finished_at", "finished_session") if c not in cols]
 
-    if has_it():
-        return
-    try:
-        conn.execute(f"ALTER TABLE {PAGES} ADD COLUMN finished_at TEXT NOT NULL DEFAULT ''")
-        conn.commit()
-    except sqlite3.OperationalError:
-        # Another connection added it between the look and the change.
-        conn.rollback()
-        if not has_it():
-            raise
+    for col in missing():
+        try:
+            conn.execute(f"ALTER TABLE {PAGES} ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+            conn.commit()
+        except sqlite3.OperationalError:
+            # Another connection added it between the look and the change.
+            conn.rollback()
+            if col in missing():
+                raise
 
 
 def _make_tables(conn: sqlite3.Connection) -> None:
@@ -131,6 +131,8 @@ def _make_tables(conn: sqlite3.Connection) -> None:
         "  private_session TEXT NOT NULL DEFAULT '',"
         # When a project was finished, dropped or shelved; '' while in play.
         "  finished_at TEXT NOT NULL DEFAULT '',"
+        # The chat that marked it finished ('' when the person did, on the page).
+        "  finished_session TEXT NOT NULL DEFAULT '',"
         "  created_at TEXT NOT NULL,"
         "  updated_at TEXT NOT NULL"
         ")"
@@ -264,8 +266,8 @@ def save_update(
             if finished is not None and is_project:
                 was = bool(str(row["finished_at"] or "")) if row is not None else False
                 if was != finished:
-                    conn.execute(f"UPDATE {PAGES} SET finished_at = ? WHERE id = ?",  # noqa: S608
-                                 (when if finished else "", page_id))
+                    conn.execute(f"UPDATE {PAGES} SET finished_at = ?, finished_session = ? WHERE id = ?",  # noqa: S608
+                                 (when if finished else "", str(session_id) if finished else "", page_id))
                     changed = True
             # Each line already there, and whether it came from their mailbox.
             # A line the person wrote is never stood in for by a copy.
@@ -464,7 +466,7 @@ def sweep_expired(*, now: datetime | None = None, db_path: Path | None = None) -
 def forget_session(session_id: str, *, person_id: int | None = None, db_path: Path | None = None) -> None:
     """Drop what the look-back kept from one chat: its lines (not ones the
     person rewrote, which are theirs), where it stands when that chat set it
-    last, and a page left with nothing on it. Deleting a chat drops it for
+    last, a finished mark that chat made, and a page left with nothing on it. Deleting a chat drops it for
     everyone in it; ``person_id`` keeps it to one person ("Don't remember
     this" is their own choice)."""
     if not session_id:
@@ -486,6 +488,9 @@ def forget_session(session_id: str, *, person_id: int | None = None, db_path: Pa
                      (sid, *one))
         conn.execute(f"UPDATE {PAGES} SET stands = '', stands_outside = 0, stands_private = 0, "  # noqa: S608
                      f"stands_session = '' WHERE stands_session = ?{whose}", (sid, *one))
+        # A project that chat marked finished is back in play.
+        conn.execute(f"UPDATE {PAGES} SET finished_at = '', finished_session = '' "  # noqa: S608
+                     f"WHERE finished_session = ?{whose}", (sid, *one))
         # A page that chat named keeps that name private until they rename it
         # (and goes if nothing else is on it).
         _drop_emptied(conn, touched)
@@ -533,7 +538,7 @@ def edit_page(page_id: int, *, person_id: int, title: str | None = None, stands:
         if finished is not None and str(row["kind"]) == "project":
             was = bool(str(row["finished_at"] or ""))
             if was != finished:
-                conn.execute(f"UPDATE {PAGES} SET finished_at = ? WHERE id = ?",  # noqa: S608
+                conn.execute(f"UPDATE {PAGES} SET finished_at = ?, finished_session = '' WHERE id = ?",  # noqa: S608
                              (_now().isoformat() if finished else "", page_id))
         conn.commit()
         return True
