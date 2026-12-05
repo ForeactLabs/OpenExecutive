@@ -80,7 +80,8 @@ def _names_them(tool: str, tool_input: dict[str, Any], person: Any) -> bool:
 def _with_artifact(text: str, tool_input: dict[str, Any], person: Any) -> str:
     """``text`` with the artifact it shares, as ``message_person`` adds it
     (its title and link). "" when that artifact can't be read, so the call
-    goes on to the tool, which says why."""
+    goes on to the tool, which says why, or isn't shared with them yet, so
+    the tool shares it."""
     artifact_id = str(tool_input.get("artifact_id") or "").strip()
     if not text or not artifact_id:
         return text
@@ -88,8 +89,11 @@ def _with_artifact(text: str, tool_input: dict[str, Any], person: Any) -> str:
     from openexecutive.orchestrator.schedule_tools import _artifact_link_line
 
     try:
-        link = _artifact_link_line(artifact_id, get_settings().ui_base_url, int(person.id))
+        link, share_first = _artifact_link_line(artifact_id, get_settings().ui_base_url, int(person.id))
     except LookupError:
+        return ""
+    if share_first is not None:
+        # Not shared with them yet: the tool shares it as it sends.
         return ""
     return f"{text.rstrip()}\n\n{link}"
 

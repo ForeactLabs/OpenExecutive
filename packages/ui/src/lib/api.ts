@@ -2994,15 +2994,6 @@ export async function getReflection(signal?: AbortSignal): Promise<ReflectionSta
 }
 
 /** `keepalive` lets the request finish while the page is closing. */
-export async function forgetReflectionMiss(id: number, opts: { keepalive?: boolean } = {}): Promise<void> {
-  const res = await fetch(`${API_BASE}/memories/reflection/misses/${id}`, {
-    method: "DELETE",
-    keepalive: opts.keepalive,
-  });
-  if (!res.ok) throw await delegationError(res, "Couldn't forget it.");
-}
-
-/** `keepalive` lets the request finish while the page is closing. */
 export async function forgetReflectionLesson(id: number, opts: { keepalive?: boolean } = {}): Promise<void> {
   const res = await fetch(`${API_BASE}/memories/reflection/lessons/${id}`, {
     method: "DELETE",
@@ -4190,6 +4181,10 @@ export interface ArtifactSummary {
   // app's address while it is shared.
   can_share?: boolean;
   share_path?: string | null;
+  // Shared with a person: on one shared with you, who shared it; on your
+  // own, who you shared it with.
+  shared_by?: string | null;
+  shared_with?: { person_id: number; name: string }[];
 }
 
 export type ArtifactFormat = "docx" | "html" | "link" | "markdown" | "xlsx";
@@ -4300,6 +4295,31 @@ export async function stopSharingArtifact(id: string): Promise<void> {
     method: "DELETE",
   });
   if (!res.ok) throw new Error("The link couldn't be stopped. Try again.");
+}
+
+// Share a document with someone on the team: it opens for them, read only.
+export async function shareArtifactWith(id: string, personId: number): Promise<void> {
+  const res = await fetch(`${API_BASE}/artifacts/${encodeURIComponent(id)}/people`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ person_id: personId }),
+  });
+  if (!res.ok) {
+    const detail = await res.json().catch(() => null);
+    throw new Error(
+      typeof detail?.detail === "string" && res.status === 409
+        ? detail.detail
+        : "That couldn't be shared. Try again."
+    );
+  }
+}
+
+export async function stopSharingArtifactWith(id: string, personId: number): Promise<void> {
+  const res = await fetch(
+    `${API_BASE}/artifacts/${encodeURIComponent(id)}/people/${personId}`,
+    { method: "DELETE" }
+  );
+  if (!res.ok) throw new Error("That couldn't be stopped. Try again.");
 }
 
 // The full link to give someone, on this app's own address.
