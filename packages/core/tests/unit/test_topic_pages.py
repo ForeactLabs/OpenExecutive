@@ -1170,7 +1170,7 @@ def test_a_chat_cant_reopen_a_project_the_person_finished_on_the_page(roster: Si
     assert topics.get_page(page, person_id=me)["finished"] is False
 
 
-def test_a_project_finished_again_in_a_later_chat_stays_finished_when_the_first_is_forgotten(
+def test_a_project_finished_in_two_chats_reopens_only_when_both_are_forgotten(
         roster: SimpleNamespace) -> None:
     me = roster.principal
     page = topics.save_update(me, title="Website refresh", kind="project", stands="Live.", session_id="s0")
@@ -1179,4 +1179,11 @@ def test_a_project_finished_again_in_a_later_chat_stays_finished_when_the_first_
     topics.forget_session("a", person_id=me)
     assert topics.get_page(page, person_id=me)["finished"] is True
     topics.forget_session("b", person_id=me)
+    assert topics.get_page(page, person_id=me)["finished"] is False
+    # The other order: forgetting the later chat leaves the first one's mark.
+    topics.save_update(me, title="Website refresh", kind="project", finished=True, session_id="c")
+    topics.save_update(me, title="Website refresh", kind="project", finished=True, session_id="d")
+    topics.forget_session("d", person_id=me)
+    assert topics.get_page(page, person_id=me)["finished"] is True
+    topics.forget_session("c", person_id=me)
     assert topics.get_page(page, person_id=me)["finished"] is False

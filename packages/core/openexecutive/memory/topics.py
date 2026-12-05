@@ -36,6 +36,7 @@ as it is.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 import sqlite3
@@ -72,6 +73,22 @@ PRIVATE_CLOSE_AT = 0.55
 
 # ``finished_session`` of a project the person marked finished on the page.
 FINISHED_BY_PERSON = "person"
+
+
+def _finishers(value: str) -> list[str]:
+    """The chats that said a project is finished, from ``finished_session``
+    (a JSON list; '' for none; the person's own mark is not a chat)."""
+    if not value or value == FINISHED_BY_PERSON:
+        return []
+    try:
+        got = json.loads(value)
+    except ValueError:
+        return [value]
+    return [str(x) for x in got] if isinstance(got, list) else [value]
+
+
+def _finishers_value(sessions: list[str]) -> str:
+    return json.dumps(sessions) if sessions else ""
 
 
 def _now() -> datetime:
@@ -135,7 +152,7 @@ def _make_tables(conn: sqlite3.Connection) -> None:
         "  private_session TEXT NOT NULL DEFAULT '',"
         # When a project was finished, dropped or shelved; '' while in play.
         "  finished_at TEXT NOT NULL DEFAULT '',"
-        # The chat that marked it finished (FINISHED_BY_PERSON when the
+        # The chats that marked it finished, a JSON list (FINISHED_BY_PERSON when the
         # person did, on the page).
         "  finished_session TEXT NOT NULL DEFAULT '',"
         "  created_at TEXT NOT NULL,"
@@ -275,13 +292,16 @@ def save_update(
                 by_hand = row is not None and str(row["finished_session"] or "") == FINISHED_BY_PERSON
                 if was != finished and not (by_hand and not finished):
                     conn.execute(f"UPDATE {PAGES} SET finished_at = ?, finished_session = ? WHERE id = ?",  # noqa: S608
-                                 (when if finished else "", str(session_id) if finished else "", page_id))
+                                 (when if finished else "",
+                                  _finishers_value([str(session_id)]) if finished else "", page_id))
                     changed = True
                 elif finished and was and not by_hand and session_id:
-                    # Said again in a later chat: the mark follows the latest
-                    # one, so forgetting the first doesn't reopen it.
-                    conn.execute(f"UPDATE {PAGES} SET finished_session = ? WHERE id = ?",  # noqa: S608
-                                 (str(session_id), page_id))
+                    # Said again in another chat: each chat that said so is
+                    # kept, and forgetting one reopens it only when none is left.
+                    held = _finishers(str(row["finished_session"] or "")) if row is not None else []
+                    if str(session_id) not in held:
+                        conn.execute(f"UPDATE {PAGES} SET finished_session = ? WHERE id = ?",  # noqa: S608
+                                     (_finishers_value([*held, str(session_id)]), page_id))
             # Each line already there, and whether it came from their mailbox.
             # A line the person wrote is never stood in for by a copy.
             have = {(str(r["section"]), title_key(str(r["text"]))):
@@ -501,9 +521,18 @@ def forget_session(session_id: str, *, person_id: int | None = None, db_path: Pa
                      (sid, *one))
         conn.execute(f"UPDATE {PAGES} SET stands = '', stands_outside = 0, stands_private = 0, "  # noqa: S608
                      f"stands_session = '' WHERE stands_session = ?{whose}", (sid, *one))
-        # A project that chat marked finished is back in play.
-        conn.execute(f"UPDATE {PAGES} SET finished_at = '', finished_session = '' "  # noqa: S608
-                     f"WHERE finished_session = ?{whose}", (sid, *one))
+        # A project that chat marked finished is back in play once no other
+        # chat that said so is left.
+        for page in conn.execute(f"SELECT id, finished_session FROM {PAGES} "  # noqa: S608
+                                 f"WHERE finished_session != '' AND finished_session != ?{whose}",
+                                 (FINISHED_BY_PERSON, *one)).fetchall():
+            held = _finishers(str(page["finished_session"]))
+            if sid not in held:
+                continue
+            left = [x for x in held if x != sid]
+            conn.execute(f"UPDATE {PAGES} SET finished_session = ?, "  # noqa: S608
+                         "finished_at = CASE WHEN ? THEN finished_at ELSE '' END WHERE id = ?",
+                         (_finishers_value(left), bool(left), int(page["id"])))
         # A page that chat named keeps that name private until they rename it
         # (and goes if nothing else is on it).
         _drop_emptied(conn, touched)
