@@ -285,6 +285,8 @@ async def test_an_approved_click_runs_in_the_askers_browser_on_that_page() -> No
                     {"ref": 4, "_at": inbox, "_element": 'button "Send"', "_chat": "chat-1"},
                 ),
             )
+            check = await _extension(7, {"ok": False, "held": True, "url": inbox})
+            assert check["args"]["hold"] is True
             step = await _extension(7, {"ok": True})
             assert json.loads(await run) == {"done": True}
         # Only on that page, and only on the element the card named.
@@ -295,6 +297,33 @@ async def test_an_approved_click_runs_in_the_askers_browser_on_that_page() -> No
         # Outside an approved step there is no one to send it to.
         out = json.loads(await browser_tools._handler("browser_click")({"ref": 4}))
         assert "isn't connected" in out["error"]
+    finally:
+        current_session.reset(token)
+
+
+async def test_an_approved_step_on_any_site_goes_only_while_its_page_is_open() -> None:
+    """The extension pins an approved step to its page only on an email or
+    chat site; anywhere else the server asks which page is open first and
+    refuses when it is another one."""
+    from openexecutive.orchestrator import levels
+    from openexecutive.orchestrator.session import Session
+
+    page = "https://disneyworld.disney.go.com/dine-res/search-results"
+    token = current_session.set(Session(unattended=True))
+    try:
+        await browser_relay.next_step(7, wait=0)
+        with levels.approved(7):
+            run = asyncio.create_task(browser_tools._handler("browser_click_at")({"x": 5, "y": 6, "_at": page}))
+            check = await _extension(7, {"ok": False, "held": True, "url": "https://example.com/other"})
+            assert check["args"]["hold"] is True and check["action"] == "click_at"
+            assert json.loads(await run) == {"error": browser_tools.PAGE_CHANGED}
+            # Nothing else was sent: the click never went.
+            assert await browser_relay.next_step(7, wait=0.05) is None
+            run = asyncio.create_task(browser_tools._handler("browser_click_at")({"x": 5, "y": 6, "_at": page}))
+            await _extension(7, {"ok": False, "held": True, "url": page})
+            step = await _extension(7, {"ok": True})
+            assert json.loads(await run) == {"done": True}
+            assert "hold" not in step["args"] and step["args"]["at"] == page
     finally:
         current_session.reset(token)
 
@@ -544,6 +573,7 @@ async def test_a_card_tool_runs_from_its_card_only_when_held_and_in_the_askers_b
     await browser_relay.next_step(7, wait=0)
     await browser_relay.next_step(1, wait=0)
     run = asyncio.create_task(take_the_lead.carry_out({**payload, "held": True}, by_principal=True))
+    await _extension(7, {"ok": False, "held": True, "url": inbox})
     step = await _extension(7, {"ok": True})
     assert json.loads(await run) == {"done": True}
     assert step["action"] == "click" and step["args"]["send_ok"] is True and step["args"]["at"] == inbox
@@ -572,6 +602,7 @@ async def test_the_askers_own_tap_carries_out_their_browser_step_and_nothing_els
     }
     await browser_relay.next_step(7, wait=0)
     run = asyncio.create_task(take_the_lead.carry_out(payload, by_principal=False, own_card=True))
+    await _extension(7, {"ok": False, "held": True, "url": inbox})
     step = await _extension(7, {"ok": True})
     assert json.loads(await run) == {"done": True}
     assert step["args"]["send_ok"] is True and step["args"]["at"] == inbox
@@ -945,6 +976,8 @@ async def test_a_step_held_while_away_runs_in_the_same_window_when_approved(
     try:
         with levels.approved(7):
             run = asyncio.create_task(browser_tools._handler("browser_click")(held[0]))
+            check = await _extension(7, {"ok": False, "held": True, "url": inbox})
+            assert check["args"]["hold"] is True
             step = await _extension(7, {"ok": True})
             await run
         assert step["args"]["window"] == "own" and step["args"]["at"] == inbox
@@ -989,6 +1022,8 @@ async def test_a_step_held_in_a_chat_runs_in_the_side_window_when_approved(
     try:
         with levels.approved(7):
             run = asyncio.create_task(browser_tools._handler("browser_click")(held[0]))
+            check = await _extension(7, {"ok": False, "held": True, "url": inbox})
+            assert check["args"]["hold"] is True
             step = await _extension(7, {"ok": True})
             await run
         assert step["args"]["window"] == "side" and step["args"]["at"] == inbox

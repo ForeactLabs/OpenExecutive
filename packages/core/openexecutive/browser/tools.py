@@ -735,6 +735,10 @@ _ELEMENT = re.compile(r'^\[(\d+)\] ([^"\n]*"(?:[^"\\\n]|\\.)*")', re.MULTILINE)
 _NEW_PAGE = frozenset({"browser_navigate", "browser_open_tab", "browser_switch_tab"})
 
 
+# An approved step whose page isn't open any more.
+PAGE_CHANGED = "The page changed since this was approved. Look again."
+
+
 def _chat_of() -> str:
     """The chat this turn's browser steps belong to (as ``args["chat"]``), or ""."""
     from openexecutive.orchestrator.schedule_tools import current_session
@@ -1286,6 +1290,19 @@ def _handler(name: str) -> Any:
                 element = given.get("_element")
                 if isinstance(element, str) and element.strip():
                     args["element"] = element[:200]
+        if "at" in args:
+            # The extension holds an approved step to its page only on an
+            # email or chat site: anywhere else, ask which page is open first
+            # (named only, nothing done) and go only if it is still that one.
+            try:
+                here = await browser_relay.run(person_id, action, {**args, "hold": True})
+            except browser_relay.Busy:
+                return json.dumps({"error": browser_relay.BUSY})
+            except browser_relay.NotConnected:
+                _mark_needed()
+                return json.dumps({"error": NOT_CONNECTED_AWAY if away else not_connected()})
+            if here.get("held") is True and str(here.get("url") or "") != args["at"]:
+                return json.dumps({"error": PAGE_CHANGED})
         try:
             result = await browser_relay.run(person_id, action, args)
         except browser_relay.Busy:
