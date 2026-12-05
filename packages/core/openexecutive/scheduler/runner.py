@@ -323,6 +323,10 @@ def _maybe_sweep_alerts(now: datetime) -> int:
         removed = sweep_expired(now=now)
         if removed:
             logger.info("scheduler: removed %d expired note(s)", removed)
+        # Topic pages keep their words too, so they expire on the same terms.
+        from openexecutive.memory import topics
+
+        topics.sweep_expired(now=now)
     except Exception:
         logger.exception("scheduler: note expiry sweep failed")
     return expired

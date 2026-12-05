@@ -426,7 +426,8 @@ def mail_private_turns(turns: list[sqlite3.Row], *, db_path: Path | None = None)
 
 def forget_session(session_id: str, *, db_path: Path | None = None) -> None:
     """Drop everything kept from one chat (``session_store.delete_session``
-    calls this): the turns, their grades and the misses. The weekly counts
+    calls this): the turns, their grades, the misses and the topic-page
+    lines it wrote. The weekly counts
     stay, since they carry no words. A DB without the table is a no-op."""
     from openexecutive.memory import knowledge_gaps
     from openexecutive.memory.episodic import _resolve_db_path
@@ -435,6 +436,10 @@ def forget_session(session_id: str, *, db_path: Path | None = None) -> None:
         return
     # Its questions go first, on their own tables, whatever happens to the turns.
     knowledge_gaps.forget_session(session_id, db_path=db_path)
+    # What the topic pages kept from it goes too.
+    from openexecutive.memory import topics
+
+    topics.forget_session(session_id, db_path=db_path)
     try:
         conn = _connect(db_path)
     except sqlite3.Error:
@@ -1066,6 +1071,7 @@ async def _review_person(
     # The changes that went through, kept here so the audit row lists them
     # however the pass ends.
     done: list[str] = []
+    pages: list[str] = []
     try:
         person = get_person(person_id)
         if person is None or person.archived or person.id is None:
@@ -1090,6 +1096,14 @@ async def _review_person(
                 graded, left_undone, keep_how = await _grade_turns(
                     session_id, person, turns, db_path=db_path, since=since, jobs=jobs)
                 missed = {i for i, row in enumerate(turns, 1) if graded.get(int(row["id"])) == "miss"}
+                # The person's topic pages, kept up to date from the same chat.
+                from openexecutive.memory.topic_pass import update_pages
+
+                try:
+                    pages = await update_pages(session_id, person, turns, rendered=_render_turns(turns, jobs=jobs),
+                                               mail=mail, db_path=db_path)
+                except Exception:  # noqa: BLE001 - the pages never stop the review
+                    logger.warning("chat_review: topic pages failed", exc_info=True)
                 refused: list[dict[str, str]] = []
                 notes: dict[int, str] = {}
                 # The fixing pass costs several rounds; a chat where the grade
@@ -1117,7 +1131,7 @@ async def _review_person(
                    f"{misses} miss(es) in {len(graded)} graded turn(s)",
                    {"op": "chat_review", "person_id": person_id, "turns": len(turns),
                     "changes": done, "refused": refused, "graded": len(graded), "misses": misses,
-                    "fixed": fixing})
+                    "fixed": fixing, "topic_pages": len(pages)})
     except Exception as exc:
         logger.exception("chat_review: pass failed")
         _audit(session_id, f"FAILED({type(exc).__name__}) conversation review",

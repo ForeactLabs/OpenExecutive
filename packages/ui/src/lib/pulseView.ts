@@ -12,6 +12,7 @@ export type PulseView =
   | "schedule"
   | "activity"
   | "worked_out"
+  | "topics"
   | "skills"
   | "initiatives"
   | "advice"
@@ -21,6 +22,7 @@ export type PulseView =
 
 export const MEMORY_VIEWS = [
   "worked_out",
+  "topics",
   "skills",
   "initiatives",
   "advice",
@@ -56,6 +58,7 @@ export function pulseViewFor(tab: string | null | undefined): PulseView {
     case "value":
     case "month":
       return "value";
+    case "topics":
     case "skills":
     case "initiatives":
     case "advice":

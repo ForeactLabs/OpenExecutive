@@ -181,6 +181,7 @@ from openexecutive.orchestrator.reading import (
     FULL_NOTE,
     MAX_EMPTY_CUT_ROUNDS,
     MAX_STEPS,
+    PRESS_REPEAT_LIMIT,
     REPEAT_LIMIT,
     REPEATING_NOTE,
     STEPS_NOTE,
@@ -1520,6 +1521,17 @@ class Executive:
         if drive_memory:
             user_content_parts.append(
                 {"type": "text", "text": f"<drive_memory>\n{drive_memory}\n</drive_memory>"}
+            )
+        # The titles of the speaker's own topic pages (memory.topics), so a
+        # message about one reaches recall before earlier chats. Only on a
+        # turn that is theirs alone, where recall is offered; changes as the
+        # look-back writes them, so the user turn.
+        from openexecutive.memory.topics import index_block as topics_index_block
+
+        topic_titles = topics_index_block(person_id, session)
+        if topic_titles:
+            user_content_parts.append(
+                {"type": "text", "text": f"<topics>\n{topic_titles}\n</topics>"}
             )
         # The speaker's own chats from the last two days, titles only
         # (chat_search_tools.recent_chats_block), so "we did it earlier"
@@ -4628,7 +4640,10 @@ class Executive:
             for tu in tool_uses:
                 reading_budget.came_back(tu["name"], tu["input"], results_by_id.get(tu["id"], ""))
             if not handing_over and reading_budget.repeating:
-                logger.warning("round %d: a call came back the same %d times; writing up", iteration, REPEAT_LIMIT)
+                logger.warning(
+                    "round %d: a call came back the same %d times (%d for a browser press); writing up",
+                    iteration, REPEAT_LIMIT, PRESS_REPEAT_LIMIT,
+                )
                 tool_results.append({"type": "text", "text": REPEATING_NOTE})
                 repeating = True
             elif not handing_over and not repeating and reading_budget.full:

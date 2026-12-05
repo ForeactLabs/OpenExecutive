@@ -28,6 +28,10 @@ os.environ.pop("KNOWLEDGE_BUILTIN_DISTANCE_THRESHOLD", None)
 # embedding model on first use. Tests match memory by words, as their rows
 # were written for; tests of meaning itself turn it on with a fake model.
 os.environ["MEMORY_MEANING_MATCH"] = "false"
+# Topic pages (memory/topics.py) add a model call to every look-back; the
+# look-back's own tests script that model one call at a time. Tests of the
+# pages turn them on.
+os.environ["TOPIC_PAGES_ENABLED"] = "false"
 
 # The same trap, one layer down. `Settings` reads the deployment's `.env`, so
 # the suite inherits whatever the developer's machine happens to be running.

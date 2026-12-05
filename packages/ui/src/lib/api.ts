@@ -8540,6 +8540,86 @@ export async function forgetLearnedSkill(id: number): Promise<void> {
   if (!res.ok && res.status !== 404) throw new Error("Couldn't remove it.");
 }
 
+// ---------------------------------------------------------------------------
+// Topic pages: one page per topic the signed-in person works on with the
+// Executive (/memories/topics, memory.topics). Each person sees only theirs.
+// ---------------------------------------------------------------------------
+
+export interface TopicLine {
+  id: number;
+  section: "known" | "done";
+  text: string;
+  /** Where it came from: "You said it in a chat", "Worked out in a chat"… */
+  source: string;
+  at: string;
+  /** Kept from a chat that read their mailbox. */
+  private: boolean;
+  /** Kept while reading outside text (a site, someone else's mail). */
+  from_outside: boolean;
+  /** "executive" when it kept it, "person" once they reworded it. */
+  by: "executive" | "person";
+  new: boolean;
+}
+
+export type TopicKind = "you" | "person" | "company" | "project" | "errand";
+
+export interface TopicPage {
+  id: number;
+  title: string;
+  kind: TopicKind;
+  stands: string;
+  private: boolean;
+  /** Where it stands, or the title, came from something it read. */
+  stands_outside: boolean;
+  title_outside: boolean;
+  created_at: string;
+  updated_at: string;
+  known: TopicLine[];
+  done: TopicLine[];
+  new_lines: number;
+}
+
+/** The caller's pages, "You" first, then newest first; null for someone with
+ *  none to keep (not signed in, or not on the People list). */
+export async function listTopicPages(): Promise<TopicPage[] | null> {
+  const res = await fetch(`${API_BASE}/memories/topics`);
+  if (res.status === 403 || res.status === 404) return null;
+  if (!res.ok) throw new Error("Couldn't load your topics.");
+  return ((await res.json()) as { pages: TopicPage[] }).pages;
+}
+
+/** Rename a page or say where it stands, in their own words. */
+export async function editTopicPage(id: number, patch: { title?: string; stands?: string }): Promise<TopicPage> {
+  const res = await fetch(`${API_BASE}/memories/topics/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) throw await learnedSkillError(res, "Couldn't save that change.");
+  return res.json();
+}
+
+export async function editTopicLine(pageId: number, lineId: number, text: string): Promise<TopicPage> {
+  const res = await fetch(`${API_BASE}/memories/topics/${pageId}/lines/${lineId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  if (!res.ok) throw await learnedSkillError(res, "Couldn't save that change.");
+  return res.json();
+}
+
+export async function removeTopicLine(pageId: number, lineId: number): Promise<TopicPage> {
+  const res = await fetch(`${API_BASE}/memories/topics/${pageId}/lines/${lineId}`, { method: "DELETE" });
+  if (!res.ok) throw await learnedSkillError(res, "Couldn't remove it.");
+  return res.json();
+}
+
+export async function forgetTopicPage(id: number): Promise<void> {
+  const res = await fetch(`${API_BASE}/memories/topics/${id}`, { method: "DELETE" });
+  if (!res.ok && res.status !== 404) throw new Error("Couldn't remove it.");
+}
+
 // --- What it remembered lately (memory.changes) ----------------------------
 // The chat's "Memory updated" chip and the Memory page's "New since your last
 // visit". Only the caller's own; null for someone with none to see.
