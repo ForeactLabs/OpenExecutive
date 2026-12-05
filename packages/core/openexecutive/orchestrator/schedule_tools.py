@@ -502,13 +502,19 @@ SCHEDULE_FOLLOWUP_TOOL: dict[str, Any] = {
             },
             "channel": {
                 "type": "string",
-                "enum": ["email", "telegram", "slack_dm"],
-                "description": "Channel to deliver via.",
+                "enum": ["chat", "email", "telegram", "slack_dm"],
+                "description": (
+                    "Channel to deliver via. 'chat' is back into this same chat in the app, "
+                    "for the person asking here: use it when they asked in the app's chat to "
+                    "hear back here (\"tell me here\", \"ping me in chat\"), or named no "
+                    "channel. Use their email or chat app when they asked for that."
+                ),
             },
             "channel_ref": {
                 "type": "string",
                 "description": (
                     "Who the follow-up reaches: the person who asked, or someone else. "
+                    "For chat: leave it empty (it is this chat). "
                     "For telegram: the numeric chat_id as a string. "
                     "For email: the email address (optionally with thread_id appended as "
                     "'address|thread_id'). For slack_dm: the Slack user id."
@@ -922,8 +928,22 @@ async def handle_schedule_followup(tool_input: dict[str, Any]) -> str:
             "error": f"intent must be {_MAX_INTENT_CHARS} characters or fewer",
         })
 
-    if channel not in {"email", "telegram", "slack_dm"}:
+    if channel not in {"chat", "email", "telegram", "slack_dm"}:
         return json.dumps({"error": f"unknown channel {channel!r}"})
+    if channel == "chat":
+        # Back into the chat it was asked in, to the person asking there:
+        # the row keeps that chat as its address.
+        chat_session = current_session.get()
+        chat_id = getattr(chat_session, "session_id", None) if chat_session is not None else None
+        if (
+            chat_session is None or not getattr(chat_session, "from_web_chat", False)
+            or not chat_id or _turn_speaker_id(chat_session) is None
+        ):
+            return json.dumps({"error": (
+                "channel 'chat' is only for someone asking in the app's chat; "
+                "here, use their email or chat app"
+            )})
+        channel_ref = str(chat_id)
 
     parsed = company_time(run_at_raw)
     if parsed is None:

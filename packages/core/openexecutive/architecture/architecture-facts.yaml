@@ -5440,7 +5440,24 @@ scheduler:
     originating conversation's messages before its first reply within 15
     minutes after created_at are left out (own_messages_since(after_turn_in=));
     with no such reply nothing is. The decision answers paused, dropped or
-    moved only for a message clearly about this follow-up.
+    moved only for a message clearly about this follow-up. It is shown the
+    setter's other plans still to come (runner._other_plans: their other
+    pending follow-ups and what they booked) and told a message about one
+    of those is about that plan, and a move of a repeating follow-up past
+    its repeat_until is no move (runner._within_series). Why - Test lab
+    12-05: "move my Saturday call to 10:30" was read as moving an hourly
+    inbox check set "until close", so it went quiet until Saturday.
+    A follow-up asked for in the app's web chat can come back there
+    (schedule_followup channel chat, channel_ref that chat's id, refused
+    unless someone is asking in the web chat). It runs as its setter's own
+    follow-up to themselves (runner._run_teammate_followup, the principal's
+    too): read-only, the run writes the message, and runner.post_in_chat
+    saves it as the Executive's next message in that chat; a chat that is
+    gone or no longer theirs sends it on their usual channel
+    (deliver_to_person). A remind_me reminder set in the web chat keeps the
+    chat (delegation_reminders.session_id) and is posted there the same
+    way. Why - Test lab 12-05: "tell me here" and "ping me here" were
+    emailed, as follow-ups had no way back into the chat.
     For whether it goes, a repeat's next occurrence and a moved one (here
     or by move_followup) count words only from when
     they were queued or moved (scheduled_actions.read_since; a move in chat

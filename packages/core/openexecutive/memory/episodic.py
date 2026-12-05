@@ -1529,7 +1529,7 @@ def delete_advice(advice_id: int, db_path: Path | None = None) -> bool:
 # "__internal__" is reserved for system-generated actions (department
 # cadences, workflow steps) that bypass outbound message dispatch.
 _VALID_SCHEDULED_CHANNELS = {
-    "email", "telegram", "slack_dm", "discord_dm", "__internal__",
+    "chat", "email", "telegram", "slack_dm", "discord_dm", "__internal__",
 }
 _MAX_INTENT_CHARS = 2000
 

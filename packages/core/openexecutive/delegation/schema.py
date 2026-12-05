@@ -300,7 +300,10 @@ _DDL: tuple[str, ...] = (
     "  created_at TEXT NOT NULL,"
     "  claimed_at TEXT,"
     "  sent_at TEXT,"
-    "  cancelled_at TEXT"
+    "  cancelled_at TEXT,"
+    # The app chat it was set in, where it is posted when due; NULL: set
+    # somewhere else, so it goes on their own channel.
+    "  session_id TEXT"
     ")",
     f"CREATE INDEX IF NOT EXISTS idx_{REMINDERS_TABLE}_due "
     f"ON {REMINDERS_TABLE}(claimed_at, cancelled_at, due_at)",
@@ -503,6 +506,14 @@ def _add_text_conversation_note(conn: sqlite3.Connection) -> None:
         conn.commit()
 
 
+def _add_reminder_session_id(conn: sqlite3.Connection) -> None:
+    """Give a reminders table made before ``session_id`` existed the column."""
+    columns = {row[1] for row in conn.execute(f"PRAGMA table_info({REMINDERS_TABLE})")}
+    if "session_id" not in columns:
+        conn.execute(f"ALTER TABLE {REMINDERS_TABLE} ADD COLUMN session_id TEXT")
+        conn.commit()
+
+
 def ensure_schema(conn: sqlite3.Connection) -> None:
     """Create the tables if missing. Idempotent."""
     for statement in _DDL:
@@ -518,3 +529,4 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     _add_text_send_asked_in(conn)
     _add_text_send_at(conn)
     _add_text_conversation_note(conn)
+    _add_reminder_session_id(conn)
