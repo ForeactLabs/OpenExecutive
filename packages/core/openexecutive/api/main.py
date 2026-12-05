@@ -60,6 +60,7 @@ from openexecutive.api.routes import (
     take_on,
     take_the_lead,
     today,
+    topics,
     version,
     watchlist,
     work_folder,
@@ -1039,6 +1040,7 @@ def create_app() -> FastAPI:
     app.include_router(knowledge_questions.router, tags=["knowledge"])
     app.include_router(worked_out.router, tags=["memories"])
     app.include_router(learned_skills.router, tags=["memories"])
+    app.include_router(topics.router, tags=["memories"])
     app.include_router(memory_changes.router, tags=["memories"])
     app.include_router(audit.router, tags=["audit"])
     app.include_router(departments.router, tags=["departments"])

@@ -3291,6 +3291,20 @@ memory:
       weekdays and opening question words are never names. Its description,
       search_past_chats' and the recent_chats block say memory first, earlier
       chats when memory has nothing.
+    - Topic pages (memory/topics.py, memory/topic_pass.py,
+      api/routes/topics.py, TOPIC_PAGES_ENABLED). One page per topic per
+      person (kinds you, person, company, project, errand): where it stands,
+      known lines with source and date, done lines dated. Written by the chat
+      look-back (chat_review._review_person, after grading): one forced-tool
+      call update_topics, at most 4 pages; kept only when a "said" line's
+      quote is in that turn's message, every number is in that turn, and a
+      done line's turn ran a step that does something. Mail chats make lines
+      private (keep the turn theirs when read; never in the title list);
+      outside-text chats mark non-quoted lines from_outside (read back
+      wrapped untrusted). No pass or limit of its own. The <topics> block
+      (user turn, own turn where recall is offered) lists non-private titles;
+      recall returns matching pages first (a private page only by words or a
+      cosine of 0.55). Only the person reads or edits their pages.
     - Matching by meaning (memory/meaning.py): facts ranking, figures_for and
       recall's notes also count a row whose cosine with the message is at
       least 0.42, scored with the knowledge base's own embedding model
