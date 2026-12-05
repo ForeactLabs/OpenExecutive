@@ -229,6 +229,9 @@ export default function AskOEPanel() {
             // pointing at no session.
             setSessionId(item.session_id);
             if (item.type === "done" && item.message_id) messageId = item.message_id;
+            // Broke during a second look: the first reply was sent back
+            // whole and kept, unedited.
+            if (item.type === "done" && item.failed) lookedFrom = null;
           }
           // thinking / phase / debug_event: no panel surface needed.
           // `activity` is surfaced — it fills the streaming placeholder.

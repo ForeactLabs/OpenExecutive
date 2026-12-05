@@ -128,6 +128,8 @@ export interface ChatChunk {
   session_id?: string;
   // On `done`: row id of the persisted assistant reply, used to attach 👍/👎.
   message_id?: number;
+  // On `done`: the turn broke, and what was sent last is the reply kept.
+  failed?: boolean;
   message?: string;
   // committee fields (when type === "phase" or "committee_critique")
   phase?: CommitteePhase;

@@ -1068,6 +1068,9 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
           serverAcknowledgedStop();
           if (item.session_id) adoptSessionId(item.session_id);
         } else if (item.type === "done") {
+          // Broke during a second look: the first reply was sent back whole
+          // and kept, unedited.
+          if (item.failed) lookedFrom = null;
           if (item.message_id) replyId = item.message_id;
           if (item.session_id) {
             doneSessionId = item.session_id;

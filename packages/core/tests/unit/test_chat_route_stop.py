@@ -598,3 +598,39 @@ def test_stop_during_a_second_look_keeps_the_first_reply_unedited(
     saved = session_store.load_messages(rows[0]["session_id"])
     assert saved[1]["content"] == "Delivery is on the 14th. The total is $13,800."
     assert "edited_from" not in saved[1]
+
+
+def test_a_failure_during_a_second_look_keeps_the_first_reply_unedited(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The turn breaks while a second look writes the new reply out of
+    sight: the first reply stands, with the failed note, unedited, and the
+    page is sent it whole after a rewrite."""
+    from openexecutive.orchestrator import executive as exec_mod
+
+    class _LookingAgain:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def stream_chat(self, **_kwargs: Any) -> Any:
+            yield "Delivery is on the 14th."
+            yield {"type": "second_look"}
+            yield {"type": "rewrite"}
+            yield "Delivery is on the"
+            raise RuntimeError("the model call broke")
+
+    monkeypatch.setattr(exec_mod, "Executive", _LookingAgain)
+
+    resp = _client().post("/chat", json={"message": "when?", "client_turn_id": CLIENT_ID})
+    events = _events(resp.text)
+    kinds = [e.get("type") for e in events]
+    last_rewrite = len(kinds) - 1 - kinds[::-1].index("rewrite")
+    sent_after = "".join(e.get("content", "") for e in events[last_rewrite:] if e.get("type") == "chunk")
+    assert sent_after == f"Delivery is on the 14th.\n\n{chat_route.FAILED_TURN_NOTE}"
+
+    rows = _all_sessions(temp_db)
+    saved = session_store.load_messages(rows[0]["session_id"])
+    assert saved[1]["content"] == sent_after
+    assert "edited_from" not in saved[1]
