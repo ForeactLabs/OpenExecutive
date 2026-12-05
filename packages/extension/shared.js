@@ -661,7 +661,8 @@
   function nativeSetValue(type, wanted, { min = null, max = null, step = null, year = null, today = new Date() } = {}) {
     let value = fieldValue(type, wanted, { min, max, year, today });
     let note = "";
-    // A number box with no step of its own is left as asked (49.99); a slider always snaps.
+    // A number box with no step of its own isn't snapped here (the browser's default
+    // step of 1 is the page's to check, and setControl puts back what it refuses); a slider always snaps.
     const stepped = type === "range" || (type === "number" && step != null && step !== "");
     if (value != null && stepped && step !== "any") {
       // The nearest value its step allows (5:10 PM on an hours box in

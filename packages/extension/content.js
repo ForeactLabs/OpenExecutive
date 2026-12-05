@@ -842,19 +842,28 @@
       const value = plan.value;
       el.scrollIntoView({ block: "center" });
       el.focus();
+      const before = el.value;
+      // A value the page won't keep is put back, so a refused step leaves the page as it was.
+      const refused = async (error) => {
+        if (el.value !== before) {
+          setValue(el, before);
+          await settle();
+        }
+        return { now: { ok: false, error } };
+      };
       setValue(el, value);
       await settle();
       // A slider snaps to its nearest step; say where it landed.
       if (type === "range" && !OE.landedOn(value, el.value, el.getAttribute("step"))) {
-        return { now: { ok: false, error: `It reads ${JSON.stringify(el.value)}, not ${JSON.stringify(value)}. Look again.` } };
+        return refused(`It read ${JSON.stringify(el.value)}, not ${JSON.stringify(value)}, so it's back at ${JSON.stringify(before)}. Look again.`);
       }
       // The page's own check: a value off its step (49.99 in a whole-number
       // box, 5:10 PM in quarter hours) would be refused when the form goes.
       if (el.validity && (el.validity.stepMismatch || el.validity.rangeUnderflow || el.validity.rangeOverflow)) {
-        return { now: { ok: false, error: `It holds ${JSON.stringify(el.value)}, but the page won't take it: ${OE.squeeze(el.validationMessage || "it's off the steps it allows", 120)}` } };
+        return refused(`The page won't take ${JSON.stringify(el.value)} (${OE.squeeze(el.validationMessage || "it's off the steps it allows", 120)}), so it's back at ${JSON.stringify(before)}.`);
       }
       if (el.value !== value && type !== "range") {
-        return { now: { ok: false, error: `It didn't take ${JSON.stringify(value)}; it reads ${JSON.stringify(el.value)}. Look again.` } };
+        return refused(`It didn't take ${JSON.stringify(value)}; it read ${JSON.stringify(el.value)}, so it's back at ${JSON.stringify(before)}. Look again.`);
       }
       const done = { ok: true, done: true, reads: readingOf(el) || el.value };
       return { now: plan.note ? { ...done, note: plan.note } : done };
