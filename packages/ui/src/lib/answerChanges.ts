@@ -52,34 +52,36 @@ function diff(a: Word[], b: Word[]): Op[] | null {
   const n = a.length;
   const m = b.length;
   if (n * m > MAX_CELLS) return null;
-  // lcs[i][j]: longest common run of a[i:] and b[j:], one flat table.
+  const aw = a.map((x) => x.word);
+  const bw = b.map((x) => x.word);
+  // lcs[i * w + j]: longest common run of a[i:] and b[j:], one flat table.
   const w = m + 1;
   const lcs = new Uint32Array((n + 1) * w);
+  const at = (i: number, j: number): number => lcs[i * w + j] ?? 0;
   for (let i = n - 1; i >= 0; i--) {
     for (let j = m - 1; j >= 0; j--) {
-      lcs[i * w + j] = a[i].word === b[j].word
-        ? lcs[(i + 1) * w + j + 1] + 1
-        : Math.max(lcs[(i + 1) * w + j], lcs[i * w + j + 1]);
+      lcs[i * w + j] = aw[i] === bw[j] ? at(i + 1, j + 1) + 1 : Math.max(at(i + 1, j), at(i, j + 1));
     }
   }
   const ops: Op[] = [];
+  const push = (kind: Kind, x: Word | undefined) => {
+    if (x) ops.push({ kind, space: x.space, word: x.word });
+  };
   let i = 0;
   let j = 0;
   while (i < n && j < m) {
-    if (a[i].word === b[j].word) {
-      ops.push({ kind: "same", ...b[j] });
+    if (aw[i] === bw[j]) {
+      push("same", b[j]);
       i++;
       j++;
-    } else if (lcs[(i + 1) * w + j] >= lcs[i * w + j + 1]) {
-      ops.push({ kind: "del", ...a[i] });
-      i++;
+    } else if (at(i + 1, j) >= at(i, j + 1)) {
+      push("del", a[i++]);
     } else {
-      ops.push({ kind: "ins", ...b[j] });
-      j++;
+      push("ins", b[j++]);
     }
   }
-  while (i < n) ops.push({ kind: "del", ...a[i++] });
-  while (j < m) ops.push({ kind: "ins", ...b[j++] });
+  while (i < n) push("del", a[i++]);
+  while (j < m) push("ins", b[j++]);
   return ops;
 }
 
@@ -90,7 +92,7 @@ function mark(kind: "del" | "ins", text: string, lineStart: boolean): string {
   let body = text;
   if (lineStart) {
     const marker = LINE_MARKER.exec(body);
-    if (marker) {
+    if (marker?.[1]) {
       lead = marker[1];
       body = body.slice(lead.length);
     }
@@ -126,6 +128,7 @@ export function changesMarkdown(before: string, after: string): string {
   let k = 0;
   while (k < ops.length) {
     const op = ops[k];
+    if (!op) break;
     const lineStart = k === 0 || op.space.includes("\n");
     if (op.kind === "same") {
       out += op.space + op.word;
@@ -135,9 +138,8 @@ export function changesMarkdown(before: string, after: string): string {
     // One run: the same kind, on one line.
     let run = op.word;
     let end = k + 1;
-    while (end < ops.length && ops[end].kind === op.kind && !ops[end].space.includes("\n")) {
-      run += ops[end].space + ops[end].word;
-      end++;
+    for (let next = ops[end]; next && next.kind === op.kind && !next.space.includes("\n"); next = ops[++end]) {
+      run += next.space + next.word;
     }
     out += op.space + mark(op.kind, run, lineStart);
     k = end;
