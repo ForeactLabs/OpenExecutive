@@ -39,10 +39,10 @@ const DAYS = "mon|monday|tue|tues|tuesday|wednesday|thu|thur|thurs|thursday|fri|
 const FACT_WORD = new RegExp(`^(?:${MONTHS}|${DAYS})$`);
 
 function keyOf(word: string): string {
-  return word
-    .toLowerCase()
-    .replace(/^[^\p{L}\p{N}$€£]+/u, "")
-    .replace(/[^\p{L}\p{N}%]+$/u, "");
+  // A sign before a number stays (-$200 is not $200), and a number's unit
+  // keeps its case ($1.5M is not $1.5m).
+  const key = word.replace(/^(?:(?![-+\u2212][\d$€£])[^\p{L}\p{N}$€£])+/u, "").replace(/[^\p{L}\p{N}%]+$/u, "");
+  return /\d/.test(key) ? key : key.toLowerCase();
 }
 
 /** A date, time, number or amount. */
@@ -50,20 +50,56 @@ function isFact(key: string): boolean {
   return /\d/.test(key) || FACT_WORD.test(key);
 }
 
+/** Where code and links sit: a word in one is never marked. */
+function codeAndLinks(text: string): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  // Code blocks, line by line: a fence at any indent (a block inside a list
+  // item), and a block indented four spaces after a blank line.
+  let pos = 0;
+  let fence = "";
+  let blankBefore = true;
+  let indented = false;
+  for (const line of text.split("\n")) {
+    const end = pos + line.length;
+    const open = /^[ \t]*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      out.push([pos, end]);
+      if (open && open[0] === fence[0] && open.length >= fence.length && !line.trim().slice(open.length).trim()) fence = "";
+    } else if (open) {
+      fence = open;
+      out.push([pos, end]);
+    } else if (line.trim() && /^( {4,}|\t)/.test(line) && (blankBefore || indented)) {
+      indented = true;
+      out.push([pos, end]);
+    } else if (line.trim()) {
+      indented = false;
+    }
+    blankBefore = !line.trim();
+    pos = end + 1;
+  }
+  // Code spans, links (with or without a title) and <autolinks>.
+  const inline = /`+[^`\n]*`+|!?\[[^\]\n]*\]\([^)\n]*\)|<[^>\s]+>/g;
+  let m: RegExpExecArray | null;
+  while ((m = inline.exec(text)) !== null) out.push([m.index, m.index + m[0].length]);
+  return out;
+}
+
 function words(text: string): Word[] {
   // Each word, with the space since the last one: one pass, no backtracking.
-  // A fenced code block, a `code` span or a [link](…) is one word.
   const out: Word[] = [];
-  const re = /(?<![^\n])(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\1[ \t]*(?=\n|$)|`[^`\n]+`|!?\[[^\]\n]*\]\([^)\s]*\)|\S+/g;
+  const kept = codeAndLinks(text);
+  const re = /\S+/g;
   let last = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     const space = text.slice(last, m.index);
-    last = m.index + m[0].length;
+    const from = m.index;
+    last = from + m[0].length;
     const word = m[0];
     // Code, a link, or a web or email address (which the chat turns into a
-    // link): crossing one out would leave a live link to the wrong place.
-    const whole = Boolean(m[1]) || /^(`|!?\[)/.test(word) || /:\/\/|^<?www\.|^<?mailto:|@/i.test(word);
+    // link): crossing one out would leave a live link to the wrong place,
+    // or marks shown as their own characters.
+    const whole = kept.some(([a, b]) => from < b && last > a) || /:\/\/|^<?www\.|^<?mailto:|@/i.test(word);
     // A list item's number at the start of a line is not a fact.
     const listNumber = /^\d+[.)]$/.test(word) && (out.length === 0 || space.includes("\n"));
     out.push({ space, word, key: whole ? word : listNumber ? `#${word}` : keyOf(word), whole: whole || listNumber });
@@ -121,7 +157,7 @@ function crossed(old: Word[]): string {
   const text = old
     .map((x) => x.word.replace(/[*_~]/g, ""))
     .join(" ")
-    .replace(/^[^\p{L}\p{N}$€£]+/u, "")
+    .replace(/^(?:(?![-+\u2212][\d$€£])[^\p{L}\p{N}$€£])+/u, "")
     .replace(/[^\p{L}\p{N}%]+$/u, "");
   return text ? `~~${text}~~ ` : "";
 }

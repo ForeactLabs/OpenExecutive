@@ -90,3 +90,19 @@ test("everyday words that look like dates are not facts", () => {
 test("an approximate amount is crossed out too", () => {
   assert.equal(changesMarkdown("Costs ~$13,800 now.", "Costs ~$14,200 now."), "Costs ~~$13,800~~ ~$14,200 now.");
 });
+
+test("nothing is crossed out in a code block inside a list item or indented", () => {
+  const listed = "1. Run:\n   ```\n   job 18\n   ```\n";
+  assert.equal(changesMarkdown("1. Run:\n   ```\n   job 14\n   ```\n", listed), listed);
+  assert.equal(changesMarkdown("Run:\n\n    job 14 now\n", "Run:\n\n    job 18 now\n"), "Run:\n\n    job 18 now\n");
+});
+
+test("nothing is crossed out in a link with a title", () => {
+  const after = '[the 4 pm slot](https://x "Book it")';
+  assert.equal(changesMarkdown('[the 3 pm slot](https://x "Book it")', after), after);
+});
+
+test("a sign or a unit's case changed is a fact", () => {
+  assert.equal(changesMarkdown("The balance is -$200 now.", "The balance is $200 now."), "The balance is ~~-$200~~ $200 now.");
+  assert.equal(changesMarkdown("Growth was -5% this year.", "Growth was +5% this year."), "Growth was ~~-5%~~ +5% this year.");
+});
