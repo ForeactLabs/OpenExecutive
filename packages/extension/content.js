@@ -304,7 +304,7 @@
       for (const k of ["min", "max", "step"]) if (el.getAttribute(k)) parts.push(`${k}=${JSON.stringify(OE.squeeze(el.getAttribute(k), 20))}`);
     }
     if (role === "slider" || role === "spinbutton") {
-      const reads = el.getAttribute("aria-valuetext") || el.getAttribute("aria-valuenow");
+      const reads = readingOf(el);
       if (reads) parts.push(`reads=${JSON.stringify(OE.squeeze(reads, 40))}`);
       for (const k of ["min", "max"]) {
         const v = el.getAttribute(`aria-value${k}`);
@@ -792,7 +792,8 @@
 
   // What a slider, a number box or a date field reads now ("17", "5:00 PM"), or "".
   function readingOf(el) {
-    if (!el || el === document.body) return "";
+    // A card number, a code or the like is never read out.
+    if (!el || el === document.body || OE.sensitiveField(attrs(el))) return "";
     const text = el.getAttribute("aria-valuetext");
     if (text) return OE.squeeze(text, 60);
     if (el.tagName === "INPUT" && NATIVE_SET.includes((el.getAttribute("type") || "").toLowerCase())) return OE.squeeze(el.value, 60);

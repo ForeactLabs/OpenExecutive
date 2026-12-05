@@ -1841,6 +1841,9 @@ test("the page sets sliders, dates and times through the shared helpers", () => 
   assert.ok(content.includes('OE.landedOn(value, el.value, el.getAttribute("step"))'));
   assert.ok(content.includes("await OE.pressToward({"));
   assert.ok(content.includes('el.readOnly || el.getAttribute("aria-readonly") === "true"'));
+  // What a slider reads goes through readingOf, which never reads a sensitive field.
+  assert.ok(content.includes('if (!el || el === document.body || OE.sensitiveField(attrs(el))) return "";'));
+  assert.ok(content.includes("const reads = readingOf(el);\n      if (reads) parts.push"));
 });
 
 // A made-up slider for pressToward: `up` is what each key does to its value.
