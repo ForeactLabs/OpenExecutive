@@ -139,3 +139,26 @@ def test_a_job_that_worked_is_noted_for_its_turn(monkeypatch: pytest.MonkeyPatch
         assert ls._JOBS.get("t1") is None  # a failed job is not kept
         asyncio.run(python_job.handle_run_python_job({"code": CODE}))
         assert ls._job_this_turn() == CODE
+
+
+@pytest.mark.parametrize("line", [
+    'API_KEY = "sk-ant-api03-abcDEF123"',
+    'client_secret = "s3cr3tValue"',
+    'headers={"x-api-key": "sk-live-abc"}',
+    'headers = {"Authorization": "Bearer ghp_abcdef1234"}',
+])
+def test_a_secret_written_as_code_keeps_no_job(line: str) -> None:
+    with set_turn(session_id="s1", turn_id="t1"):
+        ls.note_job(f"import requests\n{line}\nresult = 1\n")
+        assert ls._job_this_turn() == ""
+
+
+def test_a_skill_once_from_outside_never_holds_a_job() -> None:
+    with set_turn(session_id="s1", turn_id="t1"):
+        [sid] = _keep([("read_file", "x"), ("search", "y"), _noted()], outside=True)
+    with set_turn(session_id="s1", turn_id="t2"):
+        ls.note_job(CODE)
+        _keep([("read_file", "x"), (ls.JOB_TOOL, "{}"), _noted()])
+    skill = ls.get_skill(sid, person_id=1)
+    assert skill is not None and skill["from_outside"] and skill["job"] == ""
+    assert "workbench job" not in ls.render_skill(skill)

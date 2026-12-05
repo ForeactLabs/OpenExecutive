@@ -97,6 +97,19 @@ MAX_WATCH = 6
 MIN_STEPS = 2
 # A kept job's code, at most (``workflows.python_job.MAX_CODE_CHARS`` too).
 MAX_JOB_CHARS = 20_000
+# Secrets as code writes them, beside ``_SECRET``'s prose shapes: a name with
+# key, secret, token, password or auth in it given a value, a bearer or basic
+# header, and the usual key prefixes.
+_CODE_SECRET = re.compile(
+    r"[A-Za-z0-9_-]*(?:key|secret|token|passw(?:or)?d|pwd|auth|credential)[A-Za-z0-9_-]*['\"]?\s*[:=]\s*"
+    r"(?:b|r|f)?['\"][^'\"\s]{4,}"
+    r"|\b(?:Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}"
+    r"|\b(?:sk|pk|rk)[-_](?:live|test|ant|proj)?[-_]?[A-Za-z0-9_-]{8,}"
+    r"|\b(?:ghp|gho|ghs|github_pat|glpat|xox[abposr])[-_][A-Za-z0-9_-]{8,}"
+    r"|\bAKIA[0-9A-Z]{12,}|\bAIza[0-9A-Za-z_-]{20,}"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----",
+    re.IGNORECASE,
+)
 MAX_CHANGES_KEPT = 20
 # Graded turns that followed a skill before it can stop being offered, as for
 # lessons (``lessons.RETIRE_AFTER_SHOWN``): with more misses than fine turns
@@ -319,7 +332,8 @@ def _out(row: sqlite3.Row) -> dict[str, Any]:
         "private": bool(row["private"]), "from_outside": bool(row["from_outside"]),
         "created_at": row["created_at"], "updated_at": row["updated_at"],
         "uses": int(row["uses"]), "last_used_at": row["last_used_at"],
-        "retired_at": row["retired_at"], "job": row["job"] or "",
+        # Outside text never keeps a job (``save_skill``); read the same way.
+        "retired_at": row["retired_at"], "job": "" if row["from_outside"] else (row["job"] or ""),
     }
 
 
@@ -373,7 +387,7 @@ def save_skill(person_id: int, draft: Draft, *, session_id: str = "", private: b
                 # New steps start a new count, and a set-aside skill comes back
                 # with them. Outside text never keeps a job.
                 "fine_after = 0, miss_after = 0, retired_at = NULL, "
-                "job = CASE WHEN ? THEN '' WHEN ? != '' THEN ? ELSE job END WHERE id = ?",
+                "job = CASE WHEN ? OR from_outside THEN '' WHEN ? != '' THEN ? ELSE job END WHERE id = ?",
                 (*values, 1 if private else 0, 1 if from_outside else 0, now, 1 if from_outside else 0,
                  job, job, skill_id),
             )
@@ -585,8 +599,8 @@ def _undo_one(conn: sqlite3.Connection, skill_id: int, person_id: int, expected:
     _name_free(conn, skill_id, person_id, str(before["name"]))
     conn.execute(
         f"UPDATE {TABLE} SET name = ?, name_key = ?, when_to_use = ?, steps = ?, watch_out = ?, "  # noqa: S608
-        "check_text = ?, updated_at = ?, fine_after = 0, miss_after = 0, retired_at = NULL, job = COALESCE(?, job) "
-        "WHERE id = ? AND person_id = ?",
+        "check_text = ?, updated_at = ?, fine_after = 0, miss_after = 0, retired_at = NULL, job = CASE WHEN from_outside THEN '' "
+        "ELSE COALESCE(?, job) END WHERE id = ? AND person_id = ?",
         (before["name"], _key(before["name"]), before["when_to_use"], json.dumps(before["steps"]),
          json.dumps(before["watch_out"]), before["check"], _now().isoformat(), before.get("job"), int(skill_id),
          int(person_id)),
@@ -850,7 +864,7 @@ def render_skill(skill: dict[str, Any]) -> str:
         parts += [f"- {w}" for w in skill["watch_out"]]
     if skill["check"]:
         parts.append(f"How to check it worked: {skill['check']}")
-    if skill.get("job"):
+    if skill.get("job") and not skill.get("from_outside"):
         parts.append("A workbench job did this last time; its code comes with this skill. Check it still "
                      "fits the request, then run it the same way instead of writing it again.")
     return no_tags("\n".join(parts))
@@ -871,7 +885,7 @@ def to_skill_md(skill: dict[str, Any]) -> str:
         lines += ["", "## Watch out for", ""] + [f"- {w}" for w in skill["watch_out"]]
     if skill["check"]:
         lines += ["", "## How to check it worked", "", skill["check"]]
-    if skill.get("job"):
+    if skill.get("job") and not skill.get("from_outside"):
         fence = "````" if "```" in skill["job"] else "```"
         lines += ["", "## The job that worked", "", f"{fence}python", skill["job"].rstrip("\n"), fence]
     return "\n".join(lines) + "\n"
@@ -1019,7 +1033,7 @@ def note_job(code: str) -> None:
         turn = get_active_turn_id()
         if not turn or not isinstance(code, str) or not code.strip() or len(code) > MAX_JOB_CHARS:
             return
-        if _SECRET.search(_NOT_SECRET.sub(" ", code)):
+        if _SECRET.search(_NOT_SECRET.sub(" ", code)) or _CODE_SECRET.search(code):
             return
         with _JOBS_LOCK:
             _JOBS.pop(turn, None)
