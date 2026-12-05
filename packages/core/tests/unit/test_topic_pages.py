@@ -1106,3 +1106,19 @@ def test_the_person_marks_a_project_finished_and_puts_it_back_in_play(
     # Someone else can't reach it.
     them = {"x-caller-email": TEAM}
     assert client.patch(f"/memories/topics/{project}", json={"finished": True}, headers=them).status_code == 404
+
+
+def test_putting_a_long_quiet_project_back_in_play_brings_it_back_to_the_brief(
+        client: TestClient, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import timedelta
+
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **kw: None)
+    me = {"x-caller-email": OWNER}
+    page = topics.save_update(roster.principal, title="Pricing page", kind="project", stands="Drafting.",
+                              finished=None, now=datetime.now(UTC) - timedelta(days=45))
+    topics.save_update(roster.principal, title="Pricing page", kind="project", finished=True,
+                       now=datetime.now(UTC) - timedelta(days=40))
+    assert topics.own_projects(roster.principal) == []
+    back = client.patch(f"/memories/topics/{page}", json={"finished": False}, headers=me).json()
+    assert back["finished"] is False
+    assert [p["id"] for p in topics.own_projects(roster.principal)] == [page]
