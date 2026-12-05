@@ -652,7 +652,7 @@ _SOURCE_WORDS: dict[str, str] = {
     SENDER: "The email I'm answering",
     TEXTS: "A text I read",
     HOW_TO: "A How I do things note I opened",
-    REPLIES: "Something my earlier replies quoted",
+    REPLIES: "Something in my earlier replies",
 }
 
 # A source whose check is told what it reads (``content_scan.scan``'s ``kind``).
