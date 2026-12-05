@@ -470,6 +470,7 @@
   // what the field itself takes.
 
   const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+  const MONTH_NAMES = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
   const pad = (n) => String(n).padStart(2, "0");
 
   /** A time of day as minutes past midnight ("5 pm", "5:30 PM", "17:00", "noon"), or null. */
@@ -502,9 +503,16 @@
       if (y < 100) y += 2000;
     } else {
       const words = t.split(/\s+/).filter(Boolean);
-      const mi = words.findIndex((w) => MONTHS.includes(w.slice(0, 3)) && /^[a-z]+$/.test(w));
+      // A whole month name or its short form ("dec", "sept", "december"),
+      // never a word that only starts like one ("Novice", "Decaf").
+      const monthOf = (w) => {
+        const x = w.replace(/\.$/, "");
+        const i = MONTHS.indexOf(x.slice(0, 3));
+        return i >= 0 && (x.length === 3 || x === "sept" || MONTH_NAMES[i] === x) ? i + 1 : 0;
+      };
+      const mi = words.findIndex((w) => monthOf(w) > 0);
       if (mi < 0) return null;
-      mo = MONTHS.indexOf(words[mi].slice(0, 3)) + 1;
+      mo = monthOf(words[mi]);
       const nums = words.filter((w) => /^\d+$/.test(w)).map(Number);
       d = nums.find((n) => n >= 1 && n <= 31);
       y = nums.find((n) => n >= 1000) || thisYear;
