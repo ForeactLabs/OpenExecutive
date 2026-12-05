@@ -796,23 +796,25 @@ def held_keys(given: dict[str, Any]) -> dict[str, Any]:
     the page this chat's steps were last on (``_at``) and what the step's
     number names there (``_element``), from what the browser itself
     reported, never from the model. The same keys a sending site's hold
-    sets, so the tap acts only on that page and element. ``{}`` when no page
-    is known."""
+    sets, so the tap acts only on that page and element. With no page known
+    (none looked at since the last click), only the chat and its window."""
     person_id = _speaker()
     chat = _chat_of()
     if person_id is None or not chat:
         return {}
-    url, elements, at = _PAGES.get((person_id, chat), ("", "", 0.0))
-    if not _url_ok(url) or time.monotonic() - at > PAGE_KEPT_S:
-        return {}
-    keys: dict[str, Any] = {"_at": url, "_chat": chat}
-    element = _named(elements, given.get("ref"))
-    if element:
-        keys["_element"] = element
+    # The chat and its window, known even when the page isn't (after a click).
+    keys: dict[str, Any] = {"_chat": chat}
     if _away():
         keys["_own"] = True
     elif _in_chat():
         keys["_side"] = True
+    url, elements, at = _PAGES.get((person_id, chat), ("", "", 0.0))
+    if not _url_ok(url) or time.monotonic() - at > PAGE_KEPT_S:
+        return keys
+    keys["_at"] = url
+    element = _named(elements, given.get("ref"))
+    if element:
+        keys["_element"] = element
     return keys
 
 

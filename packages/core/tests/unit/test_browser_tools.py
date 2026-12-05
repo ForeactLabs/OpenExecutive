@@ -397,7 +397,10 @@ async def test_a_step_held_by_approvals_names_the_page_and_element_it_would_act_
         current_session.reset(token)
     token = current_session.set(_session(session_id="chat-2"))
     try:
-        assert extensions.held_keys("browser_click", {"ref": 10}) == {}
+        # No page looked at in this chat: only the chat and its window.
+        unknown = extensions.held_keys("browser_click", {"ref": 10})
+        assert unknown["_chat"] == "chat-2"
+        assert "_at" not in unknown and "_element" not in unknown
     finally:
         current_session.reset(token)
     # Moving to another page drops the numbers the old one listed.
