@@ -415,10 +415,13 @@ def test_another_job_in_the_chat_sharing_a_word_and_asked_is_added(own_turn: Non
     assert lunch not in ([sid], hotel)
     assert ls.get_skill(sid, person_id=1)["name"] == "Check Epcot dinner availability"  # type: ignore[index]
     # The same job, reworded as in a real chat, still updates it.
-    [sid2] = _keep_in_chat(chat="s4", name="Check Epcot dinner availability on Disney's site",
-                           when_to_use="When asked for Epcot dinner options")
-    assert _keep_in_chat(chat="s4", name="Check Disney dining availability",
-                         when_to_use="When asked to try again for dinner") == [sid2]
+    [sid2] = _keep_in_chat(chat="s4", name="Reserve a Hollywood Studios table on Disney's site",
+                           when_to_use="When asked for a Hollywood Studios table")
+    assert _keep_in_chat(chat="s4", name="Reserve a Hollywood Studios table",
+                         when_to_use="When asked to try again for six") == [sid2]
+    # Words that differ but start alike are still other jobs.
+    [pay] = _keep_in_chat(chat="s5", name="Download Northwind payment report", when_to_use="When asked")
+    assert _keep_in_chat(chat="s5", name="Download Northwind payroll report", when_to_use="When asked") != [pay]
 
 
 def test_a_skill_kept_in_this_chat_is_offered_whatever_the_words(own_turn: None) -> None:
