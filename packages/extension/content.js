@@ -850,6 +850,7 @@
       const asNumber = el.getAttribute("aria-valuetext") ? null : OE.fieldValue("range", wanted, { min, max });
       const target = asNumber ?? wanted;
       let last = null;
+      let sideways = false;
       const until = Date.now() + PRESS_MS;
       for (let i = 0; i <= MAX_PRESSES; i += 1) {
         const now = { number: el.getAttribute("aria-valuenow"), text: el.getAttribute("aria-valuetext") || "" };
@@ -868,13 +869,28 @@
           return { now: { ok: false, error: `It reads ${JSON.stringify(reads)} after ${i} steps and stopped there for time. Set it again to go on.` } };
         }
         const before = `${now.number}|${now.text}`;
-        const key = way > 0 ? "ArrowRight" : "ArrowLeft";
-        const opts = { key, code: key, bubbles: true, cancelable: true, composed: true };
-        el.dispatchEvent(new KeyboardEvent("keydown", opts));
-        el.dispatchEvent(new KeyboardEvent("keyup", opts));
+        const after = () => `${el.getAttribute("aria-valuenow")}|${el.getAttribute("aria-valuetext") || ""}`;
+        // Up and Down raise and lower a slider whichever way the page's text
+        // runs (Right lowers one on a right-to-left page); a slider that
+        // takes only Right and Left gets those from its first press on.
+        const press = (key) => {
+          const opts = { key, code: key, bubbles: true, cancelable: true, composed: true };
+          el.dispatchEvent(new KeyboardEvent("keydown", opts));
+          el.dispatchEvent(new KeyboardEvent("keyup", opts));
+        };
+        press(sideways ? (way > 0 ? "ArrowRight" : "ArrowLeft") : way > 0 ? "ArrowUp" : "ArrowDown");
         await settle();
-        if (`${el.getAttribute("aria-valuenow")}|${el.getAttribute("aria-valuetext") || ""}` === before) {
+        if (after() === before && i === 0 && !sideways) {
+          sideways = true;
+          press(way > 0 ? "ArrowRight" : "ArrowLeft");
+          await settle();
+        }
+        if (after() === before) {
           return { now: { ok: false, error: `It doesn't move with keys; it still reads ${JSON.stringify(reads)}. Drag or click on it instead (browser_click_at).` } };
+        }
+        const moved = Number(el.getAttribute("aria-valuenow")) - Number(now.number);
+        if (now.number != null && now.number !== "" && Number.isFinite(moved) && Math.sign(moved) === -way) {
+          return { now: { ok: false, error: `It moves the other way with keys; it reads ${JSON.stringify(readingOf(el))}. Drag or click on it instead (browser_click_at).` } };
         }
         last = way;
       }
