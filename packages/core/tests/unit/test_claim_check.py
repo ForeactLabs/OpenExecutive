@@ -162,6 +162,21 @@ def test_a_retry_that_keeps_the_claim_gets_one_last_round() -> None:
     assert "Look it up now" in provider.calls[2]["messages"][-1]["content"][0]["text"]
 
 
+def test_a_retry_on_earlier_work_with_no_lookup_is_not_checked_again() -> None:
+    # A true send from an earlier turn: the retry keeps it from that turn's
+    # result, which the check can't see, so it isn't flagged a second time.
+    provider = ScriptedProvider([
+        FinalMsg([TextBlock("I already sent Sam the deck yesterday.")], "end_turn"),
+        FinalMsg([TextBlock("I already sent Sam the deck yesterday; no reply yet.")], "end_turn"),
+    ])
+    verdict = {"unbacked": True, "claim": "I already sent Sam the deck yesterday", "when": claim_check.WHEN_BEFORE}
+    fake, calls = _verdict(verdict)
+    with patch.object(claim_check, "_call_model", fake):
+        _run(provider, "Did Sam reply?")
+    assert len(provider.calls) == 2
+    assert len(calls) == 1
+
+
 def test_claim_must_be_in_the_reply_word_for_word() -> None:
     reply = "Done — I’ll treat the draft as closed."
     assert claim_check.accept_claim({"unbacked": True, "claim": "I'll treat the draft as closed"}, reply) == (

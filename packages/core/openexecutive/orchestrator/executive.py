@@ -2901,6 +2901,11 @@ class Executive:
         # Claim checks made this turn (claim_check.MAX_CHECKS): the first
         # reply's, and a retry's.
         claim_checks = 0
+        # Set when the last nudge was about earlier work, to the number of
+        # calls then: a retry that looked nothing up has only the earlier
+        # turns' results to go on, which the check can't see, so it isn't
+        # checked again.
+        earlier_nudged_at: int | None = None
         # Set once the person asks to finish the work themselves: the next
         # round writes up what the turn has, and runs no tool.
         handing_over = False
@@ -3223,7 +3228,8 @@ class Executive:
                 # Do what it says: a reply that claims a change no call this
                 # turn made gets one more round to make it or say it can't.
                 claim: claim_check.Claim | None = None
-                if claim_checks < claim_check.MAX_CHECKS and not (handing_over or repeating):
+                unseen_evidence = earlier_nudged_at is not None and len(claim_calls) == earlier_nudged_at
+                if claim_checks < claim_check.MAX_CHECKS and not (handing_over or repeating or unseen_evidence):
                     claim_checks += 1
                     reply_text = cut_text + "\n".join(
                         str(b.get("text", "")) for b in response_content if b.get("type") == "text"
@@ -3262,6 +3268,7 @@ class Executive:
                 # The retry is checked on its own words: nothing of the
                 # first reply (a cut round's text included) carries over.
                 streamed_tail, rounds, cut_text = "", [], ""
+                earlier_nudged_at = len(claim_calls) if claim.earlier else None
                 nudge: list[dict[str, Any]] = [
                     {"type": "text", "text": claim_check.nudge(claim)}
                 ]
