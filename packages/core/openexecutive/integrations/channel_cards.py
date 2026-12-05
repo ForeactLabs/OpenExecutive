@@ -563,6 +563,11 @@ async def tap(tapped: Choice, person: Any) -> Tapped:
         # It showed the card as it was read.
         shown_at=read_at if shown else None, shown=tapped.version if shown else None,
     )
+    if choice != SKIP and await asyncio.to_thread(_waits, decision_id):
+        # Approved, but the step went nowhere and the card waits again
+        # (``decisions._back_on_card``): shown again with its buttons, so
+        # it can be tried again or skipped right here.
+        return await asyncio.to_thread(_shown_again, decision_id, line)
     return Tapped(line)
 
 

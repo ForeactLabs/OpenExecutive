@@ -2341,6 +2341,33 @@ def test_a_text_to_their_own_number_reaches_them_as_a_message(
     assert other["status"] == "on_its_way"
 
 
+def test_a_text_me_to_a_number_not_on_people_still_reaches_them(
+    ids: dict[str, int], as_turn_for: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """"Text me on my cell" with a cell People doesn't have, and Texts off:
+    it reaches them as a message from the Executive, never "I can't text"."""
+    owner = ids["principal"]
+    as_turn_for(owner)
+    sent: list[dict[str, Any]] = []
+
+    async def message_person(tool_input: dict[str, Any], **_: Any) -> str:
+        sent.append(tool_input)
+        return json.dumps({"status": "sent"})
+
+    from openexecutive.orchestrator import schedule_tools
+
+    monkeypatch.setattr(schedule_tools, "message_person", message_person)
+    out = json.loads(asyncio.run(text_tools.handle_send_text(
+        {"to": "(907) 555-0162", "me": True, "text": "Ask Avery about the ribbon wrap"},
+    )))
+    assert out["status"] == "sent_to_them"
+    assert sent == [{"person_id": owner, "text": "Ask Avery about the ribbon wrap"}]
+    assert tx.take_send(owner) is None
+    # Without me, the same number is someone else's, and Texts is off.
+    other = json.loads(asyncio.run(text_tools.handle_send_text({"to": "(907) 555-0162", "text": "Ok"})))
+    assert "error" in other and len(sent) == 1
+
+
 def test_a_text_to_themselves_held_for_quiet_hours_says_so(
     ids: dict[str, int], as_turn_for: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

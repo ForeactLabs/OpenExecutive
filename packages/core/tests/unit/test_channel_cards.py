@@ -408,6 +408,22 @@ def test_a_tap_on_on_its_own_approves_and_allows(monkeypatch: pytest.MonkeyPatch
     assert calls == [(7, True, False), (7, True, True), (7, False, False)]
 
 
+def test_an_approve_that_went_nowhere_shows_the_card_again_with_its_buttons(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The app turned the step down and the card waits again
+    (``decisions._back_on_card``): the chat shows it again with Approve and
+    Skip, so it can be tried again there."""
+    async def resolve(decision_id: int, who: Any, *, approve: bool, allow: bool = False, shown_at: str | None = None, shown: str | None = None) -> str:
+        return "Not done: It couldn't do that. It's still here, so you can try again, change it or skip it."
+
+    monkeypatch.setattr(channel_cards, "resolve", resolve)
+    monkeypatch.setattr(channel_cards, "card_text", lambda i: "Book Prep")
+    monkeypatch.setattr(channel_cards, "card_options", lambda i, shown: (("Approve", "a"), ("Skip", "s")))
+    monkeypatch.setattr(channel_cards, "_waits", lambda i: True)
+    shown = channel_cards.version(7, "Book Prep")
+    out = asyncio.run(channel_cards.tap(channel_cards.Choice(7, "a", shown), SimpleNamespace(id=3)))
+    assert out.line.startswith("Not done:") and out.options == (("Approve", "a"), ("Skip", "s"))
+
+
 def test_a_tap_on_a_card_that_says_something_else_now_shows_it_again(monkeypatch: pytest.MonkeyPatch) -> None:
     """An older copy of a card (switched since, changed in the app) does
     nothing but show the card as it is now: what is done is always what the
