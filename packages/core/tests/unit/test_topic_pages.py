@@ -831,3 +831,16 @@ def test_a_line_said_openly_is_no_longer_private(db: Any) -> None:
     [page] = topics.list_pages(1)
     assert [(x["text"], x["private"]) for x in page["known"]] == [("Flight: BA 117", False)]
     assert page["private"] is False
+    # Forgetting the chat that said it openly makes it private again.
+    topics.forget_session("plain")
+    [page] = topics.list_pages(1)
+    assert [(x["text"], x["private"]) for x in page["known"]] == [("Flight: BA 117", True)]
+
+
+def test_removing_a_line_said_openly_takes_its_mail_copy_too(db: Any) -> None:
+    flight = {"text": "Flight: BA 117", "source": topic_pass.FROM_STEP, "at": AT, "from_outside": False}
+    topics.save_update(1, title="You", kind="you", private=True, session_id="mail", known=[flight])
+    topics.save_update(1, title="You", kind="you", session_id="plain", known=[flight])
+    [page] = topics.list_pages(1)
+    assert topics.remove_line(page["known"][0]["id"], person_id=1)
+    assert topics.list_pages(1) == [] or topics.list_pages(1)[0]["known"] == []

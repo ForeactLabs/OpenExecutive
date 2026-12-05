@@ -241,12 +241,11 @@ def save_update(
                     if not title_key(text):
                         continue
                     there = have.get((section, title_key(text)))
-                    if there is not None:
-                        # Said where it isn't private now: it no longer is.
-                        if there[1] and not private:
-                            conn.execute(f"UPDATE {LINES} SET private = 0 WHERE id = ?", (there[0],))  # noqa: S608
-                            have[(section, title_key(text))] = (there[0], False)
-                            changed = True
+                    # A line already there is skipped, unless it came from
+                    # their mailbox and this chat said it openly: then this
+                    # chat keeps its own copy (shown in place of the private
+                    # one, and gone again if this chat is forgotten).
+                    if there is not None and not (there[1] and not private):
                         continue
                     conn.execute(
                         f"INSERT INTO {LINES} (page_id, person_id, section, text, source, at, private, "  # noqa: S608
@@ -471,10 +470,20 @@ def edit_page(page_id: int, *, person_id: int, title: str | None = None, stands:
 
 
 def remove_line(line_id: int, *, person_id: int, db_path: Path | None = None) -> bool:
+    """Take one line off, and any copy of it from their mailbox that the
+    open one was shown in place of."""
     conn = _connect(db_path)
     try:
+        row = conn.execute(f"SELECT page_id, section, text FROM {LINES} WHERE id = ? AND person_id = ?",  # noqa: S608
+                           (line_id, person_id)).fetchone()
         cur = conn.execute(f"DELETE FROM {LINES} WHERE id = ? AND person_id = ?",  # noqa: S608
                            (line_id, person_id))
+        if row is not None:
+            key = title_key(str(row["text"]))
+            for twin in conn.execute(f"SELECT id, text FROM {LINES} WHERE page_id = ? AND section = ? "  # noqa: S608
+                                     "AND private = 1", (int(row["page_id"]), str(row["section"]))).fetchall():
+                if title_key(str(twin["text"])) == key:
+                    conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(twin["id"]),))  # noqa: S608
         conn.commit()
         return bool(cur.rowcount)
     finally:
@@ -509,6 +518,9 @@ def _page_out(row: sqlite3.Row, lines: list[sqlite3.Row], now: datetime) -> dict
         }
 
     out = [line(r) for r in lines]
+    # A line from their mailbox that a chat also said openly shows once, open.
+    said_openly = {(x["section"], title_key(x["text"])) for x in out if not x["private"]}
+    out = [x for x in out if not (x["private"] and (x["section"], title_key(x["text"])) in said_openly)]
     return {
         "id": int(row["id"]), "title": str(row["title"]), "kind": str(row["kind"]),
         "stands": str(row["stands"]), "stands_private": bool(row["stands_private"]),
