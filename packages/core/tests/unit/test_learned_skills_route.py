@@ -161,6 +161,14 @@ def test_a_picker_step_drops_the_value_it_was_set_to_last_time() -> None:
     assert ranges is not None
     assert ranges["clicks"] == ["Set Time (picker)", "Set Dates (picker)", "Set Price (picker)", "Set Time (picker)",
                                 "Set Floor 3 (picker)"]
+    # A value said in words goes too; a name that only starts the same way stays.
+    said = ls.check_route({"start": START, "clicks": [
+        "Set Date to next Friday (picker)", "Set Check-in to this Saturday (picker)", "Set Date to the 9th (picker)",
+        "Set Time to half past 5 (picker)", "Set Return to the Office Date (picker)",
+        "Set Go to Next Step (picker)"]}, visited)
+    assert said is not None
+    assert said["clicks"] == ["Set Date (picker)", "Set Check-in (picker)", "Set Date (picker)", "Set Time (picker)",
+                              "Set Return to the Office Date (picker)", "Set Go to Next Step (picker)"]
     assert again["clicks"] == ["Set Date (picker)", "Set Price (picker)", "Set Date (picker)", "Set Room 2 (picker)",
                                "Set Time (picker)", "Set Date (picker)", "Set Price (picker)", "Set Floor 3 (picker)"]
 

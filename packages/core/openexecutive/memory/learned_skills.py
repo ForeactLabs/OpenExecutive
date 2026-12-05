@@ -150,7 +150,11 @@ _MONTH_WORD = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|j
 # "at" ("to Dec 9", "to Wednesday, December 9", "to four"), so a name that
 # goes on ("Ship to Sun Valley", "Applies to One Way") is kept whole.
 _PICKER_VALUE = re.compile(
-    r"\s+to\s+(?=\d|[$€£¥]|(?:" + _MONTH_WORD + r"|noon|midnight|today|tomorrow|tonight"
+    r"\s+to\s+(?=\d|[$€£¥]"
+    # Said in words: "next Friday", "this Saturday", "the 9th", "half past 5".
+    r"|(?:next|this)\s+(?:week(?:end)?|month|year|mon|tue|wed|thu|fri|sat|sun|" + _MONTH_WORD + r")"
+    r"|the\s+\d|(?:half|quarter)\s+(?:past|to)\s|"
+    r"(?:" + _MONTH_WORD + r"|noon|midnight|today|tomorrow|tonight"
     r"|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?"
     r"|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\.?"
     r"(?:\s*(?:$|,|\d)|\s+(?:at\b|" + _MONTH_WORD + r"\b))).*$",
