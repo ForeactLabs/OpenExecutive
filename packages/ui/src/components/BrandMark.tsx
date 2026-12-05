@@ -35,10 +35,10 @@ const SEATS: ReadonlyArray<readonly [number, number]> = [
  * seated on a ring around it. The ring breaks around each seat (a mask, so the
  * mark needs no tile behind it and works in any `currentColor`).
  *
- * `consulting` plays the Consult animation (globals.css): a line reaches from
- * the Executive to each specialist in turn and lights it up, then lets go.
- * Used while the Executive is working on a reply; with reduced motion it is
- * the still mark.
+ * `consulting` plays the Speak pulse (globals.css): the Executive in the
+ * middle beats and rings ripple out from the seats, the way a voice pulses
+ * while it talks. Used while the Executive is working on a reply; with
+ * reduced motion it is the still mark.
  */
 export function CouncilMark({
   className = "",
@@ -47,7 +47,9 @@ export function CouncilMark({
   className?: string;
   consulting?: boolean;
 }) {
-  const maskId = `council-ring-${useId()}`;
+  const id = useId();
+  const maskId = `council-ring-${id}`;
+  const glowId = `council-glow-${id}`;
   return (
     <svg
       viewBox="0 0 48 48"
@@ -61,6 +63,31 @@ export function CouncilMark({
           <circle key={`m${i}`} cx={x} cy={y} r="3.8" fill="#000" />
         ))}
       </mask>
+      {consulting && (
+        <>
+          <radialGradient id={glowId}>
+            <stop offset="0" stopColor="currentColor" stopOpacity="0.55" />
+            <stop offset="0.68" stopColor="currentColor" stopOpacity="0" />
+          </radialGradient>
+          <circle className="council-glow" cx="24" cy="24" r="26.88" fill={`url(#${glowId})`} />
+          <g className="council-waves">
+            {[0, 1, 2].map((i) => (
+              <circle
+                key={`w${i}`}
+                className="council-wave"
+                cx="24"
+                cy="24"
+                r="13.92"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                vectorEffect="non-scaling-stroke"
+                style={{ animationDelay: `${i * 0.43}s` }}
+              />
+            ))}
+          </g>
+        </>
+      )}
       <circle
         cx="24"
         cy="24"
@@ -71,28 +98,8 @@ export function CouncilMark({
         opacity="0.85"
         mask={`url(#${maskId})`}
       />
-      {consulting &&
-        SEATS.map(([x, y], i) => (
-          <line
-            key={`l${i}`}
-            className="council-spoke"
-            x1="24"
-            y1="24"
-            x2={x}
-            y2={y}
-            stroke="currentColor"
-            style={{ animationDelay: `${i * 0.12}s` }}
-          />
-        ))}
       {SEATS.map(([x, y], i) => (
-        <circle
-          key={`s${i}`}
-          className={consulting ? "council-seat" : undefined}
-          cx={x}
-          cy={y}
-          r="2.9"
-          style={consulting ? { animationDelay: `${i * 0.12 + 0.2}s` } : undefined}
-        />
+        <circle key={`s${i}`} cx={x} cy={y} r="2.9" />
       ))}
       <circle className={consulting ? "council-core" : undefined} cx="24" cy="24" r="6" />
     </svg>
@@ -101,7 +108,7 @@ export function CouncilMark({
 
 interface BrandMarkProps {
   size?: BrandMarkSize;
-  /** Play the Consult animation, while the Executive is working on a reply. */
+  /** Play the Speak pulse, while the Executive is working on a reply. */
   consulting?: boolean;
 }
 
