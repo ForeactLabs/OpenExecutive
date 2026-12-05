@@ -156,10 +156,15 @@ def _turn_text(row: sqlite3.Row) -> str:
 
 def _did_something(row: sqlite3.Row) -> bool:
     """Whether the turn ran a step that acts (sends, books, saves), from the
-    one list of such steps, so a new step that only reads never counts."""
+    one list of such steps, so a new step that only reads never counts. A
+    step that failed didn't do anything."""
+    from openexecutive.memory.chat_review import _FAILED_RE
     from openexecutive.orchestrator.action_chips import SIDE_EFFECTING_TOOLS
 
-    return any(str(c.get("tool") or "") in SIDE_EFFECTING_TOOLS for c in _calls(row))
+    return any(
+        str(c.get("tool") or "") in SIDE_EFFECTING_TOOLS and not _FAILED_RE.search(str(c.get("result") or ""))
+        for c in _calls(row)
+    )
 
 
 def _carries(text: str, quote: str) -> bool:

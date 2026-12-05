@@ -492,6 +492,21 @@ def test_done_needs_a_step_that_acts_not_one_that_only_reads() -> None:
     assert page["done"] == []
 
 
+def test_done_needs_a_step_that_worked() -> None:
+    from openexecutive.orchestrator.action_chips import SIDE_EFFECTING_TOOLS
+
+    tool = sorted(SIDE_EFFECTING_TOOLS)[0]
+    payload = {"pages": [{"title": "Lease", "kind": "errand", "stands": "Waiting on Pat", "done": [
+        {"text": "Messaged Pat the signed lease", "turn": 1}]}]}
+    for failed in ('{"error": "Slack returned 403"}', "error"):
+        turn = _turn("send Pat the lease", "Done.", [{"tool": tool, "result": failed}])
+        [page] = topic_pass.accept_update(payload, [turn], outside=False)
+        assert page["done"] == []
+    worked = _turn("send Pat the lease", "Done.", [{"tool": tool, "result": '{"ok": true}'}])
+    [page] = topic_pass.accept_update(payload, [worked], outside=False)
+    assert [d["text"] for d in page["done"]] == ["Messaged Pat the signed lease"]
+
+
 def test_a_single_short_or_calendar_word_name_is_still_looked_up(roster: SimpleNamespace) -> None:
     from openexecutive.people import registry as people_registry
     from openexecutive.people import store as people_store
