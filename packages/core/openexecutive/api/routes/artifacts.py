@@ -492,10 +492,9 @@ def _own(rec: ArtifactRecord, viewer: Viewer) -> bool:
 
 
 def _sharer_of(artifact_id: str, viewer: Viewer) -> int | None:
-    for rec, sharer in artifact_shares.shared_with_me(viewer):
-        if rec.id == artifact_id:
-            return sharer
-    return None
+    if viewer.person_id is None:
+        return None
+    return artifact_shares.sharer_of(artifact_id, viewer.person_id)
 
 
 def _name(person_id: int, names: dict[int, str]) -> str:

@@ -1816,6 +1816,10 @@ def _share_once_sent(result: str, artifact_id: str | None, person_id: int) -> st
         share_with(artifact_id, person_id, viewer=current_viewer())
     except (ShareRefused, LookupError) as exc:
         logger.warning("message_person: couldn't share %s with person %s: %s", artifact_id, person_id, exc)
+    except Exception:
+        # The message already went: a failed share (a locked database) must
+        # not read as a failed send, or it is sent again.
+        logger.exception("message_person: sharing %s with person %s failed", artifact_id, person_id)
     return result
 
 

@@ -174,6 +174,22 @@ def test_message_person_shares_nothing_when_the_message_did_not_go() -> None:
     assert people_shared_with([cid]) == {}
 
 
+def test_a_share_that_fails_after_the_message_went_still_reports_it_sent() -> None:
+    import sqlite3
+
+    cid = _artifact()
+    teammate = people_store.upsert_person(
+        full_name="Sam", discord_user_id="100000000000000002", preferred_channel="discord",
+    )
+    with patch(
+        "openexecutive.orchestrator.artifact_shares.share_with",
+        side_effect=sqlite3.OperationalError("database is locked"),
+    ):
+        result, send = _dm({"person_id": teammate, "text": "hi", "artifact_id": cid})
+    assert "error" not in result
+    send.assert_awaited_once()
+
+
 def test_message_person_refuses_a_link_a_contact_cannot_open() -> None:
     cid = _artifact()
     contact = people_store.upsert_person(

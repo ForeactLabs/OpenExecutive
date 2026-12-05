@@ -348,6 +348,13 @@ def _shared_by(artifact_id: str, person_id: int) -> int | None:
     return None if row is None else int(row["shared_by"])
 
 
+def sharer_of(artifact_id: str, person_id: int) -> int | None:
+    """Who shared ``artifact_id`` with ``person_id``, or None: one row, no
+    document loaded."""
+    kind, native_id = parse_artifact_id(artifact_id)
+    return _shared_by(f"{kind}:{native_id}", person_id)
+
+
 def open_for(composite_id: str, *, viewer: Viewer, private_text: bool = False) -> ArtifactRecord:
     """A document ``viewer`` may read: one of their own (``load_artifact``),
     or one shared with them (read only: change it through ``load_artifact``,
