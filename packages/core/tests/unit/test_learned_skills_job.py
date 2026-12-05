@@ -189,3 +189,17 @@ def test_taking_the_job_off_a_set_aside_skill_leaves_it_set_aside(db: Path) -> N
     ls.undo_last_change(sid, person_id=1)
     back = ls.get_skill(sid, person_id=1)
     assert back is not None and back["job"] == CODE and back["retired_at"] is not None
+
+
+def test_a_job_saved_as_a_custom_tool_is_not_noted(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(python_job, "available", lambda: True)
+    monkeypatch.setenv("COMPANY_PROFILE_PATH", str(tmp_path / "profile.yaml"))
+
+    async def fake(code: str, files: dict[str, bytes], **_: Any) -> dict[str, Any]:
+        return {"result": "42"}
+
+    monkeypatch.setattr(python_job, "run_job", fake)
+    with set_turn(session_id="s1", turn_id="t1"):
+        asyncio.run(python_job.handle_run_python_job({"code": CODE, "save_as": "fuel_total",
+                                                      "description": "Totals the fuel sheet."}))
+        assert ls._job_this_turn() == ""
