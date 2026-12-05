@@ -142,11 +142,11 @@ MAX_CLICKS = 8
 # button is still clicked.
 PICKER_MARK = " (picker)"
 # " to <a value>" in a picker step: from the first " to " that a number, a
-# month, a weekday, a day word or a currency sign follows ("Set Time Range to 5 PM to 7 PM", not
+# month, a weekday, today/tomorrow/tonight or a currency sign follows ("Set Time Range to 5 PM to 7 PM", not
 # "Return to Office Date"), and a number left at the end ("Set Ages 2").
 _PICKER_VALUE = re.compile(
     r"\s+to\s+(?=\d|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
-    r"|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|noon|midnight|today|tomorrow|tonight|next|this"
+    r"|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|noon|midnight|today|tomorrow|tonight"
     r"|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b"
     r"|[$€£¥]).*$",
     re.IGNORECASE,
