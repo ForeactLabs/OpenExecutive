@@ -527,7 +527,7 @@ def test_opening_a_skill_from_outside_text_queues_it_for_the_content_check(
     marked = ls.save_skill(1, draft, from_outside=True)
     out = _run(tools.handle_open_skill, {"id": marked}, _session())
     assert out["status"] == "ok"
-    assert queued == [(outside_content.QUOTED, out["skill"])]
+    assert queued == [(outside_content.HOW_TO, out["skill"])]
 
 
 def test_opening_a_skill_kept_from_their_mailbox_keeps_the_turn_private(
