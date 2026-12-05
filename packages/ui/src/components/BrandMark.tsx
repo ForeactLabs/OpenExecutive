@@ -40,7 +40,8 @@ function useTalkClock(on: boolean): number | null {
   const [t, setT] = useState<number | null>(null);
   useEffect(() => {
     if (!on) return;
-    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    // Reduced motion: no loop at all, the mark stays still.
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     let frame = 0;
     let last = 0;
     let start = 0;
@@ -49,10 +50,14 @@ function useTalkClock(on: boolean): number | null {
       if (!start) start = now;
       if (now - last < 33) return;
       last = now;
-      setT(still?.matches ? null : (now - start) / 1000);
+      setT((now - start) / 1000);
     };
     frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      // The next start begins from the still mark, not an old phase.
+      setT(null);
+    };
   }, [on]);
   return on ? t : null;
 }
