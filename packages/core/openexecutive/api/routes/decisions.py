@@ -1783,8 +1783,10 @@ async def resolve_in_chat(
                 )
         # As the chat card showed it: the step with what was said on it.
         payload, changed = _with_edits(payload, _said_input(payload) if edits is None else edits or None)
+        # A plain tap teaches only on the owner's own card, which is what
+        # that card says (``channel_cards._learns_line``).
         learning = allow or _learns_on_approve(payload, grant, proven=lambda: (
-            principal is not None and is_principal
+            principal is not None and is_principal and person.id == instance.approver_person_id
             and caller_refusal(tap, normalize_email(principal.email or "")) is None
         ))
         return await _run_lead(

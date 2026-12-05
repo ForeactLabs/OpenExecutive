@@ -88,3 +88,7 @@ def test_only_the_owners_own_tap_allows(lead: dict[str, Any]) -> None:
     # The teammate's plain Approve does the step without allowing the kind.
     _tap(TEAMMATE, allow=False)
     assert lead["ran"] == [None]
+    # Nor does the owner's plain tap on a card that is someone else's: that
+    # card never said its yes would teach it.
+    _tap(OWNER, allow=False)
+    assert lead["ran"] == [None, None]
