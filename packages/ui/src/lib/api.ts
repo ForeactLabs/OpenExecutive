@@ -8383,10 +8383,15 @@ export interface LearnedSkill {
   /** When I stopped using it (the jobs that followed it kept going wrong);
    *  null while in use. */
   retired_at?: string | null;
+  /** The code of the workbench job that did it last time; "" when none. */
+  job?: string;
   changes: LearnedSkillChange[];
 }
 
-export type LearnedSkillEdit = Partial<Pick<LearnedSkill, "name" | "when_to_use" | "steps" | "watch_out" | "check">>;
+export type LearnedSkillEdit = Partial<Pick<LearnedSkill, "name" | "when_to_use" | "steps" | "watch_out" | "check">> & {
+  /** Take the job that worked off it. */
+  drop_job?: boolean;
+};
 
 async function learnedSkillError(res: Response, fallback: string): Promise<Error> {
   const body = (await res.json().catch(() => null)) as { detail?: { message?: string } | string } | null;
