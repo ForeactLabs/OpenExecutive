@@ -2886,6 +2886,9 @@ async def start_background_turn(
             taken = await asyncio.to_thread(
                 chat_alongside.snapshot, source, caller_person_id,
                 running=running_ask(source, caller_person_id),
+                # The route's own guard, which also counts a host turn still
+                # running there (``_host_sessions``) and fails closed.
+                host=await asyncio.to_thread(_host_wrote_quietly, source),
             )
             if taken is not None:
                 alongside = (source, taken)

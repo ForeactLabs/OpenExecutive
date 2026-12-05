@@ -147,3 +147,10 @@ def test_nothing_goes_across_from_a_chat_a_host_page_wrote_in(db: Path) -> None:
     with episodic._get_conn(db) as conn:
         conn.execute("UPDATE sessions SET host_wrote = 1 WHERE session_id = 'host'")
     assert chat_alongside.snapshot("host", ME, db_path=db, running="Email it") == {"title": "", "ask": ""}
+
+
+def test_nothing_goes_across_while_a_host_page_is_writing_there(db: Path) -> None:
+    """A host turn still running (its stored mark not written yet) counts
+    the same: the caller passes what the route's own guard found."""
+    _chat(db, "busy-host", "Host page words", ME)
+    assert chat_alongside.snapshot("busy-host", ME, db_path=db, running="Do it", host=True) == {"title": "", "ask": ""}

@@ -56,6 +56,7 @@ def snapshot(
     db_path: Path | None = None,
     *,
     running: str | None = None,
+    host: bool = False,
 ) -> dict[str, str] | None:
     """What a chat started alongside ``from_session_id`` carries, read now,
     while the caller's access to it was just checked: its ``title`` and the
@@ -65,7 +66,9 @@ def snapshot(
     button's or a card's text, and saved only when the turn ends). Nothing
     from a conversation a host origin's page wrote in, and nothing from its
     saved history, whose lines don't say whether the person or a button
-    wrote them. None when the chat isn't there."""
+    wrote them. ``host``: the caller found a host origin's page wrote there
+    (or is writing there now), as the stored mark may not say yet. None when
+    the chat isn't there."""
     path = db_path or episodic.DB_PATH
     if not path.exists():
         return None
@@ -76,7 +79,7 @@ def snapshot(
         ).fetchone()
     if chat is None:
         return None
-    if chat["host_wrote"]:
+    if host or chat["host_wrote"]:
         # Its title may come from what the page wrote: it reads as "another chat".
         return {"title": "", "ask": ""}
     ask = _cut(running) if running is not None and running.strip() else ""
