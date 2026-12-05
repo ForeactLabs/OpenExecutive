@@ -299,8 +299,11 @@ def _pages_block(person_id: int, words: str, *, mail: bool, db_path: Path | None
         pages = topics.shared_pages(pages)
     if not pages:
         return "THEIR PAGES: none yet.", False
-    own_titles = [f"{p['title']} ({p['kind']})" for p in pages[:TITLES_SHOWN] if not p["title_outside"]]
-    named_outside = [f"{p['title']} ({p['kind']})" for p in pages[:TITLES_SHOWN] if p["title_outside"]]
+    def kind(p: dict[str, Any]) -> str:
+        return "project, finished" if p.get("finished") else str(p["kind"])
+
+    own_titles = [f"{p['title']} ({kind(p)})" for p in pages[:TITLES_SHOWN] if not p["title_outside"]]
+    named_outside = [f"{p['title']} ({kind(p)})" for p in pages[:TITLES_SHOWN] if p["title_outside"]]
     parts = ["THEIR PAGES (titles): " + "; ".join(own_titles)]
     shown_outside = bool(named_outside)
     if named_outside:

@@ -70,6 +70,10 @@ YOU_TITLE = "You"
 PRIVATE_CLOSE_AT = 0.55
 
 
+# ``finished_session`` of a project the person marked finished on the page.
+FINISHED_BY_PERSON = "person"
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -131,7 +135,8 @@ def _make_tables(conn: sqlite3.Connection) -> None:
         "  private_session TEXT NOT NULL DEFAULT '',"
         # When a project was finished, dropped or shelved; '' while in play.
         "  finished_at TEXT NOT NULL DEFAULT '',"
-        # The chat that marked it finished ('' when the person did, on the page).
+        # The chat that marked it finished (FINISHED_BY_PERSON when the
+        # person did, on the page).
         "  finished_session TEXT NOT NULL DEFAULT '',"
         "  created_at TEXT NOT NULL,"
         "  updated_at TEXT NOT NULL"
@@ -265,7 +270,10 @@ def save_update(
             is_project = str(row["kind"]) == "project" if row is not None else kind == "project"
             if finished is not None and is_project:
                 was = bool(str(row["finished_at"] or "")) if row is not None else False
-                if was != finished:
+                # A project the person marked finished on the page stays
+                # finished until they put it back; a chat can't reopen it.
+                by_hand = row is not None and str(row["finished_session"] or "") == FINISHED_BY_PERSON
+                if was != finished and not (by_hand and not finished):
                     conn.execute(f"UPDATE {PAGES} SET finished_at = ?, finished_session = ? WHERE id = ?",  # noqa: S608
                                  (when if finished else "", str(session_id) if finished else "", page_id))
                     changed = True
@@ -538,8 +546,9 @@ def edit_page(page_id: int, *, person_id: int, title: str | None = None, stands:
         if finished is not None and str(row["kind"]) == "project":
             was = bool(str(row["finished_at"] or ""))
             if was != finished:
-                conn.execute(f"UPDATE {PAGES} SET finished_at = ?, finished_session = '' WHERE id = ?",  # noqa: S608
-                             (_now().isoformat() if finished else "", page_id))
+                conn.execute(f"UPDATE {PAGES} SET finished_at = ?, finished_session = ? WHERE id = ?",  # noqa: S608
+                             (_now().isoformat() if finished else "", FINISHED_BY_PERSON if finished else "",
+                              page_id))
         conn.commit()
         return True
     finally:
@@ -764,7 +773,8 @@ def render_page(page: dict[str, Any], *, outside_ok: bool = True) -> tuple[str, 
 
     # A title the look-back took from outside text is read with that text.
     named = "(named from something read, below)" if page["title_outside"] else page["title"]
-    own: list[str] = [f"Topic: {named} (updated {page['updated_at'][:10]})"]
+    state = "finished project, " if page.get("finished") else ""
+    own: list[str] = [f"Topic: {named} ({state}updated {page['updated_at'][:10]})"]
     outside: list[str] = []
     if page["stands"]:
         (outside if page["stands_outside"] else own).append(f"Where it stands: {page['stands']}")
