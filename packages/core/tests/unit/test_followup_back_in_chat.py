@@ -452,3 +452,47 @@ def test_a_retry_after_a_move_it_couldnt_make_still_doesnt_see_the_ask(db: Path,
     assert retry is not None
     assert runner._since_lines(retry, roster.emerson) == ""
     assert runner._since_lines(retry, roster.emerson, for_decision=True) == ""
+
+
+def test_a_post_in_chat_tells_its_listeners(
+    db: Path, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """"Notify me" from the app's chat: a deployment hears each message a
+    follow-up or reminder posts there, so it can let the person know."""
+    heard: list[runner.ChatPost] = []
+
+    async def listener(post: runner.ChatPost) -> None:
+        heard.append(post)
+
+    async def broken(post: runner.ChatPost) -> None:
+        raise RuntimeError("no phone today")
+
+    monkeypatch.setattr(runner, "_chat_post_listeners", [])
+    runner.on_posted_in_chat(broken)
+    runner.on_posted_in_chat(listener)
+    create_session("web-chat-7", "t", _iso(-timedelta(hours=1)), caller_person_id=roster.emerson.id, db_path=db)
+    result = asyncio.run(runner.post_in_chat(roster.emerson, "web-chat-7", "Storms moved up.", label="Reminder"))
+    assert result.ok
+    assert heard == [
+        runner.ChatPost(person_id=roster.emerson.id, session_id="web-chat-7", text="Storms moved up.", label="Reminder")
+    ]
+
+
+def test_a_post_that_goes_on_their_channel_instead_tells_no_listener(
+    db: Path, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    listener = AsyncMock()
+    monkeypatch.setattr(runner, "_chat_post_listeners", [listener])
+    create_session("web-old", "t", _iso(-timedelta(days=7)), db_path=db)
+    deliver = AsyncMock(return_value=SimpleNamespace(ok=True, detail="", channel="email"))
+    with patch.object(runner, "deliver_to_person", new=deliver):
+        asyncio.run(runner.post_in_chat(roster.owner, "web-old", "Pat wrote back."))
+    listener.assert_not_called()
+
+
+def test_the_chat_channel_says_it_notifies_and_needs_no_card() -> None:
+    from openexecutive.orchestrator.schedule_tools import SCHEDULE_FOLLOWUP_TOOL
+
+    words = SCHEDULE_FOLLOWUP_TOOL["input_schema"]["properties"]["channel"]["description"]
+    assert "notify me" in words
+    assert "never make a card just to notify them" in words

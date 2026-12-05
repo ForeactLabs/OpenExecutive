@@ -12,6 +12,7 @@ import asyncio
 import functools
 import logging
 import threading
+from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
@@ -3023,11 +3024,40 @@ def own_private_chat(person: Person, session_id: str, db_path: Any = None) -> bo
     return not shared_with(session_id, path)
 
 
+@dataclass(frozen=True)
+class ChatPost:
+    """A follow-up's or reminder's message, posted in its person's app chat."""
+
+    person_id: int | None
+    session_id: str
+    text: str
+    label: str
+
+
+_chat_post_listeners: list[Callable[[ChatPost], Awaitable[None]]] = []
+
+
+def on_posted_in_chat(listener: Callable[[ChatPost], Awaitable[None]]) -> None:
+    """Call ``listener`` each time ``post_in_chat`` posts a message in a
+    chat, so a deployment can let the person know it is there (a phone or
+    browser notification that opens the chat)."""
+    _chat_post_listeners.append(listener)
+
+
+async def _tell_listeners(post: ChatPost) -> None:
+    for listener in list(_chat_post_listeners):
+        try:
+            await listener(post)
+        except Exception:
+            logger.exception("scheduler: a listener failed on a message posted in a chat")
+
+
 async def post_in_chat(person: Person, session_id: str, text: str, *, label: str = "Follow-up") -> PrincipalDelivery:
     """Post a follow-up's or reminder's message in the app chat ``person``
     asked for it in,
     as the Executive's next message there (it shows as new until they open
-    the chat). When that chat is gone, isn't theirs any more or is now
+    the chat, and ``on_posted_in_chat`` listeners hear of it). When that chat
+    is gone, isn't theirs any more or is now
     shared with a teammate, it goes to them on their usual channel instead,
     so it is never lost and never seen by someone else."""
     from openexecutive.memory.episodic import _resolve_db_path
@@ -3044,6 +3074,7 @@ async def post_in_chat(person: Person, session_id: str, text: str, *, label: str
     await asyncio.to_thread(functools.partial(save_message, session_id, "assistant", text, db_path=path))
     # To the top of their chats, as any new message there is.
     await asyncio.to_thread(update_session_timestamp, session_id, path)
+    await _tell_listeners(ChatPost(person_id=person.id, session_id=session_id, text=text, label=label))
     return _sent("chat", session_id)
 
 

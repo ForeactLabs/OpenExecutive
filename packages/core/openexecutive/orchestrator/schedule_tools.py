@@ -506,8 +506,11 @@ SCHEDULE_FOLLOWUP_TOOL: dict[str, Any] = {
                 "description": (
                     "Channel to deliver via. 'chat' is back into this same chat in the app, "
                     "for the person asking here: use it when they asked in the app's chat to "
-                    "hear back here (\"tell me here\", \"ping me in chat\"), or named no "
-                    "channel. Use their email or chat app when they asked for that."
+                    "hear back here (\"tell me here\", \"ping me in chat\", \"notify me\", "
+                    "\"send me a notification\"), or named no channel. It shows there as a "
+                    "new message, with a notification on their phone or browser wherever "
+                    "the app sends them, so never make a card just to notify them. Use their "
+                    "email or chat app when they asked for that."
                 ),
             },
             "channel_ref": {
