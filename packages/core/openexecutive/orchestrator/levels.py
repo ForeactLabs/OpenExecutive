@@ -1153,6 +1153,10 @@ def hold_many(
             # held anywhere else they came from the model, and the card and
             # its tap would trust them.
             steps = [{k: v for k, v in s.items() if not str(k).startswith("_")} for s in steps]
+            # What the tool itself knows each call would act on (the page
+            # and the element a browser step's number names), so the card
+            # says it in words and its tap acts only there.
+            steps = [{**s, **extensions.held_keys(tool, s)} for s in steps]
     if mcp and not str(tool or "").strip():
         # Nothing anyone could approve (no tool named).
         return json.dumps({"error": "call_tool needs the tool's name: find it with search_tools first."})

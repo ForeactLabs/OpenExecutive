@@ -533,26 +533,26 @@ def test_the_teams_own_mail_is_not_even_checked(monkeypatch: pytest.MonkeyPatch,
         assert seen == []
 
 
-def test_a_turn_checks_only_so_many_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_every_read_that_fits_one_check_is_checked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A turn that looks at many pages (a long browser session) checks each
+    one: short reads never spend the budget, so none goes unchecked and the
+    turn's later steps don't wait for a check that was skipped (ForeAct
+    12-05: a Disney dining search held its 35th click on Balanced)."""
     _use(monkeypatch, outside_mode.OUTSIDERS)
     seen = _check_says(monkeypatch, content_scan.CLEAN)
+    reads = content_scan.checks_a_turn() + 10
 
-    async def go() -> str:
+    async def go() -> list[str]:
         state = oc.begin_turn(Session(caller_person_id=1), user_message="hi")
         try:
-            for i in range(content_scan.checks_a_turn()):
-                await oc.mark_read(oc.DOCUMENT, {}, f"page {i}")
+            notices = [await oc.mark_read(oc.DOCUMENT, {}, f"page {i}") for i in range(reads)]
             assert not oc.read_outside()
-            notice = await oc.mark_read(oc.DOCUMENT, {}, "one more")
-            assert oc.read_outside()
-            return notice
+            return notices
         finally:
             oc.end_turn(state)
 
-    # Past its budget a read goes unchecked and holds, like one too big to
-    # check: a pile of harmless reads is no way past the check.
-    assert asyncio.run(go()) == oc.UNCHECKED_NOTICE
-    assert len(seen) == content_scan.checks_a_turn()
+    assert asyncio.run(go()) == [""] * reads
+    assert len(seen) == reads
 
 
 def test_a_long_read_spends_a_check_for_each_piece(monkeypatch: pytest.MonkeyPatch) -> None:

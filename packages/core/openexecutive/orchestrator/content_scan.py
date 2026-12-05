@@ -35,11 +35,11 @@ it, so a long document is checked like a short one.
 
 Unchecked is not clean. A failed call, an answer it can't read, an
 attachment's files past their bounds (``MAX_MEDIA_BLOCKS`` /
-``MAX_MEDIA_CHARS``), or a turn past its budget of checks
+``MAX_MEDIA_CHARS``), or a long read past the turn's budget of pieces
 (``MAX_PER_TURN``, kept by the caller) is ``unchecked``: it holds nothing
 below Careful, and its result reaches the model behind a notice that it is
-data. Files too big to read whole, or reads past the turn's budget
-(``TOO_BIG``), are the exception, since padding or a pile of harmless reads is
+data. Files too big to read whole, or long reads past the turn's budget
+(``TOO_BIG``), are the exception, since padding or a pile of long reads is
 how content would dodge the check: Balanced holds it like a flag. The same content is checked once per process (``_CACHE``, by
 hash). Plain code around one model call; never raises.
 """
@@ -122,8 +122,10 @@ def without_server_notes(content: Any) -> Any:
 # bounded apart from its text: past either, the item counts as unchecked.
 MAX_MEDIA_BLOCKS = 5
 MAX_MEDIA_CHARS = 8_000_000
-# Reads one turn may check, besides the pieces of long ones; past what a
-# turn may check (``checks_a_turn``), a read holds like one too big to check.
+# Pieces of long reads one turn may check beyond as much text as a turn can
+# read; past what a turn may check (``checks_a_turn``), a long read holds like
+# one too big to check. A read that fits one check is always checked and
+# never counts (``outside_content._past_budget``).
 MAX_PER_TURN = 30
 _MAX_TOKENS = 200
 _CACHE_SIZE = 2000

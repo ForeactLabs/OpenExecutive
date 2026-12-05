@@ -294,7 +294,8 @@ class TurnOutside:
     # Reads waiting for their check (``mark_pending``, ``settle``): source and
     # content.
     pending: list[tuple[str, Any]] = field(default_factory=list)
-    # Checks made this turn, a long text's pieces each (``content_scan.checks_a_turn``).
+    # Pieces of long texts checked this turn (``content_scan.checks_a_turn``);
+    # a read that fits one check doesn't count (``_past_budget``).
     scans: int = 0
     # What the check flagged: source, categories and which item it was, in
     # words ("", or a mail's subject and sender) (``content_scan``, ``_flag``).
@@ -764,13 +765,8 @@ async def _check(state: TurnOutside, content: Any) -> Any:
     from openexecutive.orchestrator import content_scan
 
     state.outside_read = True
-    cost = content_scan.checks_for(content)
-    if state.scans + cost > content_scan.checks_a_turn():
-        # Past the budget a read goes unchecked, and it holds like content
-        # too big to check: otherwise the read after the budget is a way past.
-        state.unvetted = True
+    if _past_budget(state, content_scan.checks_for(content)):
         return content_scan.TOO_BIG
-    state.scans += cost
     return _noted(state, await _unvetted_on_error(state, content_scan.scan(content)))
 
 
@@ -779,12 +775,27 @@ async def _check_list(state: TurnOutside, entries: list[Any]) -> Any:
     from openexecutive.orchestrator import content_scan
 
     state.outside_read = True
-    cost = content_scan.checks_for("\n".join(content_scan._as_text(e) for e in entries))
+    if _past_budget(state, content_scan.checks_for("\n".join(content_scan._as_text(e) for e in entries))):
+        return content_scan.TOO_BIG
+    return _noted(state, await _unvetted_on_error(state, content_scan.scan_list(entries)))
+
+
+def _past_budget(state: TurnOutside, cost: int) -> bool:
+    """Whether a read of ``cost`` checks goes past the turn's budget, which
+    then marks the turn unvetted (it holds like content too big to check:
+    otherwise the long read after the budget is a way past). Only a long
+    text read in pieces counts: a read that fits one check is always
+    checked, so a turn that looks at many pages (a browser session) never
+    runs out and holds its later steps for a check it skipped."""
+    from openexecutive.orchestrator import content_scan
+
+    if cost <= 1:
+        return False
     if state.scans + cost > content_scan.checks_a_turn():
         state.unvetted = True
-        return content_scan.TOO_BIG
+        return True
     state.scans += cost
-    return _noted(state, await _unvetted_on_error(state, content_scan.scan_list(entries)))
+    return False
 
 
 async def _unvetted_on_error(state: TurnOutside, check: Any) -> Any:

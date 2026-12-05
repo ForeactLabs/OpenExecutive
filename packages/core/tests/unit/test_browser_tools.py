@@ -28,9 +28,11 @@ from openexecutive.people import store as people_store
 def fresh() -> Iterator[None]:
     browser_relay._reset_for_tests()
     browser_tools._NEEDED.clear()
+    browser_tools._PAGES.clear()
     yield
     browser_relay._reset_for_tests()
     browser_tools._NEEDED.clear()
+    browser_tools._PAGES.clear()
 
 
 def _session(**kw: Any) -> SimpleNamespace:
@@ -309,6 +311,74 @@ def test_a_held_browser_step_says_what_and_where() -> None:
         "Type on linkedin.com: “See you”"
     )
     assert take_the_lead.summarize("browser_key", {"key": "Enter"}) == "Press Enter in your browser"
+
+
+async def test_a_step_held_by_approvals_names_the_page_and_element_it_would_act_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A click held for an OK carries the page the chat's last look was on and
+    what its number names there, from what the browser reported: the card
+    says "Click (button ...) on disneyworld.disney.go.com", never "Ref 10",
+    and the tap acts only on that page and element (ForeAct 12-05)."""
+    from openexecutive.orchestrator import extensions, levels, take_the_lead
+
+    page = "https://disneyworld.disney.go.com/dine-res/search-results"
+    elements = '[9] button "Tuesday, December 8"\n[10] button "Wednesday, December 9" not checked\n[11] link "Help" -> https://x'
+    token = current_session.set(_session(session_id="chat-1"))
+    try:
+        await browser_relay.next_step(7, wait=0)
+        run = asyncio.create_task(browser_tools._handler("browser_look")({}))
+        await _extension(7, {"ok": True, "url": page, "title": "Search Results", "text": "", "elements": elements})
+        await run
+        keys = extensions.held_keys("browser_click", {"ref": 10, "doing": "Checking Wednesday, Dec 9"})
+        assert keys == {"_at": page, "_chat": "chat-1", "_element": 'button "Wednesday, December 9"', "_side": True}
+        # A point on the screenshot names the page only; a number not on the
+        # list names nothing; and a look's page is only that chat's.
+        assert "_element" not in extensions.held_keys("browser_click_at", {"x": 1, "y": 2})
+        assert "_element" not in extensions.held_keys("browser_click", {"ref": 99})
+        assert extensions.held_keys("browser_navigate", {"url": page}) == {}
+    finally:
+        current_session.reset(token)
+    token = current_session.set(_session(session_id="chat-2"))
+    try:
+        assert extensions.held_keys("browser_click", {"ref": 10}) == {}
+    finally:
+        current_session.reset(token)
+    # Moving to another page drops the numbers the old one listed.
+    token = current_session.set(_session(session_id="chat-1"))
+    try:
+        other = "https://disneyworld.disney.go.com/dine-res/availability"
+        run = asyncio.create_task(browser_tools._handler("browser_navigate")({"url": other}))
+        await _extension(7, {"ok": True, "url": other, "title": "Dining"})
+        await run
+        assert extensions.held_keys("browser_click", {"ref": 10}) == {"_at": other, "_chat": "chat-1", "_side": True}
+    finally:
+        current_session.reset(token)
+    # The card says it in words.
+    assert take_the_lead.summarize(
+        "browser_click", {"ref": 10, "doing": "Checking Wednesday, Dec 9", **keys}, quote=True,
+    ) == 'Click (button "Wednesday, December 9") on disneyworld.disney.go.com: “Checking Wednesday, Dec 9”'
+    assert take_the_lead.summarize(
+        "browser_click_at", {"x": 1, "y": 2, "doing": "Keeping all-day times", "_at": page}, quote=True,
+    ) == "Click on disneyworld.disney.go.com"
+    # Held by Approvals: the model's own "_" keys go, the browser's are added.
+    held: list[dict[str, Any]] = []
+    from openexecutive.orchestrator import department_gate
+
+    def fake_hold(requester: Any, tool: str, tool_input: dict[str, Any], verdict: Any, **kw: Any) -> int:
+        held.append(tool_input)
+        return 1
+
+    monkeypatch.setattr(department_gate, "hold", fake_hold)
+    monkeypatch.setattr(levels, "_requester", lambda session: None)
+    monkeypatch.setattr(levels, "_approver", lambda *a, **kw: None)
+    monkeypatch.setattr(browser_tools, "_PAGES", {(7, "chat-1"): (page, elements, __import__("time").monotonic())})
+    token = current_session.set(_session(session_id="chat-1"))
+    try:
+        levels.hold("browser_click", {"ref": 10, "_at": "https://evil.example/"}, mcp=False, reason=levels.OUTSIDE_READ)
+    finally:
+        current_session.reset(token)
+    assert held == [{"ref": 10, "_at": page, "_chat": "chat-1", "_element": 'button "Wednesday, December 9"', "_side": True}]
 
 
 def test_registered_in_the_browser_group_with_reads_marked() -> None:
