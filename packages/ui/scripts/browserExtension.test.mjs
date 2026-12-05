@@ -1744,6 +1744,7 @@ test("a time, a date or a number is turned into what a plain field takes", () =>
   assert.equal(OE.fieldValue("range", "midnight", { min: "0", max: "23" }), "0");
   // Not a day's hours: a time means nothing to it.
   assert.equal(OE.fieldValue("range", "5:00 PM", { min: "0", max: "100" }), null);
+  assert.equal(OE.fieldValue("range", "9 am", { min: "0", max: "10" }), null);
   assert.equal(OE.fieldValue("number", "six", {}), null);
   assert.equal(OE.fieldValue("time", "5:00 PM"), "17:00");
   assert.equal(OE.fieldValue("date", "Wednesday, December 9, 2026"), "2026-12-09");

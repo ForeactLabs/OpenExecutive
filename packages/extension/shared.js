@@ -536,7 +536,8 @@
       const mins = minutesOfDay(w);
       const lo = min == null || min === "" ? null : Number(min);
       const hi = max == null || max === "" ? null : Number(max);
-      if (mins != null && lo != null && hi != null && lo >= 0 && hi <= 24 && hi > lo) {
+      // Only a slider of the day's hours (6 to 24, 0 to 23): at least half a day wide.
+      if (mins != null && lo != null && hi != null && lo >= 0 && hi <= 24 && hi - lo >= 12) {
         // Midnight on a slider that runs to 24 is its top end, not its start.
         return String(mins === 0 && hi === 24 ? 24 : mins / 60);
       }
