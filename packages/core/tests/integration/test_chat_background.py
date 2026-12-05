@@ -183,6 +183,42 @@ def test_a_turn_past_the_running_ones_waits_its_turn(
         assert chat_route._queued_asks == {}
 
 
+def test_deleting_the_chat_a_turn_waits_for_calls_it_off(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A waiting turn can be called off: deleting the chat it is for (which
+    has no saved row yet) answers 204, and it never runs."""
+    from openexecutive.api.routes import sessions as sessions_route
+
+    app = FastAPI()
+    app.include_router(chat_route.router)
+    app.include_router(sessions_route.router)
+    with TestClient(app) as client:
+        release = client.portal.call(asyncio.Event)
+        seen = _executive(monkeypatch, release)
+        ids = [
+            client.post("/chat/background", json={"message": f"Go {i}."}).json()["session_id"]
+            for i in range(chat_route._BACKGROUND_TURNS_PER_CALLER)
+        ]
+        waiting = client.post("/chat/background", json={"message": "Never mind this one."}).json()["session_id"]
+        assert [sid for sid, _ in chat_route.queued_turns(None)] == [waiting]
+        assert client.delete(f"/sessions/{waiting}").status_code == 204
+        deadline = time.monotonic() + 5
+        while chat_route.queued_turns(None) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert chat_route.queued_turns(None) == []
+        client.portal.call(release.set)
+        for session_id in ids:
+            _wait_for_answer(session_id, temp_db)
+        deadline = time.monotonic() + 5
+        while chat_route._background_counts and time.monotonic() < deadline:
+            time.sleep(0.05)
+    assert seen.get("message") != "Never mind this one."
+    assert not session_store.load_messages(waiting, db_path=temp_db)
+    assert chat_route._background_counts == {}
+    assert chat_route._queued_tasks == {}
+
+
 def test_a_tap_on_a_card_runs_at_once_past_the_running_ones(
     temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -1081,9 +1081,20 @@ def _since(iso: str | None) -> datetime | None:
 
 
 @router.delete("/sessions/{session_id:session}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_session_route(session_id: str, request: Request) -> Response:
-    _require_session_access(request, session_id)
-    deleted = delete_session(session_id)
+async def delete_session_route(session_id: str, request: Request) -> Response:
+    caller = await asyncio.to_thread(_resolve_caller_person_id, request)
+    # A turn of theirs still waiting for this chat won't run: the chat is
+    # gone. On the event loop, where those turns' tasks live. A new chat it
+    # was for has no saved row yet; calling off their own turn is all the
+    # delete does in a chat they may not delete.
+    called_off = chat_route.cancel_queued(session_id, caller)
+    try:
+        await asyncio.to_thread(_require_session_access, request, session_id)
+    except HTTPException:
+        if not called_off:
+            raise
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    deleted = await asyncio.to_thread(delete_session, session_id) or called_off
     chat_route._last_asks.pop(session_id, None)
     # A chat whose row never persisted still counts: dropping its live state
     # is the delete the caller asked for.

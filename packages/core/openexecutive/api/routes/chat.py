@@ -2658,6 +2658,9 @@ _background_waiters: dict[str, collections.deque[asyncio.Future[None]]] = {}
 # chat's session id, the chat's name until it runs), for the Working now list
 # (``GET /sessions/working``).
 _queued_turns: dict[str, tuple[int | None, str, str]] = {}
+# The task of each waiting turn, by the same key: deleting the chat it is
+# for calls it off (``cancel_queued``).
+_queued_tasks: dict[str, asyncio.Task[None]] = {}
 # What each waiting turn was asked, by the same key: (caller key, words, the
 # chat it carries on in or None for a new chat) and its chat id, so the same
 # ask sent again while it waits is that turn rather than another.
@@ -2722,6 +2725,19 @@ def _release_background_slot(owner: str) -> None:
 # No limit on how many may wait: nothing asked for is turned away (the
 # owner's rule; the queue replaced the old "try again" refusal on purpose).
 # The same ask sent again while it waits joins the turn already waiting.
+
+
+def cancel_queued(session_id: str, person_id: int | None) -> bool:
+    """Call off this person's turns waiting in ``session_id`` (deleting the
+    chat they were for): True when one was. A turn already running is not
+    touched here."""
+    called_off = False
+    for key, (who, sid, _title) in list(_queued_turns.items()):
+        task = _queued_tasks.get(key)
+        if who == person_id and sid == session_id and task is not None and not task.done():
+            task.cancel()
+            called_off = True
+    return called_off
 
 
 def queued_turns(person_id: int | None) -> list[tuple[str, str]]:
@@ -2947,9 +2963,12 @@ async def start_background_turn(
         later() if response is None else _drain_background_turn(response.body_iterator, session_id, on_finished)
     )
     _background_tasks.add(task)
+    if queued:
+        _queued_tasks[queue_key] = task
 
     def _done(t: asyncio.Task[None]) -> None:
         _background_tasks.discard(t)
+        _queued_tasks.pop(queue_key, None)
         # A task cancelled before its first step never ran later()'s
         # finally: it is not waiting any more either.
         _queued_turns.pop(queue_key, None)
