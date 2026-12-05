@@ -350,9 +350,10 @@ def _stale(at: str, session_id: str | None = None) -> bool:
     if age > TALK_STALE_S:
         return True
     if age > TALK_ORPHAN_S and session_id:
-        from openexecutive.api.routes.chat import turn_running
+        from openexecutive.api.routes.chat import turn_running, turn_waiting
 
-        return not turn_running(session_id)
+        # Waiting its turn behind the caller's others is no lost run.
+        return not turn_running(session_id) and not turn_waiting(session_id)
     return False
 
 

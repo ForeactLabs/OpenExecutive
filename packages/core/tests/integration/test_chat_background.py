@@ -257,6 +257,104 @@ def test_a_tap_on_a_card_runs_at_once_past_the_running_ones(
         assert chat_route._background_counts == {}
 
 
+def test_a_line_typed_on_a_card_waits_its_turn_past_the_running_ones(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Card talk is the person typing: past the turns running it waits its
+    turn (``run_now=False``), and its card's working line is no lost run
+    meanwhile. It then runs and reports back."""
+    from datetime import UTC, datetime, timedelta
+
+    from openexecutive.alerts import card_talk
+
+    app = FastAPI()
+    app.include_router(chat_route.router)
+    done: list[bool] = []
+
+    @app.post("/say")
+    async def _say(request: Request) -> dict[str, str]:
+        sid = await chat_route.start_background_turn(
+            request, message="What did they say?", notes_text="What did they say?",
+            on_finished=done.append, run_now=False,
+        )
+        return {"session_id": sid}
+
+    with TestClient(app) as client:
+        release = client.portal.call(asyncio.Event)
+        _executive(monkeypatch, release)
+        ids = [
+            client.post("/chat/background", json={"message": f"Go {i}."}).json()["session_id"]
+            for i in range(chat_route._BACKGROUND_TURNS_PER_CALLER)
+        ]
+        said = client.post("/say").json()["session_id"]
+        assert [sid for sid, _ in chat_route.queued_turns(None)] == [said]
+        assert chat_route.turn_waiting(said) and not chat_route.turn_running(said)
+        a_while_ago = (datetime.now(UTC) - timedelta(seconds=card_talk.TALK_ORPHAN_S + 5)).isoformat()
+        assert not card_talk._stale(a_while_ago, said)
+        client.portal.call(release.set)
+        for session_id in [*ids, said]:
+            _wait_for_answer(session_id, temp_db)
+        deadline = time.monotonic() + 5
+        while (not done or chat_route._background_counts) and time.monotonic() < deadline:
+            time.sleep(0.05)
+    assert done == [True]
+    assert chat_route._background_counts == {}
+
+
+def test_the_same_words_alongside_another_chat_are_another_ask(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While waiting, the same words started alongside the same chat are one
+    ask; alongside another chat of theirs, or alongside a chat they may not
+    use (which carries nothing), they are a new chat each."""
+    import uuid
+
+    theirs = str(uuid.uuid4())
+    session_store.create_session(
+        theirs, "Theirs", "2026-12-05T10:00:00+00:00", caller_person_id=7, db_path=temp_db
+    )
+    app = FastAPI()
+    app.include_router(chat_route.router)
+    with TestClient(app) as client:
+        _executive(monkeypatch)
+        mine_a, mine_b = (
+            client.post("/chat/background", json={"message": f"Plan trip {n}."}).json()["session_id"] for n in "ab"
+        )
+        for sid in (mine_a, mine_b):
+            _wait_for_answer(sid, temp_db)
+        deadline = time.monotonic() + 5
+        while chat_route._background_counts and time.monotonic() < deadline:
+            time.sleep(0.05)
+        release = client.portal.call(asyncio.Event)
+        _executive(monkeypatch, release)
+        ids = [
+            client.post("/chat/background", json={"message": f"Go {i}."}).json()["session_id"]
+            for i in range(chat_route._BACKGROUND_TURNS_PER_CALLER)
+        ]
+
+        def ask(of: str) -> str:
+            resp = client.post("/chat/background", json={"message": "Book a hotel", "alongside_of": of})
+            assert resp.status_code == 202
+            return str(resp.json()["session_id"])
+
+        first = ask(mine_a)
+        assert ask(mine_a) == first
+        other = ask(mine_b)
+        assert other != first
+        # Not theirs to start alongside: carries nothing, so it is the plain
+        # new-chat ask, not one alongside that chat.
+        plain = client.post("/chat/background", json={"message": "Book a hotel"}).json()["session_id"]
+        assert ask(theirs) == plain
+        assert len(chat_route.queued_turns(None)) == 3
+        client.portal.call(release.set)
+        for session_id in [*ids, first, other, plain]:
+            _wait_for_answer(session_id, temp_db)
+        deadline = time.monotonic() + 5
+        while chat_route._background_counts and time.monotonic() < deadline:
+            time.sleep(0.05)
+    assert chat_route._background_counts == {}
+
+
 def test_a_burst_runs_the_cap_at_once_and_the_rest_after(
     temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -2740,6 +2740,12 @@ def cancel_queued(session_id: str, person_id: int | None) -> bool:
     return called_off
 
 
+def turn_waiting(session_id: str) -> bool:
+    """Whether a background turn for this chat waits for one of its
+    caller's to end, in this process (it has no turn running there yet)."""
+    return any(sid == session_id for _who, sid, _title in list(_queued_turns.values()))
+
+
 def queued_turns(person_id: int | None) -> list[tuple[str, str]]:
     """This person's background turns waiting for one of theirs to end:
     (session id, the chat's name until it runs), oldest first."""
@@ -2818,6 +2824,7 @@ async def start_background_turn(
     notes_text: str | None = None,
     notes_context: str = "",
     alongside_of: str | None = None,
+    run_now: bool | None = None,
 ) -> str:
     """Start a new chat for the caller of ``request`` and answer it on the
     server, to the end, or carry on in ``session_id`` when it is a chat the
@@ -2835,7 +2842,10 @@ async def start_background_turn(
     and ``notes_context`` what they were answering (``Session.notes_context``).
     ``alongside_of``: a chat of the caller's still working, which the new
     chat was started alongside (``memory.chat_alongside``); ignored when the
-    caller may not write in it, or when this carries on in a chat."""
+    caller may not write in it, or when this carries on in a chat.
+    ``run_now``: start at once past the turns running; by default a tap
+    that passes ``on_finished`` does, and anything the person typed waits
+    its turn like any other."""
     caller_person_id = _resolve_caller_person_id(request)
     owner = _stop_owner_key(request, caller_person_id)
     # Claim a slot before the first await: the pre-stream work below takes
@@ -2844,7 +2854,8 @@ async def start_background_turn(
     # A tap on a card or a Home offer (``on_finished``) runs at once: what
     # it shows ("working", an approval "running") and its own timer for a
     # lost run start now, so it must not wait behind other turns.
-    held = {"slot": _take_background_slot(owner, now=on_finished is not None)}
+    now = run_now if run_now is not None else on_finished is not None
+    held = {"slot": _take_background_slot(owner, now=now)}
     queued = not held["slot"]
     # The id returned must be the one the turn uses, so it is settled here:
     # the caller's own chat (or one shared with them) as asked, else a fresh
@@ -2926,7 +2937,7 @@ async def start_background_turn(
     ask_key = (
         owner,
         message,
-        turn_id if carries_on else (f"alongside:{alongside_of}" if alongside_of else None),
+        turn_id if carries_on else (f"alongside:{alongside[0]}" if alongside else None),
     )
     if queued and on_finished is None:
         # The same ask sent again while it still waits (a retried request, a
