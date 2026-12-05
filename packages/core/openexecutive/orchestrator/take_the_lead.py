@@ -3655,9 +3655,13 @@ _FAILED_WHY: tuple[tuple[re.Pattern[str], str], ...] = tuple(
 
 # A failed result that may still have gone through (it timed out, or the
 # gateway's own "did not answer within ... It may still have run",
-# ``"timed_out": true``): never "try again", or a retry could do it twice.
+# ``"timed_out": true``, a server error or a dropped connection, which can
+# come back after the app applied it): never "try again", or a retry could
+# do it twice.
 _MAYBE_WENT_RE = re.compile(
-    r"time[sd]?[\s_-]?out|did not answer|may still have run|may not have gone", re.IGNORECASE,
+    r"time[sd]?[\s_-]?out|did not answer|may still have run|may not have gone|\b5\d\d\b|disconnect"
+    r"|connection (?:reset|closed|aborted)|unavailable|backend error",
+    re.IGNORECASE,
 )
 
 

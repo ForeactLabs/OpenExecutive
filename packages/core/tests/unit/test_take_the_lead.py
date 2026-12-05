@@ -889,6 +889,9 @@ def test_a_card_for_several_whose_call_broke_says_it_may_have_gone() -> None:
     json.dumps({"error": "0 of 2 went through, then step 1 didn't: Server disconnected", "done": 0, "of": 2,
                 "raised": True}),
     "Error: It did run, but its result was withheld.",
+    "Error: <HttpError 500 Backend Error>",
+    "Error: 503 Service Unavailable",
+    "Error: Server disconnected without sending a response",
 ])
 def test_a_step_that_may_have_gone_closes_as_failed(
     client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch, result: str
