@@ -1014,9 +1014,9 @@ def chat_read_outside(session_id: str | None, *, db_path: Path | None = None) ->
         return True
 
 
-# The code of the last workbench job that worked, per turn (audit turn id),
-# for the skill that turn keeps. Bounded, oldest out first.
-_JOBS: dict[str, str] = {}
+# The code of each workbench job that worked, per turn (audit turn id), for
+# the skill that turn keeps. Bounded, oldest out first.
+_JOBS: dict[str, list[str]] = {}
 _JOBS_REMEMBERED = 256
 _JOBS_LOCK = threading.Lock()
 JOB_TOOL = "run_python_job"
@@ -1036,10 +1036,11 @@ def note_job(code: str) -> None:
         if _SECRET.search(_NOT_SECRET.sub(" ", code)) or _CODE_SECRET.search(code):
             return
         with _JOBS_LOCK:
-            _JOBS.pop(turn, None)
-            while len(_JOBS) >= _JOBS_REMEMBERED:
-                _JOBS.pop(next(iter(_JOBS)))
-            _JOBS[turn] = code
+            if turn not in _JOBS:
+                while len(_JOBS) >= _JOBS_REMEMBERED:
+                    _JOBS.pop(next(iter(_JOBS)))
+                _JOBS[turn] = []
+            _JOBS[turn].append(code)
     except Exception:
         logger.debug("learned_skills: job not noted", exc_info=True)
 
@@ -1051,7 +1052,10 @@ def _job_this_turn() -> str:
     if not turn:
         return ""
     with _JOBS_LOCK:
-        return _JOBS.pop(turn, "")
+        worked = _JOBS.pop(turn, [])
+    # One job that did the work: kept. Two or more that worked may each do
+    # only part of it (one writes a file the next reads), so none is kept.
+    return worked[0] if len(set(worked)) == 1 else ""
 
 
 def keep_turn_skills(calls: list[tuple[str, str]] | None, *, session: Any, person_id: int | None,

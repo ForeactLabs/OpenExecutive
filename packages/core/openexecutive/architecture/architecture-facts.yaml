@@ -6095,9 +6095,10 @@ chat:
     The job that worked: workflows.python_job notes the code of each job that
     worked on the turn (note_job, keyed by audit turn id, written code only,
     never a kept Custom tool, never on a turn that read outside text, not
-    over MAX_JOB_CHARS or with a secret); keep_turn_skills stores the last
-    one in the skill's job column when the turn ran a job and kept exactly
-    one skill, never on a from_outside skill. An update without a job keeps
+    over MAX_JOB_CHARS or with a secret, prose- or code-shaped); keep_turn_skills
+    stores it in the skill's job column when exactly one job worked on the
+    turn (two may each do part) and it kept exactly one skill, never on a
+    from_outside skill. An update without a job keeps
     the old one. open_skill returns it as "job", so the next time the same
     code runs instead of being written again (a workbench job like any
     other, same Approvals level). The Memory page shows it under "The job

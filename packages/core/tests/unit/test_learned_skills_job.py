@@ -62,8 +62,7 @@ def _keep(calls: list[tuple[str, str]], **kw: Any) -> list[int]:
 
 def test_the_job_that_worked_is_kept_with_the_skill_and_given_back_on_open() -> None:
     with set_turn(session_id="s1", turn_id="t1"):
-        ls.note_job("print('first try')")
-        ls.note_job(CODE)  # the last one that worked
+        ls.note_job(CODE)  # the one job that worked (a failed try is never noted)
         [sid] = _keep([("read_file", "x"), (ls.JOB_TOOL, "{}"), _noted()])
     skill = ls.get_skill(sid, person_id=1)
     assert skill is not None and skill["job"] == CODE
@@ -162,3 +161,11 @@ def test_a_skill_once_from_outside_never_holds_a_job() -> None:
     skill = ls.get_skill(sid, person_id=1)
     assert skill is not None and skill["from_outside"] and skill["job"] == ""
     assert "workbench job" not in ls.render_skill(skill)
+
+
+def test_two_jobs_that_each_did_part_keep_none() -> None:
+    with set_turn(session_id="s1", turn_id="t1"):
+        ls.note_job("rows = 1\nopen('totals.json', 'w').write(str(rows))")
+        ls.note_job(CODE)
+        [sid] = _keep([("read_file", "x"), (ls.JOB_TOOL, "{}"), (ls.JOB_TOOL, "{}"), _noted()])
+    assert ls.get_skill(sid, person_id=1)["job"] == ""  # type: ignore[index]
