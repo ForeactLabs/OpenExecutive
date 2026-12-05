@@ -9,6 +9,69 @@ From 0.3.0 on, entries are written by release-please from the titles of the
 merged pull requests (`feat` → Added, `fix` → Fixed). The open release PR holds
 the next entry; edit it there before merging if a line needs rewording.
 
+## [0.8.3](https://github.com/ForeactLabs/OpenExecutive/compare/v0.8.2...v0.8.3) (2026-12-05)
+
+
+### Added
+
+* **artifacts:** share a document with a teammate ([#1208](https://github.com/ForeactLabs/OpenExecutive/issues/1208)) ([70fc5e0](https://github.com/ForeactLabs/OpenExecutive/commit/70fc5e0c13a6fb38301686cbbdcf776f7790ce0d))
+* **browser:** leave a chat's hand-over in the background, open it on request ([#1183](https://github.com/ForeactLabs/OpenExecutive/issues/1183)) ([9255fea](https://github.com/ForeactLabs/OpenExecutive/commit/9255fead7149f1ce8e79c6d199432142ba195359))
+* **browser:** let a follow-up someone set for themselves use their browser ([#1213](https://github.com/ForeactLabs/OpenExecutive/issues/1213)) ([48a6da8](https://github.com/ForeactLabs/OpenExecutive/commit/48a6da80e2b8a97b54ef1407f851625d8f150fa6))
+* **browser:** let the sign-in form pick from a page's account list ([#1218](https://github.com/ForeactLabs/OpenExecutive/issues/1218)) ([aca7647](https://github.com/ForeactLabs/OpenExecutive/commit/aca76472957de0046e6f51acc8e66be3749381d6))
+* **browser:** sign-in form for a hand-over in their own browser, email-first pages ([#1182](https://github.com/ForeactLabs/OpenExecutive/issues/1182)) ([3004749](https://github.com/ForeactLabs/OpenExecutive/commit/30047494c9192256dd0bcbd90f3c98e841d266e7))
+* **chat:** cross out only a fact a second look corrected ([#1220](https://github.com/ForeactLabs/OpenExecutive/issues/1220)) ([7f2036c](https://github.com/ForeactLabs/OpenExecutive/commit/7f2036c67d45f97c923f8541f12d7fd674ee647c))
+* **chat:** mark what a second look changed in a reply ([#1211](https://github.com/ForeactLabs/OpenExecutive/issues/1211)) ([8b34373](https://github.com/ForeactLabs/OpenExecutive/commit/8b34373c8b4180ac197bce5d80930c784411842f))
+* **chat:** start work alongside a busy chat and list what is working now ([#1204](https://github.com/ForeactLabs/OpenExecutive/issues/1204)) ([13cdeb9](https://github.com/ForeactLabs/OpenExecutive/commit/13cdeb934d8f61117285f824253ddc05e0ce62cf))
+* **memory:** check memory first with one recall step, matched by meaning ([#1216](https://github.com/ForeactLabs/OpenExecutive/issues/1216)) ([f6402cd](https://github.com/ForeactLabs/OpenExecutive/commit/f6402cde5c541f99087fb64aa5b9f93b32b73296))
+* **memory:** keep and fix learned skills when looking back at a chat ([#1192](https://github.com/ForeactLabs/OpenExecutive/issues/1192)) ([20a3ec0](https://github.com/ForeactLabs/OpenExecutive/commit/20a3ec040536007df23a01183333df4699fed204))
+* **memory:** keep how a website was used with a learned skill ([#1214](https://github.com/ForeactLabs/OpenExecutive/issues/1214)) ([b80cd50](https://github.com/ForeactLabs/OpenExecutive/commit/b80cd50ed455f4ed273d8f2fe09905bebd6609b2))
+* **memory:** keep how the Executive did a job as a learned skill ([#1176](https://github.com/ForeactLabs/OpenExecutive/issues/1176)) ([a390361](https://github.com/ForeactLabs/OpenExecutive/commit/a390361ca693690299b566b32c5e0ef4dea00be9))
+* **memory:** keep the workbench job that worked with its skill ([#1196](https://github.com/ForeactLabs/OpenExecutive/issues/1196)) ([7683d32](https://github.com/ForeactLabs/OpenExecutive/commit/7683d32fd7a4ecd9118634eb8e1e4c35f3b0d358))
+* **memory:** keep topic pages of what is known and what was done ([#1219](https://github.com/ForeactLabs/OpenExecutive/issues/1219)) ([c36faa4](https://github.com/ForeactLabs/OpenExecutive/commit/c36faa4af9779206274b0321e60064eff42e6536))
+* **memory:** set aside a learned skill that keeps leading to misses ([#1193](https://github.com/ForeactLabs/OpenExecutive/issues/1193)) ([cb15cef](https://github.com/ForeactLabs/OpenExecutive/commit/cb15cefd2cbd3cc2ed7388e74b1f739fa1120a3c))
+* **providers:** offer Qwen, Kimi, GLM, MiniMax and Mistral models ([#1177](https://github.com/ForeactLabs/OpenExecutive/issues/1177)) ([c1b4678](https://github.com/ForeactLabs/OpenExecutive/commit/c1b46782b7590f11ba42da7fbde750936578e4ef))
+* **scheduler:** let a deployment hear of follow-ups posted in a chat ([#1215](https://github.com/ForeactLabs/OpenExecutive/issues/1215)) ([d2d3f1a](https://github.com/ForeactLabs/OpenExecutive/commit/d2d3f1ac7f7ebc2298e3d9d6b3c61b96e46cf1fe))
+* **texts:** make a waiting text's card work like an email draft ([#1170](https://github.com/ForeactLabs/OpenExecutive/issues/1170)) ([5ff4533](https://github.com/ForeactLabs/OpenExecutive/commit/5ff45331c28f9fc2d5dfaf4ebed093870c9e8ee5))
+* **ui:** drop the Getting better numbers and Now gets right from Learning ([#1206](https://github.com/ForeactLabs/OpenExecutive/issues/1206)) ([178cd9a](https://github.com/ForeactLabs/OpenExecutive/commit/178cd9ac74d06e4982b1f37282835a20ea48169f))
+* **ui:** fold the Memory page's lists to one line each ([#1190](https://github.com/ForeactLabs/OpenExecutive/issues/1190)) ([0629465](https://github.com/ForeactLabs/OpenExecutive/commit/06294656f2313fd29f702d4af035fbdd07dbdd45))
+* **ui:** pulse the working mark the way a voice does while it talks ([#1209](https://github.com/ForeactLabs/OpenExecutive/issues/1209)) ([470c94d](https://github.com/ForeactLabs/OpenExecutive/commit/470c94df481c739a6b1b7b21a8f29d3b1192248e))
+* **ui:** ripple the working mark's seats round the ring ([#1210](https://github.com/ForeactLabs/OpenExecutive/issues/1210)) ([1e102f8](https://github.com/ForeactLabs/OpenExecutive/commit/1e102f80613f6c0317ff7b1bb020e42ebd289b9c))
+* **ui:** show the work folder as a tab of Documents ([#1189](https://github.com/ForeactLabs/OpenExecutive/issues/1189)) ([0265348](https://github.com/ForeactLabs/OpenExecutive/commit/02653483f38e6b5925ab6130d0d1100232bce4fc))
+* **workflows:** run Python jobs in workflows and background work, with a work folder ([#1180](https://github.com/ForeactLabs/OpenExecutive/issues/1180)) ([1f246d1](https://github.com/ForeactLabs/OpenExecutive/commit/1f246d100adf81257cc4b34b62edc7bd8f184789))
+
+
+### Fixed
+
+* **alerts:** keep a workflow's repeated message on one card ([#1178](https://github.com/ForeactLabs/OpenExecutive/issues/1178)) ([d9e0d5c](https://github.com/ForeactLabs/OpenExecutive/commit/d9e0d5c3cef7317146924dc307813a05adf17b0a))
+* **approvals:** keep a card whose step went nowhere and let text-me reach the person ([#1201](https://github.com/ForeactLabs/OpenExecutive/issues/1201)) ([3f05dd2](https://github.com/ForeactLabs/OpenExecutive/commit/3f05dd2f34a98a4c833cac8ba59c2b3d27056aff))
+* **briefing:** ask about a past-due note once, as a question to the reader ([#1179](https://github.com/ForeactLabs/OpenExecutive/issues/1179)) ([faee312](https://github.com/ForeactLabs/OpenExecutive/commit/faee312b03feb60ee996211037f57edaa3b15b13))
+* **briefing:** rest a turned-down kind for a week and keep two kinds on offer ([#1181](https://github.com/ForeactLabs/OpenExecutive/issues/1181)) ([3e3e52a](https://github.com/ForeactLabs/OpenExecutive/commit/3e3e52a5176faeb26f24279c34d669f8d0ec7cfc))
+* **briefing:** run the take-on pass again when it got no list back ([#1199](https://github.com/ForeactLabs/OpenExecutive/issues/1199)) ([30b7abd](https://github.com/ForeactLabs/OpenExecutive/commit/30b7abd51f2a2e62b41f0e3bdcad0d7991366989))
+* **briefing:** stop building the Home header nobody sees ([#1188](https://github.com/ForeactLabs/OpenExecutive/issues/1188)) ([225c3bb](https://github.com/ForeactLabs/OpenExecutive/commit/225c3bbb821d3ada0d1bfd96375d23532cf59392))
+* **browser:** close the tabs a workflow run or chat opened once it is done ([#1187](https://github.com/ForeactLabs/OpenExecutive/issues/1187)) ([fb5b0e2](https://github.com/ForeactLabs/OpenExecutive/commit/fb5b0e209da923ff734e6f33531464780d7c93fc))
+* **browser:** read and sign in on boxes inside a page's embedded frames ([#1191](https://github.com/ForeactLabs/OpenExecutive/issues/1191)) ([db1ed72](https://github.com/ForeactLabs/OpenExecutive/commit/db1ed727721a6a359ed3b67c6f36d9fc409a2fc2))
+* **browser:** read pages with SVG icons, which failed every look ([#1205](https://github.com/ForeactLabs/OpenExecutive/issues/1205)) ([3ff9e0a](https://github.com/ForeactLabs/OpenExecutive/commit/3ff9e0ace7d2866d8f9b49a0913410fbab609ef6))
+* **chat:** keep the answer on screen until its rewrite starts ([#1184](https://github.com/ForeactLabs/OpenExecutive/issues/1184)) ([8f95d89](https://github.com/ForeactLabs/OpenExecutive/commit/8f95d8907f7d946efa03aa32f5a999248b83a7d2))
+* **extension:** find sign-in boxes inside page components ([#1174](https://github.com/ForeactLabs/OpenExecutive/issues/1174)) ([798a6e0](https://github.com/ForeactLabs/OpenExecutive/commit/798a6e0df4ed73a833f594bafefac4380b6ca7ad))
+* **integrations:** don't answer people who aren't on the team in chats and texts ([#1207](https://github.com/ForeactLabs/OpenExecutive/issues/1207)) ([e622400](https://github.com/ForeactLabs/OpenExecutive/commit/e6224006f4a5b91752d500afcbf7ac03785357eb))
+* **memory:** hide only the parts of a topic page that came from mail ([#1224](https://github.com/ForeactLabs/OpenExecutive/issues/1224)) ([e424d94](https://github.com/ForeactLabs/OpenExecutive/commit/e424d944744945ac0e021c28f222ef30c1f07ab6))
+* **memory:** keep a learned skill by default after a finished multi-step job ([#1217](https://github.com/ForeactLabs/OpenExecutive/issues/1217)) ([ba8a572](https://github.com/ForeactLabs/OpenExecutive/commit/ba8a5726ab777c794fc0209d956fc4400cf39d66))
+* **memory:** keep a skill's website part and update the skill when a job is done again ([#1222](https://github.com/ForeactLabs/OpenExecutive/issues/1222)) ([c987419](https://github.com/ForeactLabs/OpenExecutive/commit/c9874195e3ae5551fa9a9dffd3d76f7fa1176780))
+* **memory:** keep an initiative from someone's own chat to them until they share it ([#1145](https://github.com/ForeactLabs/OpenExecutive/issues/1145)) ([0f2a408](https://github.com/ForeactLabs/OpenExecutive/commit/0f2a40881f650ab2d407de108d485cb2ec0665ab))
+* **orchestrator:** check claims of calls and earlier work, and the retry ([#1200](https://github.com/ForeactLabs/OpenExecutive/issues/1200)) ([76f2c8f](https://github.com/ForeactLabs/OpenExecutive/commit/76f2c8f7905a8f192e27ef8b9db9ca55f6297580))
+* **orchestrator:** check every short read and name what a held browser click acts on ([#1212](https://github.com/ForeactLabs/OpenExecutive/issues/1212)) ([2e9d33f](https://github.com/ForeactLabs/OpenExecutive/commit/2e9d33fe21986cf8fec2252b71d029803f758be8))
+* **orchestrator:** check how-to notes and the look-back's replies as our own words ([#1226](https://github.com/ForeactLabs/OpenExecutive/issues/1226)) ([d4ae0e6](https://github.com/ForeactLabs/OpenExecutive/commit/d4ae0e6088f06bbb0c8d4dafe80997ac34b0bc49))
+* **orchestrator:** keep pressing a picker without ending the turn ([#1221](https://github.com/ForeactLabs/OpenExecutive/issues/1221)) ([0bafb79](https://github.com/ForeactLabs/OpenExecutive/commit/0bafb79ca70547978f09937caece0494a84c33d2))
+* **orchestrator:** let a plain Approve on an In training card allow its kind ([#1195](https://github.com/ForeactLabs/OpenExecutive/issues/1195)) ([5cf494e](https://github.com/ForeactLabs/OpenExecutive/commit/5cf494e329b6a3a3e88c57848108402556895d71))
+* **orchestrator:** let anyone on the team look up briefing items wherever they ask ([#1194](https://github.com/ForeactLabs/OpenExecutive/issues/1194)) ([ac731e3](https://github.com/ForeactLabs/OpenExecutive/commit/ac731e3ac9df4c7e6efcaf58ad890d746c9a49b5))
+* **persona:** keep to everyday words, never the system's ([#1172](https://github.com/ForeactLabs/OpenExecutive/issues/1172)) ([aa40554](https://github.com/ForeactLabs/OpenExecutive/commit/aa405548135759290135bfe3c4e2093e6171772a))
+* **scheduler:** keep hourly follow-ups going and answer in the chat they came from ([#1203](https://github.com/ForeactLabs/OpenExecutive/issues/1203)) ([927e720](https://github.com/ForeactLabs/OpenExecutive/commit/927e72057f5480621e97ff15032e90eff5571b66))
+* **ui:** open the Tasks page on Mine ([#1202](https://github.com/ForeactLabs/OpenExecutive/issues/1202)) ([f70bf05](https://github.com/ForeactLabs/OpenExecutive/commit/f70bf0526be80d1f06849c9802b23806b74c6706))
+* **ui:** put dictated words in the box as soon as the mic stops ([#1185](https://github.com/ForeactLabs/OpenExecutive/issues/1185)) ([e3d3766](https://github.com/ForeactLabs/OpenExecutive/commit/e3d376634f7c382255abb0dd78b4c2354a262bca))
+* **ui:** say Open Executive uses AI under the chat box ([#1225](https://github.com/ForeactLabs/OpenExecutive/issues/1225)) ([e2e3bf1](https://github.com/ForeactLabs/OpenExecutive/commit/e2e3bf1ba4eea7f6567c6b403ae117fc68496ba1))
+* **workflows:** show the principal their own brief on the Documents page ([#1175](https://github.com/ForeactLabs/OpenExecutive/issues/1175)) ([751aff4](https://github.com/ForeactLabs/OpenExecutive/commit/751aff493ca7b268edeeb36b3cfdd6e247be95ae))
+* **workflows:** stop calling an alert the last look already flagged new ([#1198](https://github.com/ForeactLabs/OpenExecutive/issues/1198)) ([63de43a](https://github.com/ForeactLabs/OpenExecutive/commit/63de43af183d0085b7a97b5de4ec512de130869c))
+
 ## [0.8.2](https://github.com/ForeactLabs/OpenExecutive/compare/v0.8.1...v0.8.2) (2026-12-03)
 
 
