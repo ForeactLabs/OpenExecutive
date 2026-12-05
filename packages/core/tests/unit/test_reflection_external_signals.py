@@ -216,3 +216,26 @@ def test_last_look_is_when_the_last_run_finished(monkeypatch) -> None:
     assert executive_reflection._last_look_at() == "2026-12-05T09:32:00+00:00"
     monkeypatch.setattr(persistence, "list_runs", lambda **_: [])
     assert executive_reflection._last_look() is None
+
+
+def test_wake_lists_cards_from_the_last_looks_run_and_marks_them(monkeypatch) -> None:
+    """A card another source raised while the last look ran stays on the
+    wake's list (that look never read it), marked so the look's own isn't
+    called new."""
+    from types import SimpleNamespace
+
+    from openexecutive.alerts import lifecycle, models
+    from openexecutive.workflows import executive_reflection
+
+    cards = [
+        SimpleNamespace(id=39, headline="Before", created_at="2026-12-05T09:00:00+00:00"),
+        SimpleNamespace(id=40, headline="Mail landed mid-run", created_at="2026-12-05T09:31:00+00:00"),
+        SimpleNamespace(id=41, headline="After", created_at="2026-12-05T09:40:00+00:00"),
+    ]
+    monkeypatch.setattr(lifecycle, "list_live_alerts", lambda limit=50: cards)
+    monkeypatch.setattr(models, "is_private_alert", lambda a: False)
+    look = ("2026-12-05T09:30:00+00:00", "2026-12-05T09:32:00+00:00")
+    lines, _ = executive_reflection._new_cards_since(look[0], look)
+    assert [line.split("]")[0] for line in lines] == ["- [40", "- [41"]
+    assert "came in while your last look ran" in lines[0]
+    assert "came in while" not in lines[1]
