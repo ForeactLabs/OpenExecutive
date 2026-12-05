@@ -1831,7 +1831,9 @@ test("a plain field's value is checked against its min and max", () => {
   const tenPast = OE.nativeSetValue("number", "5:10 PM", { min: "6", max: "24", step: "0.25" });
   assert.equal(tenPast.value, "17.25");
   assert.match(tenPast.note, /steps of 0.25/);
-  assert.equal(OE.nativeSetValue("number", "5:10 PM", { min: "6", max: "24" }).value, "17");
+  assert.equal(OE.nativeSetValue("number", "5:10 PM", { min: "6", max: "24", step: "1" }).value, "17");
+  // A number box with no step of its own takes the amount as asked.
+  assert.equal(OE.nativeSetValue("number", "49.99", {}).value, "49.99");
   assert.equal(OE.nativeSetValue("range", "5:30 PM", { min: "6", max: "24", step: "0.5" }).note, undefined);
   assert.equal(OE.nativeSetValue("range", "17.3", { min: "6", max: "24", step: "any" }).value, "17.3");
   // Snapped to a step: within one step is landed, "any" means exactly.
@@ -1856,6 +1858,8 @@ test("the page sets sliders, dates and times through the shared helpers", () => 
   assert.ok(content.includes("OE.nativeSetValue(type, wanted,"));
   assert.ok(content.includes('OE.landedOn(value, el.value, el.getAttribute("step"))'));
   assert.ok(content.includes("await OE.pressToward({"));
+  // An hours slider whose text is just its number still takes a time.
+  assert.ok(content.includes('shown && !/^-?\\d+(\\.\\d+)?$/.test(shown.trim()) ? null : OE.fieldValue("range", wanted, { min, max })'));
   assert.ok(content.includes('el.readOnly || el.getAttribute("aria-readonly") === "true"'));
   // What a slider reads goes through readingOf, which never reads a sensitive field.
   assert.ok(content.includes('if (!el || el === document.body || OE.sensitiveField(attrs(el))) return "";'));
@@ -1921,6 +1925,14 @@ test("a slider that reaches its end before the value says it stopped there", asy
   assert.equal(r.ok, false);
   assert.match(r.error, /its end/);
   assert.equal(s.value, 22);
+});
+
+test("a slider already at its end says so on the first press", async () => {
+  const s = fakeSlider({ value: 10, max: 10 });
+  const read = () => ({ ...s.read(), min: "0", max: "10" });
+  const r = await OE.pressToward({ read, press: s.press, settle: noWait, wanted: "12" });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /its end/);
 });
 
 test("a slider stops pressing at its time and at its most presses", async () => {

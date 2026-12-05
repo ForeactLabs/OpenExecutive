@@ -852,7 +852,8 @@
       const min = el.getAttribute("aria-valuemin");
       const max = el.getAttribute("aria-valuemax");
       // A slider with only a number (6 to 24) given a time: its hours.
-      const asNumber = el.getAttribute("aria-valuetext") ? null : OE.fieldValue("range", wanted, { min, max });
+      const shown = el.getAttribute("aria-valuetext");
+      const asNumber = shown && !/^-?\d+(\.\d+)?$/.test(shown.trim()) ? null : OE.fieldValue("range", wanted, { min, max });
       const keyDown = (key) => {
         const opts = { key, code: key, bubbles: true, cancelable: true, composed: true };
         el.dispatchEvent(new KeyboardEvent("keydown", opts));

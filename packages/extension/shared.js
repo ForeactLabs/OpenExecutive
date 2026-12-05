@@ -659,7 +659,9 @@
   function nativeSetValue(type, wanted, { min = null, max = null, step = null, year = null, today = new Date() } = {}) {
     let value = fieldValue(type, wanted, { min, max, year, today });
     let note = "";
-    if (value != null && (type === "range" || type === "number") && step !== "any") {
+    // A number box with no step of its own is left as asked (49.99); a slider always snaps.
+    const stepped = type === "range" || (type === "number" && step != null && step !== "");
+    if (value != null && stepped && step !== "any") {
       // The nearest value its step allows (5:10 PM on an hours box in
       // quarter hours is 17.25), never a long decimal it would refuse.
       const by = Number(step) > 0 ? Number(step) : 1;
@@ -736,7 +738,8 @@
         await settle();
       }
       const after = read();
-      if (key(after) === key(now) && i > 0) {
+      const atEnd = (way > 0 ? now.max : now.min) != null && Number(now.number) === Number(way > 0 ? now.max : now.min);
+      if (key(after) === key(now) && (i > 0 || atEnd)) {
         // It moved before and now won't: it's at its end.
         return { ok: false, error: `It stops at ${JSON.stringify(reads)}, its end; it doesn't go to ${asked}.` };
       }
