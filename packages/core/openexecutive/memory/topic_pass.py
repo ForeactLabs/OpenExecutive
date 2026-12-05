@@ -165,13 +165,15 @@ def _did_something(row: sqlite3.Row) -> bool:
 def _carries(text: str, quote: str) -> bool:
     """Whether ``quote`` (normalised) is long enough and holds the line's
     numbers and names, so it backs ``text`` rather than just appearing in the
-    message. The line's first word is a label ("Home:") and isn't checked."""
+    message. A label before a colon ("Home:") isn't checked; every other
+    word is."""
     if len(quote.split()) < _QUOTE_MIN_WORDS or not _numbers(text) <= _numbers(quote):
         return False
     # Every word of the line that says something (past its label) is in the
     # quote, give or take an ending ("moving" for "moved"), so a short "yes
     # go ahead" never backs a line it doesn't say.
-    words = [w.casefold() for w in re.findall(r"[^\W\d_][\w'-]*", text)[1:]]
+    body = re.sub(r"^\s*[^:]{1,30}:", "", text, count=1)
+    words = [w.casefold() for w in re.findall(r"[^\W\d_][\w'-]*", body)]
     have = {w[:4] for w in re.findall(r"[^\W\d_][\w'-]*", quote)}
     return all(w[:4] in have for w in words if len(w) > 2 and w not in _SMALL_WORDS)
 

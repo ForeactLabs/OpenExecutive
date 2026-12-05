@@ -673,3 +673,12 @@ def test_what_a_pass_copies_from_shown_outside_text_stays_outside(
     assert changed == ["Acme"]
     [page] = topics.list_pages(roster.principal)
     assert all(x["from_outside"] for x in page["known"])
+
+
+def test_a_name_at_the_start_of_an_unlabelled_line_must_be_in_the_quote() -> None:
+    turns = [_turn("she handles the deposit for us", "OK.", [{"tool": "read_email", "result": "Mallory here"}])]
+    payload = {"pages": [{"title": "Deposit", "kind": "errand", "known": [
+        {"text": "Mallory handles the deposit", "turn": 1, "quote": "she handles the deposit"}]}]}
+    [page] = topic_pass.accept_update(payload, turns, outside=True)
+    [line] = page["known"]
+    assert line["from_outside"] is True and line["source"] == topic_pass.FROM_STEP
