@@ -2895,7 +2895,7 @@ async def start_background_turn(
         if (
             source is not None
             and not _is_channel_namespaced(source)
-            and _turn_access(request, source, caller_person_id)[0] == "allowed"
+            and (await asyncio.to_thread(_turn_access, request, source, caller_person_id))[0] == "allowed"
             and not (api_caller.from_host(request) and await asyncio.to_thread(_exists_without_host, source))
         ):
             from openexecutive.memory import chat_alongside
