@@ -590,6 +590,9 @@ class Rule:
     value: str
     created_at: str
     effect: str = EFFECT_WAIT
+    # False when ``add_rule`` found the same rule already there and added
+    # nothing, so the caller never records or says "added" of it.
+    created: bool = field(default=True, compare=False)
 
 
 class RuleError(ValueError):
@@ -646,6 +649,12 @@ def list_rules(scopes: list[str], *, db_path: Path | None = None) -> list[Rule]:
             for r in rows]
 
 
+def _same_value(stored: str, text: str) -> bool:
+    """Whether a stored rule's value is ``text`` (cleaned): case folded beyond
+    ASCII, which SQLite's lower() isn't."""
+    return str(stored).casefold() == text.casefold()
+
+
 def add_rule(
     scope: str, kind: str, value: str, *, created_by: str, effect: str = EFFECT_WAIT, db_path: Path | None = None,
 ) -> Rule:
@@ -656,6 +665,22 @@ def add_rule(
     text = clean_rule(kind, value)
     conn = _connect(db_path)
     try:
+        # The same rule twice is one rule: asked again, the one already
+        # there is kept and returned, so "added" is never said of a copy.
+        # One writer at a time from the look to the insert, so two adds of
+        # the same rule at once still make one (and the count holds).
+        conn.execute("BEGIN IMMEDIATE")
+        same = next((
+            r for r in conn.execute(
+                f"SELECT id, value, created_at FROM {RULES_TABLE} "  # noqa: S608
+                "WHERE scope = ? AND kind = ? AND effect = ? ORDER BY id",
+                (scope, kind, effect),
+            ).fetchall()
+            if _same_value(r["value"], text)
+        ), None)
+        if same is not None:
+            return Rule(id=int(same["id"]), scope=scope, kind=kind, value=text, created_at=same["created_at"],
+                        effect=effect, created=False)
         count = conn.execute(
             f"SELECT COUNT(*) FROM {RULES_TABLE} WHERE scope = ?", (scope,),  # noqa: S608
         ).fetchone()[0]

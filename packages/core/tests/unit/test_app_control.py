@@ -858,6 +858,12 @@ def test_a_waits_rule_is_added_now_and_a_goes_rule_waits(
     out = _run(app_control.handle_do_in_app,
                {"action": "add_waits_rule", "id": "new", "value": "domain: Acme.com"}, session)
     assert out == {"status": "done", "did": "Added a rule: anything with acme.com always waits"}, out
+    # Asked again: the rule is already there, and the result says so.
+    out = _run(app_control.handle_do_in_app,
+               {"action": "add_waits_rule", "id": "new", "value": "domain: acme.com"}, session)
+    assert out == {
+        "status": "done", "did": "Nothing added: Your rules already had this rule: anything with acme.com always waits",
+    }, out
     out = _run(app_control.handle_do_in_app,
                {"action": "add_goes_rule", "id": "new", "value": "amount: 500"}, session)
     assert out["status"] == "waiting_for_approval"
