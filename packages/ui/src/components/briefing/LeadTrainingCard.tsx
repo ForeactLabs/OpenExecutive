@@ -49,7 +49,6 @@ export default function LeadTrainingCard({
   // Something on the card is running, so a swipe can't skip it meanwhile.
   const [stepBusy, setStepBusy] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
-  const [learn, setLearn] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const nextTime = useNextTimeRule(parseOffers(card?.offers), onResolved, editing || Object.keys(card?.said ?? {}).length > 0);
@@ -126,12 +125,9 @@ export default function LeadTrainingCard({
     fields.filter((f) => (values[f.field] ?? "") !== f.value).map((f) => [f.field, values[f.field] ?? ""]),
   );
 
-  // What Approve sends: the fields as changed (by hand or by what was said),
-  // and, on the option that says so, to do this on its own from now on.
-  const edits = (allow: boolean) => ({
-    ...(Object.keys(changed).length > 0 ? { input: changed } : {}),
-    ...(allowLabel && allow ? { allow: true } : {}),
-  });
+  // What Approve sends: the fields as changed (by hand or by what was said).
+  // On an In training card the server also allows this kind from now on.
+  const edits = () => (Object.keys(changed).length > 0 ? { input: changed } : {});
 
   return (
     <SwipeToSkip
@@ -234,21 +230,9 @@ export default function LeadTrainingCard({
             );
           })}
           {allowLabel && (
-            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-accent/30 bg-accent/5 p-3">
-              <input
-                type="checkbox"
-                checked={learn}
-                disabled={busy}
-                onChange={(e) => setLearn(e.target.checked)}
-                className="mt-1 h-4 w-4 flex-shrink-0 accent-[rgb(var(--accent-strong))]"
-              />
-              <span>
-                <span className="block text-[15px] font-semibold text-fg">Do it like this next time</span>
-                <span className="mt-0.5 block text-sm leading-snug text-fg-muted">
-                  It learns from your edit and does this on its own from now on: {allowLabel}.
-                </span>
-              </span>
-            </label>
+            <p className="rounded-xl border border-accent/30 bg-accent/5 p-3 text-sm leading-snug text-fg-muted">
+              It learns from your edit and does this on its own from now on: {allowLabel}.
+            </p>
           )}
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="ghost" onClick={() => setEditing(false)} disabled={busy}>
@@ -261,7 +245,6 @@ export default function LeadTrainingCard({
                 void run(() =>
                   approveLeadCard(decisionId, {
                     input: Object.keys(changed).length > 0 ? changed : undefined,
-                    allow: Boolean(allowLabel && learn),
                   }),
                 )
               }
@@ -280,14 +263,12 @@ export default function LeadTrainingCard({
             turns={proposal.view?.turns ?? []}
             canSay={Boolean(proposal.view?.tell_me) && Boolean(card?.mayChange) && fields.length > 0}
             options={[
-              { label: yes, run: () => nextTime.withRule(() => approveLeadCard(decisionId, edits(false))) },
-              ...(allowLabel
-                ? [{
-                    label: `${yes}, and do this on its own next time`,
-                    detail: `From now on: ${allowLabel}. You can undo this in As me.`,
-                    run: () => approveLeadCard(decisionId, edits(true)),
-                  }]
-                : []),
+              {
+                label: yes,
+                // In training asks once: Approve is the OK for this kind of step.
+                ...(allowLabel ? { detail: `From now on it does this on its own: ${allowLabel}. You can undo this in As me.` } : {}),
+                run: () => nextTime.withRule(() => approveLeadCard(decisionId, edits())),
+              },
             ]}
             onSaid={() => {
               const noted = isText ? textChanges.before() : null;

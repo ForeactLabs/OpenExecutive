@@ -426,7 +426,9 @@ def card_options(decision_id: int, shown: str) -> tuple[tuple[str, str], ...]:
         if card_payload(instance).get("source") != "follow_up":
             other = (me if from_executive else executive, SWITCH)
     options = [(label, APPROVE)]
-    if instance is not None and allow_label(instance):
+    if instance is not None and kind != "take_the_lead_action" and allow_label(instance):
+        # The Executive's In training card asks once: its Approve already
+        # allows the kind (``decisions._learns_on_approve``), so no second button.
         options.append((f"{label}, and do this on its own next time", ALLOW))
     if other is not None:
         options.append(other)

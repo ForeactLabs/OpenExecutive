@@ -1,7 +1,9 @@
 """The "+ on its own next time" button on a Take the lead card tapped in a
 chat app (api/routes/decisions.resolve_in_chat) makes the web card's checks
 before anything is done: a training card with a grant, the owner's own tap,
-and room on the allowed list."""
+and room on the allowed list. A plain Approve on a training card allows it
+too, since In training asks once: only from the owner's own tap and with
+room, and it never refuses the step."""
 from __future__ import annotations
 
 import asyncio
@@ -54,9 +56,13 @@ def test_the_chat_button_allows_only_a_training_card_with_room(lead: dict[str, A
     lead["card"] = _card({"kind": "training", "allow": grant})
     _tap(OWNER, allow=True)
     assert lead["ran"] == [grant]
-    # Approve alone never allows.
+    # The owner's plain Approve on a training card allows it as well.
     _tap(OWNER, allow=False)
-    assert lead["ran"] == [grant, None]
+    assert lead["ran"] == [grant, grant]
+    # A card that isn't a training one is done once, never allowed.
+    lead["card"] = _card({"kind": "level", "allow": grant})
+    _tap(OWNER, allow=False)
+    assert lead["ran"] == [grant, grant, None]
     # A card that isn't a training one can't be allowed, grant or not.
     lead["card"] = _card({"kind": "level", "allow": grant})
     with pytest.raises(HTTPException) as refused:
@@ -68,7 +74,9 @@ def test_the_chat_button_allows_only_a_training_card_with_room(lead: dict[str, A
     with pytest.raises(HTTPException) as full:
         _tap(OWNER, allow=True)
     assert full.value.status_code == 409
-    assert lead["ran"] == [grant, None]
+    # With no room, a plain Approve still does the step, once.
+    _tap(OWNER, allow=False)
+    assert lead["ran"] == [grant, grant, None, None]
 
 
 def test_only_the_owners_own_tap_allows(lead: dict[str, Any]) -> None:
@@ -77,3 +85,6 @@ def test_only_the_owners_own_tap_allows(lead: dict[str, Any]) -> None:
         _tap(TEAMMATE, allow=True)
     assert refused.value.status_code == 403
     assert lead["ran"] == []
+    # The teammate's plain Approve does the step without allowing the kind.
+    _tap(TEAMMATE, allow=False)
+    assert lead["ran"] == [None]

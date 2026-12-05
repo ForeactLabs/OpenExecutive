@@ -1522,9 +1522,31 @@ def test_allowing_needs_a_provable_owner(client: TestClient, owner: Any, monkeyp
     assert response.status_code == 403 and done == [] and ttl.list_allowed() == []
 
 
+def test_a_plain_approve_allows_its_kind_from_then_on(
+    client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # In training makes a new kind of step a card once: the owner's Approve
+    # on it is the OK for the kind, with no extra tick.
+    _carry_out_into([], monkeypatch)
+    sam = _teammate()
+    _training()
+    decision_id = ttl.hold("message_person", {"person_id": sam, "text": "Note"},
+                           ttl.Hit(ttl.TRAINING, "it's in training"), source="reflection", mcp=False)
+    assert client.post(f"/decisions/{decision_id}/approve", json={}).status_code == 200
+    body = client.get("/take-the-lead").json()
+    assert [a["label"] for a in body["learned"]] == ["Send messages and emails"] and body["suggested"] == []
+    key, _label = ttl.allowance("message_person", {"person_id": sam, "text": "Another"}, mcp=False)
+    assert ttl.find_allowed(key) is not None
+
+
 def test_suggests_after_unchanged_approvals_and_allows_from_settings(
     client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # An Approve that can't be tied to the owner does the step without
+    # learning it; after a few, Settings offers to allow it.
+    from openexecutive.api.routes import decisions
+
+    monkeypatch.setattr(decisions, "_provably_principal", lambda _request: False)
     _carry_out_into([], monkeypatch)
     sam = _teammate()
     _training()
@@ -1721,7 +1743,7 @@ def test_examples_are_fenced_as_quoted_data() -> None:
     assert note.rstrip().endswith("</owner_examples>")
 
 
-def test_a_removed_one_isnt_suggested_straight_back(
+def test_a_removed_one_asks_once_again(
     client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _carry_out_into([], monkeypatch)
@@ -1733,17 +1755,12 @@ def test_a_removed_one_isnt_suggested_straight_back(
                                ttl.Hit(ttl.TRAINING, "it's in training"), source="reflection", mcp=False)
         assert client.post(f"/decisions/{decision_id}/approve", json={"edits": edits}).status_code == 200
 
-    for n in range(ttl.SUGGEST_AFTER - 1):
-        approve(n)
-    approve(99, allow=True)
+    approve(0)
     [learned] = client.get("/take-the-lead").json()["learned"]
     body = client.delete(f"/take-the-lead/learned/{learned['id']}").json()
     assert body["learned"] == [] and body["suggested"] == []
-    for n in range(ttl.SUGGEST_AFTER):
-        approve(100 + n)
-    assert [s["approvals"] for s in client.get("/take-the-lead").json()["suggested"]] == [ttl.SUGGEST_AFTER]
-    # Allowing it again starts fresh.
-    approve(200, allow=True)
+    # Removed, the next one is a card again; its Approve allows it afresh.
+    approve(1)
     [again] = client.get("/take-the-lead").json()["learned"]
     assert again["uses"] == 0 and again["example"] == {}
 

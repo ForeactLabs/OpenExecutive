@@ -748,10 +748,33 @@ async def _carry_out_lead(
                 status_code=409,
                 detail=f"It can learn at most {take_the_lead.ALLOWED_MAX} things. Remove one in Settings first.",
             )
+    learning = allowing or _learns_on_approve(payload, grant, proven=lambda: (
+        _approver_is_principal(request) and _provably_principal(request)
+    ))
     return await _run_lead(
         instance, payload, resolver, by_principal=_approver_is_principal(request), changed=changed,
-        grant=grant if allowing else None,
+        grant=grant if learning else None,
     )
+
+
+def _learns_on_approve(
+    payload: dict[str, Any], grant: dict[str, Any] | None, *, proven: Callable[[], bool],
+) -> bool:
+    """Whether a plain Approve on this card also allows its kind of step from
+    now on. In training makes a new kind of step a card once: the owner's OK
+    on that card is the OK for the kind (as ``_keep_app_allowed`` does for a
+    connected app's step), so the next one goes by the level. Only an In
+    training card with a grant, approved by the owner as the allow tick
+    needs; with no room left on the list it is done once and not learned,
+    as before. Never refuses: the step itself goes either way."""
+    from openexecutive.orchestrator import take_the_lead
+
+    if grant is None or payload.get("kind") != take_the_lead.TRAINING:
+        return False
+    try:
+        return proven() and take_the_lead.room_for(str(grant.get("key")))
+    except Exception:
+        return False
 
 
 def _own_card(instance: DecisionInstance, resolver: int | None, *, by_principal: bool) -> bool:
@@ -1754,8 +1777,13 @@ async def resolve_in_chat(
                 )
         # As the chat card showed it: the step with what was said on it.
         payload, changed = _with_edits(payload, _said_input(payload) if edits is None else edits or None)
+        learning = allow or _learns_on_approve(payload, grant, proven=lambda: (
+            principal is not None and is_principal
+            and caller_refusal(tap, normalize_email(principal.email or "")) is None
+        ))
         return await _run_lead(
-            instance, payload, person.id, by_principal=is_principal, changed=changed, grant=grant if allow else None,
+            instance, payload, person.id, by_principal=is_principal, changed=changed,
+            grant=grant if learning else None,
         )
     if instance.decision_class == _DEPARTMENT_ACTION.name:
         payload = _parse_payload(instance)

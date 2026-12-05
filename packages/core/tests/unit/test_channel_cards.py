@@ -356,7 +356,7 @@ def test_a_taps_outcome_is_recorded_apart_from_its_choice() -> None:
     assert channel_cards.outcome_of(channel_cards.CHANGED) == "changed"
 
 
-def test_a_card_that_can_teach_offers_on_its_own_next_time(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_executives_training_card_needs_no_next_time_button(monkeypatch: pytest.MonkeyPatch) -> None:
     from types import SimpleNamespace as NS
 
     teaching = NS(id=7, decision_class="take_the_lead_action", approver_person_id=1,
@@ -368,7 +368,8 @@ def test_a_card_that_can_teach_offers_on_its_own_next_time(monkeypatch: pytest.M
     def labelled(card: int) -> tuple[tuple[str, str], ...]:
         return tuple((label, channel_cards.choice_of(data)) for label, data in channel_cards.card_options(card, ""))
 
-    assert labelled(7) == (("Do it", "a"), ("Do it, and do this on its own next time", "n"), ("Skip", "s"))
+    # In training asks once: its Do it already allows the kind.
+    assert labelled(7) == (("Do it", "a"), ("Skip", "s"))
     assert labelled(8) == (("Do it", "a"), ("Skip", "s"))
     # A held step's button says its own verb, as on the app's card.
     cards[9] = NS(id=9, decision_class="take_the_lead_action", approver_person_id=1,
