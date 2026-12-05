@@ -2062,8 +2062,16 @@ async def _run_loop(
     own.session_id = f"chat-review:{session.session_id}"
     turn = outside_content.begin_turn(own, own_words=words)
     try:
+        # Each part checked as what it is: the replies as the Executive's own
+        # (only what they quote can steer), the opened skills as how-tos, and
+        # what the review is handed about the chat (follow-ups, cards) as
+        # quoted words.
         read = "\n\n".join(str(r["reply"] or "") for r in turns)
-        outside_content.mark_pending(outside_content.QUOTED, f"{intro}\n{read}{skills_outside}")
+        outside_content.mark_pending(outside_content.QUOTED, intro)
+        if read.strip():
+            outside_content.mark_pending(outside_content.REPLIES, read)
+        if skills_outside:
+            outside_content.mark_pending(outside_content.HOW_TO, skills_outside)
         await outside_content.settle()
         # The review ends when the model has nothing more to call
         # (orchestrator.rounds), within MAX_ITERATIONS rounds.

@@ -219,11 +219,12 @@ def _open_skill(tool_input: dict[str, Any]) -> str:
         learned_skills.record_use(skill_id, person_id=person_id)
     text = learned_skills.render_skill(skill)
     if skill.get("from_outside"):
-        # Written on a turn that read outside text: checked like the quoted
-        # words it may carry, and the level decides what follows.
+        # Written on a turn that read outside text: checked as a how-to for
+        # anything planted in it that goes beyond its job, and the level
+        # decides what follows.
         from openexecutive.orchestrator import outside_content
 
-        outside_content.mark_pending(outside_content.QUOTED, text)
+        outside_content.mark_pending(outside_content.HOW_TO, text)
     out: dict[str, Any] = {"status": "ok", "name": skill["name"], "skill": text}
     if skill.get("job") and not skill.get("from_outside"):
         # The workbench job that did it last time: run it the same way

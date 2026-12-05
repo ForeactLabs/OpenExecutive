@@ -2344,7 +2344,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
           {/* Always under the box, so everyone who asks sees it. Embedded,
               it names the host's product, the one the page is branded as. */}
           <p className="text-center text-xs text-fg-muted mt-1">
-            {(embed.embedded && embed.init?.productName) || "Open Executive"} is an AI and can make mistakes.
+            {(embed.embedded && embed.init?.productName) || "Open Executive"} uses AI and can make mistakes.
           </p>
         </div>
       </div>
