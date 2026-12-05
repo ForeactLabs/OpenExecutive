@@ -9,6 +9,21 @@ From 0.3.0 on, entries are written by release-please from the titles of the
 merged pull requests (`feat` → Added, `fix` → Fixed). The open release PR holds
 the next entry; edit it there before merging if a line needs rewording.
 
+## [0.8.4](https://github.com/ForeactLabs/OpenExecutive/compare/v0.8.3...v0.8.4) (2026-12-05)
+
+
+### Added
+
+* **browser:** set a slider, date or time field in one step ([#1223](https://github.com/ForeactLabs/OpenExecutive/issues/1223)) ([fffa724](https://github.com/ForeactLabs/OpenExecutive/commit/fffa724f74e971916c9e4502e6e49d4d0bcb061f))
+* **memory:** make topic pages the way into what it knows ([#1227](https://github.com/ForeactLabs/OpenExecutive/issues/1227)) ([068558d](https://github.com/ForeactLabs/OpenExecutive/commit/068558dd15acec6615725640731cc4c0cf0bd3ca))
+* **memory:** read project topic pages instead of keeping a separate projects list ([#1231](https://github.com/ForeactLabs/OpenExecutive/issues/1231)) ([96593eb](https://github.com/ForeactLabs/OpenExecutive/commit/96593ebb636ff09f80c24e538471732d6c6c92ca))
+
+
+### Fixed
+
+* **browser:** find a button the site drew again instead of failing the click ([#1233](https://github.com/ForeactLabs/OpenExecutive/issues/1233)) ([e40a2d8](https://github.com/ForeactLabs/OpenExecutive/commit/e40a2d8058cc6f728838a1b97cc7cf4757dd6325))
+* **memory:** drop the learned-this-week line above New since your last visit ([#1232](https://github.com/ForeactLabs/OpenExecutive/issues/1232)) ([e08e546](https://github.com/ForeactLabs/OpenExecutive/commit/e08e546d95ce429e90d7f0c11cce8addc846e97e))
+
 ## [0.8.3](https://github.com/ForeactLabs/OpenExecutive/compare/v0.8.2...v0.8.3) (2026-12-05)
 
 
