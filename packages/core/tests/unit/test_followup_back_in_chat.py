@@ -410,3 +410,33 @@ def test_a_chat_apps_conversation_carried_on_here_is_never_the_address(
         asyncio.run(runner.post_in_chat(roster.emerson, chat_id, "Pat wrote back."))
     deliver.assert_called_once()
     assert load_messages(chat_id, db_path=db) == []
+
+
+def test_a_chat_with_no_owner_sends_it_on_their_channel(db: Path, roster: SimpleNamespace) -> None:
+    create_session("web-old", "t", _iso(-timedelta(days=7)), db_path=db)  # no owner: no one sees it as new
+    deliver = AsyncMock(return_value=SimpleNamespace(ok=True, detail="", channel="email"))
+    with patch.object(runner, "deliver_to_person", new=deliver):
+        asyncio.run(runner.post_in_chat(roster.owner, "web-old", "Pat wrote back."))
+    deliver.assert_called_once()
+    assert load_messages("web-old", db_path=db) == []
+
+
+def test_a_move_it_couldnt_make_is_not_shown_to_the_run(db: Path, roster: SimpleNamespace) -> None:
+    create_session("web-chat-7", "t", _iso(-timedelta(hours=1)), caller_person_id=roster.owner.id, db_path=db)
+    action_id = _hourly(roster.owner.id, channel="chat", ref="web-chat-7", session_id="web-chat-7")
+    _said_since(db, roster.owner.id, "move my Saturday call to 10:30")
+    [action] = [a for a in episodic.claim_due_actions(datetime.now(UTC) + timedelta(hours=2)) if a.id == action_id]
+    prompts: list[str] = []
+
+    async def chat(self: Any, *, user_message: str, **_: Any) -> str:
+        prompts.append(user_message)
+        return "Nothing new."
+
+    with patch("openexecutive.orchestrator.executive.Executive.chat", new=chat), \
+            patch("openexecutive.onboarding.profile_builder.load_or_create_profile",
+                  return_value=MagicMock(is_empty=lambda: True)), \
+            patch("openexecutive.knowledge.retriever.retrieve", return_value=""), \
+            patch("openexecutive.memory.episodic.format_for_prompt", return_value=""), \
+            patch.object(runner, "_setter_decision", new_callable=AsyncMock, return_value=(runner.PAST_END, None)):
+        asyncio.run(runner._execute_action(action, gateway=None))
+    assert prompts and "Saturday" not in prompts[0]

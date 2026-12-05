@@ -1274,6 +1274,7 @@ async def _execute_action(
     held_ids: list[int] = []
     owner = _followup_owner(action)
     own = owner is not None and (action.channel == "chat" or _own_ref(owner, action.channel, action.channel_ref))
+    decided = ""
     if owner is not None:
         decided, when = await _setter_decision(action, owner)
         if decided == PAST_END:
@@ -1281,7 +1282,9 @@ async def _execute_action(
         elif decided:
             await _as_setter_said(action, owner, decided, when)
             return
-    since = _since_scheduled_block(action, owner) if own else ""
+    # A move it couldn't make goes as set: the run doesn't see the ask again.
+    past_end = owner is not None and decided == PAST_END
+    since = _since_scheduled_block(action, owner) if own and not past_end else ""
     try:
         from openexecutive.knowledge.retriever import retrieve
         from openexecutive.memory.episodic import format_for_prompt
@@ -1925,7 +1928,7 @@ async def _run_teammate_followup(
         origin = action.originating_session_id or ""
         episodic_context = format_for_prompt(session_id=origin) if origin else ""
         name = creator.full_name or "the teammate"
-        since = _since_scheduled_block(action, creator) if to_self else ""
+        since = _since_scheduled_block(action, creator) if to_self and decided != PAST_END else ""
         synthetic_message = (
             f"[PROACTIVE TRIGGER]\n"
             f"It is now {now.isoformat()}. A follow-up {name} scheduled for "
@@ -3007,7 +3010,9 @@ def own_private_chat(person: Person, session_id: str, db_path: Any = None) -> bo
         return False
     path = db_path if db_path is not None else _resolve_db_path(None)
     exists, owner = get_session_owner(session_id, path)
-    if not exists or not (owner == person.id or (owner is None and person.is_principal)):
+    # Only a chat with them as its owner: one with no owner shows no new
+    # message to anyone (``session_store._unread_by_session``).
+    if not exists or owner is None or owner != person.id:
         return False
     return not shared_with(session_id, path)
 
