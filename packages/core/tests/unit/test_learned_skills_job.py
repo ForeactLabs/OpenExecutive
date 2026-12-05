@@ -176,6 +176,23 @@ def test_two_jobs_that_each_did_part_keep_none() -> None:
     assert ls.get_skill(sid, person_id=1)["job"] == ""  # type: ignore[index]
 
 
+def test_the_same_job_twice_is_kept_once_and_a_turn_holds_one_job() -> None:
+    with set_turn(session_id="s1", turn_id="t1"):
+        ls.note_job(CODE)
+        ls.note_job(CODE)  # the same job run again still counts as one
+        assert ls._JOBS["t1"] == CODE
+        ls.note_job("rows = 2\n")
+        ls.note_job("rows = 3\n")
+        assert ls._JOBS["t1"] is None  # several: nothing more is held for the turn
+
+
+def test_the_export_fence_is_longer_than_any_backticks_in_the_job() -> None:
+    job = 'doc = "````text\\nhi\\n````"\nresult = doc\n'
+    md = ls.to_skill_md({"name": "Write the note", "when_to_use": "Asked for a note", "steps": ["Write it"],
+                         "watch_out": [], "check": "", "job": job, "from_outside": False})
+    assert "`````python" in md and md.rstrip().endswith("`````")
+
+
 def test_taking_the_job_off_a_set_aside_skill_leaves_it_set_aside(db: Path) -> None:
     with set_turn(session_id="s1", turn_id="t1"):
         ls.note_job(CODE)

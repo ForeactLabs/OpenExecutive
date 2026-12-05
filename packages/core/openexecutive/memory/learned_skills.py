@@ -902,7 +902,8 @@ def to_skill_md(skill: dict[str, Any]) -> str:
     if skill["check"]:
         lines += ["", "## How to check it worked", "", skill["check"]]
     if skill.get("job") and not skill.get("from_outside"):
-        fence = "````" if "```" in skill["job"] else "```"
+        longest = max((len(run) for run in re.findall(r"`+", skill["job"])), default=0)
+        fence = "`" * max(3, longest + 1)
         lines += ["", "## The job that worked", "", f"{fence}python", skill["job"].rstrip("\n"), fence]
     return "\n".join(lines) + "\n"
 
@@ -1031,8 +1032,9 @@ def chat_read_outside(session_id: str | None, *, db_path: Path | None = None) ->
 
 
 # The code of each workbench job that worked, per turn (audit turn id), for
-# the skill that turn keeps. Bounded, oldest out first.
-_JOBS: dict[str, list[str]] = {}
+# the skill that turn keeps: the first one, or None once a different one
+# also worked. Bounded, oldest out first, at most one job's code per turn.
+_JOBS: dict[str, str | None] = {}
 _JOBS_REMEMBERED = 256
 _JOBS_LOCK = threading.Lock()
 JOB_TOOL = "run_python_job"
@@ -1055,8 +1057,9 @@ def note_job(code: str) -> None:
             if turn not in _JOBS:
                 while len(_JOBS) >= _JOBS_REMEMBERED:
                     _JOBS.pop(next(iter(_JOBS)))
-                _JOBS[turn] = []
-            _JOBS[turn].append(code)
+                _JOBS[turn] = code
+            elif _JOBS[turn] != code:
+                _JOBS[turn] = None
     except Exception:
         logger.debug("learned_skills: job not noted", exc_info=True)
 
@@ -1068,10 +1071,10 @@ def _job_this_turn() -> str:
     if not turn:
         return ""
     with _JOBS_LOCK:
-        worked = _JOBS.pop(turn, [])
+        worked = _JOBS.pop(turn, "")
     # One job that did the work: kept. Two or more that worked may each do
     # only part of it (one writes a file the next reads), so none is kept.
-    return worked[0] if len(set(worked)) == 1 else ""
+    return worked or ""
 
 
 def keep_turn_skills(calls: list[tuple[str, str]] | None, *, session: Any, person_id: int | None,
