@@ -24,8 +24,8 @@ import { PageSpinner } from "@/components/ui/Spinner";
 // one-line lessons in the person's own words that reach later turns, and at
 // night it replays the misses with today's lessons, in a dry run nobody
 // receives, where a judge says whether each would now go right.
-// This screen shows only what came of that: the lessons, with how many chats
-// they reached. What fell short is never listed or counted here; it feeds
+// This screen shows only what came of that: the lessons, each with how many
+// chats it reached. What fell short is never listed or counted here; it feeds
 // the lessons and the recheck. Each person sees their own; the owner also the ones from channels
 // and group chats (never a teammate's own chat).
 // A lesson that doesn't help retires on its own; Stop saying retires it by
