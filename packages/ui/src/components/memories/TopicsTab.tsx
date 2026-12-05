@@ -261,8 +261,8 @@ function TopicPageView({
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <span className="text-sm text-fg-muted">
             {page.finished
-              ? "Finished, so it's left out of your morning brief."
-              : "In play: it can come up in your morning brief."}
+              ? "Finished, so it's left out of your morning brief and weekly review."
+              : "Not finished: it can come up in your morning brief while it's active, and in your weekly review if it goes quiet."}
           </span>
           <Button
             variant="ghost"
