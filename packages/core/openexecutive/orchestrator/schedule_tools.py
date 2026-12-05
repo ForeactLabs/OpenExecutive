@@ -1747,9 +1747,10 @@ async def message_person(tool_input: dict[str, Any], *, alert_fallback: bool = T
         return json.dumps({"error": "text must not be empty"})
 
     artifact_id = str(tool_input.get("artifact_id") or "").strip()
+    share_first: str | None = None
     if artifact_id:
         try:
-            link_line = _artifact_link_line(artifact_id, get_settings().ui_base_url, person_id)
+            link_line, share_first = _artifact_link_line(artifact_id, get_settings().ui_base_url, person_id)
         except LookupError as exc:
             return json.dumps({"error": f"artifact_id: {exc}"})
         text = f"{text.rstrip()}\n\n{link_line}"
@@ -1820,7 +1821,7 @@ async def message_person(tool_input: dict[str, Any], *, alert_fallback: bool = T
         if parsed.get("status") in ("sent", "held"):
             # Held: saved for when they asked to hear (quiet hours, their
             # brief) — trying the next channel would hold it twice.
-            return result
+            return _share_once_sent(result, share_first, person_id)
         last_error = parsed.get("error") or last_error
 
     if is_contact:
@@ -1843,11 +1844,41 @@ async def message_person(tool_input: dict[str, Any], *, alert_fallback: bool = T
     # No channel delivered (none usable, or every attempt failed). Don't drop
     # the finding — surface it as a briefing alert routed to that person so it
     # still reaches their / the principal's "Needs you" queue.
-    return await _alert_undeliverable_person(person, person_id, text, last_error)
+    return _share_once_sent(
+        await _alert_undeliverable_person(person, person_id, text, last_error), share_first, person_id,
+    )
 
 
-def _artifact_link_line(artifact_id: str, ui_base_url: str, recipient_id: int) -> str:
-    """`📄 <title> — <UI_BASE_URL>/artifacts/<id>` for a real artifact.
+def _share_once_sent(result: str, artifact_id: str | None, person_id: int) -> str:
+    """Sending a teammate one of your documents shares it with them, so its
+    link opens for them: only once the message is on its way (sent, held, or
+    on their Home), never for one that didn't go. ``result`` as it was."""
+    if artifact_id is None:
+        return result
+    try:
+        parsed = json.loads(result)
+    except (ValueError, TypeError):
+        return result
+    if not isinstance(parsed, dict) or "error" in parsed or parsed.get("status") == "suppressed":
+        return result
+    from openexecutive.orchestrator.artifact_records import current_viewer
+    from openexecutive.orchestrator.artifact_shares import ShareRefused, share_with
+
+    try:
+        share_with(artifact_id, person_id, viewer=current_viewer())
+    except (ShareRefused, LookupError) as exc:
+        logger.warning("message_person: couldn't share %s with person %s: %s", artifact_id, person_id, exc)
+    except Exception:
+        # The message already went: a failed share (a locked database) must
+        # not read as a failed send, or it is sent again.
+        logger.exception("message_person: sharing %s with person %s failed", artifact_id, person_id)
+    return result
+
+
+def _artifact_link_line(artifact_id: str, ui_base_url: str, recipient_id: int) -> tuple[str, str | None]:
+    """`📄 <title> — <UI_BASE_URL>/artifacts/<id>` for a real artifact, and
+    the id to share with the recipient first when it doesn't open for them
+    yet but the speaker may share it with them (None: it already opens).
 
     Resolved through `artifact_records`, so only artifact rows (never an
     arbitrary alert) can be shared this way, and only one the speaker may see
@@ -1863,23 +1894,27 @@ def _artifact_link_line(artifact_id: str, ui_base_url: str, recipient_id: int) -
         load_artifact,
         viewer_for_person,
     )
+    from openexecutive.orchestrator.artifact_shares import may_share, open_for, teammate
 
     try:
         # Only one the speaker may see themselves.
         rec = load_artifact(artifact_id, viewer=current_viewer())
     except (MalformedArtifactId, ArtifactNotFound) as exc:
         raise LookupError(str(exc)) from exc
+    share_first: str | None = None
     try:
-        load_artifact(artifact_id, viewer=viewer_for_person(recipient_id))
+        open_for(artifact_id, viewer=viewer_for_person(recipient_id))
     except ArtifactNotFound as exc:
-        raise LookupError(
-            "its link would not open for this person: a document opens only "
-            "for its owner, so attach it to an email or put what they need in "
-            "the message instead"
-        ) from exc
+        if not (may_share(rec, current_viewer()) and rec.archived_at is None and teammate(recipient_id)):
+            raise LookupError(
+                "its link would not open for this person: a document opens for "
+                "its owner and the teammates they share it with, so attach it "
+                "to an email or put what they need in the message instead"
+            ) from exc
+        share_first = rec.id
     title = " ".join(rec.title.split())
     base = ui_base_url.rstrip("/")
-    return f"📄 {title} — {base}/artifacts/{quote(rec.id, safe=':')}"
+    return f"📄 {title} — {base}/artifacts/{quote(rec.id, safe=':')}", share_first
 
 
 async def _alert_undeliverable_person(

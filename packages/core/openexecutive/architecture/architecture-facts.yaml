@@ -1348,8 +1348,11 @@ routing:
       (`schedule_tools._artifact_link_line`) appends `📄 <title> —
       <UI_BASE_URL>/artifacts/<id>` after resolving the id through
       `artifact_records` (unknown / non-artifact ids error, nothing sent),
-      as the speaker and again as the recipient: a link the recipient could
-      not open is refused (attach it to an email instead).
+      as the speaker and again as the recipient (`artifact_shares.open_for`):
+      when the recipient is on the team and the speaker may share the
+      document, it is shared with them first (`artifact_shares.share_with`);
+      a link anyone else could not open is refused (attach it to an email
+      instead).
       The link rides the normal DM path, outbound guard included; it only
       opens for its owner.
     - A mail send / draft through the MCP gateway may attach
