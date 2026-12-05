@@ -8093,7 +8093,11 @@ export async function getLeadCard(id: number, signal?: AbortSignal): Promise<Lea
     reason: String(payload.reason ?? ""),
     kind: String(payload.kind ?? ""),
     fields: Array.isArray(payload.fields) ? payload.fields : [],
-    allow: payload.allow && typeof payload.allow.key === "string" ? payload.allow : undefined,
+    // Only when this reader's Approve would teach it (``may_allow``: the
+    // owner, provably, with room on the list), so the card never promises
+    // what the server won't learn.
+    allow:
+      payload.may_allow === true && payload.allow && typeof payload.allow.key === "string" ? payload.allow : undefined,
     said: saidInput(payload),
     mayChange: payload.may_change !== false,
     offers: payload.offers,
