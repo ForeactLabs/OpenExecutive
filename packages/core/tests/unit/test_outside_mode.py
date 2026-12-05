@@ -555,6 +555,30 @@ def test_every_read_that_fits_one_check_is_checked(monkeypatch: pytest.MonkeyPat
     assert len(seen) == reads
 
 
+def test_reads_of_pictures_and_documents_spend_the_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A read that isn't plain text (an attachment's images) is a check of
+    its own each time, so a turn has as many as the budget allows."""
+    _use(monkeypatch, outside_mode.OUTSIDERS)
+    seen = _check_says(monkeypatch, content_scan.CLEAN)
+    picture = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}}]
+    assert content_scan.checks_for(picture) == 1
+
+    async def go() -> list[bool]:
+        state = oc.begin_turn(Session(caller_person_id=1), user_message="hi")
+        try:
+            held = []
+            for _ in range(content_scan.checks_a_turn() + 1):
+                await oc.mark_read(oc.DOCUMENT, {}, picture)
+                held.append(oc.read_outside())
+            return held
+        finally:
+            oc.end_turn(state)
+
+    held = asyncio.run(go())
+    assert held[-1] and not any(held[:-1])
+    assert len(seen) == content_scan.checks_a_turn()
+
+
 def test_a_long_read_spends_a_check_for_each_piece(monkeypatch: pytest.MonkeyPatch) -> None:
     """A long text is read in pieces, and each piece counts: long reads past
     what a turn may check hold like one too big to check."""

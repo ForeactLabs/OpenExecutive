@@ -124,7 +124,7 @@ MAX_MEDIA_BLOCKS = 5
 MAX_MEDIA_CHARS = 8_000_000
 # Pieces of long reads one turn may check beyond as much text as a turn can
 # read; past what a turn may check (``checks_a_turn``), a long read holds like
-# one too big to check. A read that fits one check is always checked and
+# one too big to check. A text read that fits one check is always checked and
 # never counts (``outside_content._past_budget``).
 MAX_PER_TURN = 30
 _MAX_TOKENS = 200
@@ -535,7 +535,7 @@ def checks_for(content: Any) -> int:
 
 def checks_a_turn() -> int:
     """The pieces of long reads one turn may check: as much long text as a
-    turn can read, and ``MAX_PER_TURN`` more. A read that fits one check is
+    turn can read, and ``MAX_PER_TURN`` more. A text read that fits one check is
     never counted (``outside_content._past_budget``)."""
     step = MAX_CHARS - _PIECE_OVERLAP
     return MAX_PER_TURN + -(-_most_a_turn_reads() // step)
