@@ -2059,6 +2059,19 @@ def claim_due_actions(
     return [ScheduledAction(**dict(row)) for row in rows]
 
 
+def mark_read_since(action_id: int, read_since: datetime, db_path: Path | None = None) -> bool:
+    """Count the setter's words for ``action_id`` from ``read_since`` on
+    (``ScheduledAction.read_since``), leaving everything else as it is, so
+    an ask already answered (a move it couldn't make) is not read again on
+    a retry of the same occurrence."""
+    with _get_conn(_resolve_db_path(db_path)) as conn:
+        cursor = conn.execute(
+            "UPDATE scheduled_actions SET read_since = ?, read_since_turn_in = NULL WHERE id = ?",
+            (read_since.isoformat(), action_id),
+        )
+        return cursor.rowcount > 0
+
+
 def reschedule_action(
     action_id: int, new_run_at: datetime, db_path: Path | None = None, *, read_since: datetime | None = None,
 ) -> bool:

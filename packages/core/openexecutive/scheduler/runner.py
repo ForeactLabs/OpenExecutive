@@ -1277,7 +1277,7 @@ async def _execute_action(
     if owner is not None:
         decided, when = await _setter_decision(action, owner)
         if decided == PAST_END:
-            await _tell_setter(action, owner, _past_end_line(action))
+            await _past_end(action, owner)
         elif decided:
             await _as_setter_said(action, owner, decided, when)
             return
@@ -1782,6 +1782,19 @@ async def _as_setter_said(
         logger.warning("scheduler: action %s: couldn't tell its setter", action.id, exc_info=True)
 
 
+async def _past_end(action: ScheduledAction, person: Person) -> None:
+    """A move past the series' end it didn't make: tell the setter once. Their
+    words count from now on, so a retry of this run doesn't tell them again."""
+    from openexecutive.memory.episodic import mark_read_since
+
+    assert action.id is not None
+    try:
+        await asyncio.to_thread(mark_read_since, action.id, datetime.now(UTC))
+    except Exception:
+        logger.warning("scheduler: action %s: couldn't mark what was read", action.id, exc_info=True)
+    await _tell_setter(action, person, _past_end_line(action))
+
+
 async def _tell_setter(action: ScheduledAction, person: Person, line: str) -> None:
     """Tell the person who set ``action`` ``line``: in the chat it comes back
     to, else on their usual channel. Never raises."""
@@ -1894,7 +1907,7 @@ async def _run_teammate_followup(
     to_self = action.channel == "chat" or _own_ref(creator, action.channel, action.channel_ref)
     decided, when = await _setter_decision(action, creator)
     if decided == PAST_END:
-        await _tell_setter(action, creator, _past_end_line(action))
+        await _past_end(action, creator)
     elif decided:
         await _as_setter_said(action, creator, decided, when)
         return True

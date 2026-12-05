@@ -379,7 +379,10 @@ def test_a_move_past_the_end_still_runs_and_they_hear_it_wasnt_moved(db: Path, r
     said = [m["content"] for m in load_messages("web-chat-7", db_path=db)]
     assert said[0].startswith("I didn't move this follow-up past when it's set to end")
     assert said[1:] == ["Nothing new."]
-    assert episodic.get_scheduled_action(action_id).status == "done"  # type: ignore[union-attr]
+    row = episodic.get_scheduled_action(action_id)
+    assert row is not None and row.status == "done"
+    # Their words count from the notice on, so a retry wouldn't tell them again.
+    assert row.read_since and row.read_since > row.created_at
 
 
 def test_the_owners_chat_follow_up_sent_to_them_anyway_is_posted_once(db: Path, roster: SimpleNamespace) -> None:
