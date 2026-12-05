@@ -1187,3 +1187,18 @@ def test_a_project_finished_in_two_chats_reopens_only_when_both_are_forgotten(
     assert topics.get_page(page, person_id=me)["finished"] is True
     topics.forget_session("c", person_id=me)
     assert topics.get_page(page, person_id=me)["finished"] is False
+
+
+def test_a_chat_that_read_their_mail_cant_finish_a_project(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
+    person = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team")
+    page = topics.save_update(roster.principal, title="Northwind deal", kind="project", stands="Talking.")
+    turns = [_turn("the Northwind deal is off", "Noted.")]
+    _run_pass(monkeypatch, person, turns, {"pages": [
+        {"title": "Northwind deal", "kind": "project", "finished": True},
+    ]}, mail=True)
+    assert topics.get_page(page, person_id=roster.principal)["finished"] is False
+    _run_pass(monkeypatch, person, turns, {"pages": [
+        {"title": "Northwind deal", "kind": "project", "finished": True},
+    ]})
+    assert topics.get_page(page, person_id=roster.principal)["finished"] is True

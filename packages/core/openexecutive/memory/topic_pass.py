@@ -422,7 +422,10 @@ async def update_pages(
                 page_id = topics.save_update(
                     int(person.id), title=page["title"], kind=page["kind"], stands=page["stands"],
                     known=page["known"], done=page["done"], drop_known=page["no_longer"],
-                    private=mail, outside=outside, session_id=session_id, finished=page["finished"],
+                    private=mail, outside=outside, session_id=session_id,
+                    # A chat that read their mailbox can't mark a project
+                    # finished: the mark has no private copy.
+                    finished=None if mail else page["finished"],
                     db_path=db_path,
                 )
                 if page_id is not None:
