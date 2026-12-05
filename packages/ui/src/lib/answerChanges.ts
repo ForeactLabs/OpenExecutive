@@ -154,10 +154,11 @@ function diff(a: Word[], b: Word[]): Op[] | null {
 function factSwap(old: Word[], now: Word[]): boolean {
   if (!old.length || !now.length) return false;
   if (old.length > MAX_SWAP_WORDS || now.length > MAX_SWAP_WORDS) return false;
-  if ([...old, ...now].some((x) => x.whole || !x.key)) return false;
+  // Code, a link, or a table cell's pipes: never marked.
+  if ([...old, ...now].some((x) => x.whole || !x.key || x.word.includes("|"))) return false;
   if (old.slice(1).some((x) => x.space.includes("\n"))) return false;
   // The same fact written another way (3PM and 3 pm): not a change.
-  const plain = (ws: Word[]) => ws.map((x) => x.key).join("").replace(/[^\p{L}\p{N}%$€£+\-\u2212]/gu, "");
+  const plain = (ws: Word[]) => ws.map((x) => x.key).join("");
   if (plain(old) === plain(now)) return false;
   return old.some((x) => x.fact) && now.some((x) => x.fact);
 }

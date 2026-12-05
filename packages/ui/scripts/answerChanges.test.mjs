@@ -112,3 +112,12 @@ test("the same fact written another way is not crossed out", () => {
   assert.equal(changesMarkdown("Revenue was $5K last Q3.", "Revenue was $5k last q3."), "Revenue was $5k last q3.");
   assert.equal(changesMarkdown("Meet at 3PM today.", "Meet at 3 pm today."), "Meet at 3 pm today.");
 });
+
+test("an amount or date that only differs in its separators is still a change", () => {
+  assert.equal(changesMarkdown("The deposit is $1,400 today.", "The deposit is $14.00 today."), "The deposit is ~~$1,400~~ $14.00 today.");
+  assert.equal(changesMarkdown("It is due 12/1 now.", "It is due 1/21 now."), "It is due ~~12/1~~ 1/21 now.");
+});
+
+test("nothing is crossed out in a compact table row", () => {
+  assert.equal(changesMarkdown("|Item|14|\n|---|---|", "|Item|18|\n|---|---|"), "|Item|18|\n|---|---|");
+});
