@@ -1509,18 +1509,24 @@ def _since_lines(action: ScheduledAction, person: Person | None, *, for_decision
     only what they wrote since it was last moved or queued (``read_since``),
     so an ask already acted on is never read again; the run that writes it
     sees everything since it was set, so a change of wording asked before a
-    move still shows."""
-    from openexecutive.memory.episodic import _resolve_db_path
+    move still shows, unless an ask was answered without a move
+    (``episodic.mark_read_since``)."""
+    from openexecutive.memory.episodic import ANSWERED_ASK, _resolve_db_path
     from openexecutive.memory.session_store import own_messages_since
 
     if person is None or person.id is None:
         return ""
     try:
+        # An ask already answered (a move it couldn't make) is read by
+        # neither, on this occurrence's retries too.
+        answered = bool(action.read_since) and action.read_since_turn_in == ANSWERED_ASK
         # From the turn that set it, without that turn's own messages (a
         # repeat's next occurrence was set by no turn); for the decision, from
         # its last move or queueing (a move in chat leaves out its turn too).
         queued = bool(action.read_since) and action.read_since == action.created_at
-        if for_decision and action.read_since:
+        if answered and action.read_since:
+            since, turn = action.read_since, None
+        elif for_decision and action.read_since:
             since, turn = action.read_since, action.read_since_turn_in
         else:
             since, turn = action.created_at, (None if queued else action.originating_session_id)

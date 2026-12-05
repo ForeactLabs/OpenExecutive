@@ -440,3 +440,15 @@ def test_a_move_it_couldnt_make_is_not_shown_to_the_run(db: Path, roster: Simple
             patch.object(runner, "_setter_decision", new_callable=AsyncMock, return_value=(runner.PAST_END, None)):
         asyncio.run(runner._execute_action(action, gateway=None))
     assert prompts and "Saturday" not in prompts[0]
+
+
+def test_a_retry_after_a_move_it_couldnt_make_still_doesnt_see_the_ask(db: Path, roster: SimpleNamespace) -> None:
+    action_id = _hourly(roster.emerson.id)
+    _said_since(db, roster.emerson.id, "move my Saturday call to 10:30")
+    action = episodic.get_scheduled_action(action_id)
+    assert action is not None and "Saturday" in runner._since_lines(action, roster.emerson)
+    assert episodic.mark_read_since(action_id, datetime.now(UTC) + timedelta(seconds=1))
+    retry = episodic.get_scheduled_action(action_id)
+    assert retry is not None
+    assert runner._since_lines(retry, roster.emerson) == ""
+    assert runner._since_lines(retry, roster.emerson, for_decision=True) == ""
