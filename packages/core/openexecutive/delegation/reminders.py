@@ -9,7 +9,8 @@ reminder here:
 - is stored as fixed text, cleaned once when it is set: one line, no links
   or addresses (a link in a DM is fetched for its preview, and the text may
   repeat something the mail planted), at most ``MAX_TEXT`` characters;
-- goes only to the person who set it, through their own channel
+- goes only to the person who set it: into the app chat they set it in
+  (``scheduler.runner.post_in_chat``), else through their own channel
   (``scheduler.runner.deliver_to_person``), never to anyone else;
 - runs nothing when it fires: no model, no tool, the text as stored;
 - is private: its own table, private audit rows, never on the activity rail.
@@ -67,6 +68,7 @@ class Reminder:
     text: str
     due_at: str
     created_at: str
+    session_id: str | None = None
 
 
 def clean_text(text: str) -> str:
@@ -102,16 +104,21 @@ def pending_count(person_id: int, *, db_path: Path | None = None) -> int:
         conn.close()
 
 
-def add(person_id: int, text: str, due_at: datetime, *, now: datetime, db_path: Path | None = None) -> int:
+def add(
+    person_id: int, text: str, due_at: datetime, *, now: datetime, session_id: str | None = None,
+    db_path: Path | None = None,
+) -> int:
     """Store a reminder for ``person_id``; returns its id. ``text`` must
-    already be ``clean_text``'s and ``due_at`` timezone-aware."""
+    already be ``clean_text``'s and ``due_at`` timezone-aware. ``session_id``:
+    the app chat it was set in, where it is posted when due."""
     conn = _connect(db_path)
     try:
         cur = conn.execute(
-            f"INSERT INTO {REMINDERS_TABLE} (person_id, text, due_at, created_at) "  # noqa: S608
-            "VALUES (?, ?, ?, ?)",
+            f"INSERT INTO {REMINDERS_TABLE} (person_id, text, due_at, created_at, session_id) "  # noqa: S608
+            "VALUES (?, ?, ?, ?, ?)",
             # UTC, so ``_due``'s string comparison orders them by time.
-            (person_id, text, due_at.astimezone(UTC).isoformat(), now.astimezone(UTC).isoformat()),
+            (person_id, text, due_at.astimezone(UTC).isoformat(), now.astimezone(UTC).isoformat(),
+             session_id or None),
         )
         conn.commit()
         return int(cur.lastrowid or 0)
@@ -123,13 +130,13 @@ def _due(now: datetime, db_path: Path | None) -> list[Reminder]:
     conn = _connect(db_path)
     try:
         rows = conn.execute(
-            f"SELECT id, person_id, text, due_at, created_at FROM {REMINDERS_TABLE} "  # noqa: S608
+            f"SELECT id, person_id, text, due_at, created_at, session_id FROM {REMINDERS_TABLE} "  # noqa: S608
             "WHERE claimed_at IS NULL AND cancelled_at IS NULL AND due_at <= ? ORDER BY due_at",
             (now.astimezone(UTC).isoformat(),),
         ).fetchall()
     finally:
         conn.close()
-    return [Reminder(int(r[0]), int(r[1]), str(r[2]), str(r[3]), str(r[4])) for r in rows]
+    return [Reminder(int(r[0]), int(r[1]), str(r[2]), str(r[3]), str(r[4]), r[5] or None) for r in rows]
 
 
 def _claim(reminder_id: int, now: datetime, db_path: Path | None) -> bool:
@@ -189,7 +196,7 @@ async def send_due(now: datetime, *, db_path: Path | None = None) -> int:
     from openexecutive.audit import log_event
     from openexecutive.audit.context import private_rows, rows_for_person
     from openexecutive.people.store import get_person
-    from openexecutive.scheduler.runner import deliver_to_person
+    from openexecutive.scheduler.runner import deliver_to_person, post_in_chat
 
     try:
         due = _due(now, db_path)
@@ -214,7 +221,10 @@ async def send_due(now: datetime, *, db_path: Path | None = None) -> int:
             rows = private_rows() if person.is_principal else rows_for_person(reminder.person_id)
             with rows:
                 text = message(reminder.text, reminder.created_at)
-                delivery = await deliver_to_person(person, text, label="Reminder")
+                delivery = (
+                    await post_in_chat(person, reminder.session_id, text, label="Reminder")
+                    if reminder.session_id else await deliver_to_person(person, text, label="Reminder")
+                )
         except Exception:
             logger.warning("reminders: sending reminder %s failed", reminder.id, exc_info=True)
             continue
