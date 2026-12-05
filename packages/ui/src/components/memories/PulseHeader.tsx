@@ -80,7 +80,7 @@ export function usePulseData(): PulseData {
     ])
       .then(([pending, decisions, pages, advice, daily]) => {
         if (cancelled) return;
-        const projects = (pages ?? []).filter((p) => p.kind === "project").length;
+        const projects = (pages ?? []).filter((p) => p.kind === "project" && !p.finished).length;
         setData({ pending, decisions, projects, advice, heatmap: daily.days });
       })
       .catch((err) => {

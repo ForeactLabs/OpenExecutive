@@ -1044,6 +1044,43 @@ def test_pages_made_before_finished_existed_get_the_column(db: Any, roster: Simp
     assert [p["title"] for p in topics.own_projects(me)] == ["Old project"]
 
 
+def test_two_connections_adding_the_column_at_once_both_go_on(db: Any, roster: SimpleNamespace) -> None:
+    import sqlite3
+
+    from openexecutive.memory.episodic import _resolve_db_path
+
+    topics.save_update(roster.principal, title="Old project", kind="project", stands="Going.")
+    path = str(_resolve_db_path(None))
+    with sqlite3.connect(path) as conn:
+        conn.execute(f"ALTER TABLE {topics.PAGES} DROP COLUMN finished_at")
+    # This connection looks first, then another adds the column before it does.
+    slow = sqlite3.connect(path)
+    looks = 0
+
+    class _Racing:
+        def execute(self, sql: str, *a: Any) -> Any:
+            nonlocal looks
+            if sql.startswith("PRAGMA"):
+                looks += 1
+                if looks == 1:
+                    rows = slow.execute(sql, *a).fetchall()
+                    with sqlite3.connect(path) as other:
+                        other.execute(f"ALTER TABLE {topics.PAGES} ADD COLUMN finished_at TEXT NOT NULL DEFAULT ''")
+                    return rows
+            return slow.execute(sql, *a)
+
+        def commit(self) -> None:
+            slow.commit()
+
+        def rollback(self) -> None:
+            slow.rollback()
+
+    topics._add_finished_column(_Racing())  # type: ignore[arg-type]
+    slow.close()
+    assert looks == 2
+    assert [p["title"] for p in topics.own_projects(roster.principal)] == ["Old project"]
+
+
 def test_the_person_marks_a_project_finished_and_puts_it_back_in_play(
         client: TestClient, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **kw: None)

@@ -98,10 +98,19 @@ def _connect(db_path: Path | None) -> sqlite3.Connection:
 
 def _add_finished_column(conn: sqlite3.Connection) -> None:
     """Pages made before a project could be marked finished get the column."""
-    cols = {str(r[1]) for r in conn.execute(f"PRAGMA table_info({PAGES})")}
-    if "finished_at" not in cols:
+    def has_it() -> bool:
+        return "finished_at" in {str(r[1]) for r in conn.execute(f"PRAGMA table_info({PAGES})")}
+
+    if has_it():
+        return
+    try:
         conn.execute(f"ALTER TABLE {PAGES} ADD COLUMN finished_at TEXT NOT NULL DEFAULT ''")
         conn.commit()
+    except sqlite3.OperationalError:
+        # Another connection added it between the look and the change.
+        conn.rollback()
+        if not has_it():
+            raise
 
 
 def _make_tables(conn: sqlite3.Connection) -> None:
