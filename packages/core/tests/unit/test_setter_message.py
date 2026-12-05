@@ -307,3 +307,50 @@ def test_mail_arguments_sent_as_a_string_are_kept(roster: SimpleNamespace) -> No
     asyncio.run(setter_message.call_tool_for(call_tool, session)(call))
     call_tool.assert_not_called()
     assert session.messages_for_person == ["Nothing new."]
+
+
+def _queued_after_read(person_id: int, ref: str) -> int:
+    return episodic.insert_scheduled_action(
+        run_at=(datetime.now(UTC) + timedelta(days=1)).isoformat(), channel="email", channel_ref=ref,
+        intent_text="Check the inbox for Sam and tell me.",
+        originating_session_id="m-1", created_by_person_id=person_id,
+        repeat="every@1h", after_outside_read=True,
+    )
+
+
+def _reads_outside_in_run(action_id: int) -> list[bool]:
+    from openexecutive.orchestrator import outside_content as oc
+
+    seen: list[bool] = []
+
+    async def chat(self: Any, *, user_message: str, session: Session, **_: Any) -> str:
+        state = oc.begin_turn(session, user_message=user_message)
+        try:
+            seen.append(oc.read_outside())
+        finally:
+            oc.end_turn(state)
+        return "Nothing from Sam this hour."
+
+    _fire(action_id, chat)
+    return seen
+
+
+def test_a_teammates_follow_up_queued_after_an_outside_read_runs_as_having_read_it(
+    roster: SimpleNamespace,
+) -> None:
+    """The teammate's run (``_run_teammate_followup``) starts marked, so it
+    holds what the turn that queued it would have."""
+    assert _reads_outside_in_run(_queued_after_read(roster.morgan.id, "morgan@co.example")) == [True]
+
+
+def test_the_owners_follow_up_queued_after_an_outside_read_runs_as_having_read_it(
+    roster: SimpleNamespace,
+) -> None:
+    """The owner's run (``_execute_action``'s own session) starts marked too."""
+    owner = people_store.find_principal_person()
+    assert owner is not None
+    assert _reads_outside_in_run(_queued_after_read(owner.id, "olivia@co.example")) == [True]
+
+
+def test_a_follow_up_queued_without_an_outside_read_starts_clean(roster: SimpleNamespace) -> None:
+    assert _reads_outside_in_run(_followup(roster.morgan.id, "morgan@co.example")) == [False]

@@ -906,20 +906,18 @@ def followup_for_asker(tool_input: Any, session: Any = None) -> bool:
         if speaker is None or tool_input.get("department") or tool_input.get("required_scope"):
             return False
         assigned = tool_input.get("assigned_to_person_id")
-        if assigned is not None and int(assigned) != speaker:
+        if assigned is not None and (
+            not isinstance(assigned, int) or isinstance(assigned, bool) or assigned != speaker
+        ):
             return False
         from openexecutive.people.store import get_person
+        from openexecutive.scheduler.runner import _own_ref
 
         person = get_person(speaker)
-        channel = str(tool_input.get("channel") or "")
-        field = _FOLLOWUP_CHANNEL_FIELD.get(channel)
-        own_ref = str(getattr(person, field, "") or "").strip() if (person is not None and field) else ""
         ref = str(tool_input.get("channel_ref") or "").strip()
-        if not own_ref or not ref:
-            return False
-        if channel == "email":
-            return own_ref.lower() == ref.split("|", 1)[0].strip().lower()
-        return own_ref == ref
+        # The runner's own test of "to them" (aliases and every chat), so the
+        # two agree on whose follow-up this is.
+        return person is not None and bool(ref) and _own_ref(person, str(tool_input.get("channel") or ""), ref)
     except Exception:
         return False
 
