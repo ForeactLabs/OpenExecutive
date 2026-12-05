@@ -881,7 +881,8 @@ def render_skill(skill: dict[str, Any]) -> str:
         parts.append(f"How to check it worked: {skill['check']}")
     if skill.get("job") and not skill.get("from_outside"):
         parts.append("A workbench job did this last time; its code comes with this skill. Check it still "
-                     "fits the request, then run it the same way instead of writing it again.")
+                     "fits the request, then run that code instead of writing it again, giving it this "
+                     "request's files, inputs and sites again (only the code is kept).")
     return no_tags("\n".join(parts))
 
 
