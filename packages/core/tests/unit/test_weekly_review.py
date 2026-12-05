@@ -287,6 +287,8 @@ def test_review_lists_due_quiet_week_and_revisit(
     assert f"[decision {revisit_id}]" in artifact and "Drop hourly billing" in artifact
     result = next(e for e in events if e.type == "result").data
     assert result["quiet_projects"] == [quiet_id]
+    # Quiet projects are the principal's own topic pages: the run stays private.
+    assert result["private_to_principal"] is True
     assert result["revisit_decision_ids"] == [revisit_id]
 
 
@@ -294,7 +296,9 @@ def test_review_with_nothing_keeps_its_shape(
     _isolated: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _stub_models(monkeypatch, top_three="")
-    artifact = _artifact(_run())
+    events = _run()
+    artifact = _artifact(events)
+    assert next(e for e in events if e.type == "result").data["private_to_principal"] is False
     assert "_No goals tracked yet._" in artifact
     assert "_Nothing overdue or due in the next week._" in artifact
     assert "_No decisions logged this week._" in artifact

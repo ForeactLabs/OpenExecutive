@@ -695,3 +695,38 @@ async def test_a_raised_line_filed_on_a_quiet_day_unsuppresses_the_brief(
     assert row is not None
     second = [e async for e in MorningBriefWorkflow().run(MorningBriefInput(), MagicMock())]
     assert next(e for e in second if e.type == "result").data["suppressed"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_project_in_the_top_three_keeps_the_brief_out_of_the_shared_history(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A project in the top three is a title from the principal's own topic
+    pages, so the brief that lists it is private to them."""
+    from openexecutive.briefing import top_three
+    from openexecutive.memory import workspace_settings
+    from openexecutive.workflows import morning_brief
+
+    _capture(monkeypatch)
+    _stub_aggregators(monkeypatch)
+    monkeypatch.setattr(workspace_settings, "effective_workspace_mode", lambda _s=None: "solo")
+    monkeypatch.setattr("openexecutive.attunement.open_loops.principal_due_soon", lambda **_k: [])
+    picked: list[dict[str, object]] = []
+
+    async def _build(_due: object, **_k: object) -> tuple[list[dict[str, object]], None]:
+        return list(picked), None
+
+    monkeypatch.setattr(top_three, "build_top_three", _build)
+
+    async def run() -> dict[str, object]:
+        token = morning_brief.PRINCIPAL_DELIVERY.set(True)
+        try:
+            events = [e async for e in MorningBriefWorkflow().run(MorningBriefInput(force_full=True), MagicMock())]
+        finally:
+            morning_brief.PRINCIPAL_DELIVERY.reset(token)
+        return next(e for e in events if e.type == "result").data  # type: ignore[no-any-return]
+
+    picked[:] = [{"key": "goal:1:at_risk", "kind": "goal", "text": "Sales: Clients", "why": "at risk"}]
+    assert (await run())["private_to_principal"] is False
+    picked[:] = [{"key": "project:4", "kind": "project", "text": "Acquire Northwind", "why": "quiet"}]
+    assert (await run())["private_to_principal"] is True

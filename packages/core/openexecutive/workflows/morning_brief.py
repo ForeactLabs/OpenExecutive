@@ -327,6 +327,9 @@ class MorningBriefWorkflow(Workflow):
         private_used = private_ok and (
             bool(owner_notes.text)
             or first_week.private
+            # A project in the top three is a title from the principal's own
+            # topic pages, which are theirs alone.
+            or any(i.get("kind") == "project" for i in today_data.get("top_three") or [])
             or live.calendar is not None
             or any(
                 str(t).lower() == PRIVATE_ALERT_TAG

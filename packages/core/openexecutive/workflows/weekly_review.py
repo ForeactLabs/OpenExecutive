@@ -252,6 +252,10 @@ class WeeklyReviewWorkflow(Workflow):
                 "areas_ungraded": [a.title for a in areas if a.outcome != "graded"],
                 "due": len(due),
                 "quiet_projects": [p["id"] for p in quiet],
+                # Quiet projects are the principal's own topic pages, theirs
+                # alone: the review's text then stays out of the shared run
+                # history (it still reaches them where it is delivered).
+                "private_to_principal": bool(quiet),
                 "week_decisions": [d.id for d in week],
                 "revisit_decision_ids": [d.id for d in revisit],
             },
