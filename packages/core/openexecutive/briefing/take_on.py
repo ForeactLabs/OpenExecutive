@@ -455,6 +455,17 @@ def record_pass(email: str, input_hash: str, *, db_path: Path | None = None) -> 
         )
 
 
+def forget_pass(email: str, *, db_path: Path | None = None) -> None:
+    """Forget the last pass for ``email``: one that never got an answer to
+    read (the model call failed, or its reply held no list) is no pass over
+    those inputs, so the next read may run it again."""
+    try:
+        with _connect(db_path) as conn:
+            conn.execute(f"DELETE FROM {PASSES_TABLE} WHERE person = ?", (who(email),))  # noqa: S608
+    except (sqlite3.Error, OSError):
+        logger.warning("take_on: couldn't forget the last pass", exc_info=True)
+
+
 # --------------------------------------------------------------------------- #
 # The other places offers come from
 # --------------------------------------------------------------------------- #

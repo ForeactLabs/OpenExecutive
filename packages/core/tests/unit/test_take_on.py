@@ -507,6 +507,174 @@ async def test_the_pass_keeps_checked_offers(monkeypatch: pytest.MonkeyPatch) ->
     assert take_on.last_pass(ME)[0] is not None
 
 
+def _replying(monkeypatch: pytest.MonkeyPatch, reply: str | Exception, stop: str = "end_turn") -> None:
+    from openexecutive import providers
+    from openexecutive.audit import usage
+
+    class Provider:
+        async def messages_create(self, **_kw: Any) -> Any:
+            if isinstance(reply, Exception):
+                raise reply
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text=reply)], stop_reason=stop)
+
+    monkeypatch.setattr(providers, "get_provider", lambda _m: Provider())
+    monkeypatch.setattr(usage, "log_model_usage", lambda *a, **k: None)
+    monkeypatch.setattr(take_on.hooks, "background_model", lambda: "claude-haiku-5-5")
+    monkeypatch.setattr(take_on.hooks, "background_on", lambda: True)
+    monkeypatch.setattr(maker, "_checked", {})
+    monkeypatch.setattr(maker, "_misses", {})
+    monkeypatch.setattr(maker, "_unparsed", {})
+    monkeypatch.setattr(maker, "_miss_inputs", {})
+
+
+@pytest.mark.parametrize("reply", [
+    RuntimeError("overloaded"), "", '[{"kind": "email", "title": "I can se',
+    '[{"kind": "doc", "title": "I can draft the plan", "preview": [], "body": "I can wri',
+])
+async def test_a_pass_that_got_no_list_runs_again_later(monkeypatch: pytest.MonkeyPatch, reply: Any) -> None:
+    # Test lab 12-05: one failed pass left a teammate's list empty for hours.
+    _replying(monkeypatch, reply, stop="max_tokens")
+    await _runs_again_later()
+
+
+@pytest.mark.parametrize("reply", [
+    '[{"kind": "doc", "title": "I can draft the "Q3" plan", "preview": []}]',
+    '["I can send Lee the budget", "I can draft the Q3 plan"]',
+])
+async def test_a_whole_reply_with_a_broken_offer_runs_again_later(monkeypatch: pytest.MonkeyPatch, reply: str) -> None:
+    _replying(monkeypatch, reply)
+    await _runs_again_later()
+
+
+async def _runs_again_later() -> None:
+    assert await maker.run_pass(ME, _inputs()) == 0
+    assert take_on.last_pass(ME) == (None, "")
+    # Not straight away: after CHECK_AGAIN.
+    assert not maker.soon(ME)
+    later = datetime.now(UTC) + maker.CHECK_AGAIN + timedelta(seconds=1)
+    assert maker.soon(ME, now=later)
+    assert maker.due(ME, _inputs())
+
+
+@pytest.mark.parametrize(("reply", "stop"), [
+    ('[{"kind": "doc", "title": "I can draft the "Q3" plan"}]', "end_turn"),
+    ('[{"kind": "email", "title": "I can se', "max_tokens"),
+])
+async def test_a_pass_that_never_gets_a_list_stops_retrying(monkeypatch: pytest.MonkeyPatch, reply: str,
+                                                            stop: str) -> None:
+    # The same failure every time (a reply with no list, whole or always cut
+    # off) waits for the usual pass after RETRIES, instead of a call every
+    # CHECK_AGAIN, and after GIVE_UP for new inputs.
+    _replying(monkeypatch, reply, stop=stop)
+    for _ in range(maker.RETRIES):
+        assert await maker.run_pass(ME, _inputs()) == 0
+        assert take_on.last_pass(ME) == (None, "")
+    assert await maker.run_pass(ME, _inputs()) == 0
+    # Backs off to the usual spacing, but over the same inputs it runs
+    # again then (an outage that outlasts the retries).
+    assert take_on.last_pass(ME)[1] == ""
+    assert not maker.due(ME, _inputs())
+    later = datetime.now(UTC) + maker.TOP_UP_EVERY + timedelta(seconds=1)
+    assert maker.due(ME, _inputs(), now=later, short=True)
+    assert not maker.due(ME, _inputs())
+    # Still failing an hour on: once, and back to the hour's spacing, until
+    # GIVE_UP in a row: then it waits for what it reads to change.
+    for _ in range(maker.GIVE_UP - maker.RETRIES - 2):
+        assert await maker.run_pass(ME, _inputs()) == 0
+        assert take_on.last_pass(ME)[1] == ""
+    assert await maker.run_pass(ME, _inputs()) == 0
+    assert take_on.last_pass(ME)[1] == _inputs().hash
+    # New inputs start over: one more broken reply over them is retried.
+    other = _inputs("INBOUND\n- Lee <lee@acme.example> asked for the budget")
+    assert other.hash != _inputs().hash
+    assert await maker.run_pass(ME, other) == 0
+    assert take_on.last_pass(ME) == (None, "")
+
+
+async def test_misses_over_earlier_inputs_dont_count_against_new_ones(monkeypatch: pytest.MonkeyPatch) -> None:
+    _replying(monkeypatch, '[{"kind": "doc", "title": "I can draft the "Q3" plan"}]')
+    for _ in range(maker.GIVE_UP - 1):
+        assert await maker.run_pass(ME, _inputs()) == 0
+    # New mail came in: its first broken reply gets the quick retry, not a give-up.
+    other = _inputs("INBOUND\n- Lee <lee@acme.example> asked for the budget")
+    assert await maker.run_pass(ME, other) == 0
+    assert take_on.last_pass(ME) == (None, "")
+    assert maker.soon(ME, now=datetime.now(UTC) + maker.CHECK_AGAIN + timedelta(seconds=1))
+
+
+async def test_a_pass_that_gets_a_list_starts_the_retries_over(monkeypatch: pytest.MonkeyPatch) -> None:
+    good = json.dumps([{"kind": "doc", "title": "I can write the plan", "preview": [{"label": "Doc", "value": "Plan"}]}])
+    replies: list[str | Exception] = [RuntimeError("overloaded"), RuntimeError("overloaded"), good,
+                                      RuntimeError("overloaded")]
+    _replying(monkeypatch, "")
+    from openexecutive import providers
+
+    class Provider:
+        async def messages_create(self, **_kw: Any) -> Any:
+            reply = replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text=reply)], stop_reason="end_turn")
+
+    monkeypatch.setattr(providers, "get_provider", lambda _m: Provider())
+    assert await maker.run_pass(ME, _inputs()) == 0
+    assert await maker.run_pass(ME, _inputs()) == 0
+    assert await maker.run_pass(ME, _inputs()) == 1
+    # A failure after a pass that got a list gets the quick retry again.
+    assert await maker.run_pass(ME, _inputs()) == 0
+    assert take_on.last_pass(ME) == (None, "")
+    assert maker.soon(ME, now=datetime.now(UTC) + maker.CHECK_AGAIN + timedelta(seconds=1))
+
+
+async def test_an_outage_never_settles_the_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A failed call may go another way next time, so past GIVE_UP it still
+    # runs again at the usual spacing over the same inputs.
+    _replying(monkeypatch, RuntimeError("overloaded"))
+    for _ in range(maker.GIVE_UP + 2):
+        assert await maker.run_pass(ME, _inputs()) == 0
+        assert take_on.last_pass(ME)[1] == ""
+    later = datetime.now(UTC) + maker.TOP_UP_EVERY + timedelta(seconds=1)
+    assert maker.due(ME, _inputs(), now=later, short=True)
+
+
+async def test_a_pass_that_fails_after_its_reply_stops_retrying_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    _replying(monkeypatch, json.dumps([{"kind": "doc", "title": "I can write the plan",
+                                        "preview": [{"label": "Doc", "value": "Plan"}]}]))
+
+    def broken(*_a: Any, **_k: Any) -> int:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(take_on, "put_made", broken)
+    for _ in range(maker.RETRIES):
+        assert await maker.run_pass(ME, _inputs()) == 0
+        assert take_on.last_pass(ME) == (None, "")
+    assert await maker.run_pass(ME, _inputs()) == 0
+    # Backs off to the usual spacing, but over the same inputs it runs
+    # again then (an outage that outlasts the retries).
+    assert take_on.last_pass(ME)[1] == ""
+    assert not maker.due(ME, _inputs())
+    later = datetime.now(UTC) + maker.TOP_UP_EVERY + timedelta(seconds=1)
+    assert maker.due(ME, _inputs(), now=later, short=True)
+    # It came after a paid reply, so GIVE_UP in a row settle it over these inputs.
+    for _ in range(maker.GIVE_UP - maker.RETRIES - 2):
+        assert await maker.run_pass(ME, _inputs()) == 0
+        assert take_on.last_pass(ME)[1] == ""
+    assert await maker.run_pass(ME, _inputs()) == 0
+    assert take_on.last_pass(ME)[1] == _inputs().hash
+
+
+@pytest.mark.parametrize("reply", [
+    "Nothing calls for a step today.\n[]", "Nothing here calls for a step today.",
+    "Nothing here calls for a step [yet].",
+])
+async def test_a_pass_that_found_nothing_to_offer_counts(monkeypatch: pytest.MonkeyPatch, reply: str) -> None:
+    # In words or as an empty list: an answer, so the same inputs aren't asked again.
+    _replying(monkeypatch, reply)
+    assert await maker.run_pass(ME, _inputs()) == 0
+    assert take_on.last_pass(ME)[1] == _inputs().hash
+    assert not maker.due(ME, _inputs())
+
+
 # --------------------------------------------------------------------------- #
 # The routes
 # --------------------------------------------------------------------------- #

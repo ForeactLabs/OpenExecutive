@@ -252,6 +252,23 @@ def test_approving_does_the_exact_call_once(
     assert [e for e, _ in events] == ["department_action_held", "department_action_done"]
 
 
+def test_a_step_that_went_nowhere_stays_on_the_askers_card(
+    client: TestClient, team: dict[str, Person], monkeypatch: pytest.MonkeyPatch,
+    events: list[tuple[str, dict[str, Any]]],
+) -> None:
+    async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bool = False, own_ask: bool = False) -> str:
+        return "Error: channel_not_found"
+
+    monkeypatch.setattr(ttl, "carry_out", carry_out)
+    decision_id = _hold(team)
+    response = client.post(f"/decisions/{decision_id}/approve", json={}, headers={"x-caller-email": SAM})
+    assert response.status_code == 502 and "still here" in response.json()["detail"]
+    instance = ledger.get_decision_instance(decision_id)
+    assert instance is not None and instance.status == ledger.STATUS_PROPOSED
+    assert instance.approver_person_id == team["sam"].id
+    assert "department_action_failed" not in [e for e, _ in events]
+
+
 def test_someone_else_cant_approve_a_teammates_card(client: TestClient, team: dict[str, Person]) -> None:
     decision_id = _hold(team)
     headers = {"x-caller-email": RIA}

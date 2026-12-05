@@ -4,7 +4,8 @@ and reads it back the next time (``memory.learned_skills``).
 ``keep_skill`` only notes the skill; once the reply is written,
 ``learned_skills.keep_turn_skills`` checks it again and keeps it for the
 speaker alone. ``open_skill`` reads one of the speaker's own skills, offered
-by name in the turn's ``<skills>`` block, and counts a use.
+by name in the turn's ``<skills>`` block, and counts a use; a skill kept with
+the workbench job that did it gives that job's code back too.
 
 Neither tool allows a step: following a skill, every step goes through the
 usual Approvals level, Your rules and In training. Neither is offered to an
@@ -176,7 +177,12 @@ def _open_skill(tool_input: dict[str, Any]) -> str:
         from openexecutive.orchestrator import outside_content
 
         outside_content.mark_pending(outside_content.QUOTED, text)
-    return json.dumps({"status": "ok", "name": skill["name"], "skill": text})
+    out = {"status": "ok", "name": skill["name"], "skill": text}
+    if skill.get("job") and not skill.get("from_outside"):
+        # The workbench job that did it last time: run it the same way
+        # (run_python_job's code), under the same Approvals level.
+        out["job"] = skill["job"]
+    return json.dumps(out)
 
 
 async def handle_keep_skill(tool_input: dict[str, Any]) -> str:

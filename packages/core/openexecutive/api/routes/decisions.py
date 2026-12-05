@@ -780,6 +780,10 @@ async def _run_lead(
 
     if not claim_for_execution(instance.id, resolver_person_id=resolver):
         raise HTTPException(status_code=409, detail="Someone else resolved this decision first.")
+    # An edit made on an earlier tap that went nowhere is still an edit.
+    before = payload.get(EDITED_ON_TAP)
+    if not changed and isinstance(before, dict):
+        changed = before
     try:
         result = await take_the_lead.carry_out(
             {**payload, "tapped_by": resolver}, by_principal=by_principal,
@@ -793,6 +797,9 @@ async def _run_lead(
         _keep_allowed(grant, instance.id, resolver, changed)
         raise HTTPException(status_code=502, detail="Something went wrong, so it may not have gone through. Check before trying again.") from None
     failed = take_the_lead.result_failed(result)
+    if failed and _back_on_card(instance, payload, result, edited=changed or {}):
+        _keep_allowed(grant, instance.id, resolver, changed)
+        raise HTTPException(status_code=502, detail=_still_there(payload, result))
     finish_execution(
         instance.id,
         STATUS_FAILED if failed else STATUS_APPROVED_WITH_EDIT if changed else STATUS_APPROVED_UNCHANGED,
@@ -809,6 +816,54 @@ async def _run_lead(
         )
     _keep_allowed(grant, instance.id, resolver, changed)
     return _refresh(instance.id)
+
+
+# What an approved step that went nowhere adds to its card, after the app's
+# reason (``take_the_lead.failure_words``).
+STILL_THERE = "It's still here, so you can try again, change it or skip it."
+
+
+def _still_there(payload: dict[str, Any], result: str) -> str:
+    from openexecutive.orchestrator import take_the_lead
+
+    words = take_the_lead.failure_words(str(payload.get("tool") or ""), result)
+    return f"It couldn't do that. {words} {STILL_THERE}"
+
+
+# On a card back after a tap that went nowhere: the edit made on that tap
+# (its changed fields, or True), so the tap that finally carries it out is
+# recorded as approved with an edit.
+EDITED_ON_TAP = "edited_on_tap"
+
+
+def _back_on_card(
+    instance: DecisionInstance, payload: dict[str, Any], result: str, *, edited: dict[str, str] | bool,
+) -> bool:
+    """An approved step the app turned down before any of it went through
+    (``take_the_lead.nothing_went``) stays on its card instead of
+    vanishing with nothing done: the claim is let go, so it waits for the
+    same person as before, with any edit made on the tap kept, and the card
+    says why it didn't go. One that may have gone through, even partly,
+    is closed as failed as before, so a retry never does it twice. True
+    when it is back on its card."""
+    from openexecutive.alerts import card_talk
+    from openexecutive.alerts.store import get_alert_by_external
+    from openexecutive.memory.decision_ledger import decision_alert_external_id, release_claim
+    from openexecutive.orchestrator import take_the_lead
+
+    if not take_the_lead.nothing_went(result) or not release_claim(
+        instance.id, proposed_payload={**payload, EDITED_ON_TAP: edited} if edited else None,
+    ):
+        return False
+    logger.warning("decisions/approve: step %d failed, back on its card: %s", instance.id, result[:300])
+    try:
+        alert = get_alert_by_external(DECISION_ALERT_SOURCE, decision_alert_external_id(instance.id))
+        if alert is not None and alert.id is not None:
+            words = take_the_lead.failure_words(str(payload.get("tool") or ""), result)
+            card_talk.add_turn(alert.id, "me", f"I tried, but it didn't go through. {words} {STILL_THERE}")
+    except Exception:
+        logger.warning("decisions/approve: couldn't say why card %d didn't go", instance.id, exc_info=True)
+    return True
 
 
 def _keep_allowed(
@@ -1055,6 +1110,8 @@ async def _run_department_action(
     payload = payload if payload is not None else _parse_payload(instance)
     if not claim_for_execution(instance.id, resolver_person_id=resolver):
         raise HTTPException(status_code=409, detail="Someone else resolved this decision first.")
+    # An edit made on an earlier tap that went nowhere is still an edit.
+    edited = edited or bool(payload.get(EDITED_ON_TAP))
     try:
         result = await take_the_lead.carry_out(
             {**payload, "tapped_by": resolver}, by_principal=by_principal,
@@ -1070,6 +1127,8 @@ async def _run_department_action(
             detail="Something went wrong, so it may not have gone through. Check before trying again.",
         ) from None
     failed = take_the_lead.result_failed(result)
+    if failed and _back_on_card(instance, payload, result, edited=edited):
+        raise HTTPException(status_code=502, detail=_still_there(payload, result))
     finish_execution(
         instance.id,
         STATUS_FAILED if failed else STATUS_APPROVED_WITH_EDIT if edited else STATUS_APPROVED_UNCHANGED,
