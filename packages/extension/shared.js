@@ -598,7 +598,8 @@
       const nn0 = num(now.number);
       const top = num(now.max) != null ? nn0 != null && nn0 === num(now.max) && nn0 !== num(now.min) : nn0 != null && nn0 > 0;
       if (tm === 0 && top) tm = 24 * 60;
-      if (wm === 0 && tm >= 12 * 60) wm = 24 * 60;
+      // ...or of one that starts after midnight (a 6-to-24 slider).
+      if (wm === 0 && (tm >= 12 * 60 || (num(now.min) ?? 0) > 0)) wm = 24 * 60;
       return Math.sign(wm - tm);
     }
     // A date with a time of day ("Wed, Dec 9, 5:00 PM"): the time apart.
