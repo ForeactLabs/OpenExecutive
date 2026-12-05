@@ -1175,6 +1175,11 @@ def hold_many(
         # A follow-up someone set for themselves asked for its own steps in
         # their browser: the card says so, and its tap runs it as theirs.
         setter = extensions.own_run_step(tool)
+        if setter is not None and reason != SEND_SITE:
+            # Held before it reached the page (a round's check): it keeps
+            # where the run was, as the gate's hold does. On a sending site
+            # the browser marked it itself.
+            steps = [extensions.as_held_on_own_run(tool, step) for step in steps]
         if setter is not None and getattr(requester, "id", None) != setter:
             from openexecutive.people.store import get_person
 

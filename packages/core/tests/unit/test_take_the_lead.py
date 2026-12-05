@@ -3610,6 +3610,12 @@ async def test_a_click_held_on_a_teammates_own_follow_up_is_theirs_and_runs_in_t
             "browser_click", {"ref": 4, "_at": "https://elsewhere.example/"},
             ttl.Hit("level", "Approvals is on Careful"), source="scheduled", mcp=False,
         )
+        # Held by a round's check before it reached the page (an outside
+        # read on Careful): the model's input, marked as the gate's is.
+        checked = json.loads(levels.hold(
+            "browser_click", {"ref": 4, "_at": "https://elsewhere.example/"},
+            mcp=False, reason=levels.OUTSIDE_READ,
+        ))["decision_instance_id"]
         # Held by the browser on a site that sends.
         sent = json.loads(levels.hold(
             "browser_click", {"ref": 5, "_own": True, "_at": page, "_chat": "run-1"},
@@ -3620,6 +3626,7 @@ async def test_a_click_held_on_a_teammates_own_follow_up_is_theirs_and_runs_in_t
     button = 'button "Check \\"all\\" times"'
     for decision_id, held in (
         (gated, {"ref": 4, "_element": button}),
+        (checked, {"ref": 4, "_element": button}),
         (sent, {"ref": 5}),
     ):
         row = ledger.get_decision_instance(decision_id)
