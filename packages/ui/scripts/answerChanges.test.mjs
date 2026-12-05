@@ -121,3 +121,9 @@ test("an amount or date that only differs in its separators is still a change", 
 test("nothing is crossed out in a compact table row", () => {
   assert.equal(changesMarkdown("|Item|14|\n|---|---|", "|Item|18|\n|---|---|"), "|Item|18|\n|---|---|");
 });
+
+test("a thousands comma or :00 before pm is not a change", () => {
+  assert.equal(changesMarkdown("Meet at 3:00pm.", "Meet at 3pm."), "Meet at 3pm.");
+  assert.equal(changesMarkdown("Meet at 3:00 pm.", "Meet at 3 pm."), "Meet at 3 pm.");
+  assert.equal(changesMarkdown("The fee is $1,000 total.", "The fee is $1000 total."), "The fee is $1000 total.");
+});

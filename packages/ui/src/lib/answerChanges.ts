@@ -158,7 +158,14 @@ function factSwap(old: Word[], now: Word[]): boolean {
   if ([...old, ...now].some((x) => x.whole || !x.key || x.word.includes("|"))) return false;
   if (old.slice(1).some((x) => x.space.includes("\n"))) return false;
   // The same fact written another way (3PM and 3 pm): not a change.
-  const plain = (ws: Word[]) => ws.map((x) => x.key).join("");
+  // Also the same: a thousands comma ($1,000 and $1000) and a whole hour's
+  // ":00" (3:00pm and 3pm).
+  const plain = (ws: Word[]) =>
+    ws
+      .map((x) => x.key)
+      .join("")
+      .replace(/(\d),(?=\d{3}(?!\d))/g, "$1")
+      .replace(/(\d):00(?!\d)/g, "$1");
   if (plain(old) === plain(now)) return false;
   return old.some((x) => x.fact) && now.some((x) => x.fact);
 }
