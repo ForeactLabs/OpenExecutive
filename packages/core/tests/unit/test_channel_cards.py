@@ -370,10 +370,15 @@ def test_the_executives_training_card_needs_no_next_time_button(monkeypatch: pyt
 
     # In training asks once: a card that says its Do it allows the kind
     # carries that on its Do it; one that doesn't say so only does the step.
+    monkeypatch.setattr("openexecutive.people.store.find_principal_person", lambda: NS(id=1))
+    monkeypatch.setattr("openexecutive.orchestrator.take_the_lead.room_for", lambda key, **k: True)
     says = f"Waiting for your OK\n\n{channel_cards.LEARNS} Message Sam."
     assert labelled(7, says) == (("Do it", channel_cards.ALLOW), ("Skip", "s"))
     assert labelled(7, "Waiting for your OK") == (("Do it", "a"), ("Skip", "s"))
     assert labelled(8) == (("Do it", "a"), ("Skip", "s"))
+    # A step's own text that only reads like the line is just the step.
+    assert labelled(8, f"Text: hi\n\n{channel_cards.LEARNS} Message Sam.") == (("Do it", "a"), ("Skip", "s"))
+    assert labelled(7, f"Text: hi\n\n{channel_cards.LEARNS} Something else.") == (("Do it", "a"), ("Skip", "s"))
     # A held step's button says its own verb, as on the app's card.
     cards[9] = NS(id=9, decision_class="take_the_lead_action", approver_person_id=1,
                   proposed_payload_json=json.dumps({

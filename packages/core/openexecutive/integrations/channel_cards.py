@@ -179,7 +179,7 @@ def version(decision_id: int, text: str, instance: Any = None) -> str:
     except ValueError:
         payload = {}
     whole = {k: payload.get(k) for k in _SHOWN_IN_PART} if isinstance(payload, dict) else {}
-    step = _without_learns(_without_quote(text))
+    step = _without_learns(_without_quote(text), _learns_text(instance, payload) if instance is not None else None)
     return hashlib.sha256(json.dumps([step, whole], sort_keys=True, default=str).encode()).hexdigest()[:8]
 
 
@@ -202,14 +202,13 @@ def _without_quote(text: str) -> str:
     return text
 
 
-def _without_learns(text: str) -> str:
+def _without_learns(text: str, line: str | None) -> str:
     """A card without its "Approving lets me…" line (``_learns_line``): it
     follows the allowed list's room, which other cards' taps change, so it
-    isn't part of what the step is and a posted card keeps its version."""
-    lines = text.split("\n")
-    if lines and lines[-1].startswith(LEARNS):
-        lines = lines[:-2] if len(lines) > 1 and lines[-2] == "" else lines[:-1]
-    return "\n".join(lines)
+    isn't part of what the step is and a posted card keeps its version.
+    Only that exact line (``line``, ``_learns_text``) goes, never a step's
+    own last line that happens to read like it."""
+    return text.removesuffix(f"\n\n{line}") if line else text
 
 
 def shows(instance: Any, shown: str) -> bool:
@@ -393,10 +392,24 @@ def card_text(decision_id: int, instance: Any = None) -> str | None:
 
 def _learns_line(instance: Any, payload: dict[str, Any]) -> str | None:
     """The line an Executive's In training card ends with when its Approve
-    will also allow that kind of step (its Approve carries ``ALLOW``):
-    it goes to the owner, with room on the allowed list. As the web cards
+    will also allow that kind of step (its Approve carries ``ALLOW``): it
+    goes to the owner, with room on the allowed list. As the web cards
     say it, so a tap here never teaches it without saying so. Never raises."""
-    if instance.decision_class != "take_the_lead_action":
+    line = _learns_text(instance, payload)
+    if line is None:
+        return None
+    try:
+        from openexecutive.orchestrator import take_the_lead
+
+        return line if take_the_lead.room_for(str(payload["allow"]["key"])) else None
+    except Exception:
+        return None
+
+
+def _learns_text(instance: Any, payload: dict[str, Any]) -> str | None:
+    """``_learns_line``'s words whether or not the list has room: an In
+    training card with a grant, waiting on the owner. Never raises."""
+    if getattr(instance, "decision_class", None) != "take_the_lead_action" or not isinstance(payload, dict):
         return None
     try:
         from openexecutive.orchestrator import take_the_lead
@@ -408,11 +421,17 @@ def _learns_line(instance: Any, payload: dict[str, Any]) -> str | None:
         principal = find_principal_person()
         if principal is None or principal.id != instance.approver_person_id:
             return None
-        if not take_the_lead.room_for(str(grant.get("key"))):
-            return None
         return f"{LEARNS} {str(grant.get('label') or 'this')[:200]}."
     except Exception:
         return None
+
+
+def _payload_of(instance: Any) -> dict[str, Any]:
+    try:
+        payload = json.loads(instance.proposed_payload_json or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
 
 
 # How an Executive In training card's last line opens (``_learns_line``).
@@ -470,7 +489,8 @@ def card_options(decision_id: int, shown: str) -> tuple[tuple[str, str], ...]:
     # The Executive's In training card asks once: when it says its Approve
     # allows the kind (``_learns_line``), that Approve carries ALLOW, so a tap
     # teaches only from a card that said so. No second button.
-    learns = kind == "take_the_lead_action" and shown.rstrip().split("\n")[-1].startswith(LEARNS)
+    line = _learns_line(instance, _payload_of(instance)) if instance is not None else None
+    learns = bool(line) and shown.endswith(f"\n\n{line}")
     options = [(label, ALLOW if learns else APPROVE)]
     if instance is not None and kind != "take_the_lead_action" and allow_label(instance):
         options.append((f"{label}, and do this on its own next time", ALLOW))
