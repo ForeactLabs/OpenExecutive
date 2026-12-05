@@ -424,6 +424,12 @@ test("clicks and types on email and chat sites only on an approved step", () => 
   assert.equal(moved.ok, false);
   assert.equal(moved.sending_site, undefined);
   assert.equal(OE.sendingStop("https://www.salesforce.com/", {}), null);
+  // Any other site: a step approved for one page goes only while it is open.
+  const page = "https://shop.example/cart";
+  assert.equal(OE.sendingStop(page, { at: page }), null);
+  const left = OE.sendingStop("https://shop.example/pay", { at: page });
+  assert.equal(left.ok, false);
+  assert.equal(left.sending_site, undefined);
 });
 
 test("an Open Executive page opens in the tab they are working in, never the extension's own window", () => {

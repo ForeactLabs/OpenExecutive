@@ -1299,9 +1299,10 @@ def _handler(name: str) -> Any:
                 if isinstance(element, str) and element.strip():
                     args["element"] = element[:200]
         if "at" in args:
-            # The extension holds an approved step to its page only on an
-            # email or chat site: anywhere else, ask which page is open first
-            # (named only, nothing done) and go only if it is still that one.
+            # The extension holds an approved step to its page as it acts
+            # (0.4.21 on); one from before did so only on an email or chat
+            # site, so ask which page is open first (named only, nothing
+            # done) and go only if it is still that one.
             try:
                 here = await browser_relay.run(person_id, action, {**args, "hold": True})
             except browser_relay.Busy:
