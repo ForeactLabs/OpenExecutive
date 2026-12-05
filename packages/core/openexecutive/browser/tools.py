@@ -242,8 +242,8 @@ TOOLS: dict[str, dict[str, Any]] = {
         "description": (
             "Hand the page over to the person for a step only they can do: typing a password, a code or "
             "approval from their phone, a passkey, a card field, a \"prove you're human\" check, or picking "
-            "which account to sign in with on a \"Choose an account\" page (their sign-in form lists the "
-            "page's accounts for them to tap; never pick one for them). Their "
+            "which account to sign in with on a \"Choose an account\" page (never pick one for them: people "
+            "use different accounts for different sites). Their "
             "browser brings that tab to the front with a bar saying \"Waiting on you: <need>\", and the "
             "chat asks them with Done and Stop. Password, card and code fields stay blank in what you see. It "
             "waits for them to press Done: then look again and carry on. If they press Stop, stop. If it says "
