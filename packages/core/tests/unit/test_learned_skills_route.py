@@ -142,9 +142,9 @@ def test_a_picker_step_drops_the_value_it_was_set_to_last_time() -> None:
     assert again is not None
     dates = ls.check_route({"start": START, "clicks": [
         "Set Date 12/09 (picker)", "Set Date 9 December (picker)", "Set Date 2026-12-09 (picker)",
-        "Set Go to Next Step (picker)"]}, visited)
+        "Set Go to Next Step (picker)", "Set Guests to four (picker)"]}, visited)
     assert dates is not None
-    assert dates["clicks"] == ["Set Date (picker)"] * 3 + ["Set Go to Next Step (picker)"]
+    assert dates["clicks"] == ["Set Date (picker)"] * 3 + ["Set Go to Next Step (picker)", "Set Guests (picker)"]
     assert again["clicks"] == ["Set Date (picker)", "Set Price (picker)", "Set Date (picker)", "Set Room 2 (picker)",
                                "Set Time (picker)", "Set Date (picker)", "Set Price (picker)", "Set Floor 3 (picker)"]
 

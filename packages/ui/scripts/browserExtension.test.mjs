@@ -1786,6 +1786,9 @@ test("a custom slider is moved the right way until it reads the value", () => {
   assert.equal(OE.stepToward({ number: "50", text: "$50" }, "80"), 1);
   assert.equal(OE.stepToward({ number: "50", text: "$50" }, "$40"), -1);
   assert.equal(OE.stepToward({ number: "1000", text: "$1,000" }, "$1,000"), 0);
+  // One unit, singular or plural.
+  assert.equal(OE.stepToward({ number: "1", text: "1 guest" }, "2 guests"), 1);
+  assert.equal(OE.stepToward({ number: "3", text: "3 guests" }, "1 guest"), -1);
   assert.equal(OE.stepToward({ number: "5", text: "Day 5" }, "December 30"), null);
   // Across a new year, "December 30" is the one just before Jan 2, 2027.
   assert.equal(OE.stepToward({ number: null, text: "Jan 2, 2027" }, "December 30"), -1);

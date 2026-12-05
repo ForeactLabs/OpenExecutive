@@ -147,7 +147,8 @@ PICKER_MARK = " (picker)"
 _PICKER_VALUE = re.compile(
     r"\s+to\s+(?=\d|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
     r"|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|noon|midnight|today|tomorrow|tonight"
-    r"|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b"
+    r"|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?"
+    r"|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b"
     r"|[$€£¥]).*$",
     re.IGNORECASE,
 )

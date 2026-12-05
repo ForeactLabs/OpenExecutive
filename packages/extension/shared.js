@@ -643,7 +643,8 @@
     const shown = text.replace(/(\d),(\d{3})/g, "$1$2").match(/-?\d+(\.\d+)?/g);
     const sameNumber = !text || /^-?\d+(\.\d+)?$/.test(text) || (shown && shown.length === 1 && Number(shown[0]) === nn);
     // "$60" next to "$50": the same words around one number.
-    const unit = (t) => t.replace(/(\d),(\d{3})/g, "$1$2").replace(/-?\d+(\.\d+)?/, "#").replace(/\s+/g, "").toLowerCase();
+    // "1 guest" and "2 guests" are one unit: a trailing plural "s" doesn't count.
+    const unit = (t) => t.replace(/(\d),(\d{3})/g, "$1$2").replace(/-?\d+(\.\d+)?/, "#").replace(/\s+/g, "").toLowerCase().replace(/(?<=[a-z])s$/, "");
     const wn = w.replace(/(\d),(\d{3})/g, "$1$2").match(/-?\d+(\.\d+)?/g);
     const wantedNumber = bare ?? (wn && wn.length === 1 && text && unit(w) === unit(text) ? Number(wn[0]) : null);
     if (wantedNumber != null && nn != null && Number.isFinite(nn) && sameNumber) {
