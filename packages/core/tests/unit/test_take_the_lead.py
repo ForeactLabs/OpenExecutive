@@ -120,7 +120,10 @@ def test_the_same_rule_twice_is_one_rule() -> None:
     again = ttl.add_rule(ttl.SCOPE_COMPANY, "domain", "Harborline.example", created_by="u")
     assert again.id == first.id
     assert first.created and not again.created
-    assert len(ttl.list_rules([ttl.SCOPE_COMPANY])) == 1
+    # Folded beyond ASCII, as has_rule does.
+    cafe = ttl.add_rule(ttl.SCOPE_COMPANY, "words", "Café", created_by="t")
+    assert ttl.add_rule(ttl.SCOPE_COMPANY, "words", "CAFÉ", created_by="t").id == cafe.id
+    assert len(ttl.list_rules([ttl.SCOPE_COMPANY])) == 2
     # A Goes rule on the same thing is a different rule.
     assert not ttl.has_rule(ttl.SCOPE_COMPANY, "domain", "harborline.example", effect=ttl.EFFECT_GO)
 
@@ -1008,7 +1011,7 @@ def test_a_teammate_cant_see_or_approve_someone_elses(client: TestClient, owner:
 # ── the routes ────────────────────────────────────────────────────────────────
 
 
-def test_the_owner_turns_it_on_and_adds_rules(client: TestClient, owner: Any) -> None:
+def test_the_owner_turns_it_on_and_adds_rules(client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     body = client.get("/take-the-lead").json()
     assert body["enabled"] is False and body["paused"] is False and len(body["ask_first"]) == 7
     assert all(a["hint"] for a in body["ask_first"])
@@ -1017,6 +1020,11 @@ def test_the_owner_turns_it_on_and_adds_rules(client: TestClient, owner: Any) ->
     assert {a["kind"]: a["on"] for a in body["ask_first"]}["someone_new"] is False
     body = client.post("/take-the-lead/rules", json={"kind": "domain", "value": "rival.example"}).json()
     [rule] = body["rules"]
+    # Posted again: still one rule, and no second "Added" in the audit log.
+    audited: list[str] = []
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda _t, summary, **_k: audited.append(summary))
+    assert len(client.post("/take-the-lead/rules", json={"kind": "domain", "value": "Rival.example"}).json()["rules"]) == 1
+    assert audited == []
     assert client.post("/take-the-lead/rules", json={"kind": "amount", "value": "lots"}).status_code == 422
     assert client.delete(f"/take-the-lead/rules/{rule['id']}").json()["rules"] == []
     assert client.put("/take-the-lead", json={"ask_first": {"bogus": True}}).status_code == 422

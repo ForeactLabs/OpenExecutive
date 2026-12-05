@@ -656,7 +656,7 @@ def has_rule(scope: str, kind: str, value: str, *, effect: str = EFFECT_WAIT, db
     except RuleError:
         return False
     return any(
-        r.kind == kind and r.value.lower() == text.lower() and r.effect == effect
+        r.kind == kind and r.value.casefold() == text.casefold() and r.effect == effect
         for r in list_rules([scope], db_path=db_path)
     )
 
@@ -673,11 +673,16 @@ def add_rule(
     try:
         # The same rule twice is one rule: asked again, the one already
         # there is kept and returned, so "added" is never said of a copy.
-        same = conn.execute(
-            f"SELECT id, created_at FROM {RULES_TABLE} "  # noqa: S608
-            "WHERE scope = ? AND kind = ? AND lower(value) = lower(?) AND effect = ? ORDER BY id LIMIT 1",
-            (scope, kind, text, effect),
-        ).fetchone()
+        # Compared in Python (casefold), like ``has_rule``: SQLite's lower()
+        # folds ASCII only.
+        same = next((
+            r for r in conn.execute(
+                f"SELECT id, value, created_at FROM {RULES_TABLE} "  # noqa: S608
+                "WHERE scope = ? AND kind = ? AND effect = ? ORDER BY id",
+                (scope, kind, effect),
+            ).fetchall()
+            if str(r["value"]).casefold() == text.casefold()
+        ), None)
         if same is not None:
             return Rule(id=int(same["id"]), scope=scope, kind=kind, value=text, created_at=same["created_at"],
                         effect=effect, created=False)
