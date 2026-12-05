@@ -1066,6 +1066,7 @@ async def _review_person(
     # The changes that went through, kept here so the audit row lists them
     # however the pass ends.
     done: list[str] = []
+    pages: list[str] = []
     try:
         person = get_person(person_id)
         if person is None or person.archived or person.id is None:
@@ -1090,6 +1091,11 @@ async def _review_person(
                 graded, left_undone, keep_how = await _grade_turns(
                     session_id, person, turns, db_path=db_path, since=since, jobs=jobs)
                 missed = {i for i, row in enumerate(turns, 1) if graded.get(int(row["id"])) == "miss"}
+                # The person's topic pages, kept up to date from the same chat.
+                from openexecutive.memory.topic_pass import update_pages
+
+                pages = await update_pages(session_id, person, turns, rendered=_render_turns(turns, jobs=jobs),
+                                           mail=mail, db_path=db_path)
                 refused: list[dict[str, str]] = []
                 notes: dict[int, str] = {}
                 # The fixing pass costs several rounds; a chat where the grade
@@ -1117,7 +1123,7 @@ async def _review_person(
                    f"{misses} miss(es) in {len(graded)} graded turn(s)",
                    {"op": "chat_review", "person_id": person_id, "turns": len(turns),
                     "changes": done, "refused": refused, "graded": len(graded), "misses": misses,
-                    "fixed": fixing})
+                    "fixed": fixing, "topic_pages": len(pages)})
     except Exception as exc:
         logger.exception("chat_review: pass failed")
         _audit(session_id, f"FAILED({type(exc).__name__}) conversation review",

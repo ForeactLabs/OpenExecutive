@@ -13,12 +13,14 @@ import {
   getReflection,
   listStandingFacts,
   listLearnedSkills,
+  listTopicPages,
   listWorkedOut,
   retireStandingFact,
   type LearnedSkill,
   type ReflectionLesson,
   type ReflectionState,
   type StandingFact,
+  type TopicPage,
   type WorkedOutFigure,
 } from "@/lib/api";
 import type { HistoryNote } from "@/lib/history";
@@ -30,6 +32,7 @@ import type { PulseData } from "./PulseHeader";
 import FirstLookMemory from "./FirstLookMemory";
 import { NewSinceCard } from "./MemoryChanges";
 import { Skeleton, formatDate } from "./shared";
+import { TopicRow } from "./TopicsTab";
 
 // Memory → What it knows: three lists. About you (what it learned from
 // talking with you, and what you said); About the company (what you told it,
@@ -42,13 +45,14 @@ import { Skeleton, formatDate } from "./shared";
 // this browser.
 
 /** The folds on this screen, in page order, for "Open all". */
-export const KNOWS_FOLDS = ["about-you", "company", "learned", "skills"] as const;
+export const KNOWS_FOLDS = ["topics", "about-you", "company", "learned", "skills"] as const;
 const FOLDS_KEY = "oe.memory.knows.open";
 
 const PREVIEW_NOTES = 3;
 const PREVIEW_COMPANY = 6;
 const PREVIEW_LESSONS = 5;
 const PREVIEW_SKILLS = 3;
+const PREVIEW_TOPICS = 6;
 const COULD_NOT_LOAD = "Couldn't load this list. Try again in a moment.";
 
 type Source = "told" | "worked" | "project";
@@ -168,6 +172,7 @@ export default function KnowsOverview({ pulse, lastVisit }: { pulse: PulseData; 
   const [figures, setFigures] = useState<WorkedOutFigure[] | null | undefined>(undefined);
   const [reflection, setReflection] = useState<ReflectionState | null | undefined>(undefined);
   const [skills, setSkills] = useState<LearnedSkill[] | null | undefined>(undefined);
+  const [topics, setTopics] = useState<TopicPage[] | null | undefined>(undefined);
   // A list that couldn't be read says so, rather than looking empty.
   const [failed, setFailed] = useState<{ facts?: boolean; figures?: boolean }>({});
   const [filter, setFilter] = useState<Source | "all">("all");
@@ -206,6 +211,13 @@ export default function KnowsOverview({ pulse, lastVisit }: { pulse: PulseData; 
       })
       .catch(() => {
         if (!cancelled) setSkills(null);
+      });
+    listTopicPages()
+      .then((rows) => {
+        if (!cancelled) setTopics(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setTopics(null);
       });
     getReflection()
       .then((state) => {
@@ -293,6 +305,7 @@ export default function KnowsOverview({ pulse, lastVisit }: { pulse: PulseData; 
   // Whose chat a lesson came from matters only when there is more than one person.
   const severalPeople = new Set((lessons ?? []).map((l) => l.person_id)).size > 1;
 
+  const newTopicLines = (topics ?? []).reduce((n, p) => n + p.new_lines, 0);
   const learned = reflection?.learned_this_week ?? 0;
   const used = totalUses(reflection?.used_this_week);
   const usedWhere = weekUseLine(reflection?.used_this_week);
@@ -300,7 +313,15 @@ export default function KnowsOverview({ pulse, lastVisit }: { pulse: PulseData; 
   // The folds on the page now: a list that isn't offered to this person
   // (null) has none, so "Close all" only counts what can be seen.
   const shownFolds = KNOWS_FOLDS.filter((id) =>
-    id === "about-you" ? aboutYouFolded : id === "learned" ? lessons !== null : id === "skills" ? skills !== null : true,
+    id === "about-you"
+      ? aboutYouFolded
+      : id === "learned"
+        ? lessons !== null
+        : id === "skills"
+          ? skills !== null
+          : id === "topics"
+            ? topics !== null
+            : true,
   );
 
   const chip = (id: Source | "all", label: string, n: number) => (
@@ -355,6 +376,40 @@ export default function KnowsOverview({ pulse, lastVisit }: { pulse: PulseData; 
           {folds.anyOpen(shownFolds) ? "Close all" : "Open all"}
         </button>
       </div>
+
+      {topics !== null && (
+        <FoldCard
+          id="topics"
+          icon="book"
+          title="Topics"
+          summary="One page per person, project or errand, kept up to date as you talk"
+          count={topics ? countLabel(topics.length, "topic", "topics") : undefined}
+          flag={newTopicLines > 0 ? { text: `${newTopicLines} new ${newTopicLines === 1 ? "line" : "lines"}`, tone: "emerald" } : undefined}
+          open={folds.isOpen("topics")}
+          onToggle={() => folds.toggle("topics")}
+        >
+          <Description>
+            I keep a page for each thing we work on: what I know, where it stands, and what I&apos;ve done. I check these
+            first when you ask about something. Only you see your pages.
+          </Description>
+          {topics === undefined ? (
+            <Loading />
+          ) : topics.length === 0 ? (
+            <p className="mt-3 text-[15px] text-fg-muted">Nothing yet. After we talk about something, its page shows up here.</p>
+          ) : (
+            <ul className="mt-1 divide-y divide-line">
+              {topics.slice(0, PREVIEW_TOPICS).map((p) => (
+                <li key={p.id}>
+                  <TopicRow page={p} />
+                </li>
+              ))}
+            </ul>
+          )}
+          {topics !== undefined && topics.length > PREVIEW_TOPICS && (
+            <MoreLink href="/memories?tab=topics">All {topics.length} topics</MoreLink>
+          )}
+        </FoldCard>
+      )}
 
       <AboutYouBlock
         fold={{

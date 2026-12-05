@@ -37,6 +37,11 @@ const SCREENS: Record<Exclude<PulseView, "overview" | "does" | "schedule">, { ti
     title: "What it worked out",
     description: "Figures from its own work, with where they came from and when. Only you see these.",
   },
+  topics: {
+    title: "Topics",
+    description:
+      "One page for each thing we work on: what I know, where it stands, and what I've done. I check these first when you ask about something. Only you see your pages.",
+  },
   skills: {
     title: "How I do things",
     description:

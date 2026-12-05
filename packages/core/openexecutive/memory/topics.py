@@ -1,0 +1,460 @@
+"""Topic pages: one page per person, company, project or errand a person
+works on with the Executive, kept up to date as they talk.
+
+A page holds, for one topic of one person:
+- ``stands``: one or two sentences on where it stands now, rewritten in
+  place each time it changes;
+- ``known`` lines: what is known about it, each with where it came from
+  ("You said it in a chat", "From the booking email") and when, worked out
+  from what was said and found, not only copied (``Home: 12 Oak Lane``
+  from "we're starting from where I live, 12 Oak Lane");
+- ``done`` lines: what the Executive did for it, dated, newest first.
+
+The look-back over a quiet chat writes them (``memory.topic_pass``); the
+person reads, edits and removes them under Memory (``api.routes.topics``);
+``recall`` reads them first (``orchestrator.recall_tools``) and every turn
+of the person's own chat carries the list of their page titles
+(``index_block``), so the Executive knows a page is there before it reaches
+for earlier chats.
+
+Privacy: a page is its person's alone; nobody else reads it, the principal
+included, and it is read only on a turn that is theirs alone
+(``worked_out._their_own_turn``). A line written from a chat that read the
+person's mailbox is ``private``: reading it keeps the turn theirs, as a
+note does. A line written from a chat that read outside text, other than
+the person's own words, is ``from_outside`` and is read back as untrusted
+data. The pages are kept in their own tables and leave every other store
+as it is.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+PAGES = "topic_pages"
+LINES = "topic_lines"
+KINDS = ("you", "person", "company", "project", "errand")
+SECTIONS = ("known", "done")
+# Lines kept per page and section; past it the oldest go.
+MAX_KNOWN = 40
+MAX_DONE = 30
+# Page titles listed in a turn's <topics> block, newest first.
+INDEX_SHOWN = 25
+# Pages ``pages_for`` returns, best first.
+MAX_FOUND = 3
+TITLE_MAX = 80
+STANDS_MAX = 400
+LINE_MAX = 240
+SOURCE_MAX = 120
+# A line this new shows as new on the Memory page.
+NEW_FOR = timedelta(days=1)
+YOU_TITLE = "You"
+# How close by meaning alone a private page must be to be found.
+PRIVATE_CLOSE_AT = 0.55
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def enabled() -> bool:
+    try:
+        from openexecutive.config import get_settings
+
+        return bool(get_settings().topic_pages_enabled)
+    except Exception:
+        return False
+
+
+def _connect(db_path: Path | None) -> sqlite3.Connection:
+    from openexecutive.memory.episodic import _resolve_db_path
+
+    conn = sqlite3.connect(str(_resolve_db_path(db_path)))
+    conn.row_factory = sqlite3.Row
+    made = conn.execute(f"SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '{LINES}'").fetchone()
+    if made is None:
+        _make_tables(conn)
+    return conn
+
+
+def _make_tables(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        f"CREATE TABLE IF NOT EXISTS {PAGES} ("
+        "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "  person_id INTEGER NOT NULL,"
+        "  title TEXT NOT NULL,"
+        "  title_key TEXT NOT NULL,"
+        "  kind TEXT NOT NULL,"
+        "  stands TEXT NOT NULL DEFAULT '',"
+        "  stands_private INTEGER NOT NULL DEFAULT 0,"
+        "  stands_outside INTEGER NOT NULL DEFAULT 0,"
+        "  title_outside INTEGER NOT NULL DEFAULT 0,"
+        "  private INTEGER NOT NULL DEFAULT 0,"
+        "  created_at TEXT NOT NULL,"
+        "  updated_at TEXT NOT NULL"
+        ")"
+    )
+    conn.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS idx_{PAGES}_key ON {PAGES}(person_id, title_key)")
+    conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{PAGES}_person ON {PAGES}(person_id, updated_at DESC)")
+    conn.execute(
+        f"CREATE TABLE IF NOT EXISTS {LINES} ("
+        "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "  page_id INTEGER NOT NULL,"
+        "  person_id INTEGER NOT NULL,"
+        "  section TEXT NOT NULL,"
+        "  text TEXT NOT NULL,"
+        "  source TEXT NOT NULL DEFAULT '',"
+        "  at TEXT NOT NULL,"
+        "  private INTEGER NOT NULL DEFAULT 0,"
+        "  from_outside INTEGER NOT NULL DEFAULT 0,"
+        "  session_id TEXT NOT NULL DEFAULT '',"
+        "  by TEXT NOT NULL DEFAULT 'executive',"
+        "  created_at TEXT NOT NULL"
+        ")"
+    )
+    conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{LINES}_page ON {LINES}(page_id, section, at DESC)")
+    conn.commit()
+
+
+def title_key(title: str) -> str:
+    return " ".join(re.sub(r"[^\w\s]", " ", (title or "").casefold()).split())
+
+
+def _clean(value: Any, limit: int) -> str:
+    from openexecutive.utils.prompt_blocks import no_tags
+
+    return no_tags(" ".join(str(value or "").split()))[:limit].strip()
+
+
+# --------------------------------------------------------------------------- #
+# Writing
+# --------------------------------------------------------------------------- #
+
+
+def _page_row(conn: sqlite3.Connection, person_id: int, title: str) -> sqlite3.Row | None:
+    row: sqlite3.Row | None = conn.execute(
+        f"SELECT * FROM {PAGES} WHERE person_id = ? AND title_key = ?",  # noqa: S608
+        (person_id, title_key(title)),
+    ).fetchone()
+    return row
+
+
+def save_update(
+    person_id: int,
+    *,
+    title: str,
+    kind: str,
+    stands: str | None = None,
+    known: list[dict[str, Any]] | None = None,
+    done: list[dict[str, Any]] | None = None,
+    drop_known: list[str] | None = None,
+    private: bool = False,
+    outside: bool = False,
+    session_id: str = "",
+    now: datetime | None = None,
+    db_path: Path | None = None,
+) -> int | None:
+    """Make or update ``person_id``'s page ``title``: ``stands`` replaces
+    where it stands (when given), each ``known`` / ``done`` line
+    (``{"text", "source", "at", "from_outside"}``) is added unless the page
+    already has it, and each of ``drop_known`` (a line's text) is taken
+    off. ``private``: the chat read their mailbox. ``outside``: the chat
+    read outside text, so where it stands, and the title of a page it
+    starts, are read back as untrusted. Returns the page id, or
+    None when nothing could be saved. Never raises."""
+    title = _clean(title, TITLE_MAX)
+    if not title_key(title):
+        return None
+    kind = kind if kind in KINDS else "errand"
+    if kind == "you":
+        title = YOU_TITLE
+    when = (now or _now()).isoformat()
+    try:
+        conn = _connect(db_path)
+        try:
+            row = _page_row(conn, person_id, title)
+            if row is None:
+                cur = conn.execute(
+                    f"INSERT INTO {PAGES} (person_id, title, title_key, kind, private, title_outside, "  # noqa: S608
+                    "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (person_id, title, title_key(title), kind, 1 if private else 0,
+                     1 if outside and kind != "you" else 0, when, when),
+                )
+                page_id = int(cur.lastrowid or 0)
+            else:
+                page_id = int(row["id"])
+            changed = False
+            if stands is not None and _clean(stands, STANDS_MAX):
+                conn.execute(
+                    f"UPDATE {PAGES} SET stands = ?, stands_private = ?, stands_outside = ? WHERE id = ?",  # noqa: S608
+                    (_clean(stands, STANDS_MAX), 1 if private else 0, 1 if outside else 0, page_id),
+                )
+                changed = True
+            have = {(str(r["section"]), title_key(str(r["text"])))
+                    for r in conn.execute(f"SELECT section, text FROM {LINES} WHERE page_id = ?",  # noqa: S608
+                                          (page_id,))}
+            for section, lines in (("known", known or []), ("done", done or [])):
+                for line in lines:
+                    text = _clean(line.get("text"), LINE_MAX)
+                    if not title_key(text) or (section, title_key(text)) in have:
+                        continue
+                    conn.execute(
+                        f"INSERT INTO {LINES} (page_id, person_id, section, text, source, at, private, "  # noqa: S608
+                        "from_outside, session_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (page_id, person_id, section, text, _clean(line.get("source"), SOURCE_MAX),
+                         str(line.get("at") or when)[:32], 1 if private else 0,
+                         1 if line.get("from_outside") else 0, session_id, when),
+                    )
+                    have.add((section, title_key(text)))
+                    changed = True
+            for text in drop_known or []:
+                cur = conn.execute(
+                    f"DELETE FROM {LINES} WHERE page_id = ? AND section = 'known' AND text = ?",  # noqa: S608
+                    (page_id, _clean(text, LINE_MAX)),
+                )
+                changed = changed or bool(cur.rowcount)
+            for section, cap in (("known", MAX_KNOWN), ("done", MAX_DONE)):
+                conn.execute(
+                    f"DELETE FROM {LINES} WHERE page_id = ? AND section = ? AND id NOT IN ("  # noqa: S608
+                    f"SELECT id FROM {LINES} WHERE page_id = ? AND section = ? ORDER BY at DESC, id DESC LIMIT ?)",
+                    (page_id, section, page_id, section, cap),
+                )
+            if changed:
+                conn.execute(f"UPDATE {PAGES} SET updated_at = ? WHERE id = ?", (when, page_id))  # noqa: S608
+            if private:
+                conn.execute(f"UPDATE {PAGES} SET private = 1 WHERE id = ?", (page_id,))  # noqa: S608
+            conn.commit()
+            return page_id
+        finally:
+            conn.close()
+    except Exception:
+        logger.warning("topics: couldn't save a page", exc_info=True)
+        return None
+
+
+def edit_line(line_id: int, *, person_id: int, text: str, db_path: Path | None = None) -> bool:
+    """The person's own wording for one of their lines; it is theirs now
+    (``by = person``, not from outside)."""
+    text = _clean(text, LINE_MAX)
+    if not title_key(text):
+        return False
+    conn = _connect(db_path)
+    try:
+        cur = conn.execute(
+            f"UPDATE {LINES} SET text = ?, by = 'person', from_outside = 0 WHERE id = ? AND person_id = ?",  # noqa: S608
+            (text, line_id, person_id),
+        )
+        if cur.rowcount:
+            conn.execute(
+                f"UPDATE {PAGES} SET updated_at = ? WHERE id = (SELECT page_id FROM {LINES} WHERE id = ?)",  # noqa: S608
+                (_now().isoformat(), line_id),
+            )
+        conn.commit()
+        return bool(cur.rowcount)
+    finally:
+        conn.close()
+
+
+def edit_page(page_id: int, *, person_id: int, title: str | None = None, stands: str | None = None,
+              db_path: Path | None = None) -> bool:
+    """Rename a page or set where it stands, in the person's own words."""
+    conn = _connect(db_path)
+    try:
+        row = conn.execute(f"SELECT * FROM {PAGES} WHERE id = ? AND person_id = ?",  # noqa: S608
+                           (page_id, person_id)).fetchone()
+        if row is None:
+            return False
+        new_title = _clean(title, TITLE_MAX) if title is not None else str(row["title"])
+        if not title_key(new_title):
+            return False
+        if title_key(new_title) != str(row["title_key"]) and _page_row(conn, person_id, new_title) is not None:
+            return False
+        new_stands = _clean(stands, STANDS_MAX) if stands is not None else str(row["stands"])
+        outside = int(row["stands_outside"]) if stands is None else 0
+        title_outside = int(row["title_outside"]) if title is None else 0
+        conn.execute(
+            f"UPDATE {PAGES} SET title = ?, title_key = ?, stands = ?, stands_outside = ?, title_outside = ?, "  # noqa: S608
+            "updated_at = ? WHERE id = ?",
+            (new_title, title_key(new_title), new_stands, outside, title_outside, _now().isoformat(), page_id),
+        )
+        conn.commit()
+        return True
+    finally:
+        conn.close()
+
+
+def remove_line(line_id: int, *, person_id: int, db_path: Path | None = None) -> bool:
+    conn = _connect(db_path)
+    try:
+        cur = conn.execute(f"DELETE FROM {LINES} WHERE id = ? AND person_id = ?",  # noqa: S608
+                           (line_id, person_id))
+        conn.commit()
+        return bool(cur.rowcount)
+    finally:
+        conn.close()
+
+
+def forget_page(page_id: int, *, person_id: int, db_path: Path | None = None) -> bool:
+    conn = _connect(db_path)
+    try:
+        cur = conn.execute(f"DELETE FROM {PAGES} WHERE id = ? AND person_id = ?",  # noqa: S608
+                           (page_id, person_id))
+        if cur.rowcount:
+            conn.execute(f"DELETE FROM {LINES} WHERE page_id = ?", (page_id,))  # noqa: S608
+        conn.commit()
+        return bool(cur.rowcount)
+    finally:
+        conn.close()
+
+
+# --------------------------------------------------------------------------- #
+# Reading
+# --------------------------------------------------------------------------- #
+
+
+def _page_out(row: sqlite3.Row, lines: list[sqlite3.Row], now: datetime) -> dict[str, Any]:
+    def line(r: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": int(r["id"]), "section": str(r["section"]), "text": str(r["text"]),
+            "source": str(r["source"]), "at": str(r["at"]), "private": bool(r["private"]),
+            "from_outside": bool(r["from_outside"]), "by": str(r["by"]),
+            "new": str(r["created_at"]) >= (now - NEW_FOR).isoformat(),
+        }
+
+    out = [line(r) for r in lines]
+    return {
+        "id": int(row["id"]), "title": str(row["title"]), "kind": str(row["kind"]),
+        "stands": str(row["stands"]), "stands_private": bool(row["stands_private"]),
+        "stands_outside": bool(row["stands_outside"]),
+        "title_outside": bool(row["title_outside"]),
+        "private": bool(row["private"]) or any(x["private"] for x in out),
+        "created_at": str(row["created_at"]), "updated_at": str(row["updated_at"]),
+        "known": [x for x in out if x["section"] == "known"],
+        "done": [x for x in out if x["section"] == "done"],
+        "new_lines": sum(1 for x in out if x["new"]),
+    }
+
+
+def list_pages(person_id: int, *, db_path: Path | None = None, now: datetime | None = None) -> list[dict[str, Any]]:
+    """The person's pages, newest first, each with its lines."""
+    current = now or _now()
+    try:
+        conn = _connect(db_path)
+        try:
+            rows = conn.execute(
+                f"SELECT * FROM {PAGES} WHERE person_id = ? ORDER BY kind = 'you' DESC, updated_at DESC, id DESC",  # noqa: S608
+                (person_id,),
+            ).fetchall()
+            lines = conn.execute(
+                f"SELECT * FROM {LINES} WHERE person_id = ? ORDER BY at DESC, id DESC",  # noqa: S608
+                (person_id,),
+            ).fetchall()
+        finally:
+            conn.close()
+    except Exception:
+        logger.warning("topics: couldn't read pages", exc_info=True)
+        return []
+    by_page: dict[int, list[sqlite3.Row]] = {}
+    for r in lines:
+        by_page.setdefault(int(r["page_id"]), []).append(r)
+    return [_page_out(r, by_page.get(int(r["id"]), []), current) for r in rows]
+
+
+def get_page(page_id: int, *, person_id: int, db_path: Path | None = None) -> dict[str, Any] | None:
+    return next((p for p in list_pages(person_id, db_path=db_path) if p["id"] == page_id), None)
+
+
+def _page_text(page: dict[str, Any]) -> str:
+    return " ".join([page["title"], page["stands"], *(x["text"] for x in page["known"] + page["done"])])
+
+
+def pages_for(person_id: int, query: str, *, limit: int = MAX_FOUND, db_path: Path | None = None) -> list[dict[str, Any]]:
+    """Up to ``limit`` of the person's pages that bear on ``query``, by the
+    words in the title (two points each) and on the page, and by meaning
+    (``memory.meaning``), best first."""
+    from openexecutive.memory import meaning
+    from openexecutive.memory.lessons import _stems
+
+    pages = list_pages(person_id, db_path=db_path)
+    want = _stems(query)
+    if not pages or not want:
+        return []
+    close = meaning.close_to(query, [f"{p['title']}: {p['stands']}" for p in pages])
+    scored: list[tuple[float, str, dict[str, Any]]] = []
+    for i, page in enumerate(pages):
+        score = 2.0 * len(want & _stems(page["title"])) + len(want & _stems(_page_text(page)))
+        sim = close[i] if close is not None else 0.0
+        # A page kept from their mailbox keeps the turn theirs once read, so
+        # it is never brought in by a loose match.
+        close_at = PRIVATE_CLOSE_AT if page["private"] else meaning.CLOSE_AT
+        if score or sim >= close_at:
+            scored.append((score + max(sim, 0.0), page["updated_at"], page))
+    scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
+    return [p for _, _, p in scored[:limit]]
+
+
+def render_page(page: dict[str, Any], *, outside_ok: bool = True) -> tuple[str, str]:
+    """(the page as plain lines, the lines from outside text as plain
+    lines). Lines from outside go in the second part, for the caller to wrap
+    as untrusted; with ``outside_ok`` False they are left out."""
+    from openexecutive.utils.prompt_blocks import no_tags
+
+    # A title the look-back took from outside text is read with that text.
+    named = "(named from something read, below)" if page["title_outside"] else page["title"]
+    own: list[str] = [f"Topic: {named} (updated {page['updated_at'][:10]})"]
+    outside: list[str] = []
+    if page["stands"]:
+        (outside if page["stands_outside"] else own).append(f"Where it stands: {page['stands']}")
+    for line in page["known"]:
+        text = f"- {line['text']} ({line['source'] or 'kept'}, {line['at'][:10]})"
+        (outside if line["from_outside"] else own).append(text)
+    for line in page["done"]:
+        text = f"- Did on {line['at'][:10]}: {line['text']}"
+        (outside if line["from_outside"] else own).append(text)
+    if not outside_ok:
+        outside = []
+    if outside or (page["title_outside"] and outside_ok):
+        outside.insert(0, f"Topic: {page['title']}, lines kept while reading outside text")
+    return no_tags("\n".join(own)), no_tags("\n".join(outside))
+
+
+def index_block(person_id: int | None, session: Any, *, db_path: Path | None = None) -> str:
+    """The body of the turn's ``<topics>`` block: the titles of the
+    speaker's own pages, newest first, so the Executive knows what memory
+    holds before it searches earlier chats. Only on a turn that is theirs
+    alone; a page kept from their mailbox is left out (recall reads it, and
+    keeps the turn theirs). "" when there are none. Never raises."""
+    try:
+        from openexecutive.memory import replay as chat_replay
+        from openexecutive.memory.worked_out import _their_own_turn
+        from openexecutive.orchestrator.chat_search_tools import search_person
+
+        if not enabled() or person_id is None or session is None or chat_replay.is_replay(session):
+            return ""
+        # Only where recall is offered, and on a turn that is theirs alone.
+        speaker = search_person(session)
+        if speaker is None or speaker.id != person_id or not _their_own_turn(session, person_id):
+            return ""
+        # Left out: a page kept from their mailbox (recall reads it, and keeps
+        # the turn theirs) and one named from outside text.
+        pages = [p for p in list_pages(person_id, db_path=db_path)
+                 if not p["private"] and not p["title_outside"]][:INDEX_SHOWN]
+        if not pages:
+            return ""
+        from openexecutive.utils.prompt_blocks import no_tags
+
+        lines = [f"- {no_tags(p['title'])}" for p in pages]
+        return (
+            "Pages you keep for this person, one per topic (titles only, newest first). When their "
+            "message touches one, call recall with its title before searching earlier chats.\n"
+            + "\n".join(lines)
+        )
+    except Exception:
+        logger.debug("topics: index build failed", exc_info=True)
+        return ""

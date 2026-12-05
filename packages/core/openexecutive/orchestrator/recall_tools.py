@@ -2,8 +2,10 @@
 
 Memory lives in several stores, each with its own rules: standing facts and
 decisions (``memory.facts``), the speaker's own notes of what they said
-(``memory.history``), figures worked out for them (``memory.worked_out``)
-and what is linked to a person or company (``memory.links``). ``recall``
+(``memory.history``), figures worked out for them (``memory.worked_out``),
+what is linked to a person or company (``memory.links``) and their topic
+pages (``memory.topics``: where a topic stands, what is known, what was
+done). ``recall``
 reads all of them for one question, so the Executive checks memory before
 it reaches for earlier chats (``search_past_chats``), which stay the next
 step when memory has nothing.
@@ -14,7 +16,9 @@ conversation private to them). Each store keeps its own rules: facts are
 the ones the speaker may read (``facts._seen_by``), notes only where the
 speaker may read their notes at all (``history_tools.recall_person``) and
 only once the turn is kept theirs (``history_tools._keep_private``),
-figures only on a turn that is theirs alone (``worked_out._their_own_turn``),
+figures and topic pages only on a turn that is theirs alone
+(``worked_out._their_own_turn``), a page kept from their mailbox only once
+the turn is kept theirs,
 linked rows through ``links_tools._gather``. Every store matches by words
 and by meaning (``memory.meaning``).
 
@@ -48,7 +52,8 @@ RECALL_TOOL: dict[str, Any] = {
     "name": RECALL,
     "description": (
         "Check what you already know, first. One step reads all of your memory for the "
-        "speaker: standing facts and decisions, figures you worked out for them, and everything "
+        "speaker: their topic pages (where each topic stands, what is known, what you did), "
+        "standing facts and decisions, figures you worked out for them, and everything "
         "linked to a person or company named in the query, and it says how many of their own "
         "notes (what they said, promised, agreed or were told) match. Call it before "
         "search_past_chats, email, "
@@ -144,11 +149,14 @@ def _linked(session: Any, reader: int, query: str) -> dict[str, Any] | None:
 
     if not query:
         return None
-    tries = [query]
+    # A query of one word is tried only as a whole name ("bill" is never
+    # Billy), with the checks below; a longer one is tried whole first.
+    single = len(query.split()) == 1
+    tries = [] if single else [query]
     words: list[str] = []
     for i, word in enumerate(query.split()):
         bare = word.strip(".,;:!?()\"'").removesuffix("'s").removesuffix("’s")
-        if len(bare) <= 2 or not bare[:1].isupper() or bare in words:
+        if len(bare) <= 2 or not (single or bare[:1].isupper()) or bare in words:
             continue
         # A month or weekday is never taken for a name, nor a question or
         # helper word that starts the query ("May launch date", "Will the
@@ -183,7 +191,7 @@ def _gather(session: Any, reader: int, query: str, due: bool, may_read_notes: bo
     from openexecutive.orchestrator.history_tools import _due_notes
     from openexecutive.orchestrator.links_tools import fact_lines_in_order
 
-    out: dict[str, Any] = {"facts": [], "figures": [], "notes": [], "linked": None}
+    out: dict[str, Any] = {"facts": [], "figures": [], "notes": [], "linked": None, "pages": []}
     if due:
         out["notes"] = _due_notes(reader, query) if may_read_notes else []
         return out
@@ -198,6 +206,10 @@ def _gather(session: Any, reader: int, query: str, due: bool, may_read_notes: bo
                 if not worked_out._denied(worked_out._line(f))
             ]
         out["linked"] = _linked(session, reader, query)
+        from openexecutive.memory import topics
+
+        if topics.enabled() and worked_out._their_own_turn(session, reader):
+            out["pages"] = topics.pages_for(reader, query)
     if may_read_notes:
         out["notes"] = _note_matches(reader, query)
     return out
@@ -205,7 +217,9 @@ def _gather(session: Any, reader: int, query: str, due: bool, may_read_notes: bo
 
 async def handle_recall(tool_input: dict[str, Any]) -> str:
     from openexecutive.memory import links
+    from openexecutive.memory.topics import render_page as topics_render
     from openexecutive.orchestrator.chat_search_tools import search_person
+    from openexecutive.orchestrator.content_trust import wrap_untrusted
     from openexecutive.orchestrator.history_tools import _keep_private, _result, recall_person
     from openexecutive.orchestrator.links_tools import _clean
     from openexecutive.orchestrator.schedule_tools import current_session
@@ -224,6 +238,12 @@ async def handle_recall(tool_input: dict[str, Any]) -> str:
     reader = int(speaker.id)
     note_reader = recall_person(session)
     may_read_notes = note_reader is not None and int(note_reader.id) == reader
+    if read_notes and not may_read_notes:
+        return _error(
+            "Their notes can't be read here: keeping track of what they say is off for them, or this "
+            "isn't their own chat. Don't say nothing is noted or due; the rest of memory is still there "
+            "without notes or due."
+        )
     try:
         found = await asyncio.to_thread(_gather, session, reader, query, due, may_read_notes)
     except Exception:
@@ -236,18 +256,22 @@ async def handle_recall(tool_input: dict[str, Any]) -> str:
     seen = {n.id for n in notes}
     notes += [n for n in linked.get("notes", []) if n.id not in seen]
     chats = list(linked.get("chats", []))
+    pages = list(found.get("pages") or [])
     if not query and not read_notes:
         notes = []
     held_back = 0
     if not read_notes:
-        held_back = len(notes) + sum(1 for c in chats if c["mail_private"])
+        # A page kept from their mailbox is counted with the notes.
+        held_back = len(notes) + sum(1 for c in chats if c["mail_private"]) + sum(1 for p in pages if p["private"])
         notes = []
         chats = [c for c in chats if not c["mail_private"]]
-    # A note, or a chat that read the speaker's mailbox, enters the turn only
-    # once the turn is kept theirs. Where it can't be, those rows stay out.
-    elif (notes or any(c["mail_private"] for c in chats)) and not _keep_private(session, speaker):
-        notes = []
-        chats = [c for c in chats if not c["mail_private"]]
+        pages = [p for p in pages if not p["private"]]
+    # A note, a chat that read the speaker's mailbox, or a topic page kept
+    # from one, enters the turn only once the turn is kept theirs. Where it
+    # can't be, those rows stay out.
+    elif (notes or any(c["mail_private"] for c in chats) or any(p["private"] for p in pages)) \
+            and not _keep_private(session, speaker):
+        return _error("I couldn't keep this conversation private, so I didn't read your notes. Try again.")
     # Cited documents only of the chats that stay in, after the filter.
     documents: list[str] = []
     if chats:
@@ -260,6 +284,12 @@ async def handle_recall(tool_input: dict[str, Any]) -> str:
     fact_lines = list(dict.fromkeys([*linked.get("fact_lines", []), *found["facts"]]))
     figure_lines = list(dict.fromkeys([*linked.get("figure_lines", []), *(_clean(f, 400) for f in found["figures"])]))
     lines: list[str] = []
+    outside_parts: list[str] = []
+    for page in pages:
+        own, outside_text = topics_render(page)
+        lines.append(own)
+        if outside_text:
+            outside_parts.append(wrap_untrusted(outside_text, source="topic_page"))
     if "options" in linked:
         lines.append("More than one person or company fits that name: " + "; ".join(linked["options"]))
     lines += linked.get("who", [])
@@ -279,13 +309,14 @@ async def handle_recall(tool_input: dict[str, Any]) -> str:
             f"{held_back} of the speaker's own notes or private chats also match. Call {RECALL} again "
             "with notes: true to read them."
         )
-    hits = len(fact_lines) + len(figure_lines) + len(notes) + len(chats)
+    hits = len(pages) + len(fact_lines) + len(figure_lines) + len(notes) + len(chats)
     if not hits and not lines:
         if due:
             return json.dumps({"hits": 0, "result": "Nothing in the notes is due."})
         return json.dumps({"hits": 0, "result": _NOTHING})
 
     parts = ["<memory>\n" + "\n".join(lines) + "\n</memory>"] if lines else []
+    parts += outside_parts
     guidance = _GUIDANCE
     out: dict[str, Any] = {"hits": hits}
     if notes:

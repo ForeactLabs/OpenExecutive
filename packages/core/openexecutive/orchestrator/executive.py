@@ -1521,6 +1521,17 @@ class Executive:
             user_content_parts.append(
                 {"type": "text", "text": f"<drive_memory>\n{drive_memory}\n</drive_memory>"}
             )
+        # The titles of the speaker's own topic pages (memory.topics), so a
+        # message about one reaches recall before earlier chats. Only on a
+        # turn that is theirs alone, where recall is offered; changes as the
+        # look-back writes them, so the user turn.
+        from openexecutive.memory.topics import index_block as topics_index_block
+
+        topic_titles = topics_index_block(person_id, session)
+        if topic_titles:
+            user_content_parts.append(
+                {"type": "text", "text": f"<topics>\n{topic_titles}\n</topics>"}
+            )
         # The speaker's own chats from the last two days, titles only
         # (chat_search_tools.recent_chats_block), so "we did it earlier"
         # reaches search_past_chats. Only where that tool is offered; per
