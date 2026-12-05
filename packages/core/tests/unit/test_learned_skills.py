@@ -410,10 +410,14 @@ def test_another_job_in_the_chat_sharing_a_word_and_asked_is_added(own_turn: Non
     hotel = _keep_in_chat(chat="s3", name="Check hotel availability", when_to_use="When asked to check hotel rooms")
     assert hotel != [sid]
     assert ls.get_skill(sid, person_id=1)["name"] == "Check Epcot dinner availability"  # type: ignore[index]
+    # A sibling job in the same chat (lunch, not dinner): added too.
+    lunch = _keep_in_chat(chat="s3", name="Check Epcot lunch availability", when_to_use="When asked for Epcot lunch")
+    assert lunch not in ([sid], hotel)
+    assert ls.get_skill(sid, person_id=1)["name"] == "Check Epcot dinner availability"  # type: ignore[index]
     # The same job, reworded as in a real chat, still updates it.
     [sid2] = _keep_in_chat(chat="s4", name="Check Epcot dinner availability on Disney's site",
                            when_to_use="When asked for Epcot dinner options")
-    assert _keep_in_chat(chat="s4", name="Check Disney dining availability at Epcot",
+    assert _keep_in_chat(chat="s4", name="Check Disney dining availability",
                          when_to_use="When asked to try again for dinner") == [sid2]
 
 
