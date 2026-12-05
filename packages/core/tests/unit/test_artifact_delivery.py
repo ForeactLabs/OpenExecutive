@@ -135,13 +135,28 @@ def test_message_person_refuses_non_artifact_alert() -> None:
     send.assert_not_awaited()
 
 
-def test_message_person_refuses_a_link_the_recipient_cannot_open() -> None:
+def test_message_person_shares_a_document_with_a_teammate() -> None:
+    from openexecutive.orchestrator.artifact_records import viewer_for_person
+    from openexecutive.orchestrator.artifact_shares import open_for, people_shared_with
+
     cid = _artifact()  # the principal's own
     teammate = people_store.upsert_person(
         full_name="Sam", discord_user_id="100000000000000002", preferred_channel="discord",
     )
     result, send = _dm({"person_id": teammate, "text": "hi", "artifact_id": cid})
-    assert "opens only for its owner" in result["error"]
+    assert result["status"] == "sent"
+    assert send.await_args.args[1].endswith(f"https://oe.example.com/artifacts/{cid}")
+    assert people_shared_with([cid]) == {cid: [teammate]}
+    assert open_for(cid, viewer=viewer_for_person(teammate)).id == cid
+
+
+def test_message_person_refuses_a_link_a_contact_cannot_open() -> None:
+    cid = _artifact()
+    contact = people_store.upsert_person(
+        full_name="Quinn", kind="contact", discord_user_id="100000000000000003", preferred_channel="discord",
+    )
+    result, send = _dm({"person_id": contact, "text": "hi", "artifact_id": cid})
+    assert "link would not open for this person" in result["error"]
     send.assert_not_awaited()
 
 

@@ -203,7 +203,7 @@ def test_a_shared_artifact_keeps_its_link(roster: SimpleNamespace) -> None:
     handlers = setter_message.handlers_for({"message_person": inner}, session)
     with patch(
         "openexecutive.orchestrator.schedule_tools._artifact_link_line",
-        return_value="📄 Pipeline summary — https://app.example/artifacts/run:a1",
+        return_value=("📄 Pipeline summary — https://app.example/artifacts/run:a1", None),
     ) as link:
         asyncio.run(handlers["message_person"]({
             "person_id": roster.morgan.id, "text": "Here's today's summary", "artifact_id": "run:a1",

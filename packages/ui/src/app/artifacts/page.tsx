@@ -6,13 +6,18 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import {
   ArtifactSummary,
+  Person,
   archiveArtifact,
   deleteArtifact,
+  getPeopleViewer,
   listArtifacts,
+  listPeople,
   restoreArtifact,
   shareArtifact,
+  shareArtifactWith,
   shareLink,
   stopSharingArtifact,
+  stopSharingArtifactWith,
 } from "@/lib/api";
 import Icon from "@/components/Icon";
 import Button from "@/components/ui/Button";
@@ -111,29 +116,84 @@ function SharedPill({
   );
 }
 
+// "Who on the team should see it?": one box per teammate; ticking shares it
+// with them at once, unticking stops it.
+function ShareWithPanel({
+  item,
+  team,
+  pending,
+  onToggle,
+  onClose,
+}: {
+  item: ArtifactSummary;
+  team: Person[];
+  pending: boolean;
+  onToggle: (item: ArtifactSummary, person: Person, on: boolean) => void;
+  onClose: () => void;
+}) {
+  const sharedIds = new Set((item.shared_with ?? []).map((p) => p.person_id));
+  return (
+    <div className="mx-4 mb-3 flex flex-col gap-2 rounded-xl border border-line bg-surface px-4 py-3">
+      <span className="text-sm text-fg-muted">
+        Who on the team should see it? They can open it, not change it.
+      </span>
+      {team.length === 0 ? (
+        <span className="text-[15px] text-fg-muted">
+          No one else is on the team yet. Share it by link instead.
+        </span>
+      ) : (
+        team.map((person) => (
+          <label key={person.id} className="flex min-h-11 items-center gap-3 text-[15px] text-fg cursor-pointer">
+            <input
+              type="checkbox"
+              className="h-4 w-4"
+              checked={sharedIds.has(person.id)}
+              disabled={pending}
+              onChange={(e) => onToggle(item, person, e.target.checked)}
+            />
+            {person.full_name}
+          </label>
+        ))
+      )}
+      <div className="flex justify-end">
+        <Button size="sm" onClick={onClose}>
+          Done
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function ArtifactRow({
   item,
   view,
   pending,
   copied,
+  team,
   onArchive,
   onRestore,
   onDelete,
   onShare,
   onCopy,
   onStop,
+  onShareWith,
 }: {
   item: ArtifactSummary;
   view: View;
   pending: boolean;
   copied: boolean;
+  team: Person[] | null;
   onArchive: (item: ArtifactSummary) => void;
   onRestore: (item: ArtifactSummary) => void;
   onDelete: (item: ArtifactSummary) => void;
   onShare: (item: ArtifactSummary) => void;
   onCopy: (item: ArtifactSummary) => void;
   onStop: (item: ArtifactSummary) => void;
+  onShareWith: (item: ArtifactSummary, person: Person, on: boolean) => void;
 }) {
+  const [picking, setPicking] = useState(false);
+  const sharedBy = item.shared_by ?? null;
+  const sharedWith = item.shared_with ?? [];
   const shareable = view === "active" && Boolean(item.can_share);
   const shared = shareable && Boolean(item.share_path);
   const shareItems = !shareable
@@ -144,13 +204,21 @@ function ArtifactRow({
           { label: "Stop sharing", disabled: pending, onSelect: () => onStop(item) },
         ]
       : [{ label: "Share by link", disabled: pending, onSelect: () => onShare(item) }];
+  const withItems =
+    shareable && team !== null
+      ? [{ label: "Share with a teammate…", disabled: pending, onSelect: () => setPicking(true) }]
+      : [];
   return (
+    <div>
     <div className="group flex items-center gap-2 py-1.5 pl-4 pr-2 hover:bg-surface-overlay/60 transition-colors">
       <Link
         href={`/artifacts/${encodeURIComponent(item.id)}`}
         className="flex min-h-11 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
       >
         <span className="min-w-0 truncate text-[15px] font-medium text-fg">{item.title}</span>
+        {sharedBy && (
+          <span className="flex-shrink-0 text-sm text-fg-muted">Shared with you by {sharedBy}</span>
+        )}
         {item.format !== "markdown" && (
           <span className="flex-shrink-0 rounded-full border border-line px-2 py-0.5 text-xs text-fg-muted">
             {item.format_label}
@@ -164,6 +232,15 @@ function ArtifactRow({
       {shared && (
         <SharedPill item={item} copied={copied} pending={pending} onCopy={onCopy} onStop={onStop} />
       )}
+      {shareable && sharedWith.length > 0 && (
+        <button
+          type="button"
+          onClick={() => setPicking(true)}
+          className="hidden sm:inline-flex flex-shrink-0 items-center rounded-lg bg-emerald-500/10 px-2.5 py-1 text-sm font-medium text-emerald-700 dark:text-emerald-300 hover:underline cursor-pointer"
+        >
+          Shared with {sharedWith.map((p) => p.name.split(" ")[0]).join(", ")}
+        </button>
+      )}
       {shareable && !shared && (
         <Button
           size="sm"
@@ -175,21 +252,35 @@ function ArtifactRow({
         </Button>
       )}
 
-      <OverflowMenu
-        label={`More for ${item.title}`}
-        items={[
-          ...shareItems,
-          view === "active"
-            ? { label: "Archive", disabled: pending, onSelect: () => onArchive(item) }
-            : { label: "Restore", disabled: pending, onSelect: () => onRestore(item) },
-          {
-            label: "Delete permanently",
-            danger: true,
-            disabled: pending,
-            onSelect: () => onDelete(item),
-          },
-        ]}
+      {/* One shared with you is read only: nothing here to change. */}
+      {!sharedBy && (
+        <OverflowMenu
+          label={`More for ${item.title}`}
+          items={[
+            ...shareItems,
+            ...withItems,
+            view === "active"
+              ? { label: "Archive", disabled: pending, onSelect: () => onArchive(item) }
+              : { label: "Restore", disabled: pending, onSelect: () => onRestore(item) },
+            {
+              label: "Delete permanently",
+              danger: true,
+              disabled: pending,
+              onSelect: () => onDelete(item),
+            },
+          ]}
+        />
+      )}
+    </div>
+    {picking && team !== null && (
+      <ShareWithPanel
+        item={item}
+        team={team}
+        pending={pending}
+        onToggle={onShareWith}
+        onClose={() => setPicking(false)}
       />
+    )}
     </div>
   );
 }
@@ -222,6 +313,9 @@ function ArtifactsPage() {
   const [query, setQuery] = useState("");
   const [searched, setSearched] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  // Everyone on the team but you, for "Share with a teammate…" (null until
+  // loaded, or when it can't be).
+  const [team, setTeam] = useState<Person[] | null>(null);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadSeq = useRef(0);
 
@@ -249,6 +343,20 @@ function ArtifactsPage() {
     const t = setTimeout(() => load(view, query), query.trim() ? SEARCH_DELAY_MS : 0);
     return () => clearTimeout(t);
   }, [view, query, load]);
+
+  useEffect(() => {
+    let live = true;
+    Promise.all([listPeople(), getPeopleViewer()])
+      .then(([people, me]) => {
+        if (live) setTeam(people.filter((p) => !p.archived && p.kind === "team" && p.id !== me.person_id));
+      })
+      .catch(() => {
+        // Without the team, the row offers Share by link only.
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
 
   useEffect(
     () => () => {
@@ -400,6 +508,31 @@ function ArtifactsPage() {
       }
     },
     [load, view, query, setRowPending]
+  );
+
+  const handleShareWith = useCallback(
+    async (item: ArtifactSummary, person: Person, on: boolean) => {
+      setRowPending(item.id, true);
+      try {
+        if (on) await shareArtifactWith(item.id, person.id);
+        else await stopSharingArtifactWith(item.id, person.id);
+        setArtifacts((prev) =>
+          prev.map((a) => {
+            if (a.id !== item.id) return a;
+            const others = (a.shared_with ?? []).filter((p) => p.person_id !== person.id);
+            return {
+              ...a,
+              shared_with: on ? [...others, { person_id: person.id, name: person.full_name }] : others,
+            };
+          })
+        );
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setRowPending(item.id, false);
+      }
+    },
+    [setRowPending]
   );
 
   const counts = useMemo(() => {
@@ -648,12 +781,14 @@ function ArtifactsPage() {
                               view={view}
                               pending={pending.has(a.id)}
                               copied={copiedId === a.id}
+                              team={team}
                               onArchive={handleArchive}
                               onRestore={handleRestore}
                               onDelete={handleDelete}
                               onShare={handleShare}
                               onCopy={handleCopy}
                               onStop={handleStop}
+                              onShareWith={handleShareWith}
                             />
                           ))}
                           {hidden > 0 && (
