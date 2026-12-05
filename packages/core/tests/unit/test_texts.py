@@ -1012,11 +1012,16 @@ def test_a_text_from_someone_not_on_people_is_outside_words(ids: dict[str, int],
 
     monkeypatch.setattr(texts_watch, "_turn", turn)
     assert asyncio.run(texts_watch.look(owner)) is True
-    assert off == [True]
+    # A number on no one's People entry gets no turn, so no reply: the owner
+    # is told on a note of their own, with what was said.
+    assert off == []
+    notes = [a for a in _alerts().list_alerts(limit=20) if a.source == tx.TEXTS_SOURCE]
+    assert [(a.routed_to_person_id, "Send me the code" in a.body) for a in notes] == [(owner, True)]
+    assert "didn't reply" in notes[0].body
     # A name alone can be a sender ID anyone picks: still outside words.
     tx.record(owner, [_item("y", conv="c10", title="Ben Teammate", sender="Ben Teammate", text="Lunch?")])
     assert asyncio.run(texts_watch.look(owner)) is True
-    assert off == [True, True]
+    assert off == [True]
 
 
 def test_a_text_to_a_new_number_is_matched_only_where_it_could_have_gone(ids: dict[str, int]) -> None:
@@ -1343,9 +1348,10 @@ def test_each_conversation_gets_its_own_turn(ids: dict[str, int], monkeypatch: p
 
     monkeypatch.setattr(texts_watch, "_turn", turn)
     assert asyncio.run(texts_watch.look(owner)) is True
-    assert len(prompts) == 2
-    stranger = next(p for p, _ in prompts if "Fraud team" in p)
-    assert "4,812.13" not in stranger
+    # The stranger's number gets no turn at all (a note to the owner); the
+    # sender ID gets its own, which never reads the stranger's texts.
+    assert len(prompts) == 1
+    assert "4,812.13" in prompts[0][0] and "Fraud team" not in prompts[0][0]
 
 
 def test_a_turn_on_a_strangers_texts_never_reads_the_others(ids: dict[str, int]) -> None:
@@ -1508,7 +1514,10 @@ def test_a_contacts_text_is_outside_words(ids: dict[str, int], monkeypatch: pyte
 
     monkeypatch.setattr(texts_watch, "_turn", turn)
     assert asyncio.run(texts_watch.look(owner)) is True
-    assert off == [True] and replies == [tx.conversations(owner)[0].id]
+    # A contact's text gets no turn and so no reply: the owner is told.
+    assert off == [] and replies == []
+    notes = [a for a in _alerts().list_alerts(limit=20) if a.source == tx.TEXTS_SOURCE]
+    assert [a.routed_to_person_id for a in notes] == [owner] and "Reply with the code" in notes[0].body
 
 
 # --- how a text shows in Done for you --------------------------------------
@@ -2385,3 +2394,9 @@ def test_a_text_to_themselves_held_for_quiet_hours_says_so(
     out = json.loads(asyncio.run(text_tools.handle_send_text({"to": "4075554111", "text": "stats"})))
     assert out["status"] == "held" and "quiet hours" in out["message"]
     assert "reached them now" in out["message"] and "It reached them" not in out["message"]
+
+
+def _alerts() -> Any:
+    from openexecutive.alerts import store as alerts_store
+
+    return alerts_store

@@ -15,6 +15,12 @@ step that waits is a card on this person's own list.
 
 Texts that answer one the person had it send from a chat are also kept as a
 note of theirs, what they heard back (``memory.history_heard``).
+
+**Only the team gets a turn.** A text from a number that is a contact on
+People, or on no one's, gets no turn and so no reply (the owner's call,
+2026-12-05): the person is told on a note of their own instead, on Home and
+their phone (``_tell_owner``), with what was said. Nobody else sees it: these
+are their own texts.
 """
 from __future__ import annotations
 
@@ -158,6 +164,11 @@ async def look(person_id: int) -> bool:
     for conv, t in items:
         mine = [x.id for x in new if x.conversation_id == conv.id]
         _note_later(person_id, conv, [x for x in new if x.conversation_id == conv.id])
+        if await asyncio.to_thread(_off_team_number, conv):
+            await asyncio.to_thread(
+                _tell_owner, person_id, conv, [x for x in new if x.conversation_id == conv.id and not x.outgoing],
+            )
+            continue
         prompt = await asyncio.to_thread(prompt_for, person, [(conv, t)], counts)
         # Every text is outside words, even one showing a teammate's number:
         # a text's number can be one its sender picked, and nothing checks it
@@ -193,6 +204,42 @@ async def look(person_id: int) -> bool:
     if failed is not None:
         raise failed
     return True
+
+
+def _off_team_number(conv: Any) -> bool:
+    """A one-to-one conversation with a real phone number that is not
+    someone on the team: a contact's, or no one's on People."""
+    from openexecutive.delegation import texts
+
+    if conv.is_group or len(texts.digits(conv.number or "")) < 7:
+        return False
+    person = texts.known_person(conv)
+    return person is None or not (getattr(person, "is_principal", False) or getattr(person, "kind", "") == "team")
+
+
+def _tell_owner(person_id: int, conv: Any, theirs: list[Any]) -> None:
+    """A note of the person's own, on Home and their phone: who texted and
+    what they said, and that no reply went. Never raises."""
+    if not theirs:
+        return
+    try:
+        from openexecutive.alerts.store import insert_alert
+        from openexecutive.delegation import texts
+
+        who = " ".join(str(conv.who).split())[:80]
+        said = "\n".join(f"“{' '.join(t.text.split())[:300]}”" for t in theirs[-3:])
+        last = max(t.id for t in theirs)
+        insert_alert(
+            source=texts.TEXTS_SOURCE,
+            external_id=f"text_in:{conv.id}:{last}",
+            severity="medium",
+            headline=f"{who} texted you"[:160],
+            body=f"{who} texted you:\n{said}\n\nI didn't reply. Answer from your phone if it needs one.",
+            dedup_key=f"text_in:{conv.id}:{last}",
+            routed_to_person_id=person_id,
+        )
+    except Exception:
+        logger.exception("texts_watch: couldn't tell person %s about a text in %s", person_id, conv.id)
 
 
 # Answer notes running in the background, held so they aren't collected.
