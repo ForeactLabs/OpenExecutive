@@ -168,6 +168,12 @@ def test_a_changed_site_replaces_the_way_there_and_an_update_without_one_keeps_i
     with set_turn(session_id="s1", turn_id="t2"):
         _keep([*_browsed("https://portal.northwind.example/"), _noted(website=None)])
     assert ls.get_skill(sid, person_id=1)["route"] == WEBSITE  # type: ignore[index]
+    # New steps without a website part keep it too (the look-back rewords
+    # steps with no browser in its turn); opening it checks the page anyway.
+    with set_turn(session_id="s1", turn_id="t2b"):
+        _keep([("read_file", "x"), ("search", "y"),
+               _noted(website=None, steps=("Open the invoices page", "Pick the month first", "Download the PDF"))])
+    assert ls.get_skill(sid, person_id=1)["route"] == WEBSITE  # type: ignore[index]
     moved = {"start": "https://portal.northwind.example/documents", "clicks": ["Invoices"], "sign_in": True}
     with set_turn(session_id="s1", turn_id="t3"):
         _keep([*_browsed(moved["start"]), _noted(website=moved)])  # type: ignore[arg-type]
