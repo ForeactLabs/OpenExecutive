@@ -344,6 +344,10 @@ def test_a_claim_about_before_this_reply_is_checked_not_redone() -> None:
     assert "Look it up now" in text and "the same dates, times and how often" in text
     assert "waiting on a card is waiting, not done" in text
     assert "don't say it happened" in text
+    # A send made by a tool in an earlier turn is real: its result counts,
+    # the reply's own earlier words don't.
+    assert "tool result earlier in this conversation" in text
+    assert "Your own earlier words are not such a result" in text
     now = {"unbacked": True, "claim": "I sent the quote just now.", "when": claim_check.WHEN_THIS_REPLY}
     assert claim_check.accept_claim(now, reply) == claim_check.Claim("I sent the quote just now.")
     # The judge must say when; a time word in the claim alone decides nothing.
