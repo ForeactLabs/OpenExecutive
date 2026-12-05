@@ -145,6 +145,11 @@ def test_a_job_that_worked_is_noted_for_its_turn(monkeypatch: pytest.MonkeyPatch
     'client_secret = "s3cr3tValue"',
     'headers={"x-api-key": "sk-live-abc"}',
     'headers = {"Authorization": "Bearer ghp_abcdef1234"}',
+    'requests.get(u, auth=("ops", "Tr0ub4dor3x"))',
+    'engine = create_engine("postgresql://admin:S3cretPw@db.internal/prod")',
+    'tok = os.environ.get("API_TOKEN", "a1b2c3d4e5f6")',
+    'password: str = "Hunter42xyz"',
+    'requests.get(u, headers={"X-Key": "sk-abcdefgh12345"})',
 ])
 def test_a_secret_written_as_code_keeps_no_job(line: str) -> None:
     with set_turn(session_id="s1", turn_id="t1"):

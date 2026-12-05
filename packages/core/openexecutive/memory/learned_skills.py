@@ -97,17 +97,18 @@ MAX_WATCH = 6
 MIN_STEPS = 2
 # A kept job's code, at most (``workflows.python_job.MAX_CODE_CHARS`` too).
 MAX_JOB_CHARS = 20_000
-# Secrets as code writes them, beside ``_SECRET``'s prose shapes: a name with
-# key, secret, token, password or auth in it given a value, a bearer or basic
-# header, and the usual key prefixes.
+# Secrets as code writes them, beside ``_SECRET``'s prose shapes. Strict on
+# purpose: code that names a credential at all (a secret, token, password,
+# auth or API key, in a name, a string or a header), carries one in a link
+# (``scheme://user:pass@``) or has a known key prefix keeps no job. A miss
+# here only means the job is written again next time.
 _CODE_SECRET = re.compile(
-    r"[A-Za-z0-9_-]*(?:key|secret|token|passw(?:or)?d|pwd|auth|credential)[A-Za-z0-9_-]*['\"]?\s*[:=]\s*"
-    r"(?:b|r|f)?['\"][^'\"\s]{4,}"
-    r"|\b(?:Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}"
-    r"|\b(?:sk|pk|rk)[-_](?:live|test|ant|proj)?[-_]?[A-Za-z0-9_-]{8,}"
+    r"secret|token|passw(?:or)?d|pwd|passphrase|credential|auth|bearer"
+    r"|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|client[-_ ]?id"
+    r"|[a-z][a-z0-9+.-]*://[^\s/:@'\"]+:[^\s/@'\"]+@"
+    r"|\b(?:sk|pk|rk)[-_][A-Za-z0-9_-]{8,}"
     r"|\b(?:ghp|gho|ghs|github_pat|glpat|xox[abposr])[-_][A-Za-z0-9_-]{8,}"
-    r"|\bAKIA[0-9A-Z]{12,}|\bAIza[0-9A-Za-z_-]{20,}"
-    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----",
+    r"|\bAKIA[0-9A-Z]{12,}|\bAIza[0-9A-Za-z_-]{20,}",
     re.IGNORECASE,
 )
 MAX_CHANGES_KEPT = 20
