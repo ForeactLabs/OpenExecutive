@@ -90,6 +90,87 @@ def test_the_way_round_the_site_is_kept_and_given_back_on_open() -> None:
     assert "browser_hand_over" in out["skill"] and "the site changed" in out["skill"]
     md = ls.to_skill_md(skill)
     assert "## On the website" in md and f"<{START}>" in md
+    # No slider or picker on this way: nothing about setting one.
+    assert "browser_select" not in out["skill"]
+
+
+def test_a_button_that_starts_with_set_is_not_taken_for_a_picker() -> None:
+    website = {"start": START, "clicks": ["Set as default", "Save"], "sign_in": False}
+    with set_turn(session_id="s1", turn_id="t1"):
+        calls = _browsed(START, sign_in=False)
+        [sid] = _keep([*calls, _noted(website)])
+    token = current_session.set(_session())
+    try:
+        out = json.loads(asyncio.run(tools.handle_open_skill({"id": sid})))
+    finally:
+        current_session.reset(token)
+    assert "then click Set as default → Save" in out["skill"] and "browser_select" not in out["skill"]
+
+
+def test_a_picker_set_in_one_step_is_kept_by_name_and_set_again_next_time() -> None:
+    website = {"start": START, "clicks": ["Set Time Minimum (picker)", "Search"], "sign_in": False}
+    with set_turn(session_id="s1", turn_id="t1"):
+        calls = _browsed(START, sign_in=False)
+        [sid] = _keep([*calls, _noted(website)])
+    token = current_session.set(_session())
+    try:
+        out = json.loads(asyncio.run(tools.handle_open_skill({"id": sid})))
+    finally:
+        current_session.reset(token)
+    assert "then click Set Time Minimum (picker) → Search" in out["skill"]
+    assert "this request's value in one step (browser_select)" in out["skill"]
+    md = ls.to_skill_md(ls.get_skill(sid, person_id=1) or {})
+    assert "- Then click: Set Time Minimum (picker) → Search" in md
+    assert "A step marked (picker) is a slider, date or time field" in md
+
+
+def test_a_picker_step_drops_the_value_it_was_set_to_last_time() -> None:
+    visited = {"portal.northwind.example": {ls.ACTED}}
+    website = {"start": START, "clicks": [
+        "Set Time to 5:00 PM (picker)", "Set Date to Dec 9 (picker)",
+        "Set Return to Office Date (picker)", "Set Return to Office Date to May 4 (picker)",
+        "Set Assign to Marketing Team (picker)", "Set Time Range to 5 PM to 7 PM (picker)",
+        "Set Ages 2 to 5 (picker)", "Search"]}
+    more = {"start": START, "clicks": [
+        "Set Date to Wednesday, December 9 (picker)", "Set Price to $50 (picker)",
+        "Set Date to tomorrow (picker)", "Set Room 2 (picker)", "Set Time 5:00 PM (picker)",
+        "Set Date Dec 9 (picker)", "Set Price $50 (picker)", "Set Floor 3 to 5 PM (picker)"]}
+    route = ls.check_route(website, visited)
+    assert route is not None
+    assert route["clicks"] == [
+        "Set Time (picker)", "Set Date (picker)",
+        "Set Return to Office Date (picker)", "Set Return to Office Date (picker)",
+        "Set Assign to Marketing Team (picker)", "Set Time Range (picker)", "Set Ages (picker)", "Search"]
+    again = ls.check_route(more, visited)
+    assert again is not None
+    dates = ls.check_route({"start": START, "clicks": [
+        "Set Date 12/09 (picker)", "Set Date 9 December (picker)", "Set Date 2026-12-09 (picker)",
+        "Set Go to Next Step (picker)", "Set Guests to four (picker)"]}, visited)
+    assert dates is not None
+    assert dates["clicks"] == ["Set Date (picker)"] * 3 + ["Set Go to Next Step (picker)", "Set Guests (picker)"]
+    # A name that goes on past a word is kept whole; a step that was only its value is dropped.
+    words = ls.check_route({"start": START, "clicks": [
+        "Set Ship to Sun Valley (picker)", "Set Applies to One Way (picker)", "Set to 5 PM (picker)",
+        "Set Date to Wed Dec 9 (picker)"]}, visited)
+    assert words is not None
+    assert words["clicks"] == ["Set Ship to Sun Valley (picker)", "Set Applies to One Way (picker)", "Set Date (picker)"]
+    # A range with no " to " before its first value loses both values.
+    ranges = ls.check_route({"start": START, "clicks": [
+        "Set Time 5 PM to 7 PM (picker)", "Set Dates Dec 9 to Dec 12 (picker)", "Set Price $50 to $100 (picker)",
+        "Set Time 5:00 PM to 7:00 PM (picker)", "Set Floor 3 to 5 PM (picker)"]}, visited)
+    assert ranges is not None
+    assert ranges["clicks"] == ["Set Time (picker)", "Set Dates (picker)", "Set Price (picker)", "Set Time (picker)",
+                                "Set Floor 3 (picker)"]
+    # A value said in words goes too; a name that only starts the same way stays.
+    said = ls.check_route({"start": START, "clicks": [
+        "Set Date to next Friday (picker)", "Set Check-in to this Saturday (picker)", "Set Date to the 9th (picker)",
+        "Set Time to half past 5 (picker)", "Set Return to the Office Date (picker)",
+        "Set Go to Next Step (picker)"]}, visited)
+    assert said is not None
+    assert said["clicks"] == ["Set Date (picker)", "Set Check-in (picker)", "Set Date (picker)", "Set Time (picker)",
+                              "Set Return to the Office Date (picker)", "Set Go to Next Step (picker)"]
+    assert again["clicks"] == ["Set Date (picker)", "Set Price (picker)", "Set Date (picker)", "Set Room 2 (picker)",
+                               "Set Time (picker)", "Set Date (picker)", "Set Price (picker)", "Set Floor 3 (picker)"]
 
 
 def test_a_site_the_browser_was_not_on_keeps_no_way_there() -> None:

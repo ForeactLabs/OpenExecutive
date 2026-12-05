@@ -1725,3 +1725,270 @@ test("a Choose an account page counts as a sign-in step, so leaving it for the s
   assert.equal(OE.pastSignIn(start, "https://accounts.google.com/v3/signin/challenge/pwd", true), false);
   assert.equal(OE.pastSignIn(start, "https://shop.example.com/account", false), true);
 });
+
+test("a time, a date or a number is turned into what a plain field takes", () => {
+  assert.equal(OE.minutesOfDay("5:00 PM"), 17 * 60);
+  assert.equal(OE.minutesOfDay("5 pm"), 17 * 60);
+  assert.equal(OE.minutesOfDay("12:30 a.m."), 30);
+  assert.equal(OE.minutesOfDay("17:15"), 17 * 60 + 15);
+  assert.equal(OE.minutesOfDay("noon"), 12 * 60);
+  assert.equal(OE.minutesOfDay("17"), null);
+  assert.equal(OE.minutesOfDay("13 pm"), null);
+  // A time slider that runs over a day's hours (6 to 24) takes hours.
+  assert.equal(OE.fieldValue("range", "5:00 PM", { min: "6", max: "24" }), "17");
+  assert.equal(OE.fieldValue("range", "5:30 PM", { min: "6", max: "24" }), "17.5");
+  assert.equal(OE.fieldValue("range", "17", { min: "6", max: "24" }), "17");
+  // Midnight on a slider that runs to 24 is its top end.
+  assert.equal(OE.fieldValue("range", "midnight", { min: "6", max: "24" }), "24");
+  assert.equal(OE.fieldValue("range", "12:00 AM", { min: "6", max: "24" }), "24");
+  assert.equal(OE.fieldValue("range", "midnight", { min: "0", max: "23" }), "0");
+  // Not a day's hours: a time means nothing to it.
+  assert.equal(OE.fieldValue("range", "5:00 PM", { min: "0", max: "100" }), null);
+  assert.equal(OE.fieldValue("range", "9 am", { min: "0", max: "10" }), null);
+  assert.equal(OE.fieldValue("number", "six", {}), null);
+  assert.equal(OE.fieldValue("time", "5:00 PM"), "17:00");
+  assert.equal(OE.fieldValue("date", "Wednesday, December 9, 2026"), "2026-12-09");
+  assert.equal(OE.fieldValue("date", "Dec 9th", { year: 2026 }), "2026-12-09");
+  // No year, and long gone this year: next year's ("Jan 5" asked in December).
+  const dec5 = new Date(2026, 11, 5);
+  assert.equal(OE.fieldValue("date", "Jan 5", { today: dec5 }), "2027-01-05");
+  assert.equal(OE.fieldValue("date", "Nov 20", { today: dec5 }), "2026-11-20");
+  assert.equal(OE.fieldValue("date", "1/15", { today: dec5 }), "2027-01-15");
+  assert.equal(OE.fieldValue("date", "1/15/26", { today: dec5 }), "2026-01-15");
+  assert.equal(OE.fieldValue("date", "January 5, 2026", { today: dec5 }), "2026-01-05");
+  assert.equal(OE.fieldValue("datetime-local", "Jan 5 at 7 pm", { today: dec5 }), "2027-01-05T19:00");
+  assert.equal(OE.fieldValue("date", "12/9/2026"), "2026-12-09");
+  assert.equal(OE.fieldValue("date", "2026-12-09"), "2026-12-09");
+  assert.equal(OE.fieldValue("month", "December 2026"), "2026-12");
+  assert.equal(OE.fieldValue("month", "Dec 2026"), "2026-12");
+  assert.equal(OE.fieldValue("month", "soon"), null);
+  assert.equal(OE.fieldValue("month", "2026-12"), "2026-12");
+  assert.equal(OE.fieldValue("datetime-local", "December 9, 2026 at 5:30 PM"), "2026-12-09T17:30");
+  assert.equal(OE.fieldValue("date", "next week"), null);
+});
+
+test("a custom slider is moved the right way until it reads the value", () => {
+  assert.equal(OE.stepToward({ number: "6", text: "6:00 AM" }, "5:00 PM"), 1);
+  assert.equal(OE.stepToward({ number: "20", text: "8:00 PM" }, "5:00 PM"), -1);
+  assert.equal(OE.stepToward({ number: "17", text: "5:00 PM" }, "5:00 pm"), 0);
+  assert.equal(OE.stepToward({ number: "3", text: "" }, "6"), 1);
+  assert.equal(OE.stepToward({ number: "6", text: "" }, "6"), 0);
+  assert.equal(OE.stepToward({ number: null, text: "Dec 9, 2026" }, "December 12, 2026"), 1);
+  // A year on one side only: the other's year, so it moves forward.
+  assert.equal(OE.stepToward({ number: null, text: "Dec 9, 2026" }, "December 12"), 1);
+  assert.equal(OE.stepToward({ number: null, text: "Dec 9" }, "December 7, 2026"), -1);
+  // What it shows comes first: a number behind "5:00 PM" may be minutes.
+  assert.equal(OE.stepToward({ number: "360", text: "6:00 AM" }, "17"), 1);
+  assert.equal(OE.stepToward({ number: "1080", text: "6:00 PM" }, "5:00 PM"), -1);
+  // Nothing to compare: it says so rather than guessing a way.
+  assert.equal(OE.stepToward({ number: null, text: "Medium" }, "Large"), null);
+  // A number shown with a unit: its own number, the same unit.
+  assert.equal(OE.stepToward({ number: "50", text: "$50" }, "80"), 1);
+  assert.equal(OE.stepToward({ number: "50", text: "$50" }, "$40"), -1);
+  assert.equal(OE.stepToward({ number: "1000", text: "$1,000" }, "$1,000"), 0);
+  // Out of a whole: its first number is the slider's own.
+  assert.equal(OE.stepToward({ number: "3", text: "3 of 10" }, "5"), 1);
+  assert.equal(OE.stepToward({ number: "2", text: "Step 2 of 5" }, "1"), -1);
+  assert.equal(OE.stepToward({ number: "7", text: "3 of 10" }, "5"), null);
+  // A fraction is not a date when a number is asked.
+  assert.equal(OE.stepToward({ number: "3", text: "3/10" }, "5"), 1);
+  assert.equal(OE.stepToward({ number: "2", text: "2/5" }, "4"), 1);
+  // One unit, singular or plural.
+  assert.equal(OE.stepToward({ number: "1", text: "1 guest" }, "2 guests"), 1);
+  assert.equal(OE.stepToward({ number: "3", text: "3 guests" }, "1 guest"), -1);
+  assert.equal(OE.stepToward({ number: "5", text: "Day 5" }, "December 30"), null);
+  // Across a new year, "December 30" is the one just before Jan 2, 2027.
+  assert.equal(OE.stepToward({ number: null, text: "Jan 2, 2027" }, "December 30"), -1);
+  assert.equal(OE.stepToward({ number: null, text: "December 30" }, "Jan 2, 2027"), 1);
+  assert.equal(OE.stepToward({ number: null, text: "Sat, Dec 26" }, "Jan 2"), 1);
+  assert.equal(OE.stepToward({ number: null, text: "Jan 2" }, "Dec 30"), -1);
+  assert.equal(OE.stepToward({ number: null, text: "Dec 9" }, "Dec 12"), 1);
+  // Midnight past an evening is the day's end, not its start.
+  assert.equal(OE.stepToward({ number: "1380", text: "11:00 PM" }, "midnight"), 1);
+  assert.equal(OE.stepToward({ number: "1440", text: "12:00 AM" }, "11:00 PM"), -1);
+  assert.equal(OE.stepToward({ number: "1440", text: "12:00 AM" }, "midnight"), 0);
+  assert.equal(OE.stepToward({ number: "0", text: "12:00 AM" }, "6:00 AM"), 1);
+  // With its min and max known, only its max is the day's end (a number from 1 or a timestamp isn't).
+  assert.equal(OE.stepToward({ number: "1", text: "12:00 AM", min: "1", max: "96" }, "1:00 AM"), 1);
+  assert.equal(OE.stepToward({ number: "96", text: "12:00 AM", min: "1", max: "96" }, "11:00 PM"), -1);
+  assert.equal(OE.stepToward({ number: "480", text: "8:00 AM", min: "360", max: "1440" }, "midnight"), 1);
+  assert.equal(OE.stepToward({ number: "480", text: "8:00 AM", min: "0", max: "1439" }, "midnight"), -1);
+  // A word that only starts like a month isn't one.
+  assert.equal(OE.stepToward({ number: "1", text: "1 - Novice" }, "3"), 1);
+  assert.equal(OE.stepToward({ number: "2", text: "Decaf 2" }, "3"), 1);
+  assert.equal(OE.stepToward({ number: null, text: "Sept 9, 2026" }, "Dec. 9, 2026"), 1);
+  // A slot slider showing a date and a time: both count.
+  assert.equal(OE.stepToward({ number: "100", text: "Wed, Dec 9, 5:00 PM" }, "Wed, Dec 9, 7:00 PM"), 1);
+  assert.equal(OE.stepToward({ number: "100", text: "Wed, Dec 9, 7:00 PM" }, "Dec 9 7:00 PM"), 0);
+  assert.equal(OE.stepToward({ number: "100", text: "Wed, Dec 9, 5:00 PM" }, "Dec 8, 9:00 PM"), -1);
+  assert.equal(OE.stepToward({ number: "100", text: "Wed, Dec 9, 5:00 PM" }, "December 10"), 1);
+  assert.equal(OE.stepToward({ number: "100", text: "Wed, Dec 9, 5:00 PM" }, "December 9"), 0);
+  assert.equal(OE.stepToward({ number: null, text: "Wed, Dec 9" }, "December 9, 7:00 PM"), null);
+});
+
+test("a plain field's value is checked against its min and max", () => {
+  // A month field given only a month, or a month already gone this year.
+  const dec5 = new Date(2026, 11, 5);
+  assert.equal(OE.fieldValue("month", "December", { today: dec5 }), "2026-12");
+  assert.equal(OE.fieldValue("month", "Jan 5", { today: dec5 }), "2027-01");
+  assert.equal(OE.fieldValue("month", "January 2026", { today: dec5 }), "2026-01");
+  assert.equal(OE.fieldValue("month", "Decaf", { today: dec5 }), null);
+  // A min or max written with seconds: a value on it is inside.
+  assert.equal(OE.nativeSetValue("time", "9:00 AM", { min: "09:00:00", max: "17:00:00" }).value, "09:00");
+  assert.ok(OE.nativeSetValue("time", "8:59 AM", { min: "09:00:00", max: "17:00:00" }).error);
+  assert.equal(OE.nativeSetValue("datetime-local", "Dec 9, 2026 5:00 PM", { max: "2026-12-09T17:00:00" }).value, "2026-12-09T17:00");
+  assert.equal(OE.nativeSetValue("range", "5:00 PM", { min: "6", max: "24" }).value, "17");
+  assert.match(OE.nativeSetValue("range", "30", { min: "6", max: "24" }).error, /from 6 to 24/);
+  assert.match(OE.nativeSetValue("number", "-1", { min: "0" }).error, /from 0 to any/);
+  assert.match(OE.nativeSetValue("date", "2027-03-01", { min: "2026-12-01", max: "2027-02-28" }).error, /outside/);
+  assert.equal(OE.nativeSetValue("date", "2027-01-15", { min: "2026-12-01", max: "2027-02-28" }).value, "2027-01-15");
+  assert.match(OE.nativeSetValue("time", "5:00 AM", { min: "06:00", max: "23:00" }).error, /outside/);
+  // A late-night range past midnight.
+  assert.equal(OE.nativeSetValue("time", "11:00 PM", { min: "22:00", max: "02:00" }).value, "23:00");
+  assert.equal(OE.nativeSetValue("time", "1:00 AM", { min: "22:00", max: "02:00" }).value, "01:00");
+  assert.match(OE.nativeSetValue("time", "5:00 PM", { min: "22:00", max: "02:00" }).error, /outside/);
+  assert.match(OE.nativeSetValue("number", "six", {}).error, /can't take/);
+  // Snapped to its step, never a long decimal.
+  const tenPast = OE.nativeSetValue("number", "5:10 PM", { min: "6", max: "24", step: "0.25" });
+  assert.equal(tenPast.value, "17.25");
+  assert.match(tenPast.note, /steps of 0.25/);
+  assert.equal(OE.nativeSetValue("number", "5:10 PM", { min: "6", max: "24", step: "1" }).value, "17");
+  // A number box with no step of its own takes the amount as asked.
+  assert.equal(OE.nativeSetValue("number", "49.99", {}).value, "49.99");
+  assert.equal(OE.nativeSetValue("range", "5:30 PM", { min: "6", max: "24", step: "0.5" }).note, undefined);
+  assert.equal(OE.nativeSetValue("range", "17.3", { min: "6", max: "24", step: "any" }).value, "17.3");
+  // Snapped to a step: within one step is landed, "any" means exactly.
+  assert.equal(OE.landedOn("17", "17.5", null), true);
+  assert.equal(OE.landedOn("17", "19", "1"), false);
+  assert.equal(OE.landedOn("17.25", "17.25", "any"), true);
+  assert.equal(OE.landedOn("17.25", "17", "any"), false);
+});
+
+test("the page sets sliders, dates and times through the shared helpers", () => {
+  const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
+  // A field that isn't a dropdown is set in one step.
+  assert.ok(content.includes("if (el.tagName !== \"SELECT\") return setControl(el, String(args.option || \"\"));"));
+  // A plain slider or number box is stepped as the key would; a number box on Up/Down only.
+  assert.ok(content.includes('el.getAttribute("type").toLowerCase() === "range" || args.key === "ArrowUp" || args.key === "ArrowDown"'));
+  // Right lowers a slider on a right-to-left page.
+  assert.ok(content.includes("const moved = own ? el.value !== before : stepNative(el, rtl ? -arrow : arrow);"));
+  // The page hears the key first; a key it cancels is its own to handle.
+  assert.ok(content.includes("const own = !el.dispatchEvent(new KeyboardEvent(\"keydown\", opts));"));
+  // A step that didn't move (step="any", or at its end) isn't answered as done.
+  assert.ok(content.includes("if (el.value === was) return false;"));
+  assert.ok(content.includes('getComputedStyle(el).direction === "rtl"'));
+  // Plain fields: min/max and the snap check; custom sliders: the press loop.
+  assert.ok(content.includes("OE.nativeSetValue(type, wanted,"));
+  assert.ok(content.includes('OE.landedOn(value, el.value, el.getAttribute("step"))'));
+  assert.ok(content.includes("await OE.pressToward({"));
+  // A key's answer reads the slider after the page redraws.
+  assert.ok(content.includes("return settle().then(() => {\n        const reads = readingOf(el);"));
+  assert.ok(content.includes("if (!slider) return { now: { ok: true, done: true } };"));
+  // A value the page refuses is put back.
+  assert.ok(content.includes("setValue(el, before);"));
+  assert.ok(!content.includes("but the page won't take it"));
+  // A value the page marks as off its steps isn't answered as set.
+  assert.ok(content.includes("el.validity.stepMismatch || el.validity.rangeUnderflow || el.validity.rangeOverflow"));
+  // An hours slider whose text is just its number still takes a time.
+  assert.ok(content.includes('shown && !/^-?\\d+(\\.\\d+)?$/.test(shown.trim()) ? null : OE.fieldValue("range", wanted, { min, max })'));
+  assert.ok(content.includes('el.readOnly || el.getAttribute("aria-readonly") === "true"'));
+  // What a slider reads goes through readingOf, which never reads a sensitive field.
+  assert.ok(content.includes('if (!el || el === document.body || OE.sensitiveField(attrs(el))) return "";'));
+  assert.ok(content.includes("const reads = readingOf(el);\n      if (reads) parts.push"));
+});
+
+// A made-up slider for pressToward: `up` is what each key does to its value.
+function fakeSlider({ value, min = 0, max = 100, step = 1, keys = { ArrowUp: 1, ArrowDown: -1, ArrowRight: 1, ArrowLeft: -1 }, text = (v) => "" }) {
+  const s = { value, presses: [] };
+  s.read = () => ({ number: String(s.value), text: text(s.value) });
+  s.press = (way, sideways) => {
+    const key = sideways ? (way > 0 ? "ArrowRight" : "ArrowLeft") : way > 0 ? "ArrowUp" : "ArrowDown";
+    s.presses.push(key);
+    const by = keys[key] || 0;
+    s.value = Math.min(max, Math.max(min, s.value + by * step));
+  };
+  return s;
+}
+const noWait = async () => {};
+
+test("a custom slider is pressed until it reads the value", async () => {
+  const s = fakeSlider({ value: 6, min: 6, max: 24, step: 0.25, text: (v) => `${Math.floor(v) % 12 || 12}:${String((v % 1) * 60).padStart(2, "0")} ${v >= 12 ? "PM" : "AM"}` });
+  const r = await OE.pressToward({ read: s.read, press: s.press, settle: noWait, wanted: "5:00 PM" });
+  assert.deepEqual([r.ok, r.reads, r.presses], [true, "5:00 PM", 44]);
+  assert.ok(s.presses.every((k) => k === "ArrowUp"));
+});
+
+test("a slider that steps past the value stops at the nearest step", async () => {
+  const s = fakeSlider({ value: 0, step: 5 });
+  const r = await OE.pressToward({ read: s.read, press: s.press, settle: noWait, wanted: "12" });
+  assert.equal(r.ok, true);
+  assert.equal(r.reads, "15");
+  assert.match(r.note, /one step past it \(the step before read "10"\)/);
+});
+
+test("a slider that takes only Right and Left gets them from its first press", async () => {
+  const s = fakeSlider({ value: 2, keys: { ArrowRight: 1, ArrowLeft: -1 } });
+  const r = await OE.pressToward({ read: s.read, press: s.press, settle: noWait, wanted: "5" });
+  assert.equal(r.ok, true);
+  assert.equal(s.value, 5);
+  assert.deepEqual(s.presses, ["ArrowUp", "ArrowRight", "ArrowRight", "ArrowRight"]);
+});
+
+test("a slider where Right lowers the value stops rather than running away", async () => {
+  // Takes no Up/Down, and Right lowers it (a right-to-left page).
+  const s = fakeSlider({ value: 2, keys: { ArrowRight: -1, ArrowLeft: 1 } });
+  const r = await OE.pressToward({ read: s.read, press: s.press, settle: noWait, wanted: "5" });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /other way/);
+  assert.equal(s.presses.length, 2);
+});
+
+test("a slider that doesn't move with keys says so", async () => {
+  const s = fakeSlider({ value: 2, keys: {} });
+  const r = await OE.pressToward({ read: s.read, press: s.press, settle: noWait, wanted: "5" });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /doesn't move with keys/);
+});
+
+test("a slider that reaches its end before the value says it stopped there", async () => {
+  const s = fakeSlider({ value: 20, max: 22 });
+  const r = await OE.pressToward({ read: s.read, press: s.press, settle: noWait, wanted: "30" });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /its end/);
+  assert.equal(s.value, 22);
+});
+
+test("a slider already at its end says so on the first press", async () => {
+  const s = fakeSlider({ value: 10, max: 10 });
+  const read = () => ({ ...s.read(), min: "0", max: "10" });
+  const r = await OE.pressToward({ read, press: s.press, settle: noWait, wanted: "12" });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /its end/);
+});
+
+test("a slider stops pressing at its time and at its most presses", async () => {
+  let t = 0;
+  const s = fakeSlider({ value: 0, max: 1000 });
+  const timed = await OE.pressToward({ read: s.read, press: s.press, settle: async () => { t += 10; }, wanted: "900", until: 50, clock: () => t });
+  assert.equal(timed.ok, false);
+  assert.match(timed.error, /for time/);
+  // A settle that runs past the time stops it before the next press.
+  let t2 = 0;
+  const slow = fakeSlider({ value: 0, max: 1000 });
+  const late = await OE.pressToward({ read: slow.read, press: slow.press, settle: async () => { t2 += 60; }, wanted: "900", until: 50, clock: () => t2 });
+  assert.match(late.error, /for time/);
+  assert.equal(slow.presses.length, 1);
+  assert.ok(s.value < 10);
+  const s2 = fakeSlider({ value: 0, max: 1000 });
+  const capped = await OE.pressToward({ read: s2.read, press: s2.press, settle: noWait, wanted: "900", maxPresses: 20 });
+  assert.equal(capped.ok, false);
+  assert.match(capped.error, /after 20 steps/);
+  assert.equal(s2.value, 20);
+});
+
+test("a slider that can't be compared with the value isn't pressed", async () => {
+  const s = fakeSlider({ value: 1, text: () => "Medium" });
+  const r = await OE.pressToward({ read: s.read, press: s.press, settle: noWait, wanted: "Large" });
+  assert.equal(r.ok, false);
+  assert.deepEqual(s.presses, []);
+});

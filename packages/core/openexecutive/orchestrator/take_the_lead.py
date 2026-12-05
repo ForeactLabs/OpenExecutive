@@ -2292,7 +2292,7 @@ _BROWSER_LABELS = {
     "browser_click": "Click",
     "browser_click_at": "Click",
     "browser_type": "Type",
-    "browser_select": "Pick an option",
+    "browser_select": "Pick or set a value",
     "browser_key": "Press a key",
 }
 
