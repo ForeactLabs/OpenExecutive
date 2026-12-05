@@ -111,10 +111,11 @@ function mark(kind: "del" | "ins", text: string, lineStart: boolean): string {
       body = body.slice(lead.length);
     }
   }
-  // Bold and italic marks at the run's edges stay outside it too.
+  // Bold and italic marks at the run's edges stay outside it too. Taken
+  // out, they are gone from the new answer, so they go here as well.
   const edges = EDGES.exec(body);
-  const open = edges?.[1] ?? "";
-  const close = edges?.[3] ?? "";
+  const open = kind === "del" ? "" : (edges?.[1] ?? "");
+  const close = kind === "del" ? "" : (edges?.[3] ?? "");
   body = edges?.[2] ?? body;
   if (!body) return lead + open + close;
   return lead + open + markBody(kind, body) + close;
@@ -187,7 +188,9 @@ export function changesMarkdown(before: string, after: string): string {
     }
     // Taken-out words and the ones put in their place, apart.
     const gap = op.kind === "ins" && !op.space && ops[k - 1]?.kind === "del" ? " " : op.space;
-    out += gap + mark(op.kind, run, lineStart);
+    const marked = mark(op.kind, run, lineStart);
+    // Only a taken-out bold or italic mark: nothing to show, no space either.
+    if (marked) out += gap + marked;
     k = end;
   }
   // Blank space after the last word, as the new answer has it.

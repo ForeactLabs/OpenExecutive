@@ -168,6 +168,8 @@ export default function AskOEPanel() {
       // in whole at the end with its changes marked.
       let lookedFrom: string | null = null;
       let wasStopped = false;
+      // The turn errored or failed before it finished.
+      let failed = false;
       let messageId: number | undefined;
       const actions: ActionTaken[] = [];
       const patches: PatchCardData[] = [];
@@ -210,6 +212,7 @@ export default function AskOEPanel() {
           } else if (item.type === "sources") {
             sources = answerSourcesFrom(item);
           } else if (item.type === "error") {
+            failed = true;
             setError(item.message ?? "Something went wrong.");
           } else if (item.type === "stopped") {
             // The server is winding the turn down itself and will close with
@@ -235,11 +238,13 @@ export default function AskOEPanel() {
           // Our own safety-net abort. A stop is not an error.
           wasStopped = true;
         } else {
+          failed = true;
           setError(e instanceof Error ? e.message : "Request failed.");
         }
       } finally {
-        // Stopped during a second look: the first reply, all they saw, stands.
-        if (wasStopped && lookedFrom !== null) content = lookedFrom;
+        // Stopped or failed during a second look: the first reply, all they
+        // saw and what the server saved, stands.
+        if ((wasStopped || failed) && lookedFrom !== null) content = lookedFrom;
         // Don't append an empty assistant turn when the request failed
         // before producing anything — the error box is the only signal.
         if (content || actions.length > 0 || patches.length > 0) {

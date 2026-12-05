@@ -357,10 +357,12 @@ export default function Message({
   // A chip marked failed only ties a line to its step (a text that didn't
   // go): never shown.
   const shownChips = useMemo(() => dropReplaced(actions ?? []).filter((a) => !a.failed), [actions]);
-  const shown = useMemo(
-    () => (editedFrom && !isStreaming ? changesMarkdown(editedFrom, content) : content),
-    [editedFrom, isStreaming, content],
-  );
+  // Links and card numbers are made first, so the marks go around them
+  // (never a link inside a link) and a link taken out is only its words.
+  const shown = useMemo(() => {
+    const now = linkCardMentions(htmlLinks(content));
+    return editedFrom && !isStreaming ? changesMarkdown(linkCardMentions(htmlLinks(editedFrom)), now) : now;
+  }, [editedFrom, isStreaming, content]);
   if (role === "user" && author && !author.mine) {
     return (
       <div className="flex gap-2.5 mb-6">
@@ -472,7 +474,7 @@ export default function Message({
               del: ({ children }) => <del className="text-fg-muted">{children}</del>,
             }}
           >
-            {linkCardMentions(htmlLinks(shown))}
+            {shown}
           </ReactMarkdown>
           {isStreaming && !paused && (
             <span className="inline-block w-0.5 h-4 bg-accent cursor-blink ml-0.5 align-text-bottom rounded-full" />

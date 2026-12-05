@@ -99,3 +99,27 @@ test("a link taken out is crossed-out words, never still a link", () => {
     "See ~~old page~~ [new page](https://x) now please, it has more.",
   );
 });
+
+test("bold or italic taken away leaves no stray marks", () => {
+  assert.equal(
+    changesMarkdown(
+      "Pay the **total of the invoice** by Friday please, thanks again.",
+      "Pay the total of the invoice by Friday please, thanks again.",
+    ),
+    "Pay the total of the invoice by Friday please, thanks again.",
+  );
+  assert.equal(
+    changesMarkdown(
+      "Ship it *soon* to the Lakeview site and call Dana after lunch today.",
+      "Ship it soon to the Lakeview site and call Dana after lunch today.",
+    ),
+    "Ship it soon to the Lakeview site and call Dana after lunch today.",
+  );
+  assert.equal(
+    changesMarkdown(
+      "The **total is $13,800** with the discount and more words here.",
+      "The total is $14,200 with the discount and more words here.",
+    ),
+    `The total is ~~$13,800~~ ${added("$14,200")} with the discount and more words here.`,
+  );
+});
