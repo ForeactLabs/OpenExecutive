@@ -368,7 +368,7 @@ export default function KnowsOverview({
         <div className="flex justify-end -mb-2">
           <button
             type="button"
-            onClick={() => folds.setAll(KNOWS_FOLDS, !folds.anyOpen(shownFolds))}
+            onClick={() => folds.setAll(shownFolds, !folds.anyOpen(shownFolds))}
             className="min-h-touch rounded-lg px-2 -mr-2 text-sm font-semibold text-accent hover:bg-surface-overlay transition-colors"
           >
             {folds.anyOpen(shownFolds) ? "Close all" : "Open all"}

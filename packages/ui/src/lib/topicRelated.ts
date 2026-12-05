@@ -20,16 +20,22 @@ function stem(word: string): string {
   return w;
 }
 
+function tokens(text: string): string[] {
+  return (text.match(/[\p{L}\p{N}][\p{L}\p{N}'’]*/gu) ?? []).map((w) => w.replace(/’/g, "'").toLowerCase());
+}
+
 function words(text: string): string[] {
-  return (text.match(/[\p{L}\p{N}][\p{L}\p{N}'’]*/gu) ?? []).map((w) => stem(w.replace(/’/g, "'")));
+  return tokens(text).map(stem);
 }
 
 /** The words of a page's name that can say a line is about it: not common
  *  words, and at least three characters (or a number such as a year). */
 export function nameWords(title: string): string[] {
   const out: string[] = [];
-  for (const w of words(title)) {
-    if (COMMON.has(w)) continue;
+  for (const raw of tokens(title)) {
+    // Common words are checked as written, before stemming ("this" is not "thi").
+    if (COMMON.has(raw.replace(/'s$/, "")) || COMMON.has(stem(raw))) continue;
+    const w = stem(raw);
     if (w.length < 3 && !/^\d+$/.test(w)) continue;
     if (!out.includes(w)) out.push(w);
   }

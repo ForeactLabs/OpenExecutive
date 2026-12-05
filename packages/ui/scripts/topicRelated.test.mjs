@@ -8,6 +8,7 @@ test("nameWords keeps the words that name a page", () => {
   assert.deepEqual(nameWords("Dana Lee"), ["dana", "lee"]);
   assert.deepEqual(nameWords("The 2027 plan"), ["2027"]);
   assert.deepEqual(nameWords("Our team"), []);
+  assert.deepEqual(nameWords("This year's budget"), ["year", "budget"]);
 });
 
 test("mentions needs every word of a short name, two of a long one", () => {

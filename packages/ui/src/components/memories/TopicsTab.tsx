@@ -133,8 +133,8 @@ export function TopicsHome({ topics, all = false }: { topics: TopicPage[] | null
         type="search"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="Find anything it knows…"
-        aria-label="Find anything it knows"
+        placeholder="Find a topic…"
+        aria-label="Find a topic"
         className="w-full bg-surface border border-line rounded-2xl px-4 py-3 text-[15px] text-fg placeholder:text-fg-muted focus:outline-none focus:ring-2 focus:ring-accent/40"
       />
       {you && pageHas(you, query) && (
