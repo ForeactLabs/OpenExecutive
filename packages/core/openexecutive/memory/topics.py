@@ -319,9 +319,9 @@ def edit_line(line_id: int, *, person_id: int, text: str, db_path: Path | None =
     try:
         _drop_mail_twins(conn, line_id, person_id)
         cur = conn.execute(
-            f"UPDATE {LINES} SET text = ?, by = 'person', from_outside = 0, at = ? "  # noqa: S608
+            f"UPDATE {LINES} SET text = ?, by = 'person', from_outside = 0 "  # noqa: S608
             "WHERE id = ? AND person_id = ?",
-            (text, _now().isoformat(), line_id, person_id),
+            (text, line_id, person_id),
         )
         if cur.rowcount:
             conn.execute(
@@ -534,6 +534,7 @@ def _page_out(row: sqlite3.Row, lines: list[sqlite3.Row], now: datetime) -> dict
             "id": int(r["id"]), "section": str(r["section"]), "text": str(r["text"]),
             "source": str(r["source"]), "at": str(r["at"]), "private": bool(r["private"]),
             "from_outside": bool(r["from_outside"]), "by": str(r["by"]),
+            "created_at": str(r["created_at"]),
             "new": str(r["created_at"]) >= (now - NEW_FOR).isoformat(),
         }
 
@@ -645,9 +646,15 @@ def shared_part(page: dict[str, Any]) -> dict[str, Any] | None:
     out["private"] = False
     if not (out["stands"] or out["known"] or out["done"]):
         return None
-    # Dated by what is left, so a mail chat's change doesn't show as when.
-    if page["stands_private"] or len(out["known"]) + len(out["done"]) < len(page["known"]) + len(page["done"]):
-        out["updated_at"] = max([page["created_at"], *(x["at"] for x in out["known"] + out["done"]),
+    # When the newest change was the part held back (a mail chat writes its
+    # lines, where it stands and the page's time at one moment), the page is
+    # dated by what is left, so that change doesn't show as when. Any other
+    # change (a hand edit, an open chat) keeps the page's own time.
+    held = [x["created_at"] for x in page["known"] + page["done"] if x["private"]]
+    if page["stands_private"]:
+        held.append(page["stands_at"])
+    if page["updated_at"] in held:
+        out["updated_at"] = max([page["created_at"], *(x["created_at"] for x in out["known"] + out["done"]),
                                  *([page["stands_at"]] if out["stands"] else [])])
     return out
 

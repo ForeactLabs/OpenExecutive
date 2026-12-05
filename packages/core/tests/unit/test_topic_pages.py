@@ -911,3 +911,6 @@ def test_a_hand_edit_dates_the_shared_part(db: Any) -> None:
     [page] = topics.list_pages(1)
     shared = topics.shared_part(page)
     assert shared is not None and shared["updated_at"] > "2026-11-02"
+    # Fixing the wording keeps the date the line is about.
+    edited = next(x for x in page["known"] if x["id"] == open_line["id"])
+    assert edited["text"] == "Home: 14 Oak Lane" and edited["at"] == "2026-11-01"
