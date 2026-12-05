@@ -377,6 +377,59 @@ def test_each_person_reads_edits_and_removes_only_their_own(
     assert [p["title"] for p in client.get("/memories/topics", headers=me).json()["pages"]] == ["Launch"]
 
 
+def test_the_person_marks_a_project_finished_and_puts_it_back_in_play(
+        client: TestClient, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **kw: None)
+    me = {"x-caller-email": OWNER}
+    project = topics.save_update(roster.principal, title="Website refresh", kind="project", stands="Drafting.")
+    errand = topics.save_update(roster.principal, title="Cabin trip", kind="errand", stands="Looking.")
+    assert client.get(f"/memories/topics/{project}", headers=me).json()["finished"] is False
+
+    done = client.patch(f"/memories/topics/{project}", json={"finished": True}, headers=me).json()
+    assert done["finished"] is True and done["stands"] == "Drafting."
+    assert topics.own_projects(roster.principal) == []
+    back = client.patch(f"/memories/topics/{project}", json={"finished": False}, headers=me).json()
+    assert back["finished"] is False
+    assert [p["title"] for p in topics.own_projects(roster.principal)] == ["Website refresh"]
+    # Only a project page can be finished.
+    assert client.patch(f"/memories/topics/{errand}", json={"finished": True}, headers=me).json()["finished"] is False
+    # Someone else can't reach it.
+    them = {"x-caller-email": TEAM}
+    assert client.patch(f"/memories/topics/{project}", json={"finished": True}, headers=them).status_code == 404
+
+
+def test_putting_a_long_quiet_project_back_in_play_brings_it_back_to_the_brief(
+        client: TestClient, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import timedelta
+
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **kw: None)
+    me = {"x-caller-email": OWNER}
+    page = topics.save_update(roster.principal, title="Pricing page", kind="project", stands="Drafting.",
+                              finished=None, now=datetime.now(UTC) - timedelta(days=45))
+    topics.save_update(roster.principal, title="Pricing page", kind="project", finished=True,
+                       now=datetime.now(UTC) - timedelta(days=40))
+    assert topics.own_projects(roster.principal) == []
+    back = client.patch(f"/memories/topics/{page}", json={"finished": False}, headers=me).json()
+    assert back["finished"] is False
+    assert [p["id"] for p in topics.own_projects(roster.principal)] == [page]
+
+def test_edit_page_finishes_only_a_project_and_puts_it_back(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    project = topics.save_update(me, title="Launch", kind="project", stands="Planning.")
+    errand = topics.save_update(me, title="Cabin trip", kind="errand", stands="Looking.")
+    assert project is not None and errand is not None
+    assert topics.edit_page(project, person_id=me, finished=True)
+    assert topics.get_page(project, person_id=me)["finished"] is True
+    assert topics.own_projects(me) == []
+    assert topics.edit_page(project, person_id=me, finished=False)
+    assert topics.get_page(project, person_id=me)["finished"] is False
+    assert [p["id"] for p in topics.own_projects(me)] == [project]
+    assert topics.edit_page(errand, person_id=me, finished=True)
+    assert topics.get_page(errand, person_id=me)["finished"] is False
+    assert topics.edit_page(project, person_id=roster.teammate, finished=True) is False
+    assert topics.get_page(project, person_id=me)["finished"] is False
+
+
 def test_a_line_from_another_page_is_not_reached_through_this_one(
         client: TestClient, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **kw: None)
@@ -1085,40 +1138,3 @@ def test_two_connections_adding_the_column_at_once_both_go_on(db: Any, roster: S
     slow.close()
     assert looks == 2
     assert [p["title"] for p in topics.own_projects(roster.principal)] == ["Old project"]
-
-
-def test_the_person_marks_a_project_finished_and_puts_it_back_in_play(
-        client: TestClient, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **kw: None)
-    me = {"x-caller-email": OWNER}
-    project = topics.save_update(roster.principal, title="Website refresh", kind="project", stands="Drafting.")
-    errand = topics.save_update(roster.principal, title="Cabin trip", kind="errand", stands="Looking.")
-    assert client.get(f"/memories/topics/{project}", headers=me).json()["finished"] is False
-
-    done = client.patch(f"/memories/topics/{project}", json={"finished": True}, headers=me).json()
-    assert done["finished"] is True and done["stands"] == "Drafting."
-    assert topics.own_projects(roster.principal) == []
-    back = client.patch(f"/memories/topics/{project}", json={"finished": False}, headers=me).json()
-    assert back["finished"] is False
-    assert [p["title"] for p in topics.own_projects(roster.principal)] == ["Website refresh"]
-    # Only a project page can be finished.
-    assert client.patch(f"/memories/topics/{errand}", json={"finished": True}, headers=me).json()["finished"] is False
-    # Someone else can't reach it.
-    them = {"x-caller-email": TEAM}
-    assert client.patch(f"/memories/topics/{project}", json={"finished": True}, headers=them).status_code == 404
-
-
-def test_putting_a_long_quiet_project_back_in_play_brings_it_back_to_the_brief(
-        client: TestClient, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
-    from datetime import timedelta
-
-    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **kw: None)
-    me = {"x-caller-email": OWNER}
-    page = topics.save_update(roster.principal, title="Pricing page", kind="project", stands="Drafting.",
-                              finished=None, now=datetime.now(UTC) - timedelta(days=45))
-    topics.save_update(roster.principal, title="Pricing page", kind="project", finished=True,
-                       now=datetime.now(UTC) - timedelta(days=40))
-    assert topics.own_projects(roster.principal) == []
-    back = client.patch(f"/memories/topics/{page}", json={"finished": False}, headers=me).json()
-    assert back["finished"] is False
-    assert [p["id"] for p in topics.own_projects(roster.principal)] == [page]
