@@ -1067,6 +1067,13 @@ def _approver(
     acting = take_the_lead.own_device_for(tool, tool_input).get("acting_for")
     if reason not in (NOT_OWNER, READ_ONLY) and isinstance(acting, int) and not isinstance(acting, bool):
         return acting
+    # So is a step in their own browser on a follow-up they set for
+    # themselves (``take_the_lead.card_of``).
+    from openexecutive.orchestrator import extensions
+
+    setter = extensions.own_run_step(tool)
+    if reason not in (NOT_OWNER, READ_ONLY) and setter is not None:
+        return setter
     try:
         if (
             reason not in (STRANGER, NOT_OWNER, READ_ONLY)
@@ -1162,6 +1169,24 @@ def hold_many(
         session = current_session.get()
     waited = why(reason, session)
     requester = _requester(session)
+    if not mcp:
+        from openexecutive.orchestrator import extensions
+
+        # A follow-up someone set for themselves asked for its own steps in
+        # their browser: the card says so, and its tap runs it as theirs.
+        setter = extensions.own_run_step(tool)
+        if setter is not None and reason != SEND_SITE:
+            # Held before it reached the page (a round's check): it keeps
+            # where the run was, as the gate's hold does. On a sending site
+            # the browser marked it itself.
+            steps = [extensions.as_held_on_own_run(tool, step) for step in steps]
+        if setter is not None and getattr(requester, "id", None) != setter:
+            from openexecutive.people.store import get_person
+
+            try:
+                requester = get_person(setter) or requester
+            except Exception:
+                logger.warning("levels: couldn't read who set this follow-up", exc_info=True)
     verdict = department_gate.Verdict(
         run=False,
         approver_person_id=_approver(requester, reason, tool, steps[0], session=session, steps=steps),
