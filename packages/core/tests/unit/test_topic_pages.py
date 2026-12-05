@@ -1168,3 +1168,15 @@ def test_a_chat_cant_reopen_a_project_the_person_finished_on_the_page(roster: Si
     # Their own "Put back in play" still works.
     assert topics.edit_page(page, person_id=me, finished=False)
     assert topics.get_page(page, person_id=me)["finished"] is False
+
+
+def test_a_project_finished_again_in_a_later_chat_stays_finished_when_the_first_is_forgotten(
+        roster: SimpleNamespace) -> None:
+    me = roster.principal
+    page = topics.save_update(me, title="Website refresh", kind="project", stands="Live.", session_id="s0")
+    topics.save_update(me, title="Website refresh", kind="project", finished=True, session_id="a")
+    topics.save_update(me, title="Website refresh", kind="project", finished=True, session_id="b")
+    topics.forget_session("a", person_id=me)
+    assert topics.get_page(page, person_id=me)["finished"] is True
+    topics.forget_session("b", person_id=me)
+    assert topics.get_page(page, person_id=me)["finished"] is False

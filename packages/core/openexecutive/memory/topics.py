@@ -277,6 +277,11 @@ def save_update(
                     conn.execute(f"UPDATE {PAGES} SET finished_at = ?, finished_session = ? WHERE id = ?",  # noqa: S608
                                  (when if finished else "", str(session_id) if finished else "", page_id))
                     changed = True
+                elif finished and was and not by_hand and session_id:
+                    # Said again in a later chat: the mark follows the latest
+                    # one, so forgetting the first doesn't reopen it.
+                    conn.execute(f"UPDATE {PAGES} SET finished_session = ? WHERE id = ?",  # noqa: S608
+                                 (str(session_id), page_id))
             # Each line already there, and whether it came from their mailbox.
             # A line the person wrote is never stood in for by a copy.
             have = {(str(r["section"]), title_key(str(r["text"]))):
