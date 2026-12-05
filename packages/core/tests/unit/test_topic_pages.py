@@ -809,6 +809,8 @@ def test_recall_without_notes_shows_a_page_without_its_mail_lines(roster: Simple
     assert "12 Oak Lane" in result and "Northside" not in result and "notes: true" not in result
     pinned = dsettings.turn_delegation(session)
     assert pinned is not None and not pinned.read_mail
+    # When what was held back bears on the question, they hear there is more.
+    assert "notes: true" in _recall(_web(me, session_id="more"), query="Oak Lane biopsy")["result"]
     # Matched only by what came from mail, the page isn't brought in at all.
     assert "12 Oak Lane" not in _recall(_web(me, session_id="other"), query="biopsy Northside")["result"]
 

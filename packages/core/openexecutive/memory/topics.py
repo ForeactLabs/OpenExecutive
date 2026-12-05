@@ -638,6 +638,18 @@ def shared_part(page: dict[str, Any]) -> dict[str, Any] | None:
     return out
 
 
+def held_back_matches(page: dict[str, Any], query: str) -> bool:
+    """Whether what ``shared_part`` holds back from ``page`` shares a word
+    with ``query``."""
+    from openexecutive.memory.lessons import _stems
+
+    want = _stems(query)
+    hidden = [x["text"] for x in page["known"] + page["done"] if x["private"]]
+    if page["stands_private"]:
+        hidden.append(page["stands"])
+    return bool(want and hidden and want & _stems(" ".join(hidden)))
+
+
 def shared_pages(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Each page's ``shared_part``, newest first by what is left on it."""
     kept = [s for p in pages if (s := shared_part(p)) is not None]

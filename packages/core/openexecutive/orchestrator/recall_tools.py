@@ -230,7 +230,7 @@ def _gather(session: Any, reader: int, query: str, due: bool, may_read_notes: bo
 
 
 async def handle_recall(tool_input: dict[str, Any]) -> str:
-    from openexecutive.memory import links
+    from openexecutive.memory import links, topics
     from openexecutive.memory.topics import render_page as topics_render
     from openexecutive.orchestrator.chat_search_tools import search_person
     from openexecutive.orchestrator.content_trust import wrap_untrusted
@@ -281,10 +281,11 @@ async def handle_recall(tool_input: dict[str, Any]) -> str:
     held_back = 0
     if not read_notes:
         # A page kept from their mailbox is counted with the notes.
-        # A page shown in part (without its mail lines) isn't counted again.
+        # A page shown in part (without its mail lines) counts only when what
+        # was held back bears on the question.
         shown = {p["id"] for p in found.get("shared_pages") or []}
         held_back = len(notes) + sum(1 for c in chats if c["mail_private"]) + sum(
-            1 for p in pages if p["private"] and p["id"] not in shown)
+            1 for p in pages if p["private"] and (p["id"] not in shown or topics.held_back_matches(p, query)))
         notes = []
         chats = [c for c in chats if not c["mail_private"]]
         pages = list(found.get("shared_pages") or [])
