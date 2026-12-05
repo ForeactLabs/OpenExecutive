@@ -704,7 +704,12 @@
       const opts = { key: args.key, code: args.key, bubbles: true, cancelable: true, composed: true };
       el.dispatchEvent(new KeyboardEvent("keydown", opts));
       el.dispatchEvent(new KeyboardEvent("keyup", opts));
-      // What it reads once the page has redrawn (a custom slider updates a frame later).
+      // Only an arrow on a custom slider waits for the redraw to read its new
+      // value (it updates a frame later). Any other key answers at once: Enter
+      // can leave the page, and a reply lost to that would press it again.
+      const role = (el.getAttribute("role") || "").toLowerCase();
+      const slider = arrow && (role === "slider" || role === "spinbutton" || el.hasAttribute("aria-valuenow"));
+      if (!slider) return { now: { ok: true, done: true } };
       return settle().then(() => {
         const reads = readingOf(el);
         return { now: reads ? { ok: true, done: true, reads } : { ok: true, done: true } };

@@ -1861,6 +1861,7 @@ test("the page sets sliders, dates and times through the shared helpers", () => 
   assert.ok(content.includes("await OE.pressToward({"));
   // A key's answer reads the slider after the page redraws.
   assert.ok(content.includes("return settle().then(() => {\n        const reads = readingOf(el);"));
+  assert.ok(content.includes("if (!slider) return { now: { ok: true, done: true } };"));
   // A value the page marks as off its steps isn't answered as set.
   assert.ok(content.includes("el.validity.stepMismatch || el.validity.rangeUnderflow || el.validity.rangeOverflow"));
   // An hours slider whose text is just its number still takes a time.
