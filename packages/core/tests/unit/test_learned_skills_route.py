@@ -151,6 +151,13 @@ def test_a_picker_step_drops_the_value_it_was_set_to_last_time() -> None:
         "Set Date to Wed Dec 9 (picker)"]}, visited)
     assert words is not None
     assert words["clicks"] == ["Set Ship to Sun Valley (picker)", "Set Applies to One Way (picker)", "Set Date (picker)"]
+    # A range with no " to " before its first value loses both values.
+    ranges = ls.check_route({"start": START, "clicks": [
+        "Set Time 5 PM to 7 PM (picker)", "Set Dates Dec 9 to Dec 12 (picker)", "Set Price $50 to $100 (picker)",
+        "Set Time 5:00 PM to 7:00 PM (picker)", "Set Floor 3 to 5 PM (picker)"]}, visited)
+    assert ranges is not None
+    assert ranges["clicks"] == ["Set Time (picker)", "Set Dates (picker)", "Set Price (picker)", "Set Time (picker)",
+                                "Set Floor 3 (picker)"]
     assert again["clicks"] == ["Set Date (picker)", "Set Price (picker)", "Set Date (picker)", "Set Room 2 (picker)",
                                "Set Time (picker)", "Set Date (picker)", "Set Price (picker)", "Set Floor 3 (picker)"]
 

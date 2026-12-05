@@ -466,7 +466,8 @@ def check_route(raw: Any, visited: Mapping[str, frozenset[str] | set[str]]) -> d
             elif re.match(r"\s+to\s+\d[\d.,]*\s*$", rest):
                 name = _PICKER_NUMBER_END.sub("", cut)
             else:
-                name = cut
+                # "Set Time 5 PM to 7 PM": the range's first value goes too.
+                name = _PICKER_TIME_END.sub("", cut)
             if name.strip() in ("", "Set"):
                 # Nothing but its value: no field to find next time.
                 continue
