@@ -39,11 +39,12 @@ SEARCH_PAST_CHATS_TOOL: dict[str, Any] = {
     "description": (
         "Search the speaker's own earlier chats with you for work already done: figures you "
         "worked out, how you worked them out, what you checked and found (a site, a console, "
-        "a file or email), what was already ruled out. Call it first, before email, files or "
-        "the browser, when they point back to earlier work: \"again\", \"earlier\", "
-        "\"today\", \"we did this\", \"you checked\", \"last time\", \"the same "
-        "analysis\", or a topic one of their <recent_chats> covers. Also use it for a deal, "
-        "property or person you have likely discussed. Pass a few distinctive words (a name, a property, "
+        "a file or email), what was already ruled out. Check recall first: memory is the "
+        "first place to look. Use this next, before email, files or the browser, when recall "
+        "has nothing that answers, to read what was said in a chat recall lists, or when they "
+        "point back to work done in a chat: \"again\", \"earlier\", \"today\", \"we did "
+        "this\", \"you checked\", \"last time\", \"the same analysis\", or a topic one of "
+        "their <recent_chats> covers. Pass a few distinctive words (a name, a property, "
         "a figure); every word must appear. Hits are leads, not the source of truth: each has "
         "the date it was said and may be out of date or wrong. Confirm a figure in the "
         "document or email it came from before you state it as current, and if only an old "
@@ -151,7 +152,8 @@ def recent_chats_block(session: Any, now: datetime | None = None) -> str:
         return (
             "Your other chats with them in the last two days (last message time, title). "
             "Titles only: when their message points back to earlier work or one of these "
-            f"topics, call {SEARCH_PAST_CHATS} before looking it up elsewhere.\n"
+            f"topics, call recall, then {SEARCH_PAST_CHATS} when memory has nothing, before "
+            "looking it up elsewhere.\n"
             + "\n".join(lines)
         )
     except Exception:

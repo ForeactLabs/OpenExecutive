@@ -24,6 +24,10 @@ os.environ.pop("CALLER_ASSERTION_PUBLIC_KEYS", None)
 # whole suite and fail those tests for a reason nothing in them mentions.
 os.environ.pop("KNOWLEDGE_DISTANCE_THRESHOLD", None)
 os.environ.pop("KNOWLEDGE_BUILTIN_DISTANCE_THRESHOLD", None)
+# Memory matching by meaning (memory/meaning.py) loads the knowledge base's
+# embedding model on first use. Tests match memory by words, as their rows
+# were written for; tests of meaning itself turn it on with a fake model.
+os.environ["MEMORY_MEANING_MATCH"] = "false"
 
 # The same trap, one layer down. `Settings` reads the deployment's `.env`, so
 # the suite inherits whatever the developer's machine happens to be running.

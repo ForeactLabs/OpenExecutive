@@ -149,8 +149,6 @@ from openexecutive.orchestrator.guide_tools import (
 from openexecutive.orchestrator.history_tools import (
     HISTORY_TOOL_HANDLERS,
     HISTORY_TOOL_NAMES,
-    HISTORY_TOOLS,
-    recall_person,
 )
 from openexecutive.orchestrator.learned_skill_tools import (
     LEARNED_SKILL_TOOL_HANDLERS,
@@ -159,7 +157,6 @@ from openexecutive.orchestrator.learned_skill_tools import (
 from openexecutive.orchestrator.links_tools import (
     LINKS_TOOL_HANDLERS,
     LINKS_TOOL_NAMES,
-    LINKS_TOOLS,
 )
 from openexecutive.orchestrator.mcp_gateway import (
     MCP_TOOL_NAMES,
@@ -192,6 +189,11 @@ from openexecutive.orchestrator.reading import (
     last_written_block,
     says_something,
     with_turn_limits,
+)
+from openexecutive.orchestrator.recall_tools import (
+    RECALL_TOOL_HANDLERS,
+    RECALL_TOOL_NAMES,
+    RECALL_TOOLS,
 )
 from openexecutive.orchestrator.research_tools import (
     RESEARCH_TOOL_HANDLERS,
@@ -281,7 +283,9 @@ def _with_refusal(collected: str, refused_chars: int) -> str:
 # The tools that read the speaker's own notes or earlier chats, or what is
 # linked to a name across them (look_up): private rows, withheld from the
 # process log, and checked like a mail read.
-_OWN_RECALL_TOOL_NAMES: frozenset[str] = HISTORY_TOOL_NAMES | CHAT_SEARCH_TOOL_NAMES | LINKS_TOOL_NAMES
+_OWN_RECALL_TOOL_NAMES: frozenset[str] = (
+    HISTORY_TOOL_NAMES | CHAT_SEARCH_TOOL_NAMES | LINKS_TOOL_NAMES | RECALL_TOOL_NAMES
+)
 
 
 def _own_tool_names(handlers: Any, *, scripts: bool, withheld: Collection[str] = ()) -> set[str]:
@@ -807,6 +811,8 @@ def builtin_tool_names() -> frozenset[str]:
         *DELEGATION_TOOL_HANDLERS,
         *MAILBOX_TOOL_NAMES,
         *HISTORY_TOOL_HANDLERS,
+        *LINKS_TOOL_HANDLERS,
+        *RECALL_TOOL_HANDLERS,
         *MCP_TOOL_NAMES,
         step_script.RUN_SCRIPT_TOOL,
         step_script.LIST_SAVED_TOOLS_TOOL,
@@ -2777,23 +2783,17 @@ class Executive:
             if ghostwrite_offered
             else _ALL_SKILL_HANDLERS
         )
-        # Always in the loop: recall_history joins the same way, only on a
-        # turn whose speaker may read their own notes here (history_tools).
-        history_offered = (
-            not mcp_client and not replaying and recall_person(current_session.get()) is not None
-        )
-        if history_offered:
-            delegation_tools = [*delegation_tools, *HISTORY_TOOLS]
-            turn_handlers = {**turn_handlers, **HISTORY_TOOL_HANDLERS}
-        # Earlier chats: search_past_chats joins the same way, on a turn whose
-        # speaker is verified in a chat nobody else reads (chat_search_tools).
+        # Memory first: recall reads every store of what the Executive knows
+        # for the speaker (facts, their own notes, figures, what is linked to
+        # a name) in one step, and search_past_chats is the next step when
+        # memory has nothing. Both join on a turn whose speaker is verified
+        # in a chat nobody else reads (chat_search_tools.search_person);
+        # recall's notes only where they may read their notes at all
+        # (history_tools.recall_person). recall stands in for recall_history
+        # and look_up, which the chat no longer offers.
         if not mcp_client and not replaying and search_person(current_session.get()) is not None:
-            delegation_tools = [*delegation_tools, *CHAT_SEARCH_TOOLS]
-            turn_handlers = {**turn_handlers, **CHAT_SEARCH_TOOL_HANDLERS}
-            # look_up (links_tools) joins with it: what is linked to one
-            # person or company across the speaker's own memory.
-            delegation_tools = [*delegation_tools, *LINKS_TOOLS]
-            turn_handlers = {**turn_handlers, **LINKS_TOOL_HANDLERS}
+            delegation_tools = [*delegation_tools, *RECALL_TOOLS, *CHAT_SEARCH_TOOLS]
+            turn_handlers = {**turn_handlers, **RECALL_TOOL_HANDLERS, **CHAT_SEARCH_TOOL_HANDLERS}
         # The inbox's work turn on a reply card (delegation.card_work):
         # update_reply_card hands back what it did, with Act as me's tools.
         if ghostwrite_offered and reply_card_tools.offered(current_session.get()):

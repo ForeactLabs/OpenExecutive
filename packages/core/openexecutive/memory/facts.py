@@ -780,26 +780,75 @@ def _attribution(f: Fact) -> str:
 
 def _rank_for(rows: list[sqlite3.Row], query: str) -> list[sqlite3.Row]:
     """``rows`` (newest first) with the facts that share a word with ``query``
-    first, most shared words first, then up to ``PROMPT_UNMATCHED_FACTS`` of
-    the newest others. A query with no words to match keeps them all."""
+    or are close to it in meaning (``memory.meaning``) first, best first,
+    then up to ``PROMPT_UNMATCHED_FACTS`` of the newest others. A query with
+    no words to match keeps them all."""
+    matched, others = _split_for(rows, query)
+    if matched is None:
+        # Nothing to match ("ok", "yes do it"): a follow-up keeps every fact.
+        return rows
+    return matched + others[:PROMPT_UNMATCHED_FACTS]
+
+
+def _split_for(
+    rows: list[sqlite3.Row], query: str
+) -> tuple[list[sqlite3.Row] | None, list[sqlite3.Row]]:
+    """(the rows that bear on ``query``, best first; the rest, newest first).
+    The first is None when ``query`` has no words to match."""
+    from openexecutive.memory import meaning
     from openexecutive.memory.lessons import _stems
 
     want = _stems(query)
     if not want:
-        # Nothing to match ("ok", "yes do it"): a follow-up keeps every fact.
-        return rows
-    scored: list[tuple[int, int, sqlite3.Row]] = []
+        return None, rows
+    texts: list[str] = []
+    for r in rows:
+        try:
+            texts.append(f"{r['subject']}: {r['statement']}")
+        except Exception:  # noqa: BLE001 - _row skips it below, as for any bad row.
+            texts.append("")
+    # Close in meaning counts too ("the house in December" finds "Christmas
+    # house check-in"); None keeps matching by words alone.
+    close = meaning.close_to(query, texts)
+    scored: list[tuple[float, int, sqlite3.Row]] = []
     others: list[sqlite3.Row] = []
     for i, r in enumerate(rows):
-        try:
-            shared = len(want & _stems(f"{r['subject']} {r['statement']}"))
-        except Exception:  # noqa: BLE001 - _row skips it below, as for any bad row.
-            shared = 0
-        if shared:
-            scored.append((-shared, i, r))
+        shared = len(want & _stems(texts[i]))
+        sim = close[i] if close is not None else 0.0
+        if shared or sim >= meaning.CLOSE_AT:
+            scored.append((-(shared + max(sim, 0.0)), i, r))
         else:
             others.append(r)
-    return [r for *_, r in sorted(scored, key=lambda t: (t[0], t[1]))] + others[:PROMPT_UNMATCHED_FACTS]
+    return [r for *_, r in sorted(scored, key=lambda t: (t[0], t[1]))], others
+
+
+def facts_bearing_on(
+    query: str, *, reader: int | None, limit: int = 15, db_path: Path | None = None
+) -> list[Fact]:
+    """The active facts ``reader`` may read that share a word with ``query``
+    or are close to it in meaning, best first; at most ``limit``. Never
+    raises: a store failure is no facts."""
+    try:
+        seen, seen_args = _seen_by(reader)
+        rows = _read_only_rows(
+            f"SELECT * FROM facts WHERE status='active' AND kind!='profile' AND {seen} "  # noqa: S608 - fixed clause
+            "ORDER BY created_at DESC, id DESC LIMIT ?",
+            (*seen_args, RANK_POOL_FACTS),
+            db_path,
+        )
+        matched, _ = _split_for(rows, query)
+    except Exception:  # noqa: BLE001 - recall goes on without facts
+        logger.warning("facts: couldn't rank facts for recall", exc_info=True)
+        return []
+    out: list[Fact] = []
+    for r in matched or []:
+        try:
+            out.append(_row(r))
+        except Exception:  # noqa: BLE001 - one bad row must not cost the rest
+            continue
+        if len(out) >= limit:
+            break
+    return out
 
 
 def _dated(created_at: str, now: datetime) -> str:
