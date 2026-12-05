@@ -290,6 +290,10 @@ class WorkingNow(BaseModel):
 # how many finished ones it lists.
 _WORKING_DONE_HOURS = 24
 _WORKING_DONE_MAX = 5
+# Same for chats waiting on the person's OK: a card left open for weeks still
+# waits on Home's Needs you, but Working now is about what is moving now.
+_WORKING_NEEDS_DAYS = 7
+_WORKING_NEEDS_MAX = 5
 
 
 @router.get("/sessions/working", response_model=WorkingNow, response_model_exclude_none=True)
@@ -336,18 +340,19 @@ def get_working(request: Request) -> WorkingNow:
         cards = {}
     waiting_on_you: list[WorkingChat] = []
     owned = _own([sid for sid in cards if sid not in seen])
+    needs_cutoff = datetime.now(UTC).timestamp() - _WORKING_NEEDS_DAYS * 86400
     for session_id, n in cards.items():
         if session_id in seen:
             continue
         meta = owned.get(session_id)
-        if meta is None:
+        if meta is None or not _recent(meta.get("updated_at"), needs_cutoff):
             continue
         seen.add(session_id)
         waiting_on_you.append(WorkingChat(
             session_id=session_id, title=meta["title"], state="needs_you", cards=n, updated_at=meta["updated_at"],
         ))
     waiting_on_you.sort(key=lambda c: c.updated_at or "", reverse=True)
-    out.extend(waiting_on_you)
+    out.extend(waiting_on_you[:_WORKING_NEEDS_MAX])
     cutoff = datetime.now(UTC).timestamp() - _WORKING_DONE_HOURS * 3600
     done: list[WorkingChat] = []
     unread = [sid for sid in unread_chats(caller) if sid not in seen]

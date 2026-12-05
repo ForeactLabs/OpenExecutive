@@ -114,6 +114,25 @@ def test_a_card_put_off_till_later_is_not_waiting_on_them_now(db: Path, client: 
     assert [c["state"] for c in client.get("/sessions/working").json()["chats"]] == ["needs_you"]
 
 
+def test_needs_you_lists_recent_chats_only_and_at_most_five(db: Path, client: TestClient) -> None:
+    """A card left open for weeks still waits on Home; Working now keeps to
+    what is moving now, like its done rows."""
+    _chat(db, "old", "Old ask", ME, hours_ago=24 * 30)
+    for i in range(7):
+        _chat(db, f"c{i}", f"Ask {i}", ME, hours_ago=i)
+    for i, sid in enumerate(["old"] + [f"c{i}" for i in range(7)]):
+        alerts_store.insert_alert(
+            source="chat", external_id=f"n{i}", severity="info", headline="OK?", body="", db_path=db,
+        )
+        with episodic._get_conn(db) as conn:
+            conn.execute(
+                "UPDATE alerts SET origin_person_id = ?, origin_session_id = ? WHERE external_id = ?",
+                (ME, sid, f"n{i}"),
+            )
+    chats = client.get("/sessions/working").json()["chats"]
+    assert [c["session_id"] for c in chats] == ["c0", "c1", "c2", "c3", "c4"]
+
+
 def test_alongside_background_reads_as_the_persons_own_earlier_words() -> None:
     from openexecutive.orchestrator.session import _with_background
 
