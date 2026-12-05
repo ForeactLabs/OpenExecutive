@@ -190,11 +190,14 @@ def save_update(
             if row is None:
                 cur = conn.execute(
                     f"INSERT INTO {PAGES} (person_id, title, title_key, kind, private, title_outside, "  # noqa: S608
-                    "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT(person_id, title_key) DO NOTHING",
                     (person_id, title, title_key(title), kind, 1 if private else 0,
                      1 if outside and kind != "you" else 0, when, when),
                 )
-                page_id = int(cur.lastrowid or 0)
+                # Another look-back for them may have made it a moment ago.
+                made = _page_row(conn, person_id, title) if not cur.rowcount else None
+                page_id = int(made["id"]) if made is not None else int(cur.lastrowid or 0)
             else:
                 page_id = int(row["id"])
             changed = False
@@ -271,6 +274,24 @@ def edit_line(line_id: int, *, person_id: int, text: str, db_path: Path | None =
             )
         conn.commit()
         return bool(cur.rowcount)
+    finally:
+        conn.close()
+
+
+def drop_older(person_id: int, *, days: int, db_path: Path | None = None) -> None:
+    """Drop the lines the look-back kept for ``person_id`` more than
+    ``days`` ago (their notes' length); lines they wrote stay."""
+    cutoff = (_now() - timedelta(days=days)).isoformat()
+    try:
+        conn = _connect(db_path)
+    except sqlite3.Error:
+        return
+    try:
+        conn.execute(f"DELETE FROM {LINES} WHERE person_id = ? AND by != 'person' AND created_at < ?",  # noqa: S608
+                     (person_id, cutoff))
+        conn.commit()
+    except sqlite3.OperationalError:
+        return
     finally:
         conn.close()
 

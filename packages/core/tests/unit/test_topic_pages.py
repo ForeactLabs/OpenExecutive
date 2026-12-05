@@ -219,7 +219,7 @@ def _run_pass(monkeypatch: pytest.MonkeyPatch, person: Any, turns: list[dict[str
 
 
 def test_the_look_back_keeps_the_pages_it_checked(monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
-    person = SimpleNamespace(id=roster.principal, full_name="Olivia Owner")
+    person = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team")
     turns = [_turn("we're leaving from my place, 12 Oak Lane", "OK.")]
     changed, provider = _run_pass(monkeypatch, person, turns, {"pages": [
         {"title": "You", "kind": "you", "known": [{"text": "Home: 12 Oak Lane", "turn": 1, "quote": "12 Oak Lane"}]},
@@ -236,7 +236,7 @@ def test_a_private_page_is_shown_only_to_a_look_back_over_mail(
         monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
     topics.save_update(roster.principal, title="Northwind renewal", kind="project",
                        known=[{"text": "Dana's direct line: 555-0100"}], private=True)
-    person = SimpleNamespace(id=roster.principal, full_name="Olivia Owner")
+    person = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team")
     turns = [_turn("what about Northwind?", "Let me check.")]
     _, provider = _run_pass(monkeypatch, person, turns, {"pages": []})
     sent = provider.calls[0]["messages"][0]["content"]
@@ -247,7 +247,7 @@ def test_a_private_page_is_shown_only_to_a_look_back_over_mail(
 
 def test_switched_off_it_makes_no_call(monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
     monkeypatch.setattr(topics, "enabled", lambda: False)
-    person = SimpleNamespace(id=roster.principal, full_name="Olivia Owner")
+    person = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team")
     changed, provider = _run_pass(monkeypatch, person, [_turn("hi", "hi")], {"pages": []})
     assert changed == [] and provider.calls == []
 
@@ -386,7 +386,7 @@ def test_a_page_named_and_summed_up_while_reading_outside_text_is_read_as_that(r
 def test_a_look_back_over_a_chat_without_mail_never_sees_a_private_title(
         monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
     topics.save_update(roster.principal, title="Dana's divorce papers", kind="project", private=True)
-    person = SimpleNamespace(id=roster.principal, full_name="Olivia Owner")
+    person = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team")
     _, provider = _run_pass(monkeypatch, person, [_turn("hi", "hi")], {"pages": []})
     assert "divorce" not in provider.calls[0]["messages"][0]["content"]
 
@@ -519,3 +519,27 @@ def test_deleting_a_chat_drops_what_its_look_back_kept(db: Any) -> None:
     assert kept not in pages and other not in pages
     assert mine is not None and [x["text"] for x in pages[mine]["known"]] == ["Date: Jan 9"]
     assert pages[mine]["stands"] == "Planning"
+
+
+def test_with_keep_track_off_the_look_back_writes_no_pages(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
+    from openexecutive.memory import history as h
+
+    h.set_person_settings(roster.principal, by="test", reply_notes=False)
+    person = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team")
+    turns = [_turn("my daughter Mia starts at Lincoln High", "Noted.")]
+    changed, provider = _run_pass(monkeypatch, person, turns, {"pages": [
+        {"title": "You", "kind": "you", "known": [
+            {"text": "Daughter: Mia, at Lincoln High", "turn": 1, "quote": "my daughter Mia starts at Lincoln High"}]},
+    ]})
+    assert changed == [] and provider.calls == [] and topics.list_pages(roster.principal) == []
+
+
+def test_lines_past_their_note_length_go(db: Any) -> None:
+    from datetime import timedelta
+
+    pid = topics.save_update(1, title="Cabin trip", kind="errand", stands="Booked", known=[
+        {"text": "Budget: $300", "source": topic_pass.SAID, "at": "", "from_outside": False}],
+        now=datetime.now(UTC) - timedelta(days=40))
+    topics.drop_older(1, days=30)
+    assert pid is not None and topics.get_page(pid, person_id=1)["known"] == []

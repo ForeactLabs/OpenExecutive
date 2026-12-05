@@ -282,6 +282,15 @@ async def update_pages(
 
     if not topics.enabled() or person is None or person.id is None or not turns:
         return []
+    # Pages keep what they say, so they follow their "Keep track of what
+    # happens" switch and how long they keep it, like their notes.
+    from openexecutive.memory import history
+
+    kept = history.person_settings(int(person.id), db_path=db_path)
+    if not history.can_keep_notes(person) or not kept.reply_notes:
+        return []
+    if kept.retention_days:
+        topics.drop_older(int(person.id), days=int(kept.retention_days), db_path=db_path)
     try:
         settings = _settings()
         model = settings.chat_review_model or settings.routing_model
