@@ -206,6 +206,10 @@ class Session:
     # ``messages_for_person`` instead of going twice (``setter_message``).
     message_for_person_id: int | None = None
     messages_for_person: list[str] = field(default_factory=list)
+    # On an unattended run of a follow-up queued after its turn read
+    # something from outside the company (``ScheduledAction.after_outside_read``):
+    # the run starts as having read outside content (``outside_content.INTENT``).
+    intent_after_outside: bool = False
     # True for a turn about something private to the principal (mail from one
     # of their contacts, mail they forwarded): an alert raised on it is
     # private to the principal (``alerts.models.PRIVATE_ALERT_TAG``) and it

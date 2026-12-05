@@ -880,6 +880,17 @@ def _is_principal_recipient(
     return own_ref == channel_ref.strip()
 
 
+def _read_outside() -> bool:
+    """Whether this turn read something from outside the company; True
+    when that can't be told (fails closed)."""
+    try:
+        from openexecutive.orchestrator import outside_content
+
+        return outside_content.read_outside()
+    except Exception:
+        return True
+
+
 def followup_for_asker(tool_input: Any, session: Any = None) -> bool:
     """Whether a ``schedule_followup`` call only comes back to the person
     whose turn this is: ``channel_ref`` is their own ref on ``channel``, with
@@ -1037,6 +1048,7 @@ async def handle_schedule_followup(tool_input: dict[str, Any]) -> str:
             repeat=repeat,
             title=title,
             repeat_until=until_utc.isoformat() if until_utc is not None else None,
+            after_outside_read=_read_outside(),
         )
     except Exception as exc:
         logger.exception("schedule_followup: insert failed")

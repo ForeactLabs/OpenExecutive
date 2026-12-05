@@ -1300,6 +1300,7 @@ async def _execute_action(
             # Only the row's own record of who queued it counts: a follow-up
             # queued in a stranger's conversation has none.
             set_by_person_id=_team_setter(owner) if action.created_by_person_id is not None else None,
+            intent_after_outside=bool(action.after_outside_read),
         )
 
         retrieved_context = retrieve(query=action.intent_text)
@@ -1790,6 +1791,7 @@ async def _run_teammate_followup(
             # Addressed to them: a send to them the run makes anyway is the
             # message, sent below once (orchestrator.setter_message).
             message_for_person_id=creator.id if to_self else None,
+            intent_after_outside=bool(action.after_outside_read),
         )
         origin = action.originating_session_id or ""
         episodic_context = format_for_prompt(session_id=origin) if origin else ""

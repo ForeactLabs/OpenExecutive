@@ -119,6 +119,11 @@ class ScheduledAction(BaseModel):
     # When a repeating one stops (UTC ISO): no occurrence is queued after it
     # ("every hour for the rest of today"). None repeats until cancelled.
     repeat_until: str | None = None
+    # Set when the turn that queued it had read something from outside the
+    # company (``outside_content.read_outside``): its intent may carry what
+    # that read said, so its run starts as having read outside content
+    # (``Session.intent_after_outside``) and holds what that turn would have.
+    after_outside_read: int | None = None
     # What the person reads for it on Home and the Schedule page: a short
     # plain line ("See if Alex replied about the launch email"), never the
     # instruction in ``intent_text``. Set by whatever queues a row people see.
@@ -414,6 +419,8 @@ def initialize_db(db_path: Path | None = None) -> None:
             # ScheduledAction.read_since / read_since_turn_in.
             ("read_since", "TEXT"),
             ("read_since_turn_in", "TEXT"),
+            # ScheduledAction.after_outside_read.
+            ("after_outside_read", "INTEGER"),
         ):
             if col not in _sa_existing:
                 try:
@@ -1593,6 +1600,7 @@ def insert_scheduled_action(
     private_to_person_id: int | None = None,
     title: str | None = None,
     repeat_until: str | None = None,
+    after_outside_read: bool = False,
     db_path: Path | None = None,
 ) -> int:
     if channel not in _VALID_SCHEDULED_CHANNELS:
@@ -1616,13 +1624,14 @@ def insert_scheduled_action(
             "(created_at, run_at, channel, channel_ref, intent_text, originating_session_id, "
             "department, kind, assigned_to_person_id, awaiting_response_since, scope_key, "
             "required_scope, status, created_by_person_id, repeat, private_to_person_id, title, "
-            "repeat_until) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "repeat_until, after_outside_read) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 now, run_at, channel, channel_ref, intent_text, originating_session_id,
                 department, kind, assigned_to_person_id, awaiting_str, scope_key,
                 required_scope, status, created_by_person_id, repeat or None, private_to_person_id,
                 short_title(title), (repeat_until or None) if repeat else None,
+                1 if after_outside_read else None,
             ),
         )
         return int(cursor.lastrowid or 0)
@@ -2143,10 +2152,10 @@ def _queue_next(conn: sqlite3.Connection, action_id: int) -> int | None:
         "INSERT INTO scheduled_actions "
         "(created_at, run_at, channel, channel_ref, intent_text, originating_session_id, "
         "department, kind, assigned_to_person_id, scope_key, required_scope, status, "
-        "created_by_person_id, repeat, title, read_since, repeat_until) "
+        "created_by_person_id, repeat, title, read_since, repeat_until, after_outside_read) "
         "SELECT ?, ?, channel, channel_ref, intent_text, originating_session_id, department, kind, "
         "assigned_to_person_id, scope_key, required_scope, 'pending', created_by_person_id, "
-        "repeat, title, ?, repeat_until FROM scheduled_actions WHERE id = ?",
+        "repeat, title, ?, repeat_until, after_outside_read FROM scheduled_actions WHERE id = ?",
         (now, run_at.isoformat(), now, action_id),
     )
     return int(cursor.lastrowid or 0) or None

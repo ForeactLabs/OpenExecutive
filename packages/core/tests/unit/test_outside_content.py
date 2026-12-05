@@ -1207,3 +1207,55 @@ def test_a_follow_up_that_comes_back_to_the_asker_follows_the_level() -> None:
     finally:
         oc.end_turn(state)
         current_session.reset(token)
+
+
+def test_a_follow_up_queued_after_an_outside_read_runs_as_having_read_it(db: Path) -> None:
+    # Its intent may carry what that read said: the row remembers the read,
+    # and its run starts marked, so it holds what the queuing turn would have.
+    from openexecutive.orchestrator import outside_mode
+    from openexecutive.orchestrator.schedule_tools import handle_schedule_followup
+
+    finley = people_store.upsert_person(full_name="Finley Tan", email="finley@co.example", kind="team")
+    from datetime import UTC, datetime, timedelta
+
+    soon = (datetime.now(UTC) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M")
+    own = {"run_at": soon, "channel": "email", "channel_ref": "finley@co.example",
+           "intent": "Say what came in from Sam this hour.", "repeat": "every@1h"}
+    session = Session()
+    session.caller_person_id = finley
+    token = current_session.set(session)
+
+    async def queue(read: bool) -> int:
+        state = oc.begin_turn(session)
+        try:
+            state.mode = outside_mode.OUTSIDERS
+            if read:
+                # A read the check couldn't pass marks the turn on Balanced.
+                state.sources.add(oc.GATEWAY)
+                state.outside_read = state.unvetted = True
+            out = json.loads(await handle_schedule_followup(dict(own)))
+            return int(out["id"])
+        finally:
+            oc.end_turn(state)
+
+    try:
+        after = asyncio.run(queue(True))
+        clean = asyncio.run(queue(False))
+    finally:
+        current_session.reset(token)
+    assert episodic.get_scheduled_action(after).after_outside_read == 1
+    # Each repeat carries it on.
+    with episodic._get_conn(db) as conn:
+        nxt = episodic._queue_next(conn, after)
+    assert nxt is not None and episodic.get_scheduled_action(nxt).after_outside_read == 1
+    assert not episodic.get_scheduled_action(clean).after_outside_read
+    run = oc.begin_turn(Session(unattended=True, intent_after_outside=True))
+    try:
+        assert oc.read_outside()
+    finally:
+        oc.end_turn(run)
+    plain = oc.begin_turn(Session(unattended=True))
+    try:
+        assert not oc.read_outside()
+    finally:
+        oc.end_turn(plain)

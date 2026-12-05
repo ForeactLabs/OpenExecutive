@@ -126,6 +126,9 @@ COMPANY = "company"
 # What proven mail from someone on the team quotes or forwards: other people's
 # words, whoever passed them on (``integrations.email_poller._proven_email_text``).
 QUOTED = "quoted"
+# A follow-up's run whose intent was written on a turn that had read outside
+# content (``Session.intent_after_outside``).
+INTENT = "followup_intent"
 # A read of the owner's own mailbox or notes (Act as me): checked like any
 # read (``check_mail_read``), but it decides the Act as me lockdown
 # (``delegation.lockdown.mail_lock_holds``), never ``TurnOutside.sources``.
@@ -344,6 +347,11 @@ def begin_turn(
     from openexecutive.orchestrator import outside_mode
 
     state.mode = outside_mode.for_turn(session)
+    if getattr(session, "intent_after_outside", False) is True:
+        # A follow-up queued after an outside read: its intent may carry
+        # what that read said, so the run holds what that turn would have.
+        state.sources.add(INTENT)
+        state.outside_read = True
     if getattr(session, "sender_off_team", False) is True:
         state.sources.add(SENDER)
         if getattr(session, "sender_gave_orders", False) is True:
