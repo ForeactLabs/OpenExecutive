@@ -405,7 +405,7 @@ def check_route(raw: Any, visited: Mapping[str, frozenset[str] | set[str]]) -> d
     keep, or None: a start address on a site the browser did something on
     in this turn (``visited``: host -> what happened there, ``note_page``),
     up to ``MAX_CLICKS`` short names of what to click there, and whether the
-    site asks them to sign in (only when a sign-in was handed over there).
+    site asks them to sign in (only when a sign-in was handed over this turn).
     A click name that carries a secret, a code or a number is left out; an
     address that can't be kept safely drops the whole part."""
     if not isinstance(raw, dict) or not visited:
@@ -421,7 +421,10 @@ def check_route(raw: Any, visited: Mapping[str, frozenset[str] | set[str]]) -> d
         if 1 <= len(label) <= _CLICK_MAX and not _SECRET.search(_NOT_SECRET.sub(" ", label)) \
                 and not re.search(r"\d{4,}", label):
             clicks.append(label)
-    return {"start": start, "clicks": clicks, "sign_in": raw.get("sign_in") is True and SIGNED_IN in marks}
+    # A sign-in handed over anywhere this turn counts: many sites sign in
+    # on another site's page (their sign-in provider).
+    signed_in = any(SIGNED_IN in m for m in visited.values())
+    return {"start": start, "clicks": clicks, "sign_in": raw.get("sign_in") is True and signed_in}
 
 
 def _route_json(route: dict[str, Any] | None) -> str:

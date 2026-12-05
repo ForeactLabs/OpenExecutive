@@ -6159,7 +6159,7 @@ chat:
     keep_turn_skills keeps it in the route column via check_route only when
     the start address's host is one where an acting step ran or a sign-in was
     handed over that turn (note_page marks SEEN/ACTED/SIGNED_IN; sign_in is
-    kept only with a hand-over there). The address keeps no user/password,
+    kept only with a hand-over that turn, on any site: sign-in providers). The address keeps no user/password,
     query, fragment or ";" part, and none with a code-like path word (long
     letters+digits, hex, UUID) or sign-in/invite/reset path words; click names
     with a secret or a 4+ digit number are left out (MAX_CLICKS 8).

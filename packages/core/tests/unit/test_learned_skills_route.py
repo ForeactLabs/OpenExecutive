@@ -141,6 +141,10 @@ def test_a_site_only_looked_at_keeps_no_way_there_and_sign_in_needs_a_hand_over(
     route = ls.check_route({"start": START, "sign_in": True},
                            {"portal.northwind.example": frozenset({ls.SEEN, ls.SIGNED_IN})})
     assert route is not None and route["sign_in"] is True
+    # Signed in on the site's sign-in provider, then worked on the site.
+    route = ls.check_route({"start": START, "sign_in": True},
+                           {**VISITED, "login.provider.example": frozenset({ls.SIGNED_IN})})
+    assert route is not None and route["sign_in"] is True
 
 
 def test_clicks_drop_anything_typed_or_a_number_and_are_capped() -> None:
