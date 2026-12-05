@@ -142,11 +142,13 @@ MAX_CLICKS = 8
 # button is still clicked.
 PICKER_MARK = " (picker)"
 # " to <a value>" in a picker step: from the first " to " that a number, a
-# month or a time word follows ("Set Time Range to 5 PM to 7 PM", not
+# month, a weekday, a day word or a currency sign follows ("Set Time Range to 5 PM to 7 PM", not
 # "Return to Office Date"), and a number left at the end ("Set Ages 2").
 _PICKER_VALUE = re.compile(
     r"\s+to\s+(?=\d|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
-    r"|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|noon|midnight)\b).*$",
+    r"|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|noon|midnight|today|tomorrow|tonight|next|this"
+    r"|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b"
+    r"|[$€£¥]).*$",
     re.IGNORECASE,
 )
 _PICKER_NUMBER_END = re.compile(r"(?:\s+\d[\d:.,]*(?:\s*(?:am|pm))?)+$", re.IGNORECASE)
@@ -435,7 +437,11 @@ def check_route(raw: Any, visited: Mapping[str, frozenset[str] | set[str]]) -> d
         label = " ".join(str(item or "").split())
         if label.endswith(PICKER_MARK):
             # A picker step is kept by its name; its value is each request's own.
-            name = _PICKER_NUMBER_END.sub("", _PICKER_VALUE.sub("", label[: -len(PICKER_MARK)]))
+            name = label[: -len(PICKER_MARK)]
+            cut = _PICKER_VALUE.sub("", name)
+            # "Set Ages 2 to 5": a range's first number goes too, but only
+            # with a cut value ("Set Room 2" is that picker's own name).
+            name = _PICKER_NUMBER_END.sub("", cut) if cut != name else name
             label = name + PICKER_MARK
         if 1 <= len(label) <= _CLICK_MAX and not _SECRET.search(_NOT_SECRET.sub(" ", label)) \
                 and not re.search(r"\d{4,}", label):
