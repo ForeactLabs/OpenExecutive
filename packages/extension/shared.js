@@ -731,8 +731,13 @@
       // Up and Down raise and lower a slider whichever way the page's text
       // runs (Right lowers one on a right-to-left page); a slider that takes
       // only Right and Left gets those from its first press on.
+      const late = () => clock() > until;
       press(way, sideways);
       await settle();
+      // A hidden page's timers can run a minute late: never press on past the time.
+      if (late()) {
+        return { ok: false, error: `It reads ${JSON.stringify(shows(read()))} after ${i + 1} steps and stopped there for time. Set it again to go on.` };
+      }
       if (key(read()) === key(now) && i === 0 && !sideways) {
         sideways = true;
         press(way, true);

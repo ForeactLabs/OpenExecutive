@@ -704,8 +704,11 @@
       const opts = { key: args.key, code: args.key, bubbles: true, cancelable: true, composed: true };
       el.dispatchEvent(new KeyboardEvent("keydown", opts));
       el.dispatchEvent(new KeyboardEvent("keyup", opts));
-      const reads = readingOf(el);
-      return { now: reads ? { ok: true, done: true, reads } : { ok: true, done: true } };
+      // What it reads once the page has redrawn (a custom slider updates a frame later).
+      return settle().then(() => {
+        const reads = readingOf(el);
+        return { now: reads ? { ok: true, done: true, reads } : { ok: true, done: true } };
+      });
     }
     if (action === "click_at") {
       const at = elementAt(args.cx, args.cy);

@@ -1859,6 +1859,8 @@ test("the page sets sliders, dates and times through the shared helpers", () => 
   assert.ok(content.includes("OE.nativeSetValue(type, wanted,"));
   assert.ok(content.includes('OE.landedOn(value, el.value, el.getAttribute("step"))'));
   assert.ok(content.includes("await OE.pressToward({"));
+  // A key's answer reads the slider after the page redraws.
+  assert.ok(content.includes("return settle().then(() => {\n        const reads = readingOf(el);"));
   // A value the page marks as off its steps isn't answered as set.
   assert.ok(content.includes("el.validity.stepMismatch || el.validity.rangeUnderflow || el.validity.rangeOverflow"));
   // An hours slider whose text is just its number still takes a time.
@@ -1944,6 +1946,12 @@ test("a slider stops pressing at its time and at its most presses", async () => 
   const timed = await OE.pressToward({ read: s.read, press: s.press, settle: async () => { t += 10; }, wanted: "900", until: 50, clock: () => t });
   assert.equal(timed.ok, false);
   assert.match(timed.error, /for time/);
+  // A settle that runs past the time stops it before the next press.
+  let t2 = 0;
+  const slow = fakeSlider({ value: 0, max: 1000 });
+  const late = await OE.pressToward({ read: slow.read, press: slow.press, settle: async () => { t2 += 60; }, wanted: "900", until: 50, clock: () => t2 });
+  assert.match(late.error, /for time/);
+  assert.equal(slow.presses.length, 1);
   assert.ok(s.value < 10);
   const s2 = fakeSlider({ value: 0, max: 1000 });
   const capped = await OE.pressToward({ read: s2.read, press: s2.press, settle: noWait, wanted: "900", maxPresses: 20 });
