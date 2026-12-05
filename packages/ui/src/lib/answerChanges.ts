@@ -162,14 +162,14 @@ function factSwap(old: Word[], now: Word[]): boolean {
   if ([...old, ...now].some((x) => x.whole || !x.key || x.word.includes("|"))) return false;
   if (old.slice(1).some((x) => x.space.includes("\n"))) return false;
   // The same fact written another way (3PM and 3 pm): not a change.
-  // Also the same: a thousands comma ($1,000 and $1000) and a whole hour's
-  // ":00" (3:00pm and 3pm).
+  // Also the same: a thousands comma ($1,000 and $1000), a whole hour's
+  // ":00" (3:00pm and 3pm) and no cents (".00": $5.00 and $5).
   const plain = (ws: Word[]) =>
     ws
       .map((x) => x.key)
       .join("")
       .replace(/(\d),(?=\d{3}(?!\d))/g, "$1")
-      .replace(/(\d):00(?!\d)/g, "$1");
+      .replace(/(\d)[:.]00(?!\d)/g, "$1");
   if (plain(old) === plain(now)) return false;
   // Only the fact changed: the words around it agree ("at 3pm" and "at
   // 4pm", not "is at 3pm" and "moved to 4pm").
@@ -195,8 +195,11 @@ export function changesMarkdown(before: string, after: string): string {
   const ops = diff(words(before), words(after));
   if (!ops) return after;
   // Mostly written again: its runs pair up by chance, so nothing is marked.
-  const changed = ops.filter((o) => o.kind !== "same").length;
-  if (changed / Math.max(1, ops.length) > REWRITTEN_SHARE) return after;
+  // A word swapped counts once; a short answer is never "rewritten".
+  const dels = ops.filter((o) => o.kind === "del").length;
+  const ins = ops.filter((o) => o.kind === "ins").length;
+  const total = Math.max(dels, ins) + ops.filter((o) => o.kind === "same").length;
+  if (total >= 10 && Math.max(dels, ins) / total > REWRITTEN_SHARE) return after;
   let out = "";
   let k = 0;
   while (k < ops.length) {

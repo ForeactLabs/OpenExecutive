@@ -143,3 +143,11 @@ test("a long code block is fast", () => {
   changesMarkdown(block, `${block}\nmore`);
   assert.ok(Date.now() - started < 500);
 });
+
+test("a short answer with one fact fixed is marked", () => {
+  assert.equal(changesMarkdown("At 3pm.", "At 4pm."), "At ~~3pm~~ 4pm.");
+});
+
+test("no cents is the same amount", () => {
+  assert.equal(changesMarkdown("The price is $5.00 each.", "The price is $5 each."), "The price is $5 each.");
+});
