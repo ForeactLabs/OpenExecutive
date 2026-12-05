@@ -1660,8 +1660,8 @@ async function showHandover(args, origins) {
 }
 
 // The chat's sign-in form for a page handed over to them: the sign-in boxes
-// of the page it was handed over on (by its hand-over's id), and what they
-// typed in that form into them. Only on that tab, while the hand-over is
+// (or the accounts to pick from) of the page it was handed over on (by its
+// hand-over's id), and what they typed or tapped in that form. Only on that tab, while the hand-over is
 // open, and only on the site the form showed.
 async function handoverForm(action, args, origins, late = { on: false }) {
   const id = String(args.id || "").slice(0, 64);
@@ -1684,6 +1684,13 @@ async function handoverForm(action, args, origins, late = { on: false }) {
   forgetShot(tab.id);
   // Answered "didn't finish" already: the form said so, so nothing is typed late.
   if (late.on) return { ok: false, error: "Too late." };
+  if (action === "signin_pick") {
+    // The account they tapped in the form ("Choose an account"), clicked on
+    // the page itself (never in a frame), matched again there.
+    const pick = { ref: Number(args.ref), email: String(args.email || "").slice(0, 254), site };
+    const out = await sendToPage(tab.id, { type: "act", action: "pick", args: pick }).catch(() => null);
+    return out && typeof out === "object" ? out : { ok: false, error: "The page didn't answer." };
+  }
   // Typed by the person, so not held as the Executive's typing on a mail site.
   const fill = { fields: Array.isArray(args.fields) ? args.fields : [], site, submit: args.submit === true, send_ok: true };
   // Boxes in a frame (a sign-in another site embeds): typed in that frame,
@@ -1791,7 +1798,9 @@ async function run(step, relayTab, late = { on: false }) {
   await noteStep(key);
   if (action === "hand_over") return await handOver(args, relayTab, own, side, origins, chat, late);
   if (action === "hand_over_end") return await endHandover(String(args.id || ""));
-  if (action === "signin_fields" || action === "signin_fill") return await handoverForm(action, args, origins, late);
+  if (action === "signin_fields" || action === "signin_fill" || action === "signin_pick") {
+    return await handoverForm(action, args, origins, late);
+  }
   if (action === "hand_over_show") return await showHandover(args, origins);
   if (action === "tabs") {
     const tab = await targetTab(own, side, chat);
@@ -1975,9 +1984,10 @@ async function run(step, relayTab, late = { on: false }) {
       return stop;
     }
   }
-  // Typing into the page's sign-in boxes comes only through handoverForm
-  // (the person's own chat form), never as one of the Executive's steps.
-  if (action === "fill") return { ok: false, error: "Unknown step." };
+  // Typing into the page's sign-in boxes, or picking an account there, comes
+  // only through handoverForm (the person's own chat form), never as one of
+  // the Executive's steps.
+  if (action === "fill" || action === "pick") return { ok: false, error: "Unknown step." };
   if (action !== "look" && action !== "point" && action !== "fields") {
     // Anything that can move or change the page makes the last screenshot
     // stale: a click on it needs a new look first.
