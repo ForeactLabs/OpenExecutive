@@ -119,6 +119,9 @@ def test_a_picker_set_in_one_step_is_kept_by_name_and_set_again_next_time() -> N
         current_session.reset(token)
     assert "then click Set Time Minimum (picker) → Search" in out["skill"]
     assert "this request's value in one step (browser_select)" in out["skill"]
+    md = ls.to_skill_md(ls.get_skill(sid, person_id=1) or {})
+    assert "- Then click: Set Time Minimum (picker) → Search" in md
+    assert "A step marked (picker) is a slider, date or time field" in md
 
 
 def test_a_picker_step_drops_the_value_it_was_set_to_last_time() -> None:

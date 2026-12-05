@@ -1201,6 +1201,9 @@ def to_skill_md(skill: dict[str, Any]) -> str:
         lines += ["", "## On the website", "", f"- Start at <{route['start']}>"]
         if route.get("clicks"):
             lines.append("- Then click: " + " → ".join(str(c) for c in route["clicks"]))
+            if any(str(c).endswith(PICKER_MARK) for c in route["clicks"]):
+                lines.append("- A step marked (picker) is a slider, date or time field: set it to this "
+                             "request's value in one step, don't click it")
         if route.get("sign_in"):
             lines.append("- The site asks you to sign in")
     return "\n".join(lines) + "\n"
