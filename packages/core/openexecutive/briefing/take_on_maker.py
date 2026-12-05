@@ -889,7 +889,6 @@ async def run_pass(email: str, inputs: Inputs) -> int:
                 " (the reply was cut off)" if getattr(response, "stop_reason", "") == "max_tokens" else "",
             )
             return 0
-        _misses.pop(person, None)
         dropped: dict[str, int] = {}
         turned_down = await asyncio.to_thread(take_on.turned_down_kinds, person)
         offers = mixed(check(items, inputs, turned_down, dropped), inputs.listed, dropped)
@@ -898,7 +897,9 @@ async def run_pass(email: str, inputs: Inputs) -> int:
             len(items) if isinstance(items, list) else 0, len(offers), dropped or "none",
             " (the reply was cut off)" if getattr(response, "stop_reason", "") == "max_tokens" else "",
         )
-        return await asyncio.to_thread(take_on.put_made, person, offers)
+        kept = await asyncio.to_thread(take_on.put_made, person, offers)
+        _misses.pop(person, None)
+        return kept
     except Exception:
         logger.warning("take_on_maker: the pass failed; it runs again later", exc_info=True)
         await asyncio.to_thread(_retry_later, person)

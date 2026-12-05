@@ -550,6 +550,21 @@ async def test_a_pass_that_never_gets_a_list_stops_retrying(monkeypatch: pytest.
     assert not maker.due(ME, _inputs())
 
 
+async def test_a_pass_that_fails_after_its_reply_stops_retrying_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    _replying(monkeypatch, json.dumps([{"kind": "doc", "title": "I can write the plan",
+                                        "preview": [{"label": "Doc", "value": "Plan"}]}]))
+
+    def broken(*_a: Any, **_k: Any) -> int:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(take_on, "put_made", broken)
+    for _ in range(maker.RETRIES):
+        assert await maker.run_pass(ME, _inputs()) == 0
+        assert take_on.last_pass(ME) == (None, "")
+    assert await maker.run_pass(ME, _inputs()) == 0
+    assert take_on.last_pass(ME)[1] == _inputs().hash
+
+
 async def test_a_pass_that_found_nothing_to_offer_counts(monkeypatch: pytest.MonkeyPatch) -> None:
     _replying(monkeypatch, "Nothing calls for a step today.\n[]")
     assert await maker.run_pass(ME, _inputs()) == 0
