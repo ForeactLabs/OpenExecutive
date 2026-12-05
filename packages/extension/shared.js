@@ -363,16 +363,14 @@
     return Boolean(want) && host === want;
   }
 
-  // Which of the page's elements that are the same as one a look numbered
-  // (same name, role and link) is that one, now that the site drew it anew:
-  // the one in the same place among them while the page shows as many as at
-  // the look (`was.of`); when the look didn't count them all (`was.of`
-  // null), only the only one. -1 when it can't be sure: never a guess between
-  // look-alikes (one of two "Add to cart" buttons gone may be the one meant).
+  // Whether an element the site drew anew since a look can be found again
+  // by what it is (same name, role and link): only when it was the only one
+  // like it at the look (`was.of`, null when the look didn't count them all)
+  // and is the only one now. Look-alikes ("Add to cart" on each product) are
+  // never told apart by place: a re-sorted list keeps the count and changes
+  // which is which. 0 for the one found, -1 when it can't be sure.
   function sameAgain(was, count) {
-    if (!was || !Number.isInteger(count) || count < 1) return -1;
-    if (was.of === count && Number.isInteger(was.nth) && was.nth >= 0 && was.nth < count) return was.nth;
-    return was.of === null && count === 1 ? 0 : -1;
+    return was && was.of === 1 && count === 1 ? 0 : -1;
   }
 
   // The person's answers matched to the page's sign-in boxes now: each by

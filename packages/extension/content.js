@@ -216,9 +216,9 @@
   // ---- Doing steps on this page ----
 
   let refs = new Map();
-  // Each number's element by what it is (`keyOf`) and its place among the
-  // page's elements that are the same (`nth` of `of`), so one the site drew
-  // again since the look is found again (`element`).
+  // Each number's element by what it is (`keyOf`) and how many on the page
+  // were the same at the look (`of`), so one the site drew again since the
+  // look is found again when it was the only one like it (`element`).
   let keys = new Map();
   // A frame numbers its elements after the page's own and earlier frames'
   // (`base`), so one number names one element across the whole page.
@@ -348,16 +348,15 @@
         break;
       }
       const key = keyOf(el);
-      const nth = seen.get(key) || 0;
-      seen.set(key, nth + 1);
+      seen.set(key, (seen.get(key) || 0) + 1);
       n += 1;
       refs.set(n, el);
-      shown.push([n, key, nth]);
+      shown.push([n, key]);
       lines.push(`[${n}] ${describe(el)}`);
     }
-    // Past the numbered ones the page wasn't counted: how many are the same
-    // isn't known then, and only the only one is found again.
-    for (const [ref, key, nth] of shown) keys.set(ref, { key, nth, of: more ? null : seen.get(key) });
+    // Past the numbered ones the page wasn't counted: whether one was the
+    // only one like it isn't known then, so none is found again.
+    for (const [ref, key] of shown) keys.set(ref, { key, of: more ? null : seen.get(key) });
     return {
       ok: true,
       url: location.href,
@@ -536,9 +535,8 @@
 
   // The element a number names. One the site drew again since the look (no
   // longer on the page) is found again: the element that is the same (name,
-  // role, link) in the same place among the same, while the page shows as
-  // many of them as at the look (OE.sameAgain). Anything less sure is gone,
-  // never a guess.
+  // role, link), when it was the only one like it at the look and is the
+  // only one now (OE.sameAgain). Anything less sure is gone, never a guess.
   function element(ref) {
     const el = refs.get(Number(ref));
     if (el && el.isConnected) return el;
