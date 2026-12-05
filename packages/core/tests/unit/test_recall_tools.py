@@ -339,3 +339,18 @@ def test_a_model_that_fails_when_run_switches_to_words_for_good(meaning_on: None
     assert meaning.close_to("house", ["home"]) is None
     assert meaning.close_to("house", ["home"]) is None
     assert len(tries) == 1
+
+
+def test_a_mail_private_chats_documents_stay_out_unless_notes_are_read(roster: SimpleNamespace) -> None:
+    from openexecutive.memory import links, session_store
+
+    _dana_everywhere(roster)
+    _chat("mailchat", roster.principal, "Dana Lee term sheet", sources={"sources": [
+        {"kind": "document", "title": "Term sheet v3.pdf", "url": None}]})
+    session_store.mark_mail_private("mailchat", roster.principal, history_len=0)
+    links.ensure_fresh()
+    result = _recall(_web(roster.principal), query="Dana Lee")["result"]
+    assert "Renewal terms.docx" in result
+    assert "Term sheet v3.pdf" not in result and "Dana Lee term sheet" not in result
+    result = _recall(_web(roster.principal, session_id="other"), query="Dana Lee", notes=True)["result"]
+    assert "Term sheet v3.pdf" in result

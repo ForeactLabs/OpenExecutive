@@ -179,7 +179,7 @@ def _gather(session: Any, reader: int, query: str, due: bool, may_read_notes: bo
     """Every store's part, as blocking reads (the handler runs it off the
     event loop). Notes are matched here; whether their text is read is the
     handler's to say."""
-    from openexecutive.memory import facts, links, worked_out
+    from openexecutive.memory import facts, worked_out
     from openexecutive.orchestrator.history_tools import _due_notes
     from openexecutive.orchestrator.links_tools import fact_lines_in_order
 
@@ -200,12 +200,11 @@ def _gather(session: Any, reader: int, query: str, due: bool, may_read_notes: bo
         out["linked"] = _linked(session, reader, query)
     if may_read_notes:
         out["notes"] = _note_matches(reader, query)
-    chats = (out["linked"] or {}).get("chats", [])
-    out["documents"] = links.documents_cited([c["session_id"] for c in chats])[:MAX_DOCUMENTS] if chats else []
     return out
 
 
 async def handle_recall(tool_input: dict[str, Any]) -> str:
+    from openexecutive.memory import links
     from openexecutive.orchestrator.chat_search_tools import search_person
     from openexecutive.orchestrator.history_tools import _keep_private, _result, recall_person
     from openexecutive.orchestrator.links_tools import _clean
@@ -249,7 +248,14 @@ async def handle_recall(tool_input: dict[str, Any]) -> str:
     elif (notes or any(c["mail_private"] for c in chats)) and not _keep_private(session, speaker):
         notes = []
         chats = [c for c in chats if not c["mail_private"]]
-    documents = list(found.get("documents") or []) if chats else []
+    # Cited documents only of the chats that stay in, after the filter.
+    documents: list[str] = []
+    if chats:
+        try:
+            cited = await asyncio.to_thread(links.documents_cited, [c["session_id"] for c in chats])
+            documents = list(cited)[:MAX_DOCUMENTS]
+        except Exception:  # noqa: BLE001 - the rest still answers
+            logger.warning("recall: couldn't read the cited documents", exc_info=True)
 
     fact_lines = list(dict.fromkeys([*linked.get("fact_lines", []), *found["facts"]]))
     figure_lines = list(dict.fromkeys([*linked.get("figure_lines", []), *(_clean(f, 400) for f in found["figures"])]))
