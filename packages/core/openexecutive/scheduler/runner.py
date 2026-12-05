@@ -1314,6 +1314,10 @@ async def _execute_action(
         if action.channel == "chat" and not in_chat:
             # No tool sends into a chat: without whoever asked there it can't go.
             raise RuntimeError("couldn't tell whose chat this follow-up goes back to")
+        if in_chat and owner is not None:
+            # A send to them the run makes anyway is kept as the message
+            # (``orchestrator.setter_message``), so they get it once, here.
+            session.message_for_person_id = owner.id
         if in_chat:
             action_line = (
                 "Action: write the ONE message for them as your reply, in plain words; "
@@ -1360,6 +1364,8 @@ async def _execute_action(
             )
         if in_chat and owner is not None:
             text = str(reply or "").strip()
+            if session.messages_for_person:
+                text = "\n\n".join(dict.fromkeys(session.messages_for_person))
             if not text:
                 # Retried like any failed run, never counted as delivered.
                 raise RuntimeError("the Executive wrote no message")

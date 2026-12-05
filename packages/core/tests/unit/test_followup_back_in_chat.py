@@ -236,8 +236,8 @@ def test_it_comes_back_in_that_chat_and_keeps_repeating(db: Path, roster: Simple
     deliver.assert_not_called()
     if who == "owner":
         # The owner's runs as their follow-ups always do, with every tool:
-        # only where it is said changes.
-        assert seen[0].run_for_person_id is None and seen[0].message_for_person_id is None
+        # only where it is said changes (a send to them is kept as the message).
+        assert seen[0].run_for_person_id is None and seen[0].message_for_person_id == person.id
     else:
         assert seen[0].message_for_person_id == person.id
     assert [m["content"] for m in load_messages("web-chat-7", db_path=db)] == ["Nothing new from Pat Kim this hour."]
@@ -380,3 +380,16 @@ def test_a_move_past_the_end_still_runs_and_they_hear_it_wasnt_moved(db: Path, r
     assert said[0].startswith("I didn't move this follow-up past when it's set to end")
     assert said[1:] == ["Nothing new."]
     assert episodic.get_scheduled_action(action_id).status == "done"  # type: ignore[union-attr]
+
+
+def test_the_owners_chat_follow_up_sent_to_them_anyway_is_posted_once(db: Path, roster: SimpleNamespace) -> None:
+    create_session("web-chat-7", "t", _iso(-timedelta(hours=1)), caller_person_id=roster.owner.id, db_path=db)
+    action_id = _hourly(roster.owner.id, channel="chat", ref="web-chat-7", session_id="web-chat-7")
+
+    async def chat(self: Any, *, user_message: str, session: Session, **_: Any) -> str:
+        assert session.message_for_person_id == roster.owner.id
+        session.messages_for_person.append("Dana hasn't replied yet.")
+        return "I've sent you a note."
+
+    _fire(action_id, chat)
+    assert [m["content"] for m in load_messages("web-chat-7", db_path=db)] == ["Dana hasn't replied yet."]
