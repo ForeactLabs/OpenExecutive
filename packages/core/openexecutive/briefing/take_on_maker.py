@@ -868,6 +868,7 @@ async def run_pass(email: str, inputs: Inputs) -> int:
     if not person or person in _in_flight:
         return 0
     _in_flight.add(person)
+    answered = False
     try:
         await asyncio.to_thread(take_on.record_pass, person, inputs.hash)
         model = take_on.hooks.background_model() or get_fast_model()
@@ -879,6 +880,7 @@ async def run_pass(email: str, inputs: Inputs) -> int:
             system=SYSTEM,
             messages=[{"role": "user", "content": inputs.text}],
         )
+        answered = True
         log_model_usage(response, model=model, actor="take_on")
         raw = "".join(getattr(b, "text", "") for b in response.content if getattr(b, "type", "") == "text")
         items = _parse(raw)
@@ -909,7 +911,10 @@ async def run_pass(email: str, inputs: Inputs) -> int:
         return kept
     except Exception:
         logger.warning("take_on_maker: the pass failed; it runs again later", exc_info=True)
-        await asyncio.to_thread(_retry_later, person, inputs.hash)
+        # After a paid reply, a failure reading or keeping it tends to happen
+        # the same way each time over the same inputs, so it counts toward
+        # GIVE_UP; a failed call doesn't.
+        await asyncio.to_thread(_retry_later, person, inputs.hash, unparsed=answered)
         return 0
     finally:
         _in_flight.discard(person)
@@ -934,7 +939,8 @@ RETRIES = 2
 # a reply always cut off), the failure is taken to be the same every time:
 # the pass counts as done over its inputs, as it did before, and waits until
 # what it reads changes. Failed calls never count here, so an outage never
-# gets there.
+# gets there; a failure after the reply came back (reading or keeping it)
+# does.
 GIVE_UP = 5
 _misses: dict[str, int] = {}
 _unparsed: dict[str, int] = {}

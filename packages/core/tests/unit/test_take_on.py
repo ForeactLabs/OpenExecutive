@@ -651,6 +651,12 @@ async def test_a_pass_that_fails_after_its_reply_stops_retrying_too(monkeypatch:
     assert not maker.due(ME, _inputs())
     later = datetime.now(UTC) + maker.TOP_UP_EVERY + timedelta(seconds=1)
     assert maker.due(ME, _inputs(), now=later, short=True)
+    # It came after a paid reply, so GIVE_UP in a row settle it over these inputs.
+    for _ in range(maker.GIVE_UP - maker.RETRIES - 2):
+        assert await maker.run_pass(ME, _inputs()) == 0
+        assert take_on.last_pass(ME)[1] == ""
+    assert await maker.run_pass(ME, _inputs()) == 0
+    assert take_on.last_pass(ME)[1] == _inputs().hash
 
 
 @pytest.mark.parametrize("reply", [
