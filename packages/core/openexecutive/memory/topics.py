@@ -178,7 +178,11 @@ def save_update(
     try:
         conn = _connect(db_path)
         try:
-            row = _page_row(conn, person_id, title)
+            # Their "You" page is found by kind, so it stays one page after
+            # they rename it.
+            row = (conn.execute(f"SELECT * FROM {PAGES} WHERE person_id = ? AND kind = 'you' "  # noqa: S608
+                                "ORDER BY id LIMIT 1", (person_id,)).fetchone()
+                   if kind == "you" else _page_row(conn, person_id, title))
             if row is None:
                 cur = conn.execute(
                     f"INSERT INTO {PAGES} (person_id, title, title_key, kind, private, title_outside, "  # noqa: S608

@@ -426,3 +426,30 @@ def test_notes_asked_for_where_they_cant_be_read_say_so(roster: SimpleNamespace)
     h.set_person_settings(roster.principal, by="test", reply_notes=False)
     out = _recall(_web(roster.principal), due=True)
     assert "can't be read here" in out["error"]
+
+
+def test_a_renamed_you_page_stays_one_page(db: Any) -> None:
+    pid = topics.save_update(1, title="You", kind="you", known=[
+        {"text": "Home: 12 Oak Lane", "source": topic_pass.SAID, "at": "", "from_outside": False}])
+    assert pid is not None and topics.edit_page(pid, person_id=1, title="Me")
+    again = topics.save_update(1, title="You", kind="you", known=[
+        {"text": "Sister: Dana", "source": topic_pass.SAID, "at": "", "from_outside": False}])
+    assert again == pid
+    assert [p["kind"] for p in topics.list_pages(1)] == ["you"]
+
+
+def test_done_needs_a_step_that_acts_not_one_that_only_reads() -> None:
+    searched = _turn("did you email Pat the lease?", "Yes.", [{"tool": "web_search", "result": "{}"}])
+    payload = {"pages": [{"title": "Lease", "kind": "errand", "stands": "Waiting on Pat", "done": [
+        {"text": "Emailed Pat the signed lease", "turn": 1}]}]}
+    [page] = topic_pass.accept_update(payload, [searched], outside=False)
+    assert page["done"] == []
+
+
+def test_a_single_short_or_calendar_word_name_is_still_looked_up(roster: SimpleNamespace) -> None:
+    from openexecutive.people import registry as people_registry
+    from openexecutive.people import store as people_store
+
+    people_store.upsert_person(full_name="May", email="may@example.com", kind="contact")
+    people_registry.invalidate()
+    assert "May (a contact)" in _recall(_web(roster.principal), query="May")["result"]

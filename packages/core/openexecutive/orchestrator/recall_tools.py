@@ -138,6 +138,10 @@ _OPENING_WORDS = frozenset({
 })
 
 
+def _bare(word: str) -> str:
+    return word.strip(".,;:!?()\"'").removesuffix("'s").removesuffix("\u2019s")
+
+
 def _linked(session: Any, reader: int, query: str) -> dict[str, Any] | None:
     """What ``links_tools._gather`` finds for the whole query, or else for
     a capitalised word in it that is someone's first or whole name, or a
@@ -150,13 +154,17 @@ def _linked(session: Any, reader: int, query: str) -> dict[str, Any] | None:
     if not query:
         return None
     # A query of one word is tried only as a whole name ("bill" is never
-    # Billy), with the checks below; a longer one is tried whole first.
+    # Billy), whatever its length or case ("HR", a person called May); a
+    # longer one is tried whole first, then by the names in it.
     single = len(query.split()) == 1
     tries = [] if single else [query]
     words: list[str] = []
-    for i, word in enumerate(query.split()):
-        bare = word.strip(".,;:!?()\"'").removesuffix("'s").removesuffix("’s")
-        if len(bare) <= 2 or not (single or bare[:1].isupper()) or bare in words:
+    if single:
+        bare = _bare(query)
+        words = [bare] if bare else []
+    for i, word in enumerate([] if single else query.split()):
+        bare = _bare(word)
+        if len(bare) <= 2 or not bare[:1].isupper() or bare in words:
             continue
         # A month or weekday is never taken for a name, nor a question or
         # helper word that starts the query ("May launch date", "Will the
@@ -170,7 +178,7 @@ def _linked(session: Any, reader: int, query: str) -> dict[str, Any] | None:
             links.ensure_fresh()
             names = links.names()
             tries += [w for w in words if names.people_called(w) or names.things_called(w)]
-        except Exception:  # noqa: BLE001 - the whole query is still tried
+        except Exception:  # noqa: BLE001 - a longer query is still tried whole
             logger.warning("recall: couldn't read the names", exc_info=True)
     for name in tries[:5]:
         try:

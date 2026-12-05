@@ -48,12 +48,6 @@ _TIMEOUT_S = 45.0
 # A quote counts as their own words only when it has a few words and carries
 # the line: every number and every name in the line is in it.
 _QUOTE_MIN_WORDS = 3
-# Steps that only look something up; a turn that ran only these did nothing
-# a "done" line could record.
-_LOOKING_ONLY = frozenset({
-    "recall", "search_past_chats", "recall_history", "look_up", "open_skill", "list_people",
-    "lookup_person", "list_open_loops", "list_followups",
-})
 SAID = "You said it in a chat"
 WORKED_OUT = "Worked out in a chat"
 FROM_STEP = "Found in a chat"
@@ -156,7 +150,11 @@ def _turn_text(row: sqlite3.Row) -> str:
 
 
 def _did_something(row: sqlite3.Row) -> bool:
-    return any(str(c.get("tool") or "") not in _LOOKING_ONLY for c in _calls(row))
+    """Whether the turn ran a step that acts (sends, books, saves), from the
+    one list of such steps, so a new step that only reads never counts."""
+    from openexecutive.orchestrator.action_chips import SIDE_EFFECTING_TOOLS
+
+    return any(str(c.get("tool") or "") in SIDE_EFFECTING_TOOLS for c in _calls(row))
 
 
 def _carries(text: str, quote: str) -> bool:
