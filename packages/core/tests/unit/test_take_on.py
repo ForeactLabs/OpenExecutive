@@ -524,6 +524,7 @@ def _replying(monkeypatch: pytest.MonkeyPatch, reply: str | Exception, stop: str
     monkeypatch.setattr(maker, "_checked", {})
     monkeypatch.setattr(maker, "_misses", {})
     monkeypatch.setattr(maker, "_unparsed", {})
+    monkeypatch.setattr(maker, "_miss_inputs", {})
 
 
 @pytest.mark.parametrize("reply", [
@@ -584,6 +585,17 @@ async def test_a_pass_that_never_gets_a_list_stops_retrying(monkeypatch: pytest.
     assert other.hash != _inputs().hash
     assert await maker.run_pass(ME, other) == 0
     assert take_on.last_pass(ME) == (None, "")
+
+
+async def test_misses_over_earlier_inputs_dont_count_against_new_ones(monkeypatch: pytest.MonkeyPatch) -> None:
+    _replying(monkeypatch, '[{"kind": "doc", "title": "I can draft the "Q3" plan"}]')
+    for _ in range(maker.GIVE_UP - 1):
+        assert await maker.run_pass(ME, _inputs()) == 0
+    # New mail came in: its first broken reply gets the quick retry, not a give-up.
+    other = _inputs("INBOUND\n- Lee <lee@acme.example> asked for the budget")
+    assert await maker.run_pass(ME, other) == 0
+    assert take_on.last_pass(ME) == (None, "")
+    assert maker.soon(ME, now=datetime.now(UTC) + maker.CHECK_AGAIN + timedelta(seconds=1))
 
 
 async def test_an_outage_never_settles_the_pass(monkeypatch: pytest.MonkeyPatch) -> None:

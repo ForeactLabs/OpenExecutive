@@ -938,6 +938,8 @@ RETRIES = 2
 GIVE_UP = 5
 _misses: dict[str, int] = {}
 _unparsed: dict[str, int] = {}
+# The inputs those counts are about: new inputs start the counts over.
+_miss_inputs: dict[str, str] = {}
 
 
 def _retry_later(person: str, input_hash: str, *, unparsed: bool = False) -> None:
@@ -945,6 +947,10 @@ def _retry_later(person: str, input_hash: str, *, unparsed: bool = False) -> Non
     not after a day, up to ``RETRIES`` times in a row; then at the usual
     spacing, over the same inputs too. ``unparsed``: a reply with no list,
     which ``GIVE_UP`` of in a row settle. Never raises."""
+    if _miss_inputs.get(person) != input_hash:
+        _misses.pop(person, None)
+        _unparsed.pop(person, None)
+        _miss_inputs[person] = input_hash
     misses = _misses.get(person, 0) + 1
     _misses[person] = misses
     streak = _unparsed.get(person, 0) + 1 if unparsed else 0
