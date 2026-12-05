@@ -3660,18 +3660,33 @@ _FAILED_WHY: tuple[tuple[re.Pattern[str], str], ...] = tuple(
 # do it twice.
 _MAYBE_WENT_RE = re.compile(
     r"time[sd]?[\s_-]?out|did not answer|may still have run|may not have gone|\b5\d\d\b|disconnect"
-    r"|connection (?:reset|closed|aborted)|unavailable|backend error",
+    r"|connection (?:reset|closed|aborted)|closed connection|unavailable|backend error|\beof\b|broken pipe"
+    r"|incomplete",
+    re.IGNORECASE,
+)
+# What an app says when it turned a call down before doing anything: a
+# client error (4xx, but not 408 "request timeout"), a sign-in, permission,
+# not-found, validation or rate-limit refusal, or "nothing was ..." in our
+# own tools' words. Only these put a card back for another try: any other
+# failure may have gone through.
+_REFUSED_RE = re.compile(
+    r"\b4(?!08)\d\d\b|invalid|unauthori[sz]ed|forbidden|permission|insufficient|not[\s_-]?found|required"
+    r"|missing|must be|bad request|conflict|rate.?limit|quota|limit for today|daily.?limit|revoked|reconnect"
+    r"|sign in again|nothing (?:was|went|changed)|can't be done from here|isn't running",
     re.IGNORECASE,
 )
 
 
 def nothing_went(result: str) -> bool:
     """Whether a failed step's result (``result_failed``) says none of it
-    went through: no step of a card for several did, and the app neither
-    ran it while keeping its result back (``_DID_RUN_RE``) nor timed out.
-    Then the card can simply be tried again. Never raises."""
+    went through: the app refused it before doing anything
+    (``_REFUSED_RE``), no step of a card for several did, and nothing says
+    it may have run (``_DID_RUN_RE``, ``_MAYBE_WENT_RE``: a timeout, a
+    server error, a dropped connection). Then the card can simply be tried
+    again. Anything else may have gone, so it is never offered again.
+    Never raises."""
     text = result if isinstance(result, str) else str(result)
-    if _DID_RUN_RE.search(text) or _MAYBE_WENT_RE.search(text):
+    if _DID_RUN_RE.search(text) or _MAYBE_WENT_RE.search(text) or not _REFUSED_RE.search(text):
         return False
     with contextlib.suppress(TypeError, ValueError):
         parsed = json.loads(text)

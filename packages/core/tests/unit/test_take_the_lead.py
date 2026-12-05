@@ -831,7 +831,7 @@ def test_a_step_that_went_nowhere_stays_on_its_card(
 
     async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bool = False, own_ask: bool = False) -> str:
         tries.append(payload["input"]["summary"])
-        return "Error: calendar said no" if len(tries) == 1 else json.dumps({"id": "ev1"})
+        return "Error: HttpError 400 Invalid start time" if len(tries) == 1 else json.dumps({"id": "ev1"})
 
     monkeypatch.setattr(ttl, "carry_out", carry_out)
     decision_id = ttl.hold("google_workspace__create_event", {"summary": "Prep", "start_time": "2026-12-05T10:00:00Z"},
@@ -856,7 +856,7 @@ def test_an_edit_made_on_a_tap_that_went_nowhere_is_kept(
 
     async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bool = False, own_ask: bool = False) -> str:
         tries.append(payload["input"]["text"])
-        return "Error: Slack said no" if len(tries) == 1 else json.dumps({"status": "sent"})
+        return "Error: channel_not_found" if len(tries) == 1 else json.dumps({"status": "sent"})
 
     monkeypatch.setattr(ttl, "carry_out", carry_out)
     decision_id = _held(owner)
@@ -873,6 +873,8 @@ def test_a_card_for_several_whose_call_broke_says_it_may_have_gone() -> None:
     """``carry_out`` marks a call that raised, so ``nothing_went`` never
     offers it again."""
     assert ttl.nothing_went("Error: HttpError 400 bad request")
+    assert ttl.nothing_went("Error: invalid_grant: Token has been expired or revoked.")
+    assert ttl.nothing_went(json.dumps({"error": "Nothing was booked: that time has passed."}))
     assert not ttl.nothing_went(json.dumps({"error": "x", "done": 0, "of": 2, "raised": True}))
 
 
@@ -892,6 +894,12 @@ def test_a_card_for_several_whose_call_broke_says_it_may_have_gone() -> None:
     "Error: <HttpError 500 Backend Error>",
     "Error: 503 Service Unavailable",
     "Error: Server disconnected without sending a response",
+    "Error: peer closed connection without sending complete message body (incomplete chunked read)",
+    "Error: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol",
+    "Error: [Errno 32] Broken pipe",
+    # Not known to be a refusal: it may have gone.
+    "Error: something odd happened",
+    "Error: HttpError 408 Request Timeout",
 ])
 def test_a_step_that_may_have_gone_closes_as_failed(
     client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch, result: str
