@@ -307,8 +307,6 @@ export default function KnowsOverview({
 
   // The folds on the page now: a list that isn't offered to this person
   // (null) has none, so "Close all" only counts what can be seen.
-  // The folds on the page now: a list that isn't offered to this person
-  // (null) has none, so "Close all" only counts what can be seen.
   const shownFolds = KNOWS_FOLDS.filter((id) =>
     view === "everything"
       ? id === "company" || (id === "about-you" && aboutYouFolded)
