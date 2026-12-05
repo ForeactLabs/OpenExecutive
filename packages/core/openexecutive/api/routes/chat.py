@@ -2932,6 +2932,10 @@ async def start_background_turn(
 
     def _done(t: asyncio.Task[None]) -> None:
         _background_tasks.discard(t)
+        # A task cancelled before its first step never ran later()'s
+        # finally: it is not waiting any more either.
+        _queued_turns.pop(queue_key, None)
+        _queued_asks.pop(queue_key, None)
         if held["slot"]:
             held["slot"] = False
             _release_background_slot(owner)
