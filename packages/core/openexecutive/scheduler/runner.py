@@ -1276,7 +1276,9 @@ async def _execute_action(
     own = owner is not None and (action.channel == "chat" or _own_ref(owner, action.channel, action.channel_ref))
     if owner is not None:
         decided, when = await _setter_decision(action, owner)
-        if decided:
+        if decided == PAST_END:
+            await _tell_setter(action, owner, _past_end_line(action))
+        elif decided:
             await _as_setter_said(action, owner, decided, when)
             return
     since = _since_scheduled_block(action, owner) if own else ""
@@ -1689,8 +1691,20 @@ def _within_series(action: ScheduledAction, outcome: str, when: datetime | None)
     if outcome == "moved" and when is not None and until is not None and when > until:
         logger.info("scheduler: action %s: a move to %s is past its last time %s, sent as set",
                     action.id, when.isoformat(), until.isoformat())
-        return "", None
+        return PAST_END, None
     return outcome, when
+
+
+# ``_setter_decision``'s answer for a move past a series' end: it is sent as
+# set, and the setter hears that it wasn't moved.
+PAST_END = "past_end"
+
+
+def _past_end_line(action: ScheduledAction) -> str:
+    """Tells a setter a repeating follow-up wasn't moved past when it ends."""
+    what = " ".join(str(action.intent_text or "").split())[:200].rstrip(".!? ")
+    return (f"I didn't move this follow-up past when it's set to end, so it goes on as set: {what}. "
+            f"Ask me to stop it or set a new one if you meant that.")
 
 
 def _new_time(raw: object) -> tuple[str, datetime | None]:
@@ -1757,8 +1771,15 @@ async def _as_setter_said(
         logger.warning("scheduler: action %s changed before it could be %s", action.id, outcome)
         return
     try:
-        line = _set_aside_line(action, outcome, when)
-        # A follow-up that comes back in a chat says so in that chat too.
+        await _tell_setter(action, person, _set_aside_line(action, outcome, when))
+    except Exception:
+        logger.warning("scheduler: action %s: couldn't tell its setter", action.id, exc_info=True)
+
+
+async def _tell_setter(action: ScheduledAction, person: Person, line: str) -> None:
+    """Tell the person who set ``action`` ``line``: in the chat it comes back
+    to, else on their usual channel. Never raises."""
+    try:
         notice = await (
             post_in_chat(person, action.channel_ref, line) if action.channel == "chat" and action.channel_ref
             else deliver_to_person(person, line, label="Follow-up")
@@ -1866,7 +1887,9 @@ async def _run_teammate_followup(
     # A follow-up back into a chat is always to the person who asked there.
     to_self = action.channel == "chat" or _own_ref(creator, action.channel, action.channel_ref)
     decided, when = await _setter_decision(action, creator)
-    if decided:
+    if decided == PAST_END:
+        await _tell_setter(action, creator, _past_end_line(action))
+    elif decided:
         await _as_setter_said(action, creator, decided, when)
         return True
     try:

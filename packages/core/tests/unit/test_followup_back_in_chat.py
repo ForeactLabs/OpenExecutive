@@ -101,7 +101,7 @@ def test_a_move_past_the_end_of_the_series_is_sent_as_set(db: Path, roster: Simp
     with patch("openexecutive.providers.get_provider", return_value=provider), \
             patch("openexecutive.audit.usage.log_model_usage"):
         provider.messages_create = AsyncMock(return_value=_decision("moved", run_at=saturday.isoformat()))
-        assert asyncio.run(runner._setter_decision(action, roster.emerson)) == ("", None)
+        assert asyncio.run(runner._setter_decision(action, roster.emerson)) == (runner.PAST_END, None)
         # A move inside the series stands.
         provider.messages_create = AsyncMock(return_value=_decision("moved", run_at=within.isoformat()))
         assert asyncio.run(runner._setter_decision(action, roster.emerson)) == ("moved", within)
@@ -363,3 +363,20 @@ def test_a_post_in_chat_moves_it_to_the_top_of_their_chats(db: Path, roster: Sim
     asyncio.run(runner.post_in_chat(roster.emerson, "web-chat-7", "Pat wrote back."))
     after = (get_session_metadata("web-chat-7", db_path=db) or {}).get("updated_at")
     assert after and after != before
+
+
+def test_a_move_past_the_end_still_runs_and_they_hear_it_wasnt_moved(db: Path, roster: SimpleNamespace) -> None:
+    create_session("web-chat-7", "t", _iso(-timedelta(hours=1)), caller_person_id=roster.emerson.id, db_path=db)
+    action_id = _hourly(roster.emerson.id, channel="chat", ref="web-chat-7", session_id="web-chat-7")
+    [action] = [a for a in episodic.claim_due_actions(datetime.now(UTC) + timedelta(hours=2)) if a.id == action_id]
+    with patch("openexecutive.orchestrator.executive.Executive.chat", new=AsyncMock(return_value="Nothing new.")), \
+            patch("openexecutive.onboarding.profile_builder.load_or_create_profile",
+                  return_value=MagicMock(is_empty=lambda: True)), \
+            patch("openexecutive.knowledge.retriever.retrieve", return_value=""), \
+            patch("openexecutive.memory.episodic.format_for_prompt", return_value=""), \
+            patch.object(runner, "_setter_decision", new_callable=AsyncMock, return_value=(runner.PAST_END, None)):
+        asyncio.run(runner._execute_action(action, gateway=None))
+    said = [m["content"] for m in load_messages("web-chat-7", db_path=db)]
+    assert said[0].startswith("I didn't move this follow-up past when it's set to end")
+    assert said[1:] == ["Nothing new."]
+    assert episodic.get_scheduled_action(action_id).status == "done"  # type: ignore[union-attr]
