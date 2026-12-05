@@ -15,7 +15,7 @@ Everything else, in order:
   a card that says what it would have done (``hold`` with kind
   ``TRAINING``), once: the owner's Approve does it and allows that kind of
   step (``allowance``: sending messages and emails, booking meetings, one
-  connected tool, ``allow``; ``decisions._learns_on_approve``), and from then
+  connected tool, ``allow``; a card that says so sends ``allow`` with it), and from then
   on steps of that kind go by the level like any other;
 - Hands-off runs everything else;
 - a Goes rule (``rule_goes``) lets it go where Balanced would hold it:

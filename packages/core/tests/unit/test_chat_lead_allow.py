@@ -1,9 +1,10 @@
-"""The "+ on its own next time" button on a Take the lead card tapped in a
-chat app (api/routes/decisions.resolve_in_chat) makes the web card's checks
-before anything is done: a training card with a grant, the owner's own tap,
-and room on the allowed list. A plain Approve on a training card allows it
-too, since In training asks once: only from the owner's own tap and with
-room, and it never refuses the step."""
+"""An Executive's In training card in a chat app (api/routes/decisions.
+resolve_in_chat) asks once: when the card says its Approve allows the kind,
+that Approve carries ALLOW (channel_cards.card_options), and the tap makes the
+web card's checks before anything is done (a training card with a grant, the
+owner's own tap). It teaches only with room on the allowed list, and never
+refuses the step for want of room. A plain Approve, from a card that didn't
+say so, only does the step."""
 from __future__ import annotations
 
 import asyncio
@@ -56,27 +57,20 @@ def test_the_chat_button_allows_only_a_training_card_with_room(lead: dict[str, A
     lead["card"] = _card({"kind": "training", "allow": grant})
     _tap(OWNER, allow=True)
     assert lead["ran"] == [grant]
-    # The owner's plain Approve on a training card allows it as well.
+    # A plain Approve, from a card that never said it teaches (posted while
+    # the list was full, room freed since), only does the step.
     _tap(OWNER, allow=False)
-    assert lead["ran"] == [grant, grant]
-    # A card that isn't a training one is done once, never allowed.
-    lead["card"] = _card({"kind": "level", "allow": grant})
-    _tap(OWNER, allow=False)
-    assert lead["ran"] == [grant, grant, None]
+    assert lead["ran"] == [grant, None]
     # A card that isn't a training one can't be allowed, grant or not.
     lead["card"] = _card({"kind": "level", "allow": grant})
     with pytest.raises(HTTPException) as refused:
         _tap(OWNER, allow=True)
     assert refused.value.status_code == 422
-    # A full allowed list refuses before the action runs.
+    # The list filled after the card said it teaches: the step is done once.
     lead["card"] = _card({"kind": "training", "allow": grant})
     lead["room"] = False
-    with pytest.raises(HTTPException) as full:
-        _tap(OWNER, allow=True)
-    assert full.value.status_code == 409
-    # With no room, a plain Approve still does the step, once.
-    _tap(OWNER, allow=False)
-    assert lead["ran"] == [grant, grant, None, None]
+    _tap(OWNER, allow=True)
+    assert lead["ran"] == [grant, None, None]
 
 
 def test_only_the_owners_own_tap_allows(lead: dict[str, Any]) -> None:

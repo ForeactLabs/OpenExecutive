@@ -125,9 +125,13 @@ export default function LeadTrainingCard({
     fields.filter((f) => (values[f.field] ?? "") !== f.value).map((f) => [f.field, values[f.field] ?? ""]),
   );
 
-  // What Approve sends: the fields as changed (by hand or by what was said).
-  // On an In training card the server also allows this kind from now on.
-  const edits = () => (Object.keys(changed).length > 0 ? { input: changed } : {});
+  // What Approve sends: the fields as changed (by hand or by what was said),
+  // and `allow` when this card says its Approve allows the kind from now on,
+  // so it teaches only from a card that said so.
+  const edits = () => ({
+    ...(Object.keys(changed).length > 0 ? { input: changed } : {}),
+    ...(allowLabel ? { allow: true } : {}),
+  });
 
   return (
     <SwipeToSkip
@@ -245,6 +249,8 @@ export default function LeadTrainingCard({
                 void run(() =>
                   approveLeadCard(decisionId, {
                     input: Object.keys(changed).length > 0 ? changed : undefined,
+                    // The note above said it learns: only then does it.
+                    ...(allowLabel ? { allow: true } : {}),
                   }),
                 )
               }

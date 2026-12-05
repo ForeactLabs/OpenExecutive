@@ -393,7 +393,7 @@ def card_text(decision_id: int, instance: Any = None) -> str | None:
 
 def _learns_line(instance: Any, payload: dict[str, Any]) -> str | None:
     """The line an Executive's In training card ends with when its Approve
-    will also allow that kind of step (``decisions._learns_on_approve``):
+    will also allow that kind of step (its Approve carries ``ALLOW``):
     it goes to the owner, with room on the allowed list. As the web cards
     say it, so a tap here never teaches it without saying so. Never raises."""
     if instance.decision_class != "take_the_lead_action":
@@ -467,10 +467,12 @@ def card_options(decision_id: int, shown: str) -> tuple[tuple[str, str], ...]:
         # A follow-up goes from them alone, as on the app's card.
         if card_payload(instance).get("source") != "follow_up":
             other = (me if from_executive else executive, SWITCH)
-    options = [(label, APPROVE)]
+    # The Executive's In training card asks once: when it says its Approve
+    # allows the kind (``_learns_line``), that Approve carries ALLOW, so a tap
+    # teaches only from a card that said so. No second button.
+    learns = kind == "take_the_lead_action" and shown.rstrip().split("\n")[-1].startswith(LEARNS)
+    options = [(label, ALLOW if learns else APPROVE)]
     if instance is not None and kind != "take_the_lead_action" and allow_label(instance):
-        # The Executive's In training card asks once: its Approve already
-        # allows the kind (``decisions._learns_on_approve``), so no second button.
         options.append((f"{label}, and do this on its own next time", ALLOW))
     if other is not None:
         options.append(other)

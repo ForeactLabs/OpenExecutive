@@ -124,7 +124,8 @@ export default function ChatHeldActionCard({
       await nextTime.withRule(
         async () => {
           try {
-            await onApprove(instance.id, input);
+            // `allow` only when this card says its Approve teaches the kind.
+            await onApprove(instance.id, input, payload.allowLabel ? true : undefined);
           } finally {
             try {
               now = await getDecision(instance.id);
@@ -179,7 +180,9 @@ export default function ChatHeldActionCard({
               return;
             }
             void act("Doing it…", () =>
-              input ? approveLeadCard(instance.id, { input }) : approveDecision(instance.id),
+              input || payload.allowLabel
+                ? approveLeadCard(instance.id, { ...(input ? { input } : {}), ...(payload.allowLabel ? { allow: true } : {}) })
+                : approveDecision(instance.id),
             );
           }}
         />
@@ -219,7 +222,9 @@ export default function ChatHeldActionCard({
                 void viaChat();
                 return;
               }
-              void act("Doing it…", () => approveDecision(instance.id));
+              void act("Doing it…", () =>
+                payload.allowLabel ? approveLeadCard(instance.id, { allow: true }) : approveDecision(instance.id),
+              );
             }}
             disabled={busy !== null || lockApprove || (onApprove !== undefined && approveDisabled)}
           >

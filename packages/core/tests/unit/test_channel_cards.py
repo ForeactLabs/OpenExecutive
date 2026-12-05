@@ -365,11 +365,14 @@ def test_the_executives_training_card_needs_no_next_time_button(monkeypatch: pyt
                proposed_payload_json=json.dumps({"kind": "level"}))
     cards = {7: teaching, 8: plain}
     monkeypatch.setattr("openexecutive.memory.decision_ledger.get_decision_instance", lambda i, **k: cards.get(i))
-    def labelled(card: int) -> tuple[tuple[str, str], ...]:
-        return tuple((label, channel_cards.choice_of(data)) for label, data in channel_cards.card_options(card, ""))
+    def labelled(card: int, shown: str = "") -> tuple[tuple[str, str], ...]:
+        return tuple((label, channel_cards.choice_of(data)) for label, data in channel_cards.card_options(card, shown))
 
-    # In training asks once: its Do it already allows the kind.
-    assert labelled(7) == (("Do it", "a"), ("Skip", "s"))
+    # In training asks once: a card that says its Do it allows the kind
+    # carries that on its Do it; one that doesn't say so only does the step.
+    says = f"Waiting for your OK\n\n{channel_cards.LEARNS} Message Sam."
+    assert labelled(7, says) == (("Do it", channel_cards.ALLOW), ("Skip", "s"))
+    assert labelled(7, "Waiting for your OK") == (("Do it", "a"), ("Skip", "s"))
     assert labelled(8) == (("Do it", "a"), ("Skip", "s"))
     # A held step's button says its own verb, as on the app's card.
     cards[9] = NS(id=9, decision_class="take_the_lead_action", approver_person_id=1,

@@ -509,8 +509,9 @@ def get_decision(instance_id: int, request: Request) -> DecisionInstance:
         proposed, approver_id=instance.approver_person_id, viewer_id=_resolve_caller_person_id(request),
     )
     # ``may_allow``: whether this reader's Approve would teach the card's
-    # kind of step (``_learns_on_approve``: the owner, provably, with room on
-    # the allowed list), so a page promises it only when it will happen.
+    # kind of step (the owner, provably, with room on the allowed list): a
+    # page that shows the promise sends ``allow`` with its Approve, and only
+    # then does the Approve teach (``_carry_out_lead``).
     try:
         may_allow = _approver_is_principal(request) and _provably_principal(request)
         grant = proposed.get("allow")
@@ -747,38 +748,23 @@ async def _carry_out_lead(
                 status_code=403,
                 detail="Only the account owner can allow this, from a signed-in session on this server.",
             )
-        # Checked before anything is done, so a full list refuses the allow
-        # instead of failing after the action went out.
-        if not take_the_lead.room_for(str(grant.get("key"))):
-            raise HTTPException(
-                status_code=409,
-                detail=f"It can learn at most {take_the_lead.ALLOWED_MAX} things. Remove one in Settings first.",
-            )
-    learning = allowing or _learns_on_approve(payload, grant, proven=lambda: (
-        _approver_is_principal(request) and _provably_principal(request)
-    ))
+    # Approve allows the kind only when the card said so (``allow``, sent by
+    # a card that showed "Approving lets me do this on my own…"), and only
+    # with room on the list: a list that filled since the card was drawn
+    # does the step once, as a card without that line does.
+    learning = allowing and _room_for(grant)
     return await _run_lead(
         instance, payload, resolver, by_principal=_approver_is_principal(request), changed=changed,
         grant=grant if learning else None,
     )
 
 
-def _learns_on_approve(
-    payload: dict[str, Any], grant: dict[str, Any] | None, *, proven: Callable[[], bool],
-) -> bool:
-    """Whether a plain Approve on this card also allows its kind of step from
-    now on. In training makes a new kind of step a card once: the owner's OK
-    on that card is the OK for the kind (as ``_keep_app_allowed`` does for a
-    connected app's step), so the next one goes by the level. Only an In
-    training card with a grant, approved by the owner as the allow tick
-    needs; with no room left on the list it is done once and not learned,
-    as before. Never refuses: the step itself goes either way."""
+def _room_for(grant: dict[str, Any] | None) -> bool:
+    """Whether the allowed list has room for ``grant``'s kind. Never raises."""
     from openexecutive.orchestrator import take_the_lead
 
-    if grant is None or payload.get("kind") != take_the_lead.TRAINING:
-        return False
     try:
-        return proven() and take_the_lead.room_for(str(grant.get("key")))
+        return grant is not None and take_the_lead.room_for(str(grant.get("key")))
     except Exception:
         return False
 
@@ -1776,19 +1762,11 @@ async def resolve_in_chat(
                 raise HTTPException(status_code=422, detail="This one can't be allowed from its card.")
             if principal is None or not is_principal or caller_refusal(tap, normalize_email(principal.email or "")) is not None:
                 raise HTTPException(status_code=403, detail="Only the account owner can allow this.")
-            if not take_the_lead.room_for(str(grant.get("key"))):
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"It can learn at most {take_the_lead.ALLOWED_MAX} things. Remove one in Settings first.",
-                )
         # As the chat card showed it: the step with what was said on it.
         payload, changed = _with_edits(payload, _said_input(payload) if edits is None else edits or None)
-        # A plain tap teaches only on the owner's own card, which is what
-        # that card says (``channel_cards._learns_line``).
-        learning = allow or _learns_on_approve(payload, grant, proven=lambda: (
-            principal is not None and is_principal and person.id == instance.approver_person_id
-            and caller_refusal(tap, normalize_email(principal.email or "")) is None
-        ))
+        # The tap teaches only from a card that said so: its Approve carries
+        # ALLOW (``channel_cards.card_options``), and the list still has room.
+        learning = allow and _room_for(grant)
         return await _run_lead(
             instance, payload, person.id, by_principal=is_principal, changed=changed,
             grant=grant if learning else None,

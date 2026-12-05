@@ -1522,19 +1522,25 @@ def test_allowing_needs_a_provable_owner(client: TestClient, owner: Any, monkeyp
     assert response.status_code == 403 and done == [] and ttl.list_allowed() == []
 
 
-def test_a_plain_approve_allows_its_kind_from_then_on(
+def test_an_approve_from_a_card_that_says_so_allows_its_kind(
     client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # In training makes a new kind of step a card once: the owner's Approve
-    # on it is the OK for the kind, with no extra tick.
+    # on a card that says it allows the kind (``allow``, sent by the card
+    # that showed the line) is the OK for the kind, with no extra tick. A
+    # plain Approve, from a card that didn't say so, only does the step.
     _carry_out_into([], monkeypatch)
     sam = _teammate()
     _training()
-    decision_id = ttl.hold("message_person", {"person_id": sam, "text": "Note"},
-                           ttl.Hit(ttl.TRAINING, "it's in training"), source="reflection", mcp=False)
-    assert client.post(f"/decisions/{decision_id}/approve", json={}).status_code == 200
+    plain = ttl.hold("message_person", {"person_id": sam, "text": "Note"},
+                     ttl.Hit(ttl.TRAINING, "it's in training"), source="reflection", mcp=False)
+    assert client.post(f"/decisions/{plain}/approve", json={}).status_code == 200
+    assert client.get("/take-the-lead").json()["learned"] == []
+    says = ttl.hold("message_person", {"person_id": sam, "text": "Note 2"},
+                    ttl.Hit(ttl.TRAINING, "it's in training"), source="reflection", mcp=False)
+    assert client.post(f"/decisions/{says}/approve", json={"edits": {"allow": True}}).status_code == 200
     body = client.get("/take-the-lead").json()
-    assert [a["label"] for a in body["learned"]] == ["Send messages and emails"] and body["suggested"] == []
+    assert [a["label"] for a in body["learned"]] == ["Send messages and emails"]
     key, _label = ttl.allowance("message_person", {"person_id": sam, "text": "Another"}, mcp=False)
     assert ttl.find_allowed(key) is not None
 
@@ -1693,17 +1699,19 @@ def test_a_card_for_several_calls_is_not_changed_before_approving(
     assert response.status_code == 422 and done == []
 
 
-def test_a_full_list_refuses_the_allow_before_acting(
+def test_a_list_that_filled_since_the_card_does_the_step_once(
     client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # The card said its Approve teaches, then the list filled: the step is
+    # done, once, and nothing more is learned.
     done: list[dict[str, Any]] = []
     _carry_out_into(done, monkeypatch)
     monkeypatch.setattr(ttl, "ALLOWED_MAX", 1)
     ttl.allow("take_the_lead|workflow|x", "Start the x workflow", created_by="t")
     decision_id, _ = _training_card(owner)
     response = client.post(f"/decisions/{decision_id}/approve", json={"edits": {"allow": True}})
-    assert response.status_code == 409 and done == []
-    assert ledger.get_decision_instance(decision_id).status == ledger.STATUS_PROPOSED  # type: ignore[union-attr]
+    assert response.status_code == 200 and len(done) == 1
+    assert [a.label for a in ttl.list_allowed()] == ["Start the x workflow"]
 
 
 def test_the_learned_note_keeps_wording_only_and_stays_short() -> None:
@@ -1755,12 +1763,12 @@ def test_a_removed_one_asks_once_again(
                                ttl.Hit(ttl.TRAINING, "it's in training"), source="reflection", mcp=False)
         assert client.post(f"/decisions/{decision_id}/approve", json={"edits": edits}).status_code == 200
 
-    approve(0)
+    approve(0, allow=True)
     [learned] = client.get("/take-the-lead").json()["learned"]
     body = client.delete(f"/take-the-lead/learned/{learned['id']}").json()
     assert body["learned"] == [] and body["suggested"] == []
     # Removed, the next one is a card again; its Approve allows it afresh.
-    approve(1)
+    approve(1, allow=True)
     [again] = client.get("/take-the-lead").json()["learned"]
     assert again["uses"] == 0 and again["example"] == {}
 
