@@ -102,7 +102,13 @@ test("nothing is crossed out in a link with a title", () => {
   assert.equal(changesMarkdown('[the 3 pm slot](https://x "Book it")', after), after);
 });
 
-test("a sign or a unit's case changed is a fact", () => {
+test("a sign changed is a fact", () => {
   assert.equal(changesMarkdown("The balance is -$200 now.", "The balance is $200 now."), "The balance is ~~-$200~~ $200 now.");
   assert.equal(changesMarkdown("Growth was -5% this year.", "Growth was +5% this year."), "Growth was ~~-5%~~ +5% this year.");
+});
+
+test("the same fact written another way is not crossed out", () => {
+  assert.equal(changesMarkdown("Meet at 3PM on Dec 14.", "Meet at 3pm on December 14."), "Meet at 3pm on December 14.");
+  assert.equal(changesMarkdown("Revenue was $5K last Q3.", "Revenue was $5k last q3."), "Revenue was $5k last q3.");
+  assert.equal(changesMarkdown("Meet at 3PM today.", "Meet at 3 pm today."), "Meet at 3 pm today.");
 });

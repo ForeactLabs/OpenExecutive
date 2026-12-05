@@ -23,6 +23,8 @@ interface Word {
   key: string;
   // Code or a link: never marked, never split.
   whole: boolean;
+  // A date, time, number or amount.
+  fact: boolean;
 }
 
 type Kind = "same" | "del" | "ins";
@@ -39,15 +41,19 @@ const DAYS = "mon|monday|tue|tues|tuesday|wednesday|thu|thur|thurs|thursday|fri|
 const FACT_WORD = new RegExp(`^(?:${MONTHS}|${DAYS})$`);
 
 function keyOf(word: string): string {
-  // A sign before a number stays (-$200 is not $200), and a number's unit
-  // keeps its case ($1.5M is not $1.5m).
-  const key = word.replace(/^(?:(?![-+\u2212][\d$€£])[^\p{L}\p{N}$€£])+/u, "").replace(/[^\p{L}\p{N}%]+$/u, "");
-  return /\d/.test(key) ? key : key.toLowerCase();
+  // A sign before a number stays (-$200 is not $200); case goes (3PM is
+  // 3pm), and a month or day is its short name (December is Dec).
+  const key = word
+    .toLowerCase()
+    .replace(/^(?:(?![-+\u2212][\d$€£])[^\p{L}\p{N}$€£])+/u, "")
+    .replace(/[^\p{L}\p{N}%]+$/u, "");
+  return FACT_WORD.test(key) && key.length > 3 && !/^(today|tomorrow|yesterday|tonight|noon|midnight)$/.test(key) ? key.slice(0, 3) : key;
 }
 
 /** A date, time, number or amount. */
-function isFact(key: string): boolean {
-  return /\d/.test(key) || FACT_WORD.test(key);
+function isFact(word: string): boolean {
+  const plain = word.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+  return /\d/.test(plain) || FACT_WORD.test(plain);
 }
 
 /** Where code and links sit: a word in one is never marked. */
@@ -102,7 +108,8 @@ function words(text: string): Word[] {
     const whole = kept.some(([a, b]) => from < b && last > a) || /:\/\/|^<?www\.|^<?mailto:|@/i.test(word);
     // A list item's number at the start of a line is not a fact.
     const listNumber = /^\d+[.)]$/.test(word) && (out.length === 0 || space.includes("\n"));
-    out.push({ space, word, key: whole ? word : listNumber ? `#${word}` : keyOf(word), whole: whole || listNumber });
+    const key = whole ? word : listNumber ? `#${word}` : keyOf(word);
+    out.push({ space, word, key, whole: whole || listNumber, fact: !whole && !listNumber && isFact(word) });
   }
   return out;
 }
@@ -149,7 +156,10 @@ function factSwap(old: Word[], now: Word[]): boolean {
   if (old.length > MAX_SWAP_WORDS || now.length > MAX_SWAP_WORDS) return false;
   if ([...old, ...now].some((x) => x.whole || !x.key)) return false;
   if (old.slice(1).some((x) => x.space.includes("\n"))) return false;
-  return old.some((x) => isFact(x.key)) && now.some((x) => isFact(x.key));
+  // The same fact written another way (3PM and 3 pm): not a change.
+  const plain = (ws: Word[]) => ws.map((x) => x.key).join("").replace(/[^\p{L}\p{N}%$€£+\-\u2212]/gu, "");
+  if (plain(old) === plain(now)) return false;
+  return old.some((x) => x.fact) && now.some((x) => x.fact);
 }
 
 /** The old fact as plain words, ready to cross out. */
