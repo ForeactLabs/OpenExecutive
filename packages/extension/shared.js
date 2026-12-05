@@ -462,5 +462,120 @@
     return t.length <= 40 && OTHER_ACCOUNT.test(t);
   }
 
-  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, composedParent, composedContains, shadowOf, deepFind, deepActive, sameSite, matchSignInFields, signInStep, signInAnchor, pickSignInFields, pastSignIn, accountChooserPage, accountRow, otherAccountLabel, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, PROTOCOL };
+  // ---- Setting a slider, a date, a time or a number in one step ----
+  //
+  // A picker that moves 15 minutes per press took one step per press, and
+  // the Executive guessed how many (Rufus, 12-05, a booking site's dinner
+  // time slider). These turn the value it wants ("5:00 PM", "Dec 9") into
+  // what the field itself takes.
+
+  const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+  const pad = (n) => String(n).padStart(2, "0");
+
+  /** A time of day as minutes past midnight ("5 pm", "5:30 PM", "17:00", "noon"), or null. */
+  function minutesOfDay(text) {
+    const t = String(text || "").trim().toLowerCase().replace(/\./g, "");
+    if (t === "noon" || t === "midday") return 12 * 60;
+    if (t === "midnight") return 0;
+    const m = t.match(/^(\d{1,2})(?::(\d{2}))?(?::\d{2})?\s*(am|pm|a|p)?$/);
+    if (!m) return null;
+    let h = Number(m[1]);
+    const min = m[2] ? Number(m[2]) : 0;
+    if (min > 59) return null;
+    if (m[3]) {
+      if (h < 1 || h > 12) return null;
+      h = (h % 12) + (m[3].startsWith("p") ? 12 : 0);
+    } else if (!m[2] || h > 24) {
+      return null;
+    }
+    return h === 24 && min === 0 ? 24 * 60 : h < 24 ? h * 60 + min : null;
+  }
+
+  /** A date as [year, month 1-12, day] ("2026-12-09", "12/9/2026", "Wednesday, December 9, 2026", "Dec 9"), or null. */
+  function dateParts(text, thisYear) {
+    const t = String(text || "").trim().toLowerCase().replace(/,/g, " ").replace(/(\d)(st|nd|rd|th)\b/g, "$1");
+    let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    let y, mo, d;
+    if (m) [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    else if ((m = t.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?$/))) {
+      [mo, d, y] = [Number(m[1]), Number(m[2]), m[3] ? Number(m[3]) : thisYear];
+      if (y < 100) y += 2000;
+    } else {
+      const words = t.split(/\s+/).filter(Boolean);
+      const mi = words.findIndex((w) => MONTHS.includes(w.slice(0, 3)) && /^[a-z]+$/.test(w));
+      if (mi < 0) return null;
+      mo = MONTHS.indexOf(words[mi].slice(0, 3)) + 1;
+      const nums = words.filter((w) => /^\d+$/.test(w)).map(Number);
+      d = nums.find((n) => n >= 1 && n <= 31);
+      y = nums.find((n) => n >= 1000) || thisYear;
+      if (!d) return null;
+    }
+    if (!(y >= 1000 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31)) return null;
+    return [y, mo, d];
+  }
+
+  /**
+   * The value to put in a plain field of this type for `wanted`, or null.
+   * `range` and `number` take a number; a time of day is turned into hours
+   * when the field runs over a day's hours (a time slider from 6 to 24).
+   */
+  function fieldValue(type, wanted, { min = null, max = null, year = new Date().getFullYear() } = {}) {
+    const w = String(wanted || "").trim();
+    if (!w) return null;
+    if (type === "range" || type === "number") {
+      if (/^-?\d+(\.\d+)?$/.test(w)) return w;
+      const mins = minutesOfDay(w);
+      const lo = min == null || min === "" ? null : Number(min);
+      const hi = max == null || max === "" ? null : Number(max);
+      if (mins != null && lo != null && hi != null && lo >= 0 && hi <= 24 && hi > lo) return String(mins / 60);
+      return null;
+    }
+    if (type === "time") {
+      const mins = minutesOfDay(w);
+      return mins == null || mins >= 24 * 60 ? null : `${pad(Math.floor(mins / 60))}:${pad(mins % 60)}`;
+    }
+    if (type === "date" || type === "month") {
+      const p = dateParts(w, year);
+      if (!p) {
+        const mm = type === "month" && w.match(/^(\d{4})-(\d{1,2})$/);
+        return mm ? `${mm[1]}-${pad(mm[2])}` : null;
+      }
+      return type === "date" ? `${p[0]}-${pad(p[1])}-${pad(p[2])}` : `${p[0]}-${pad(p[1])}`;
+    }
+    if (type === "datetime-local") {
+      const at = w.match(/^(.*?)(?:\s+at\s+|\s+|T)(\d{1,2}(?::\d{2})?\s*(?:am|pm|a|p)?)$/i);
+      if (!at) return null;
+      const day = fieldValue("date", at[1], { year });
+      const time = fieldValue("time", at[2]);
+      return day && time ? `${day}T${time}` : null;
+    }
+    return null;
+  }
+
+  /**
+   * Which way a slider must move to read `wanted`, from what it reads now:
+   * 1 (up), -1 (down), 0 (there), or null when they can't be compared.
+   * `now` is its number and its text ("17", "5:00 PM").
+   */
+  function stepToward(now, wanted) {
+    const w = String(wanted || "").trim();
+    const text = String(now.text || "").trim();
+    if (text && text.toLowerCase().replace(/\s+/g, " ") === w.toLowerCase().replace(/\s+/g, " ")) return 0;
+    const wn = /^-?\d+(\.\d+)?$/.test(w) ? Number(w) : null;
+    const nn = now.number == null || now.number === "" ? null : Number(now.number);
+    if (wn != null && nn != null && Number.isFinite(nn)) return Math.sign(wn - nn);
+    const wm = minutesOfDay(w);
+    const tm = minutesOfDay(text);
+    if (wm != null && tm != null) return Math.sign(wm - tm);
+    const wd = dateParts(w, 2000);
+    const td = dateParts(text, 2000);
+    if (wd && td) {
+      const a = wd[0] * 400 + wd[1] * 32 + wd[2];
+      const b = td[0] * 400 + td[1] * 32 + td[2];
+      return Math.sign(a - b);
+    }
+    return null;
+  }
+
+  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, composedParent, composedContains, shadowOf, deepFind, deepActive, sameSite, matchSignInFields, signInStep, signInAnchor, pickSignInFields, pastSignIn, accountChooserPage, accountRow, otherAccountLabel, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, minutesOfDay, dateParts, fieldValue, stepToward, PROTOCOL };
 })(globalThis);

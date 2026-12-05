@@ -1030,7 +1030,9 @@ def render_skill(skill: dict[str, Any]) -> str:
     if isinstance(route, dict) and route.get("start"):
         clicks = " → ".join(str(c) for c in route.get("clicks") or [])
         parts.append(f"On the website, from last time: start at {route['start']}"
-                     + (f", then click {clicks}" if clicks else "") + ".")
+                     + (f", then click {clicks}" if clicks else "") + "."
+                     + (" A \"Set ...\" step is a slider, date or time field: set it to this request's "
+                        "value in one step (browser_select)." if any(str(c).startswith("Set ") for c in route.get("clicks") or []) else ""))
         if route.get("sign_in"):
             parts.append("The site asks them to sign in: hand that over to them (browser_hand_over).")
         parts.append("Go straight to that address and check the page has what this expects. If it doesn't, "

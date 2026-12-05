@@ -299,6 +299,18 @@
       const list = Array.from(el.options).slice(0, 12).map((o) => o.text.trim());
       parts.push(`options=${JSON.stringify(list)}${el.options.length > 12 ? "…" : ""}`);
     }
+    if (tag === "input" && (type === "range" || type === "number")) {
+      // Its range, so the value to set it to is clear (a time slider from 6 to 24 is in hours).
+      for (const k of ["min", "max", "step"]) if (el.getAttribute(k)) parts.push(`${k}=${JSON.stringify(OE.squeeze(el.getAttribute(k), 20))}`);
+    }
+    if (role === "slider" || role === "spinbutton") {
+      const reads = el.getAttribute("aria-valuetext") || el.getAttribute("aria-valuenow");
+      if (reads) parts.push(`reads=${JSON.stringify(OE.squeeze(reads, 40))}`);
+      for (const k of ["min", "max"]) {
+        const v = el.getAttribute(`aria-value${k}`);
+        if (v) parts.push(`${k}=${JSON.stringify(OE.squeeze(v, 20))}`);
+      }
+    }
     if (type === "checkbox" || type === "radio" || role === "checkbox" || role === "switch") {
       parts.push(el.checked || el.getAttribute("aria-checked") === "true" ? "checked" : "not checked");
     }
@@ -310,7 +322,8 @@
   const INTERACTIVE = [
     "a[href]", "button", "input:not([type=hidden])", "select", "textarea", "summary",
     "[role=button]", "[role=link]", "[role=checkbox]", "[role=radio]", "[role=tab]", "[role=menuitem]",
-    "[role=option]", "[role=combobox]", "[role=switch]", "[role=textbox]", "[contenteditable='']",
+    "[role=option]", "[role=combobox]", "[role=switch]", "[role=textbox]", "[role=slider]", "[role=spinbutton]",
+    "[contenteditable='']",
     "[contenteditable='true']",
   ].join(",");
   const MAX_ELEMENTS = 300;
@@ -673,10 +686,18 @@
         all[(i + 1) % Math.max(1, all.length)]?.focus();
         return { now: { ok: true, done: true } };
       }
+      const arrow = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[args.key];
+      if (arrow && nativeStepper(el)) {
+        // A key the page script sends never moves a plain slider or number
+        // box by itself (only a person's does), so step it as the key would.
+        stepNative(el, arrow);
+        return { now: { ok: true, done: true, reads: readingOf(el) } };
+      }
       const opts = { key: args.key, code: args.key, bubbles: true, cancelable: true, composed: true };
       el.dispatchEvent(new KeyboardEvent("keydown", opts));
       el.dispatchEvent(new KeyboardEvent("keyup", opts));
-      return { now: { ok: true, done: true } };
+      const reads = readingOf(el);
+      return { now: reads ? { ok: true, done: true, reads } : { ok: true, done: true } };
     }
     if (action === "click_at") {
       const at = elementAt(args.cx, args.cy);
@@ -719,9 +740,7 @@
       return { now: { ok: true, done: true } };
     }
     if (action === "select") {
-      if (el.tagName !== "SELECT") {
-        return { now: { ok: false, error: "That isn't a plain dropdown. Click it, look, then click the option." } };
-      }
+      if (el.tagName !== "SELECT") return setControl(el, String(args.option || ""));
       const i = OE.pickOption(Array.from(el.options).map((o) => o.text), args.option);
       if (i < 0) return { now: { ok: false, error: "No option with that text. Look at its options again." } };
       el.selectedIndex = i;
@@ -730,6 +749,109 @@
       return { now: { ok: true, done: true, picked: el.options[i].text.trim() } };
     }
     return { now: { ok: false, error: "Unknown step." } };
+  }
+
+  // ---- Setting a slider, a date, a time or a number in one step ----
+
+  const NATIVE_SET = ["range", "number", "date", "time", "datetime-local", "month"];
+  // The most presses a custom slider gets to reach its value: a whole day in
+  // 5-minute steps.
+  const MAX_PRESSES = 300;
+
+  function nativeStepper(el) {
+    return el.tagName === "INPUT" && ["range", "number"].includes((el.getAttribute("type") || "").toLowerCase());
+  }
+
+  function stepNative(el, by) {
+    try {
+      if (by > 0) el.stepUp();
+      else el.stepDown();
+    } catch {
+      return;
+    }
+    el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  // What a slider, a number box or a date field reads now ("17", "5:00 PM"), or "".
+  function readingOf(el) {
+    if (!el || el === document.body) return "";
+    const text = el.getAttribute("aria-valuetext");
+    if (text) return OE.squeeze(text, 60);
+    if (el.tagName === "INPUT" && NATIVE_SET.includes((el.getAttribute("type") || "").toLowerCase())) return OE.squeeze(el.value, 60);
+    const now = el.getAttribute("aria-valuenow");
+    return now ? OE.squeeze(now, 60) : "";
+  }
+
+  const settle = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 40)));
+
+  // Puts a slider, a number box or a date or time field at `wanted` in one
+  // step: a plain field takes the value; a custom slider is pressed toward
+  // it until it reads it. Says what it reads after.
+  async function setControl(el, wanted) {
+    const tag = el.tagName;
+    const type = (el.getAttribute("type") || "").toLowerCase();
+    const role = el.getAttribute("role");
+    if (OE.sensitiveField(attrs(el))) {
+      return { now: { ok: false, error: "That's a password, card or similar field. Ask them to fill it in themselves." } };
+    }
+    if (el.disabled || el.getAttribute("aria-disabled") === "true") {
+      return { now: { ok: false, error: "That field is turned off on the page right now. Look again." } };
+    }
+    if (tag === "INPUT" && NATIVE_SET.includes(type)) {
+      const value = OE.fieldValue(type, wanted, { min: el.getAttribute("min"), max: el.getAttribute("max") });
+      if (value == null) {
+        const range = el.getAttribute("min") && el.getAttribute("max") ? ` from ${el.getAttribute("min")} to ${el.getAttribute("max")}` : "";
+        return { now: { ok: false, error: `That ${type} field can't take ${JSON.stringify(OE.squeeze(wanted, 40))}. Give it a value it shows${range}.` } };
+      }
+      el.scrollIntoView({ block: "center" });
+      el.focus();
+      setValue(el, value);
+      await settle();
+      if (el.value !== value && type !== "range") {
+        return { now: { ok: false, error: `It didn't take ${JSON.stringify(value)}; it reads ${JSON.stringify(el.value)}. Look again.` } };
+      }
+      // A slider snaps to its nearest step; say where it landed.
+      return { now: { ok: true, done: true, reads: readingOf(el) || el.value } };
+    }
+    if (role === "slider" || role === "spinbutton" || el.hasAttribute("aria-valuenow")) {
+      el.scrollIntoView({ block: "center" });
+      el.focus();
+      const min = el.getAttribute("aria-valuemin");
+      const max = el.getAttribute("aria-valuemax");
+      // A slider with only a number (6 to 24) given a time: its hours.
+      const asNumber = el.getAttribute("aria-valuetext") ? null : OE.fieldValue("range", wanted, { min, max });
+      const target = asNumber ?? wanted;
+      let last = null;
+      for (let i = 0; i <= MAX_PRESSES; i += 1) {
+        const now = { number: el.getAttribute("aria-valuenow"), text: el.getAttribute("aria-valuetext") || "" };
+        const way = OE.stepToward(now, target);
+        const reads = readingOf(el);
+        if (way === 0) return { now: { ok: true, done: true, reads, presses: i } };
+        if (way == null) {
+          return { now: { ok: false, error: `It reads ${JSON.stringify(reads)}, which can't be compared with ${JSON.stringify(OE.squeeze(wanted, 40))}. Give a value like the one it reads.` } };
+        }
+        if (last != null && way !== last) {
+          // Stepped past it: the nearest it goes.
+          return { now: { ok: true, done: true, reads, presses: i, note: "It doesn't stop exactly there; this is the nearest step." } };
+        }
+        if (i === MAX_PRESSES) break;
+        const before = `${now.number}|${now.text}`;
+        const key = way > 0 ? "ArrowRight" : "ArrowLeft";
+        const opts = { key, code: key, bubbles: true, cancelable: true, composed: true };
+        el.dispatchEvent(new KeyboardEvent("keydown", opts));
+        el.dispatchEvent(new KeyboardEvent("keyup", opts));
+        await settle();
+        if (`${el.getAttribute("aria-valuenow")}|${el.getAttribute("aria-valuetext") || ""}` === before) {
+          return { now: { ok: false, error: `It doesn't move with keys; it still reads ${JSON.stringify(reads)}. Drag or click on it instead (browser_click_at).` } };
+        }
+        last = way;
+      }
+      return { now: { ok: false, error: `It reads ${JSON.stringify(readingOf(el))} after ${MAX_PRESSES} steps. Look again.` } };
+    }
+    return {
+      now: { ok: false, error: "That isn't a dropdown, slider, number, date or time field. Click it, look, then click the option." },
+    };
   }
 
   // ---- Pointing something out ----
@@ -1059,7 +1181,7 @@
         }
       }
       try {
-        return act(msg);
+        return await act(msg);
       } catch (e) {
         return { now: { ok: false, error: `That didn't work on this page (${String(e && e.message ? e.message : e).slice(0, 120)}).` } };
       }

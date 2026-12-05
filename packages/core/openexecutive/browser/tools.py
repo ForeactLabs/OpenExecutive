@@ -169,15 +169,27 @@ TOOLS: dict[str, dict[str, Any]] = {
         },
     },
     "browser_select": {
-        "description": "Pick an option in a dropdown (a select field) by its visible text." + _LOOKING_FIRST,
+        "description": (
+            "Pick an option in a dropdown (a select field) by its visible text, or set a slider, a number, "
+            "date or time field to a value in one step (\"5:00 PM\", \"17\", \"December 9, 2026\"): never "
+            "press arrow keys or click over and over to move one. It answers what the field reads after "
+            "(reads), so you don't need to look again to check it. A slider given a time whose range is a "
+            "day's hours (min 6, max 24) is set to those hours." + _LOOKING_FIRST
+        ),
         "input_schema": {
             "type": "object",
-            "properties": {"ref": _REF, "option": {"type": "string", "description": "The option's text."}},
+            "properties": {
+                "ref": _REF,
+                "option": {"type": "string", "description": "The option's text, or the value to set."},
+            },
             "required": ["ref", "option"],
         },
     },
     "browser_key": {
-        "description": "Press a key on the page: Enter, Escape, Tab, Backspace, or an arrow key.",
+        "description": (
+            "Press a key on the page: Enter, Escape, Tab, Backspace, or an arrow key. To move a slider or "
+            "picker to a value, use browser_select instead of pressing keys."
+        ),
         "input_schema": {
             "type": "object",
             "properties": {
@@ -316,7 +328,7 @@ LABELS = {
     "browser_click": "Clicking…",
     "browser_click_at": "Clicking…",
     "browser_type": "Typing…",
-    "browser_select": "Picking an option…",
+    "browser_select": "Picking a value…",
     "browser_key": "Pressing a key…",
     "browser_scroll": "Scrolling…",
     "browser_navigate": "Opening the page…",
@@ -733,7 +745,7 @@ def _what(name: str, given: dict[str, Any], result: dict[str, Any] | None = None
         "browser_click": f"Click{thing or ' something'}",
         "browser_click_at": "Click a point on the page",
         "browser_type": f"Type {json.dumps(str(given.get('text') or '')[:80])} into{thing or ' a field'}",
-        "browser_select": f"Pick {json.dumps(str(given.get('option') or '')[:80])} in{thing or ' a list'}",
+        "browser_select": f"Set{thing or ' a field'} to {json.dumps(str(given.get('option') or '')[:80])}",
         "browser_key": f"Press {given.get('key') or 'a key'}",
     }
     return verbs.get(name, "Use your browser") + where

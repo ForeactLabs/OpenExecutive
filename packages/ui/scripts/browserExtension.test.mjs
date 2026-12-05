@@ -1725,3 +1725,40 @@ test("a Choose an account page counts as a sign-in step, so leaving it for the s
   assert.equal(OE.pastSignIn(start, "https://accounts.google.com/v3/signin/challenge/pwd", true), false);
   assert.equal(OE.pastSignIn(start, "https://shop.example.com/account", false), true);
 });
+
+test("a time, a date or a number is turned into what a plain field takes", () => {
+  assert.equal(OE.minutesOfDay("5:00 PM"), 17 * 60);
+  assert.equal(OE.minutesOfDay("5 pm"), 17 * 60);
+  assert.equal(OE.minutesOfDay("12:30 a.m."), 30);
+  assert.equal(OE.minutesOfDay("17:15"), 17 * 60 + 15);
+  assert.equal(OE.minutesOfDay("noon"), 12 * 60);
+  assert.equal(OE.minutesOfDay("17"), null);
+  assert.equal(OE.minutesOfDay("13 pm"), null);
+  // A time slider that runs over a day's hours (6 to 24) takes hours.
+  assert.equal(OE.fieldValue("range", "5:00 PM", { min: "6", max: "24" }), "17");
+  assert.equal(OE.fieldValue("range", "5:30 PM", { min: "6", max: "24" }), "17.5");
+  assert.equal(OE.fieldValue("range", "17", { min: "6", max: "24" }), "17");
+  // Not a day's hours: a time means nothing to it.
+  assert.equal(OE.fieldValue("range", "5:00 PM", { min: "0", max: "100" }), null);
+  assert.equal(OE.fieldValue("number", "six", {}), null);
+  assert.equal(OE.fieldValue("time", "5:00 PM"), "17:00");
+  assert.equal(OE.fieldValue("date", "Wednesday, December 9, 2026"), "2026-12-09");
+  assert.equal(OE.fieldValue("date", "Dec 9th", { year: 2026 }), "2026-12-09");
+  assert.equal(OE.fieldValue("date", "12/9/2026"), "2026-12-09");
+  assert.equal(OE.fieldValue("date", "2026-12-09"), "2026-12-09");
+  assert.equal(OE.fieldValue("month", "December 2026"), null);
+  assert.equal(OE.fieldValue("month", "2026-12"), "2026-12");
+  assert.equal(OE.fieldValue("datetime-local", "December 9, 2026 at 5:30 PM"), "2026-12-09T17:30");
+  assert.equal(OE.fieldValue("date", "next week"), null);
+});
+
+test("a custom slider is moved the right way until it reads the value", () => {
+  assert.equal(OE.stepToward({ number: "6", text: "6:00 AM" }, "5:00 PM"), 1);
+  assert.equal(OE.stepToward({ number: "20", text: "8:00 PM" }, "5:00 PM"), -1);
+  assert.equal(OE.stepToward({ number: "17", text: "5:00 PM" }, "5:00 pm"), 0);
+  assert.equal(OE.stepToward({ number: "3", text: "" }, "6"), 1);
+  assert.equal(OE.stepToward({ number: "6", text: "" }, "6"), 0);
+  assert.equal(OE.stepToward({ number: null, text: "Dec 9, 2026" }, "December 12, 2026"), 1);
+  // Nothing to compare: it says so rather than guessing a way.
+  assert.equal(OE.stepToward({ number: null, text: "Medium" }, "Large"), null);
+});
