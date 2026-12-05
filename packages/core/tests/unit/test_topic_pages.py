@@ -751,3 +751,181 @@ def test_dont_remember_this_drops_only_that_persons_pages_from_a_shared_chat(db:
     assert page is not None and page["stands"] == "Packing" and len(page["known"]) == 1
     topics.forget_session("shared")
     assert topics.get_page(theirs, person_id=2) is None
+
+
+def test_one_line_from_mail_hides_only_that_line(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
+    me = roster.principal
+    topics.save_update(me, title="You", kind="you", known=[
+        {"text": "Home: 12 Oak Lane", "source": topic_pass.SAID, "at": AT, "from_outside": False}], session_id="a")
+    topics.save_update(me, title="You", kind="you", private=True, session_id="mail", known=[
+        {"text": "Flight: BA 117 on 2026-12-20", "source": topic_pass.FROM_STEP, "at": AT, "from_outside": False}])
+    [page] = topics.list_pages(me)
+    assert page["private"] is True and page["name_private"] is False
+    # Still listed by title, and the rest of it shown where mail can't be.
+    assert "- You" in topics.index_block(me, _web(me))
+    shared = topics.shared_part(page)
+    assert shared is not None and [x["text"] for x in shared["known"]] == ["Home: 12 Oak Lane"]
+    person = SimpleNamespace(id=me, full_name="Olivia Owner", kind="team")
+    _, provider = _run_pass(monkeypatch, person, [_turn("hi", "hi")], {"pages": []})
+    seen = provider.calls[0]["messages"][0]["content"]
+    assert "12 Oak Lane" in seen and "BA 117" not in seen
+    _, provider = _run_pass(monkeypatch, person, [_turn("hi", "hi")], {"pages": []}, mail=True)
+    assert "BA 117" in provider.calls[0]["messages"][0]["content"]
+
+
+def test_a_page_named_from_mail_is_still_held_back_whole(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    topics.save_update(me, title="Biopsy results", kind="errand", private=True, session_id="mail",
+                       stands="Waiting on the lab")
+    topics.save_update(me, title="Biopsy results", kind="errand", session_id="plain", known=[
+        {"text": "Lab: Northside", "source": topic_pass.SAID, "at": AT, "from_outside": False}])
+    [page] = topics.list_pages(me)
+    assert page["name_private"] is True and topics.shared_part(page) is None
+    assert topics.index_block(me, _web(me)) == ""
+
+
+def test_a_page_with_only_mail_lines_has_no_shared_part(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", private=True, session_id="mail", known=[
+        {"text": "Flight: BA 117", "source": topic_pass.FROM_STEP, "at": AT, "from_outside": False}])
+    [page] = topics.list_pages(1)
+    assert topics.shared_part(page) is None
+
+
+def _you_with_a_mail_line(me: int) -> None:
+    topics.save_update(me, title="You", kind="you", session_id="a", known=[
+        {"text": "Home: 12 Oak Lane", "source": topic_pass.SAID, "at": AT, "from_outside": False}])
+    topics.save_update(me, title="You", kind="you", private=True, session_id="mail", known=[
+        {"text": "Biopsy at Northside: 2026-12-20", "source": topic_pass.FROM_STEP, "at": AT,
+         "from_outside": False}])
+
+
+def test_recall_without_notes_shows_a_page_without_its_mail_lines(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    _you_with_a_mail_line(me)
+    session = _web(me, session_id="plain")
+    result = _recall(session, query="Oak Lane")["result"]
+    # Shown in part, it isn't also counted as held back.
+    assert "12 Oak Lane" in result and "Northside" not in result and "notes: true" not in result
+    pinned = dsettings.turn_delegation(session)
+    assert pinned is not None and not pinned.read_mail
+    # When what was held back bears on the question, they hear there is more.
+    assert "notes: true" in _recall(_web(me, session_id="more"), query="Oak Lane biopsy")["result"]
+    # Matched only by what came from mail, the page isn't brought in at all.
+    assert "12 Oak Lane" not in _recall(_web(me, session_id="other"), query="biopsy Northside")["result"]
+
+
+def test_recall_that_cant_keep_the_turn_theirs_shows_only_the_shared_part(
+        roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import history_tools
+
+    me = roster.principal
+    _you_with_a_mail_line(me)
+    monkeypatch.setattr(history_tools, "_keep_private", lambda session, person: False)
+    result = _recall(_web(me), query="Oak Lane", notes=True)["result"]
+    assert "12 Oak Lane" in result and "Northside" not in result
+    assert "couldn't be kept private" in result
+
+
+def test_a_line_said_openly_is_no_longer_private(db: Any) -> None:
+    flight = {"text": "Flight: BA 117", "source": topic_pass.FROM_STEP, "at": AT, "from_outside": False}
+    topics.save_update(1, title="You", kind="you", private=True, session_id="mail", known=[flight])
+    topics.save_update(1, title="You", kind="you", session_id="plain", known=[dict(flight, source=topic_pass.SAID)])
+    [page] = topics.list_pages(1)
+    assert [(x["text"], x["private"]) for x in page["known"]] == [("Flight: BA 117", False)]
+    assert page["private"] is False
+    # Forgetting the chat that said it openly makes it private again.
+    topics.forget_session("plain")
+    [page] = topics.list_pages(1)
+    assert [(x["text"], x["private"]) for x in page["known"]] == [("Flight: BA 117", True)]
+
+
+def test_removing_a_line_said_openly_takes_its_mail_copy_too(db: Any) -> None:
+    flight = {"text": "Flight: BA 117", "source": topic_pass.FROM_STEP, "at": AT, "from_outside": False}
+    topics.save_update(1, title="You", kind="you", private=True, session_id="mail", known=[flight])
+    topics.save_update(1, title="You", kind="you", session_id="plain", known=[flight])
+    [page] = topics.list_pages(1)
+    assert topics.remove_line(page["known"][0]["id"], person_id=1)
+    assert topics.list_pages(1) == [] or topics.list_pages(1)[0]["known"] == []
+
+
+def test_a_shared_part_is_dated_by_what_is_left(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", session_id="a", known=[
+        {"text": "Home: 12 Oak Lane", "source": topic_pass.SAID, "at": "2026-11-01T09:00:00", "from_outside": False}])
+    topics.save_update(1, title="You", kind="you", private=True, session_id="mail", known=[
+        {"text": "Flight: BA 117", "source": topic_pass.FROM_STEP, "at": "2026-12-05T09:00:00", "from_outside": False}])
+    [page] = topics.list_pages(1)
+    shared = topics.shared_part(page)
+    assert shared is not None and not shared["updated_at"].startswith("2026-12-05T09")
+    assert shared["updated_at"] < page["updated_at"]
+
+
+def test_editing_a_line_said_openly_drops_its_old_mail_copy(db: Any) -> None:
+    flight = {"text": "Flight: BA 117", "source": topic_pass.FROM_STEP, "at": AT, "from_outside": False}
+    topics.save_update(1, title="You", kind="you", private=True, session_id="mail", known=[flight])
+    topics.save_update(1, title="You", kind="you", session_id="plain", known=[flight])
+    [page] = topics.list_pages(1)
+    assert topics.edit_line(page["known"][0]["id"], person_id=1, text="Flight: BA 119")
+    [page] = topics.list_pages(1)
+    assert [(x["text"], x["private"]) for x in page["known"]] == [("Flight: BA 119", False)]
+    assert page["private"] is False
+
+
+def test_a_hidden_mail_copy_never_pushes_its_open_line_out(db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(topics, "MAX_KNOWN", 2)
+    flight = {"text": "Flight: BA 117", "source": topic_pass.FROM_STEP, "at": "2026-12-05", "from_outside": False}
+    topics.save_update(1, title="You", kind="you", private=True, session_id="mail", known=[flight])
+    # Said openly in an older chat, looked back on late.
+    topics.save_update(1, title="You", kind="you", session_id="old", known=[
+        dict(flight, at="2026-11-01"), {"text": "Home: 12 Oak Lane", "source": topic_pass.SAID, "at": "2026-11-02",
+                                        "from_outside": False}])
+    [page] = topics.list_pages(1)
+    assert sorted((x["text"], x["private"]) for x in page["known"]) == [
+        ("Flight: BA 117", False), ("Home: 12 Oak Lane", False)]
+
+
+def test_a_line_the_person_wrote_is_never_trimmed_as_a_hidden_copy(db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(topics, "MAX_KNOWN", 1)
+    topics.save_update(1, title="You", kind="you", private=True, session_id="mail", known=[
+        {"text": "Flight: BA 117", "source": topic_pass.FROM_STEP, "at": "2026-11-01", "from_outside": False}])
+    [page] = topics.list_pages(1)
+    assert topics.edit_line(page["known"][0]["id"], person_id=1, text="Flight: BA 119")
+    said = {"source": topic_pass.SAID, "from_outside": False}
+    topics.save_update(1, title="You", kind="you", session_id="b", known=[dict(said, text="Flight: BA 119", at="2026-11-02")])
+    topics.save_update(1, title="You", kind="you", session_id="c", known=[dict(said, text="Home: Oak", at="2026-12-01")])
+    conn = topics._connect(None)
+    try:
+        assert conn.execute(f"SELECT count(*) FROM {topics.LINES} WHERE by = 'person'").fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
+def test_a_hand_edit_dates_the_shared_part(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", session_id="a", known=[
+        {"text": "Home: 12 Oak Lane", "source": topic_pass.SAID, "at": "2026-11-01", "from_outside": False}])
+    topics.save_update(1, title="You", kind="you", private=True, session_id="mail", known=[
+        {"text": "Flight: BA 117", "source": topic_pass.FROM_STEP, "at": "2026-11-01", "from_outside": False}])
+    [page] = topics.list_pages(1)
+    open_line = next(x for x in page["known"] if not x["private"])
+    assert topics.edit_line(open_line["id"], person_id=1, text="Home: 14 Oak Lane")
+    [page] = topics.list_pages(1)
+    shared = topics.shared_part(page)
+    assert shared is not None and shared["updated_at"] > "2026-11-02"
+    # Fixing the wording keeps the date the line is about.
+    edited = next(x for x in page["known"] if x["id"] == open_line["id"])
+    assert edited["text"] == "Home: 14 Oak Lane" and edited["at"] == "2026-11-01"
+
+
+def test_a_line_the_person_rewrote_from_mail_is_never_stood_in_for(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", private=True, session_id="mail", known=[
+        {"text": "Flight: BA 117", "source": topic_pass.FROM_STEP, "at": "2026-11-01", "from_outside": False}])
+    [page] = topics.list_pages(1)
+    [line] = page["known"]
+    assert topics.edit_line(line["id"], person_id=1, text="Flight: BA 119")
+    topics.save_update(1, title="You", kind="you", session_id="plain", known=[
+        {"text": "Flight: BA 119", "source": topic_pass.SAID, "at": "2026-11-02", "from_outside": False}])
+    [page] = topics.list_pages(1)
+    assert [(x["text"], x["by"]) for x in page["known"]] == [("Flight: BA 119", "person")]
+    assert topics.remove_line(page["known"][0]["id"], person_id=1)
+    pages = topics.list_pages(1)
+    assert all(x["text"] != "Flight: BA 119" for p in pages for x in p["known"])

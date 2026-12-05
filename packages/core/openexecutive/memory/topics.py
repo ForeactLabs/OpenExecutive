@@ -231,13 +231,23 @@ def save_update(
                      page_id),
                 )
                 changed = True
-            have = {(str(r["section"]), title_key(str(r["text"])))
-                    for r in conn.execute(f"SELECT section, text FROM {LINES} WHERE page_id = ?",  # noqa: S608
-                                          (page_id,))}
+            # Each line already there, and whether it came from their mailbox.
+            # A line the person wrote is never stood in for by a copy.
+            have = {(str(r["section"]), title_key(str(r["text"]))):
+                    (int(r["id"]), bool(r["private"]) and str(r["by"]) != "person")
+                    for r in conn.execute(f"SELECT id, section, text, private, by FROM {LINES} "  # noqa: S608
+                                          "WHERE page_id = ?", (page_id,))}
             for section, lines in (("known", known or []), ("done", done or [])):
                 for line in lines:
                     text = _clean(line.get("text"), LINE_MAX)
-                    if not title_key(text) or (section, title_key(text)) in have:
+                    if not title_key(text):
+                        continue
+                    there = have.get((section, title_key(text)))
+                    # A line already there is skipped, unless it came from
+                    # their mailbox and this chat said it openly: then this
+                    # chat keeps its own copy (shown in place of the private
+                    # one, and gone again if this chat is forgotten).
+                    if there is not None and not (there[1] and not private):
                         continue
                     conn.execute(
                         f"INSERT INTO {LINES} (page_id, person_id, section, text, source, at, private, "  # noqa: S608
@@ -246,7 +256,7 @@ def save_update(
                          str(line.get("at") or when)[:32], 1 if private else 0,
                          1 if line.get("from_outside") else 0, session_id, when),
                     )
-                    have.add((section, title_key(text)))
+                    have[(section, title_key(text))] = (0, bool(private))
                     changed = True
             # Matched as the look-back saw them ("- Home: … (You said it in a
             # chat, 2026-12-01)"), by their words. A line the person wrote
@@ -258,14 +268,7 @@ def save_update(
                     conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(line["id"]),))  # noqa: S608
                     changed = True
             for section, cap in (("known", MAX_KNOWN), ("done", MAX_DONE)):
-                conn.execute(
-                    # Lines the person wrote are theirs to remove, so the cap
-                    # trims only the Executive's own.
-                    f"DELETE FROM {LINES} WHERE page_id = ? AND section = ? AND by != 'person' AND id NOT IN ("  # noqa: S608
-                    f"SELECT id FROM {LINES} WHERE page_id = ? AND section = ? AND by != 'person' "
-                    "ORDER BY at DESC, id DESC LIMIT ?)",
-                    (page_id, section, page_id, section, cap),
-                )
+                _trim(conn, page_id, section, cap)
             if changed:
                 conn.execute(f"UPDATE {PAGES} SET updated_at = ? WHERE id = ?", (when, page_id))  # noqa: S608
             conn.commit()
@@ -277,6 +280,37 @@ def save_update(
         return None
 
 
+def _trim(conn: sqlite3.Connection, page_id: int, section: str, cap: int) -> None:
+    """Keep the newest ``cap`` of the Executive's lines in a section (the
+    person's own are theirs to remove). A mail copy hidden behind an open
+    line doesn't take a place, and goes with its open line."""
+    rows = conn.execute(f"SELECT id, text, private, by FROM {LINES} WHERE page_id = ? AND section = ? "  # noqa: S608
+                        "ORDER BY at DESC, id DESC", (page_id, section)).fetchall()
+    open_keys = {title_key(str(r["text"])) for r in rows if not r["private"]}
+    # The person's own lines are never trimmed, nor taken as a hidden copy.
+    twins = [r for r in rows if r["private"] and r["by"] != "person" and title_key(str(r["text"])) in open_keys]
+    counted = [r for r in rows if r not in twins and r["by"] != "person"]
+    gone = counted[cap:]
+    gone_keys = {title_key(str(r["text"])) for r in gone if not r["private"]}
+    gone += [r for r in twins if title_key(str(r["text"])) in gone_keys]
+    for r in gone:
+        conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(r["id"]),))  # noqa: S608
+
+
+def _drop_mail_twins(conn: sqlite3.Connection, line_id: int, person_id: int) -> None:
+    """Drop the copies from their mailbox that this open line is shown in
+    place of (same page, section and words), before it changes or goes."""
+    row = conn.execute(f"SELECT page_id, section, text, private FROM {LINES} WHERE id = ? AND person_id = ?",  # noqa: S608
+                       (line_id, person_id)).fetchone()
+    if row is None or row["private"]:
+        return
+    key = title_key(str(row["text"]))
+    for twin in conn.execute(f"SELECT id, text FROM {LINES} WHERE page_id = ? AND section = ? "  # noqa: S608
+                             "AND private = 1 AND by != 'person'", (int(row["page_id"]), str(row["section"]))).fetchall():
+        if title_key(str(twin["text"])) == key:
+            conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(twin["id"]),))  # noqa: S608
+
+
 def edit_line(line_id: int, *, person_id: int, text: str, db_path: Path | None = None) -> bool:
     """The person's own wording for one of their lines; it is theirs now
     (``by = person``, not from outside)."""
@@ -285,8 +319,10 @@ def edit_line(line_id: int, *, person_id: int, text: str, db_path: Path | None =
         return False
     conn = _connect(db_path)
     try:
+        _drop_mail_twins(conn, line_id, person_id)
         cur = conn.execute(
-            f"UPDATE {LINES} SET text = ?, by = 'person', from_outside = 0 WHERE id = ? AND person_id = ?",  # noqa: S608
+            f"UPDATE {LINES} SET text = ?, by = 'person', from_outside = 0 "  # noqa: S608
+            "WHERE id = ? AND person_id = ?",
             (text, line_id, person_id),
         )
         if cur.rowcount:
@@ -451,9 +487,10 @@ def edit_page(page_id: int, *, person_id: int, title: str | None = None, stands:
             "stands_private = CASE WHEN ? THEN 0 ELSE stands_private END, "
             "private = CASE WHEN ? THEN 0 ELSE private END, "
             "private_session = CASE WHEN ? THEN '' ELSE private_session END, "
+            "stands_at = CASE WHEN ? THEN ? ELSE stands_at END, "
             "updated_at = ? WHERE id = ?",
             (new_title, title_key(new_title), new_stands, outside, title_outside, stands_changed, stands_changed,
-             title_changed, title_changed, _now().isoformat(), page_id),
+             title_changed, title_changed, stands_changed, _now().isoformat(), _now().isoformat(), page_id),
         )
         conn.commit()
         return True
@@ -462,8 +499,11 @@ def edit_page(page_id: int, *, person_id: int, title: str | None = None, stands:
 
 
 def remove_line(line_id: int, *, person_id: int, db_path: Path | None = None) -> bool:
+    """Take one line off, and any copy of it from their mailbox that the
+    open one was shown in place of."""
     conn = _connect(db_path)
     try:
+        _drop_mail_twins(conn, line_id, person_id)
         cur = conn.execute(f"DELETE FROM {LINES} WHERE id = ? AND person_id = ?",  # noqa: S608
                            (line_id, person_id))
         conn.commit()
@@ -496,13 +536,20 @@ def _page_out(row: sqlite3.Row, lines: list[sqlite3.Row], now: datetime) -> dict
             "id": int(r["id"]), "section": str(r["section"]), "text": str(r["text"]),
             "source": str(r["source"]), "at": str(r["at"]), "private": bool(r["private"]),
             "from_outside": bool(r["from_outside"]), "by": str(r["by"]),
+            "created_at": str(r["created_at"]),
             "new": str(r["created_at"]) >= (now - NEW_FOR).isoformat(),
         }
 
     out = [line(r) for r in lines]
+    # A line from their mailbox that a chat also said openly shows once, open.
+    said_openly = {(x["section"], title_key(x["text"])) for x in out if not x["private"]}
+    # (One the person wrote is never hidden that way: no copy stands in for it.)
+    out = [x for x in out if not (x["private"] and x["by"] != "person"
+                                  and (x["section"], title_key(x["text"])) in said_openly)]
     return {
         "id": int(row["id"]), "title": str(row["title"]), "kind": str(row["kind"]),
         "stands": str(row["stands"]), "stands_private": bool(row["stands_private"]),
+        "stands_at": str(row["stands_at"] or ""),
         "stands_outside": bool(row["stands_outside"]),
         "title_outside": bool(row["title_outside"]),
         # Private while something from their mailbox is on it: a line, where
@@ -510,6 +557,8 @@ def _page_out(row: sqlite3.Row, lines: list[sqlite3.Row], now: datetime) -> dict
         # rename it).
         "private": bool(row["private"]) or (bool(row["stands_private"]) and bool(str(row["stands"])))
         or any(x["private"] for x in out),
+        # Its name came from their mailbox: the whole page is theirs alone.
+        "name_private": bool(row["private"]),
         "created_at": str(row["created_at"]), "updated_at": str(row["updated_at"]),
         "known": [x for x in out if x["section"] == "known"],
         "done": [x for x in out if x["section"] == "done"],
@@ -550,15 +599,19 @@ def _page_text(page: dict[str, Any]) -> str:
     return " ".join([page["title"], page["stands"], *(x["text"] for x in page["known"] + page["done"])])
 
 
-def pages_for(person_id: int, query: str, *, limit: int = MAX_FOUND, db_path: Path | None = None) -> list[dict[str, Any]]:
+def pages_for(person_id: int, query: str, *, limit: int = MAX_FOUND, shared: bool = False,
+              db_path: Path | None = None) -> list[dict[str, Any]]:
     """Up to ``limit`` of the person's pages that bear on ``query`` (and up
     to ``limit`` more of their private ones), by the
     words in the title (two points each) and on the page, and by meaning
-    (``memory.meaning``), best first."""
+    (``memory.meaning``), best first. ``shared``: only what isn't from their
+    mailbox, matched on that alone (``shared_part``)."""
     from openexecutive.memory import meaning
     from openexecutive.memory.lessons import _stems
 
     pages = list_pages(person_id, db_path=db_path)
+    if shared:
+        pages = shared_pages(pages)
     want = _stems(query)
     if not pages or not want:
         return []
@@ -575,9 +628,58 @@ def pages_for(person_id: int, query: str, *, limit: int = MAX_FOUND, db_path: Pa
     scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
     # Up to ``limit`` of each kind, so pages a caller leaves out (private
     # ones, where the turn can't be kept theirs) never crowd out the rest.
-    shared = [t for t in scored if not t[2]["private"]][:limit]
+    open_ones = [t for t in scored if not t[2]["private"]][:limit]
     private = [t for t in scored if t[2]["private"]][:limit]
-    return [p for _, _, p in sorted(shared + private, key=lambda t: (t[0], t[1]), reverse=True)]
+    return [p for _, _, p in sorted(open_ones + private, key=lambda t: (t[0], t[1]), reverse=True)]
+
+
+def shared_part(page: dict[str, Any]) -> dict[str, Any] | None:
+    """The page without what came from their mailbox (its private lines,
+    and where it stands when a mail chat set it), for a reader that can't
+    keep the turn theirs. None when its name came from mail, or nothing is
+    left."""
+    if not page["private"]:
+        return page
+    if page["name_private"]:
+        return None
+    out = dict(page)
+    out["known"] = [x for x in page["known"] if not x["private"]]
+    out["done"] = [x for x in page["done"] if not x["private"]]
+    if page["stands_private"]:
+        out["stands"], out["stands_private"], out["stands_outside"] = "", False, False
+    out["private"] = False
+    if not (out["stands"] or out["known"] or out["done"]):
+        return None
+    # When the newest change was the part held back (a mail chat writes its
+    # lines, where it stands and the page's time at one moment), the page is
+    # dated by what is left, so that change doesn't show as when. Any other
+    # change (a hand edit, an open chat) keeps the page's own time.
+    held = [x["created_at"] for x in page["known"] + page["done"] if x["private"]]
+    if page["stands_private"]:
+        held.append(page["stands_at"])
+    if page["updated_at"] in held:
+        out["updated_at"] = max([page["created_at"], *(x["created_at"] for x in out["known"] + out["done"]),
+                                 *([page["stands_at"]] if out["stands"] else [])])
+    return out
+
+
+def held_back_matches(page: dict[str, Any], query: str) -> bool:
+    """Whether what ``shared_part`` holds back from ``page`` shares a word
+    with ``query``."""
+    from openexecutive.memory.lessons import _stems
+
+    want = _stems(query)
+    hidden = [x["text"] for x in page["known"] + page["done"] if x["private"]]
+    if page["stands_private"]:
+        hidden.append(page["stands"])
+    return bool(want and hidden and want & _stems(" ".join(hidden)))
+
+
+def shared_pages(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each page's ``shared_part``, the You page first, then newest first by
+    what is left on it."""
+    kept = [s for p in pages if (s := shared_part(p)) is not None]
+    return sorted(kept, key=lambda p: (p["kind"] == "you", str(p["updated_at"])), reverse=True)
 
 
 def render_page(page: dict[str, Any], *, outside_ok: bool = True) -> tuple[str, str]:
@@ -609,8 +711,8 @@ def index_block(person_id: int | None, session: Any, *, db_path: Path | None = N
     """The body of the turn's ``<topics>`` block: the titles of the
     speaker's own pages, newest first, so the Executive knows what memory
     holds before it searches earlier chats. Only on a turn that is theirs
-    alone; a page kept from their mailbox is left out (recall reads it, and
-    keeps the turn theirs). "" when there are none. Never raises."""
+    alone; a page named from their mailbox is left out (recall reads it,
+    and keeps the turn theirs). "" when there are none. Never raises."""
     try:
         from openexecutive.memory import replay as chat_replay
         from openexecutive.memory.worked_out import _their_own_turn
@@ -622,10 +724,11 @@ def index_block(person_id: int | None, session: Any, *, db_path: Path | None = N
         speaker = search_person(session)
         if speaker is None or speaker.id != person_id or not _their_own_turn(session, person_id):
             return ""
-        # Left out: a page kept from their mailbox (recall reads it, and keeps
-        # the turn theirs) and one named from outside text.
+        # Left out: a page named from their mailbox (recall reads it, and
+        # keeps the turn theirs) and one named from outside text. A page with
+        # only some lines from mail is listed: its title isn't from mail.
         pages = [p for p in list_pages(person_id, db_path=db_path)
-                 if not p["private"] and not p["title_outside"]][:INDEX_SHOWN]
+                 if not p["name_private"] and not p["title_outside"]][:INDEX_SHOWN]
         if not pages:
             return ""
         from openexecutive.utils.prompt_blocks import no_tags
