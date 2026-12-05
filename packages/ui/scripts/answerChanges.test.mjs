@@ -69,3 +69,22 @@ test("a word only made bold is shown bold, with no marks", () => {
   const out = changesMarkdown("Pay the total of the invoice by Friday please.", "Pay the **total** of the invoice by Friday please.");
   assert.equal(out, "Pay the **total** of the invoice by Friday please.");
 });
+
+test("nothing is marked inside a code block: the new block shows as it is", () => {
+  const before = "Install it with this one command:\n```\nnpm install foo --save\n```\nThen restart the server.";
+  const after = "Install it with this one command:\n```\nnpm install bar --save\n```\nThen restart the server.";
+  const out = changesMarkdown(before, after);
+  assert.ok(out.includes("```\nnpm install bar --save\n```"));
+  assert.ok(!out.includes("~~"));
+  assert.ok(!out.includes("foo"));
+});
+
+test("a code span is crossed out and added whole, never split", () => {
+  const out = changesMarkdown("Then run `make test now` and wait for it.", "Then run `make check now` and wait for it.");
+  assert.equal(out, `Then run ~~\`make test now\`~~ ${added("`make check now`")} and wait for it.`);
+});
+
+test("a mostly new answer leaves the old code block out of the crossed-out part", () => {
+  const out = changesMarkdown("Old way:\n```\nrm -rf build\n```", "Use the cleaner script from the repo instead, it is safer and faster today.");
+  assert.equal(out, "~~Old way:~~\n\nUse the cleaner script from the repo instead, it is safer and faster today.");
+});

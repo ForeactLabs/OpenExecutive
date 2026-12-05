@@ -41,14 +41,16 @@ const EDGES = /^([*_]*)([\s\S]*?)([*_]*)$/;
 
 function words(text: string): Word[] {
   // Each word, with the space since the last one: one pass, no backtracking.
+  // A fenced code block or a `code` span is one word: nothing is ever marked
+  // inside code, where a mark would show as its own characters.
   const out: Word[] = [];
-  const re = /\S+/g;
+  const re = /(?<![^\n])(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\1[ \t]*(?=\n|$)|`[^`\n]+`|\S+/g;
   let last = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     let space = text.slice(last, m.index);
     last = m.index + m[0].length;
-    const edges = EDGES.exec(m[0]);
+    const edges = m[1] ? null : EDGES.exec(m[0]);
     const parts = edges && edges[2] ? [edges[1] ?? "", edges[2], edges[3] ?? ""] : [m[0]];
     for (const part of parts) {
       if (!part) continue;
@@ -117,7 +119,12 @@ function mark(kind: "del" | "ins", text: string, lineStart: boolean): string {
   return lead + open + markBody(kind, body) + close;
 }
 
+// A run that is a fenced code block.
+const FENCE = /^(`{3,}|~{3,})/;
+
 function markBody(kind: "del" | "ins", body: string): string {
+  // A changed code block: the new one shows as it is, the old one goes.
+  if (FENCE.test(body)) return kind === "ins" ? body : "";
   if (kind === "del") {
     // Text already holding ~~ can't be crossed out again: left as it is.
     return body.includes("~~") ? body : `~~${body}~~`;
@@ -128,10 +135,22 @@ function markBody(kind: "del" | "ins", body: string): string {
 
 /** The whole first answer, crossed out line by line. */
 function crossedOut(text: string): string {
-  return text
-    .split("\n")
-    .map((line) => (line.trim() ? mark("del", line, true) : line))
-    .join("\n");
+  // Its code blocks are left out: crossing out inside one shows as marks.
+  const out: string[] = [];
+  let fence = "";
+  for (const line of text.split("\n")) {
+    const open = FENCE.exec(line)?.[1];
+    if (fence) {
+      if (line.trim() === fence || (open && line.startsWith(fence))) fence = "";
+      continue;
+    }
+    if (open) {
+      fence = open;
+      continue;
+    }
+    out.push(line.trim() ? mark("del", line, true) : line);
+  }
+  return out.join("\n").trim();
 }
 
 /** The new answer with what changed from ``before`` marked in it. */
@@ -142,7 +161,8 @@ export function changesMarkdown(before: string, after: string): string {
   const ops = long ? null : diff(a, b);
   const changed = ops ? ops.filter((o) => o.kind !== "same").length : a.length + b.length;
   if (!ops || changed / Math.max(1, a.length + b.length) > REWRITTEN_SHARE) {
-    return `${crossedOut(before.trim())}\n\n${after}`;
+    const old = crossedOut(before.trim());
+    return old ? `${old}\n\n${after}` : after;
   }
   let out = "";
   let k = 0;
