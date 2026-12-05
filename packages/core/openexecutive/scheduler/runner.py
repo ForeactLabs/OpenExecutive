@@ -1309,6 +1309,9 @@ async def _execute_action(
         # run writes the message as its reply and the runner posts it there,
         # so the run keeps every tool the owner's follow-ups have.
         in_chat = action.channel == "chat" and bool(action.channel_ref) and owner is not None
+        if action.channel == "chat" and not in_chat:
+            # No tool sends into a chat: without whoever asked there it can't go.
+            raise RuntimeError("couldn't tell whose chat this follow-up goes back to")
         if in_chat:
             action_line = (
                 "Action: write the ONE message for them as your reply, in plain words; "
@@ -1649,6 +1652,13 @@ def _other_plans(action: ScheduledAction, person: Person) -> str:
         return ""
     try:
         rows = list_pending_scheduled_actions(created_by_person_id=int(person.id), limit=20)
+        if person.is_principal:
+            # Theirs too: rows queued from a turn with no known caller, found
+            # through the conversation they came from (``_followup_owner``).
+            rows += [
+                r for r in list_pending_scheduled_actions(limit=50)
+                if r.created_by_person_id is None and getattr(_followup_owner(r), "id", None) == person.id
+            ]
     except Exception:
         logger.warning("scheduler: couldn't list what else %s has set up", person.id, exc_info=True)
         return ""
@@ -2963,7 +2973,7 @@ async def post_in_chat(person: Person, session_id: str, text: str, *, label: str
     shared with a teammate, it goes to them on their usual channel instead,
     so it is never lost and never seen by someone else."""
     from openexecutive.memory.episodic import _resolve_db_path
-    from openexecutive.memory.session_store import save_message
+    from openexecutive.memory.session_store import save_message, update_session_timestamp
 
     path = _resolve_db_path(None)
     theirs = await asyncio.to_thread(own_private_chat, person, session_id, path)
@@ -2974,6 +2984,8 @@ async def post_in_chat(person: Person, session_id: str, text: str, *, label: str
         )
         return await deliver_to_person(person, text, label=label)
     await asyncio.to_thread(functools.partial(save_message, session_id, "assistant", text, db_path=path))
+    # To the top of their chats, as any new message there is.
+    await asyncio.to_thread(update_session_timestamp, session_id, path)
     return _sent("chat", session_id)
 
 

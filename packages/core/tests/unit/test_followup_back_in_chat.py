@@ -312,3 +312,54 @@ def test_the_owners_chat_follow_up_with_no_message_is_not_counted_as_sent(
     assert load_messages("web-chat-7", db_path=db) == []
     row = episodic.get_scheduled_action(action_id)
     assert row is not None and row.status != "done"
+
+
+def test_the_principals_plans_include_ones_queued_with_no_known_caller(db: Path, roster: SimpleNamespace) -> None:
+    create_session("web-owner", "t", _iso(-timedelta(hours=1)), db_path=db)  # no caller: the principal's
+    hourly = episodic.insert_scheduled_action(
+        run_at=_iso(timedelta(minutes=30)), channel="email", channel_ref="olivia@co.example",
+        intent_text="Check the inbox.", originating_session_id="web-owner", title="Hourly inbox check",
+        repeat="every@1h",
+    )
+    episodic.insert_scheduled_action(
+        run_at=_iso(timedelta(days=1)), channel="email", channel_ref="olivia@co.example",
+        intent_text="Saturday follow-up.", originating_session_id="web-owner", title="Saturday follow-up",
+    )
+    action = episodic.get_scheduled_action(hourly)
+    assert action is not None
+    assert runner._other_plans(action, roster.owner) == "- Saturday follow-up"
+    # A teammate never sees them as theirs.
+    assert "Saturday" not in runner._other_plans(action, roster.emerson)
+
+
+def test_chat_is_never_for_someone_else(db: Path, roster: SimpleNamespace) -> None:
+    create_session("web-chat-7", "t", _iso(-timedelta(hours=1)), caller_person_id=roster.owner.id, db_path=db)
+    session = Session(session_id="web-chat-7", from_web_chat=True, caller_person_id=roster.owner.id)
+    assert "for someone else" in _schedule(session, assigned_to_person_id=roster.emerson.id)["error"]
+
+
+def test_a_chat_row_with_no_one_to_tell_is_not_counted_as_sent(db: Path, roster: SimpleNamespace) -> None:
+    action_id = episodic.insert_scheduled_action(
+        run_at=_iso(timedelta(minutes=30)), channel="chat", channel_ref="web-chat-x",
+        intent_text="Check the inbox.", originating_session_id="gone-chat",
+    )
+    [action] = [a for a in episodic.claim_due_actions(datetime.now(UTC) + timedelta(hours=2)) if a.id == action_id]
+    chat = AsyncMock(return_value="Something")
+    with patch("openexecutive.orchestrator.executive.Executive.chat", new=chat), patch(
+        "openexecutive.onboarding.profile_builder.load_or_create_profile",
+        return_value=MagicMock(is_empty=lambda: True),
+    ), patch("openexecutive.knowledge.retriever.retrieve", return_value=""):
+        asyncio.run(runner._execute_action(action, gateway=None))
+    chat.assert_not_called()
+    row = episodic.get_scheduled_action(action_id)
+    assert row is not None and row.status != "done"
+
+
+def test_a_post_in_chat_moves_it_to_the_top_of_their_chats(db: Path, roster: SimpleNamespace) -> None:
+    from openexecutive.memory.session_store import get_session_metadata
+
+    create_session("web-chat-7", "t", _iso(-timedelta(days=7)), caller_person_id=roster.emerson.id, db_path=db)
+    before = (get_session_metadata("web-chat-7", db_path=db) or {}).get("updated_at")
+    asyncio.run(runner.post_in_chat(roster.emerson, "web-chat-7", "Pat wrote back."))
+    after = (get_session_metadata("web-chat-7", db_path=db) or {}).get("updated_at")
+    assert after and after != before

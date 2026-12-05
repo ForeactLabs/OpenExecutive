@@ -963,6 +963,11 @@ async def handle_schedule_followup(tool_input: dict[str, Any]) -> str:
                 "channel 'chat' is only for someone asking in the app's chat; "
                 "here, use their email or chat app"
             )})
+        if assigned_to_person_id is not None and assigned_to_person_id != _turn_speaker_id(chat_session):
+            return json.dumps({"error": (
+                "channel 'chat' is back to the person asking here; for someone else, "
+                "use their email or chat app"
+            )})
         if not await asyncio.to_thread(_own_private_chat, _turn_speaker_id(chat_session), str(chat_id)):
             # A chat shared with teammates (or someone else's) would show
             # them a follow-up meant for the asker alone.
