@@ -26,7 +26,12 @@ import pytest
 from openexecutive.audit import logger as audit_logger
 from openexecutive.audit.logger import AuditLogger
 from openexecutive.memory import episodic
-from openexecutive.memory.session_store import create_session, load_messages, save_message
+from openexecutive.memory.session_store import (
+    create_session,
+    load_messages,
+    save_message,
+    set_shares,
+)
 from openexecutive.orchestrator.schedule_tools import current_session, handle_schedule_followup
 from openexecutive.orchestrator.session import Session
 from openexecutive.people import registry as people_registry
@@ -165,7 +170,8 @@ def _schedule(session: Session | None, **more: Any) -> dict[str, Any]:
         current_session.reset(token)
 
 
-def test_chat_is_kept_as_the_chat_it_was_asked_in(roster: SimpleNamespace) -> None:
+def test_chat_is_kept_as_the_chat_it_was_asked_in(db: Path, roster: SimpleNamespace) -> None:
+    create_session("web-chat-7", "t", _iso(-timedelta(hours=1)), caller_person_id=roster.emerson.id, db_path=db)
     session = Session(session_id="web-chat-7", from_web_chat=True, caller_person_id=roster.emerson.id)
     out = _schedule(session, channel_ref="someone@else.example")
     assert out["status"] == "scheduled" and out["channel"] == "chat"
@@ -181,6 +187,22 @@ def test_chat_is_kept_as_the_chat_it_was_asked_in(roster: SimpleNamespace) -> No
 ])
 def test_chat_needs_someone_asking_in_the_apps_chat(roster: SimpleNamespace, session: Session | None) -> None:
     assert "only for someone asking in the app's chat" in _schedule(session)["error"]
+
+
+def test_a_shared_chat_is_not_used_for_a_follow_up_meant_for_them_alone(
+    db: Path, roster: SimpleNamespace
+) -> None:
+    create_session("web-chat-7", "t", _iso(-timedelta(hours=1)), caller_person_id=roster.emerson.id, db_path=db)
+    set_shares("web-chat-7", [roster.owner.id], roster.emerson.id, db_path=db)
+    session = Session(session_id="web-chat-7", from_web_chat=True, caller_person_id=roster.emerson.id)
+    assert "isn't theirs alone" in _schedule(session)["error"]
+
+
+def test_a_teammate_in_someone_elses_shared_chat_cant_use_it(db: Path, roster: SimpleNamespace) -> None:
+    create_session("web-chat-8", "t", _iso(-timedelta(hours=1)), caller_person_id=roster.owner.id, db_path=db)
+    set_shares("web-chat-8", [roster.emerson.id], roster.owner.id, db_path=db)
+    session = Session(session_id="web-chat-8", from_web_chat=True, caller_person_id=roster.emerson.id)
+    assert "isn't theirs alone" in _schedule(session)["error"]
 
 
 def _fire(action_id: int, chat: Any, *, deliver: AsyncMock | None = None) -> AsyncMock:
@@ -235,3 +257,13 @@ def test_someone_elses_chat_never_gets_it(db: Path, roster: SimpleNamespace) -> 
     assert load_messages("web-chat-9", db_path=db) == []
     deliver.assert_called_once()
     assert deliver.call_args.args[0].id == roster.emerson.id
+
+
+def test_a_chat_shared_since_it_was_set_sends_it_on_their_channel(db: Path, roster: SimpleNamespace) -> None:
+    create_session("web-chat-7", "t", _iso(-timedelta(hours=1)), caller_person_id=roster.owner.id, db_path=db)
+    action_id = _hourly(roster.owner.id, channel="chat", ref="web-chat-7", session_id="web-chat-7")
+    set_shares("web-chat-7", [roster.emerson.id], roster.owner.id, db_path=db)
+    deliver = _fire(action_id, AsyncMock(return_value="Your bank statement came in."))
+    assert load_messages("web-chat-7", db_path=db) == []
+    deliver.assert_called_once()
+    assert deliver.call_args.args[0].id == roster.owner.id

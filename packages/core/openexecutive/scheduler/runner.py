@@ -2915,20 +2915,38 @@ def _sent(channel: str, to: str | None) -> PrincipalDelivery:
     return PrincipalDelivery(True, f"{channel} → {to}", "delivered", channel)
 
 
+def own_private_chat(person: Person, session_id: str, db_path: Any = None) -> bool:
+    """True when ``session_id`` is ``person``'s own app chat and nobody else
+    reads it (no teammate it is shared with). Only then may a follow-up or a
+    reminder meant for them alone be posted there; otherwise it goes to them
+    on their usual channel, so it stays private."""
+    from openexecutive.memory.episodic import _resolve_db_path
+    from openexecutive.memory.session_store import get_session_owner, shared_with
+
+    path = db_path if db_path is not None else _resolve_db_path(None)
+    exists, owner = get_session_owner(session_id, path)
+    if not exists or not (owner == person.id or (owner is None and person.is_principal)):
+        return False
+    return not shared_with(session_id, path)
+
+
 async def post_in_chat(person: Person, session_id: str, text: str, *, label: str = "Follow-up") -> PrincipalDelivery:
     """Post a follow-up's or reminder's message in the app chat ``person``
     asked for it in,
     as the Executive's next message there (it shows as new until they open
-    the chat). When that chat is gone or isn't theirs any more, it goes to
-    them on their usual channel instead, so it is never lost."""
+    the chat). When that chat is gone, isn't theirs any more or is now
+    shared with a teammate, it goes to them on their usual channel instead,
+    so it is never lost and never seen by someone else."""
     from openexecutive.memory.episodic import _resolve_db_path
-    from openexecutive.memory.session_store import get_session_owner, save_message
+    from openexecutive.memory.session_store import save_message
 
     path = _resolve_db_path(None)
-    exists, owner = await asyncio.to_thread(get_session_owner, session_id, path)
-    theirs = exists and (owner == person.id or (owner is None and person.is_principal))
+    theirs = await asyncio.to_thread(own_private_chat, person, session_id, path)
     if not theirs:
-        logger.info("scheduler: chat %s for a follow-up is gone; sending it to %s instead", session_id, person.id)
+        logger.info(
+            "scheduler: chat %s for a follow-up is gone or shared; sending it to %s instead",
+            session_id, person.id,
+        )
         return await deliver_to_person(person, text, label=label)
     await asyncio.to_thread(functools.partial(save_message, session_id, "assistant", text, db_path=path))
     return _sent("chat", session_id)

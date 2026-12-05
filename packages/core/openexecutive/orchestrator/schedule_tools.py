@@ -852,6 +852,22 @@ _FOLLOWUP_CHANNEL_FIELD: dict[str, str] = {
 }
 
 
+def _own_private_chat(person_id: int | None, session_id: str) -> bool:
+    """Whether ``session_id`` is ``person_id``'s own app chat that nobody
+    else reads (``runner.own_private_chat``). Unreadable answers False."""
+    if person_id is None:
+        return False
+    try:
+        from openexecutive.people.store import get_person
+        from openexecutive.scheduler.runner import own_private_chat
+
+        person = get_person(person_id)
+        return person is not None and own_private_chat(person, session_id)
+    except Exception:
+        logger.warning("schedule_followup: couldn't read chat %s", session_id, exc_info=True)
+        return False
+
+
 def _turn_speaker_id(session: Any) -> int | None:
     """The person whose turn this is (``Session.caller_person_id``), kept on
     a row the turn queues so the scheduler can run it as them."""
@@ -942,6 +958,13 @@ async def handle_schedule_followup(tool_input: dict[str, Any]) -> str:
             return json.dumps({"error": (
                 "channel 'chat' is only for someone asking in the app's chat; "
                 "here, use their email or chat app"
+            )})
+        if not _own_private_chat(_turn_speaker_id(chat_session), str(chat_id)):
+            # A chat shared with teammates (or someone else's) would show
+            # them a follow-up meant for the asker alone.
+            return json.dumps({"error": (
+                "this chat isn't theirs alone (others read it), so channel 'chat' "
+                "would show it to them too; use their email or chat app"
             )})
         channel_ref = str(chat_id)
 

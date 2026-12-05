@@ -256,3 +256,35 @@ def test_one_whose_chat_is_gone_goes_on_their_channel(
     reminders.add(roster.principal, "Reply to Dana", NOW - timedelta(minutes=1), now=NOW, session_id="deleted-chat")
     assert asyncio.run(reminders.send_due(NOW)) == 1
     assert delivered == [(roster.principal, "Reminder you set on Oct 7: Reply to Dana")]
+
+
+def test_one_set_in_a_shared_chat_goes_on_their_channel(
+    roster: SimpleNamespace, delivered: list[tuple[int, str]]
+) -> None:
+    from openexecutive.memory import episodic
+    from openexecutive.memory.session_store import create_session, load_messages, set_shares
+
+    session = _session(FakeMailbox())
+    session.session_id, session.from_web_chat = "web-chat-2", True
+    create_session("web-chat-2", "t", NOW.isoformat(), caller_person_id=roster.principal, db_path=episodic.DB_PATH)
+    set_shares("web-chat-2", [roster.principal + 1], roster.principal, db_path=episodic.DB_PATH)
+    result = _remind(session, {"text": "Call Sam about the banners", "when": _soon()})
+    assert result["status"] == "set" and "this chat" not in result["note"]
+    due = datetime.now(UTC) + timedelta(days=3)
+    assert asyncio.run(reminders.send_due(due)) == 1
+    assert load_messages("web-chat-2", db_path=episodic.DB_PATH) == []
+    assert [who for who, _ in delivered] == [roster.principal]
+
+
+def test_one_set_in_chat_with_no_other_way_to_reach_them_says_so(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.memory import episodic
+    from openexecutive.memory.session_store import create_session
+
+    monkeypatch.setattr("openexecutive.scheduler.runner.delivery_order", lambda _p, **_k: [])
+    session = _session(FakeMailbox())
+    session.session_id, session.from_web_chat = "web-chat-3", True
+    create_session("web-chat-3", "t", NOW.isoformat(), caller_person_id=roster.principal, db_path=episodic.DB_PATH)
+    result = _remind(session, {"text": "x", "when": _soon()})
+    assert result["status"] == "set" and "delete this chat" in result["note"]
