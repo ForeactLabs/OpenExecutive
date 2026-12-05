@@ -279,7 +279,8 @@ def _pages_block(person_id: int, words: str, *, mail: bool, db_path: Path | None
     pages = topics.list_pages(person_id, db_path=db_path)
     if not pages:
         return "THEIR PAGES: none yet.", False
-    full = {p["id"] for p in topics.pages_for(person_id, words, limit=SHOWN_IN_FULL, db_path=db_path)}
+    full = {p["id"] for p in topics.pages_for(person_id, words, limit=SHOWN_IN_FULL, shared=not mail,
+                                              db_path=db_path)}
     full |= {p["id"] for p in pages if p["kind"] == "you"}
     # What came from their mailbox (lines, where it stands, a name) is shown
     # only to a look-back over a chat that read it too, so nothing from it is

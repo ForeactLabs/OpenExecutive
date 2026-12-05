@@ -231,13 +231,22 @@ def save_update(
                      page_id),
                 )
                 changed = True
-            have = {(str(r["section"]), title_key(str(r["text"])))
-                    for r in conn.execute(f"SELECT section, text FROM {LINES} WHERE page_id = ?",  # noqa: S608
-                                          (page_id,))}
+            # Each line already there, and whether it came from their mailbox.
+            have = {(str(r["section"]), title_key(str(r["text"]))): (int(r["id"]), bool(r["private"]))
+                    for r in conn.execute(f"SELECT id, section, text, private FROM {LINES} "  # noqa: S608
+                                          "WHERE page_id = ?", (page_id,))}
             for section, lines in (("known", known or []), ("done", done or [])):
                 for line in lines:
                     text = _clean(line.get("text"), LINE_MAX)
-                    if not title_key(text) or (section, title_key(text)) in have:
+                    if not title_key(text):
+                        continue
+                    there = have.get((section, title_key(text)))
+                    if there is not None:
+                        # Said where it isn't private now: it no longer is.
+                        if there[1] and not private:
+                            conn.execute(f"UPDATE {LINES} SET private = 0 WHERE id = ?", (there[0],))  # noqa: S608
+                            have[(section, title_key(text))] = (there[0], False)
+                            changed = True
                         continue
                     conn.execute(
                         f"INSERT INTO {LINES} (page_id, person_id, section, text, source, at, private, "  # noqa: S608
@@ -246,7 +255,7 @@ def save_update(
                          str(line.get("at") or when)[:32], 1 if private else 0,
                          1 if line.get("from_outside") else 0, session_id, when),
                     )
-                    have.add((section, title_key(text)))
+                    have[(section, title_key(text))] = (0, bool(private))
                     changed = True
             # Matched as the look-back saw them ("- Home: … (You said it in a
             # chat, 2026-12-01)"), by their words. A line the person wrote
@@ -552,15 +561,19 @@ def _page_text(page: dict[str, Any]) -> str:
     return " ".join([page["title"], page["stands"], *(x["text"] for x in page["known"] + page["done"])])
 
 
-def pages_for(person_id: int, query: str, *, limit: int = MAX_FOUND, db_path: Path | None = None) -> list[dict[str, Any]]:
+def pages_for(person_id: int, query: str, *, limit: int = MAX_FOUND, shared: bool = False,
+              db_path: Path | None = None) -> list[dict[str, Any]]:
     """Up to ``limit`` of the person's pages that bear on ``query`` (and up
     to ``limit`` more of their private ones), by the
     words in the title (two points each) and on the page, and by meaning
-    (``memory.meaning``), best first."""
+    (``memory.meaning``), best first. ``shared``: only what isn't from their
+    mailbox, matched on that alone (``shared_part``)."""
     from openexecutive.memory import meaning
     from openexecutive.memory.lessons import _stems
 
     pages = list_pages(person_id, db_path=db_path)
+    if shared:
+        pages = shared_pages(pages)
     want = _stems(query)
     if not pages or not want:
         return []
@@ -577,9 +590,9 @@ def pages_for(person_id: int, query: str, *, limit: int = MAX_FOUND, db_path: Pa
     scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
     # Up to ``limit`` of each kind, so pages a caller leaves out (private
     # ones, where the turn can't be kept theirs) never crowd out the rest.
-    shared = [t for t in scored if not t[2]["private"]][:limit]
+    open_ones = [t for t in scored if not t[2]["private"]][:limit]
     private = [t for t in scored if t[2]["private"]][:limit]
-    return [p for _, _, p in sorted(shared + private, key=lambda t: (t[0], t[1]), reverse=True)]
+    return [p for _, _, p in sorted(open_ones + private, key=lambda t: (t[0], t[1]), reverse=True)]
 
 
 def shared_part(page: dict[str, Any]) -> dict[str, Any] | None:
