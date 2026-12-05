@@ -55,9 +55,9 @@ from openexecutive.agents.workflow_actor import WORKFLOW_ACTOR_AGENT_ID, Workflo
 from openexecutive.config import get_settings
 from openexecutive.orchestrator import turn_live
 from openexecutive.orchestrator.reading import (
-    REPEAT_LIMIT,
     TurnReadingBudget,
     call_key,
+    repeat_limit,
     with_turn_limits,
 )
 from openexecutive.providers.feature_gate import ReadingLimits
@@ -635,11 +635,12 @@ class _StepCalls:
     def _note_repeat(self, name: str, arguments: dict[str, Any], content: str) -> None:
         """Count a call that came back as before (``reading.call_key``: a new
         id or time is still the same result); end the step at
-        ``REPEAT_LIMIT``."""
+        ``REPEAT_LIMIT``, or ``PRESS_REPEAT_LIMIT`` for a browser press that
+        went through (``reading.repeat_limit``)."""
         key = call_key(name, arguments, content)
         seen = self._repeats.get(key, 0) + 1
         self._repeats[key] = seen
-        if seen >= REPEAT_LIMIT and self.ended is None:
+        if seen >= repeat_limit(name, content) and self.ended is None:
             self.ended = (
                 f"it did the same thing {seen} times ({plain_tool_name(name)}) and found nothing new"
             )
