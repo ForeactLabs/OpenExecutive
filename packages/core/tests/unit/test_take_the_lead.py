@@ -865,7 +865,10 @@ def test_an_edit_made_on_a_tap_that_went_nowhere_is_kept(
     after = ledger.get_decision_instance(decision_id)
     assert after is not None and after.status == ledger.STATUS_PROPOSED
     assert json.loads(after.proposed_payload_json)["input"]["text"] == "Pay it Friday"
-    assert client.post(f"/decisions/{decision_id}/approve", json={}).status_code == 200
+    response = client.post(f"/decisions/{decision_id}/approve", json={})
+    assert response.status_code == 200, response.text
+    # Still recorded as approved with the edit made on the first tap.
+    assert response.json()["status"] == ledger.STATUS_APPROVED_WITH_EDIT
     assert tries == ["Pay it Friday", "Pay it Friday"]
 
 
