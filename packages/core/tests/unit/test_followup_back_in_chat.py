@@ -490,9 +490,22 @@ def test_a_post_that_goes_on_their_channel_instead_tells_no_listener(
     listener.assert_not_called()
 
 
-def test_the_chat_channel_says_it_notifies_and_needs_no_card() -> None:
-    from openexecutive.orchestrator.schedule_tools import SCHEDULE_FOLLOWUP_TOOL
+def test_the_chat_channel_says_it_notifies_only_where_a_deployment_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import copy
 
-    words = SCHEDULE_FOLLOWUP_TOOL["input_schema"]["properties"]["channel"]["description"]
-    assert "notify me" in words
-    assert "never make a card just to notify them" in words
+    from openexecutive.orchestrator import schedule_tools
+
+    monkeypatch.setattr(
+        schedule_tools, "SCHEDULE_FOLLOWUP_TOOL", copy.deepcopy(schedule_tools.SCHEDULE_FOLLOWUP_TOOL)
+    )
+
+    def words() -> str:
+        return str(schedule_tools.SCHEDULE_FOLLOWUP_TOOL["input_schema"]["properties"]["channel"]["description"])
+
+    assert "notify me" not in words()
+    schedule_tools.chat_follow_ups_notify()
+    schedule_tools.chat_follow_ups_notify()
+    assert words().count("notify me") == 1
+    assert "never make a card just to notify them" in words()
