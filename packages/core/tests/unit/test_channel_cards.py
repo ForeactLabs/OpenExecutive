@@ -661,3 +661,22 @@ def test_words_on_a_card_already_being_decided_are_turned_away(monkeypatch: pyte
     finally:
         channel_cards._resolving.discard(7)
     assert said == channel_cards.Tapped(channel_cards.BUSY)
+
+
+def test_the_executives_training_card_says_its_yes_allows_the_kind(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The chat card has no "next time" button, so it says what its yes
+    # teaches, as the web cards do: only when the yes will teach it.
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    ttl.set_(ttl.SCOPE_EXECUTIVE, enabled=True, training=True, updated_by="t")
+    card = ttl.hold("message_person", {"person_id": roster.teammate, "text": "Note"},
+                    ttl.Hit(ttl.TRAINING, "it's in training"), source="reflection", mcp=False)
+    assert card is not None
+    text = channel_cards.card_text(card)
+    assert text is not None
+    assert text.endswith("Approving lets me do this on my own from now on: Send messages and emails.")
+    # With the allowed list full, a yes does it once and says nothing more.
+    monkeypatch.setattr(ttl, "room_for", lambda key: False)
+    assert "on my own from now on" not in (channel_cards.card_text(card) or "")

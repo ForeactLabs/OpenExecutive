@@ -344,6 +344,9 @@ def card_text(decision_id: int, instance: Any = None) -> str | None:
             if detail.get("href"):
                 value = f"{value} ({detail['href']})"
             lines.append(f"{detail['field']}: {value}")
+        learns = _learns_line(instance, payload)
+        if learns:
+            lines += ["", learns]
     elif instance.decision_class == "app_action":
         # Written by the server from the change itself (workflow_change.card_text).
         # Never cut: workflow_change stages only a card that fits.
@@ -375,6 +378,30 @@ def card_text(decision_id: int, instance: Any = None) -> str | None:
         # Too long to show whole: it waits in the app instead.
         return None
     return text
+
+
+def _learns_line(instance: Any, payload: dict[str, Any]) -> str | None:
+    """The line an Executive's In training card ends with when its Approve
+    will also allow that kind of step (``decisions._learns_on_approve``):
+    it goes to the owner, with room on the allowed list. As the web cards
+    say it, so a tap here never teaches it without saying so. Never raises."""
+    if instance.decision_class != "take_the_lead_action":
+        return None
+    try:
+        from openexecutive.orchestrator import take_the_lead
+        from openexecutive.people.store import find_principal_person
+
+        grant = payload.get("allow")
+        if payload.get("kind") != take_the_lead.TRAINING or not isinstance(grant, dict) or not grant.get("key"):
+            return None
+        principal = find_principal_person()
+        if principal is None or principal.id != instance.approver_person_id:
+            return None
+        if not take_the_lead.room_for(str(grant.get("key"))):
+            return None
+        return f"Approving lets me do this on my own from now on: {str(grant.get('label') or 'this')[:200]}."
+    except Exception:
+        return None
 
 
 # A button's label is cut to this (Slack's limit for a button's text).
