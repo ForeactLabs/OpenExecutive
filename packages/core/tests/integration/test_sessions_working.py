@@ -105,6 +105,23 @@ def test_alongside_background_reads_as_the_persons_own_earlier_words() -> None:
     assert "not the person" not in alongside
 
 
+def test_a_shared_chat_started_alongside_reads_nothing_from_the_other_chat() -> None:
+    """Once a chat started alongside is shared, everyone in it reads every
+    turn: the owner's words from their other chat stay out of all of them.
+    A moved chat's summary (about this chat's own talk) still goes in."""
+    from openexecutive.orchestrator.session import Session
+
+    session = Session(session_id="x")
+    session.conversation_history = [{"role": "user", "content": "What was the other chat about?"}]
+    session.carried_background = "Started alongside the chat: Draft my letter"
+    session.carried_source = "the chat this one was started alongside"
+    assert "Draft my letter" in session.get_recent_history()[0]["content"]
+    session.shared_chat = True
+    assert "Draft my letter" not in str(session.get_recent_history())
+    session.carried_source = "summary of the chat this one was moved out of"
+    assert "Draft my letter" in session.get_recent_history()[0]["content"]
+
+
 def test_only_the_callers_own_chats(db: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     _chat(db, "theirs", "Their payroll", SOMEONE_ELSE)
     _chat(db, "slack:dm:1", "A DM", ME)

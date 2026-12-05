@@ -336,7 +336,11 @@ class Session:
         """
         start = history_window_start(len(self.conversation_history), max_turns, step_turns)
         history = self.conversation_history[start:]
-        if start == 0 and self.carried_background:
+        # What a chat started alongside carries is the owner's words from
+        # another chat of theirs: once this chat is shared, everyone in it
+        # reads every turn, so it stays out.
+        private_only = self.carried_source in _BACKGROUND_NOTES and self.shared_chat
+        if start == 0 and self.carried_background and not private_only:
             history = _with_background(history, self.carried_background, self.carried_source)
         # Anthropic requires messages to start with a user turn. A chat-app
         # conversation can open with the Executive's own message (a brief or
