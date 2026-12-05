@@ -341,6 +341,9 @@ export interface StreamChatOptions {
   // (FocusOfferCard): this turn reads that topic so the Executive makes it
   // one. JSON route only.
   focusOfferTopicId?: number;
+  // The message is a button's words ("Go ahead"), not the person's own, so a
+  // chat started alongside never carries it as their ask. JSON route only.
+  tapped?: boolean;
   // Safety net only. The normal stop path leaves the stream open and lets the
   // server wind down and send `stopped` + `done`; this aborts the fetch
   // outright if that never arrives.
@@ -385,6 +388,7 @@ export async function* streamChat(
         approve_allow: opts?.approveCard?.allow ? true : undefined,
         focus_area_id: opts?.focusAreaId ?? undefined,
         focus_offer_topic_id: opts?.focusOfferTopicId ?? undefined,
+        tapped: opts?.tapped ? true : undefined,
       }),
       signal: opts?.signal,
     });

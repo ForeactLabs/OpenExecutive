@@ -94,6 +94,9 @@ class ChatRequest(BaseModel):
     # chats were about, so the Executive can make it one. Ignored when the
     # chat or the topic isn't the caller's, or they had no offer on it.
     focus_offer_topic_id: int | None = Field(None, ge=1)
+    # The message is a button's words ("Go ahead"), not something the person
+    # wrote: a chat started alongside this one carries their last own ask.
+    tapped: bool = False
 
 
 class BackgroundChatRequest(BaseModel):

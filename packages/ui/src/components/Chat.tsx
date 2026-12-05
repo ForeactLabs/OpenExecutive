@@ -817,6 +817,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     queuedFollowup = false,
     approveCard?: { id: number; input?: Record<string, string>; allow?: boolean },
     focusOfferTopicId?: number,
+    tapped = false,
   ) {
     // Carrying on in the chat ends the find, so the reply scrolls into view.
     closeFind();
@@ -936,6 +937,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
         memoryText: turnMemoryText,
         approveCard,
         focusOfferTopicId,
+        tapped,
         focusAreaId: adoptedSessionIdRef.current ? undefined : startInFocusArea,
       })) {
         turnClock.markEvent();
@@ -1830,7 +1832,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                       steps={msg.held_steps}
                       reasons={msg.flags}
                       disabled={isLoading}
-                      onApprove={() => void handleSend(APPROVE_MESSAGE)}
+                      onApprove={() => void handleSend(APPROVE_MESSAGE, undefined, false, undefined, undefined, true)}
                       onDismiss={() => setHeldDismissed(i)}
                     />
                   )}
@@ -1869,7 +1871,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                     disabled={isLoading}
                     onGoAhead={() => {
                       setBrowserDismissed(i);
-                      void handleSend(BROWSER_GO_AHEAD);
+                      void handleSend(BROWSER_GO_AHEAD, undefined, false, undefined, undefined, true);
                     }}
                   />
                 )}

@@ -323,6 +323,43 @@ def test_a_chat_started_alongside_never_carries_a_cards_text(
     assert "wire the money" not in seen.get("background", "")
 
 
+@pytest.mark.parametrize("earlier", [None, "Find flights to Denver"])
+def test_a_tapped_go_ahead_is_never_the_ask_a_chat_alongside_carries(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch, earlier: str | None
+) -> None:
+    """A button's words ("Go ahead") sent as a chat turn are not the
+    person's ask: the turn keeps their own earlier ask, or carries none."""
+    from openexecutive.orchestrator import executive as exec_mod
+
+    sid = "tap-chat"
+    session_store.create_session(sid, "Denver trip", "2026-12-05T10:00:00+00:00", db_path=temp_db)
+    if earlier is not None:
+        monkeypatch.setitem(chat_route._session_turn_users, sid, 1)
+        monkeypatch.setitem(chat_route._turn_asks, sid, (None, earlier))
+    asks: list[str | None] = []
+
+    class _Exec:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def stream_chat(self, **_kwargs: Any) -> AsyncIterator[str]:
+            asks.append(chat_route.running_ask(sid, None))
+            yield "On it."
+
+        async def stream_chat_with_committee(self, **_kwargs: Any) -> AsyncIterator[str]:
+            yield "unused"
+
+    monkeypatch.setattr(exec_mod, "Executive", _Exec)
+    app = FastAPI()
+    app.include_router(chat_route.router)
+    with TestClient(app) as client:
+        resp = client.post("/chat", json={"message": "Go ahead", "session_id": sid, "tapped": True})
+        assert resp.status_code == 200
+    assert asks == [earlier]
+
+
 @pytest.mark.parametrize("source", ["theirs", "slack:dm:theirs"])
 def test_starting_alongside_a_chat_that_isnt_yours_carries_nothing(
     temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch, source: str

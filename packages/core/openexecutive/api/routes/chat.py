@@ -1355,6 +1355,7 @@ async def _run_chat_turn(
     focus_area_id: int | None = None,
     focus_offer_topic_id: int | None = None,
     alongside_of: tuple[str, dict[str, str]] | None = None,
+    tapped: bool = False,
 ) -> StreamingResponse:
     """Shared streaming-chat handler for both the JSON and multipart routes.
 
@@ -1379,6 +1380,7 @@ async def _run_chat_turn(
     before its first turn runs, so that turn already reads the area.
     `focus_offer_topic_id` is the caller's yes to the offer to make that
     topic a focus area (``memory.focus_offer``): this turn reads the topic.
+    `tapped` says `message` is a button's words, not the person's own.
     """
     from openexecutive.config import get_settings
     from openexecutive.knowledge.retriever import chat_builtin_results, retrieve
@@ -1580,7 +1582,12 @@ async def _run_chat_turn(
     # Read by a chat started alongside this one while it works: only the
     # person's own words, never a button's or a card's text.
     own_words = notes_text if notes_text is not None else message
-    if not session.from_host and own_words.strip():
+    button_turn = tapped or approve_card is not None or focus_offer_topic_id is not None
+    earlier = _turn_asks.get(session.session_id)
+    if button_turn and not session.from_host and earlier and earlier[0] == caller_person_id:
+        # A tap ("Go ahead") carries on the person's last own ask: keep it.
+        pass
+    elif not button_turn and not session.from_host and own_words.strip():
         _turn_asks[session.session_id] = (caller_person_id, own_words)
     else:
         # Not the last turn's words either: this turn is the one running.
@@ -2609,6 +2616,7 @@ async def chat_stream(body: ChatRequest, request: Request) -> StreamingResponse:
         notes_text=_app_seeded(body.memory_text),
         focus_area_id=body.focus_area_id,
         focus_offer_topic_id=body.focus_offer_topic_id,
+        tapped=body.tapped,
     )
 
 
