@@ -334,6 +334,7 @@ def test_each_person_reads_edits_and_removes_only_their_own(
     topics.save_update(roster.principal, title="Launch", kind="project", stands="Planning.")
     got = client.get("/memories/topics", headers=me).json()["pages"]
     assert {p["title"] for p in got} == {"Cabin trip", "Launch"}
+    assert all(p["stands_outside"] is False and p["title_outside"] is False for p in got)
     assert client.get("/memories/topics", headers=them).json()["pages"] == []
     assert client.get(f"/memories/topics/{page}", headers=them).status_code == 404
 

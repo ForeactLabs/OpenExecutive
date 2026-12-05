@@ -46,6 +46,9 @@ class TopicPageOut(BaseModel):
     kind: str
     stands: str
     private: bool
+    # Where it stands, or the title, came from something it read.
+    stands_outside: bool
+    title_outside: bool
     created_at: str
     updated_at: str
     known: list[TopicLineOut]

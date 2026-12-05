@@ -8569,6 +8569,9 @@ export interface TopicPage {
   kind: TopicKind;
   stands: string;
   private: boolean;
+  /** Where it stands, or the title, came from something it read. */
+  stands_outside: boolean;
+  title_outside: boolean;
   created_at: string;
   updated_at: string;
   known: TopicLine[];

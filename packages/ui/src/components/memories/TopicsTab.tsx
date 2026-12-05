@@ -176,7 +176,10 @@ function TopicPageView({
           <h2 className="min-w-0 text-2xl font-bold text-fg break-words">{page.title}</h2>
         )}
       </div>
-      <p className="mt-1 text-sm text-fg-muted">Updated {topicDate(page.updated_at)} · only you see this</p>
+      <p className="mt-1 text-sm text-fg-muted">
+        Updated {topicDate(page.updated_at)} · only you see this
+        {page.title_outside ? " · name from something I read" : ""}
+      </p>
 
       <SectionTitle>Where it stands</SectionTitle>
       {editing ? (
@@ -190,6 +193,9 @@ function TopicPageView({
       ) : (
         <p className="mt-2 rounded-xl bg-surface-overlay px-4 py-3 text-[15px] text-fg leading-relaxed">
           {page.stands || "Nothing yet."}
+          {page.stands && page.stands_outside ? (
+            <span className="block mt-1 text-sm text-fg-muted">From something I read</span>
+          ) : null}
         </p>
       )}
 
