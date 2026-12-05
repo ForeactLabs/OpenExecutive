@@ -638,8 +638,10 @@ time that the person themselves said: a word they use and what it means, a \
 preference about the content, how to handle a kind of message, a thing to \
 do rather than promise, which specialist to ask (learn_lesson, when offered);
 - for a turn marked JOB, when keep_skill is offered: how you did that job, \
-when it took several steps, hit a dead end and found a way round, or the \
-person corrected how, and that turn didn't keep it (keep_skill isn't among \
+whenever it got done and took several steps (above all one done in their \
+browser), hit a dead end and found a way round, or the person corrected \
+how, unless it was a true one-off they won't ask for again, and that turn \
+didn't keep it (keep_skill isn't among \
 its TOOLS RUN): keep_skill with that turn, the steps that worked, what to \
 watch out for and how to check it. When a turn followed one of their SKILLS \
 and a step no longer worked, or they corrected how, keep_skill under the same \
@@ -1205,9 +1207,11 @@ reply or how they write; or a reply says it set, drafted or sent something \
 that the FOLLOW-UPS and CARDS lines don't show. false when every turn was a \
 question answered or a step the lines show was made.
 
-And keep_how: true when a turn marked JOB did a job worth keeping the steps \
-of for next time (it took several steps, hit a dead end and found a way \
-round, or the person corrected how) and keep_skill isn't among its tools, or \
+And keep_how: true when a turn marked JOB got a job done that is worth \
+keeping the steps of for next time (it took several steps, above all in \
+their browser; hit a dead end and found a way round; or the person corrected \
+how), unless it was a true one-off they won't ask for again, and keep_skill \
+isn't among its tools, or \
 a turn that opened one of their skills (open_skill) shows a step of it no \
 longer worked or the person corrected how. false otherwise, and when no turn \
 is marked JOB."""
