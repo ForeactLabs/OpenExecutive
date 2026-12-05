@@ -290,6 +290,21 @@ def test_the_latest_completed_review_wins(client: TestClient, _isolated: Path) -
         }
 
 
+def test_a_review_kept_private_shows_the_principals_own_copy(
+    client: TestClient, _isolated: Path
+) -> None:
+    """A review that listed the principal's own project pages keeps its text
+    out of the shared run history; their card reads their own copy."""
+    _mode("solo")
+    _roster()
+    _run(_isolated, "private", status="done", updated_at="2026-09-18T16:02:00+00:00",
+         artifact=persistence.PRIVATE_RUN_ARTIFACT)
+    persistence.keep_private_artifact("private", _REVIEW, private_to_principal=True, db_path=_isolated)
+    body = _get(client, "/today/weekly-review", PRINCIPAL_EMAIL)
+    assert body["period"] == "Week of Sep 21" and len(body["top_three"]) == 3
+    assert _get(client, "/today/weekly-review", TEAMMATE_EMAIL) is None
+
+
 def test_a_review_with_nothing_to_pick_shows_its_note(
     client: TestClient, _isolated: Path
 ) -> None:

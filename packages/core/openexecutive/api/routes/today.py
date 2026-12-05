@@ -4504,7 +4504,12 @@ async def get_top_three(request: Request) -> TopThreeToday | None:
 
 
 def _latest_weekly_review() -> WeeklyReviewSummary | None:
-    from openexecutive.workflows.persistence import get_run, list_runs
+    from openexecutive.workflows.persistence import (
+        PRIVATE_RUN_ARTIFACT,
+        get_run,
+        list_runs,
+        private_artifact,
+    )
     from openexecutive.workflows.weekly_review import WeeklyReviewWorkflow, summarize_review
 
     try:
@@ -4517,10 +4522,21 @@ def _latest_weekly_review() -> WeeklyReviewSummary | None:
         return None
     if run is None:
         return None
+    text = str(run.get("artifact") or "")
+    if text == PRIVATE_RUN_ARTIFACT:
+        # A review that drew on what is the principal's alone (their project
+        # pages) keeps its text only in their own copy; only they reach here.
+        try:
+            from openexecutive.people.registry import get_principal
+
+            principal = get_principal()
+            text = private_artifact(str(run["run_id"]), principal.id if principal else None) or text
+        except Exception:
+            logger.warning("today: the weekly review's own copy is unreadable", exc_info=True)
     return WeeklyReviewSummary(
         run_id=str(run["run_id"]),
         completed_at=str(run["updated_at"]),
-        **summarize_review(str(run.get("artifact") or "")),
+        **summarize_review(text),
     )
 
 
