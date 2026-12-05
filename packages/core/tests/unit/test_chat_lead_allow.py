@@ -86,3 +86,45 @@ def test_only_the_owners_own_tap_allows(lead: dict[str, Any]) -> None:
     # card never said its yes would teach it.
     _tap(OWNER, allow=False)
     assert lead["ran"] == [None, None]
+
+
+def _said_go(person: Any, monkeypatch: pytest.MonkeyPatch, *, learns: bool | None = None) -> list[bool]:
+    """A go typed in reply to the chat card, as ``say_in_chat`` carries it
+    out: which ``allow`` it passes to ``resolve_in_chat``."""
+    allowed: list[bool] = []
+    monkeypatch.setattr(decisions, "chat_card_is_theirs", lambda inst, who: True)
+    monkeypatch.setattr("openexecutive.integrations.channel_cards.shows", lambda inst, shown: True)
+    if learns is not None:
+        monkeypatch.setattr(decisions, "_card_learns", lambda inst: learns)
+
+    async def resolve(instance_id: int, who: Any, *, approve: bool, allow: bool = False, **_: Any) -> Any:
+        allowed.append(allow)
+        return SimpleNamespace(status="executed")
+
+    async def go(instance: Any, text: str, *, approve: Any, **_: Any) -> Any:
+        return await approve(instance, {})
+
+    monkeypatch.setattr(decisions, "resolve_in_chat", resolve)
+    monkeypatch.setattr(decisions, "say_on_held", go)
+    asyncio.run(decisions.say_in_chat(7, person, "go", shown="v"))
+    return allowed
+
+
+def test_a_go_said_on_the_owners_card_keeps_its_promise(lead: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    lead["card"] = _card({"kind": "training", "allow": {"key": "k", "label": "Message Sam"}})
+    assert _said_go(OWNER, monkeypatch, learns=True) == [True]
+
+
+def test_a_go_said_with_a_full_list_does_it_once(lead: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    lead["card"] = _card({"kind": "training", "allow": {"key": "k", "label": "Message Sam"}})
+    assert _said_go(OWNER, monkeypatch, learns=False) == [False]
+
+
+def test_a_teammates_go_never_teaches(lead: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    # Their card, not the owner's: it never says it teaches, and allow would
+    # turn the whole step away.
+    lead["card"] = _card({"kind": "training", "allow": {"key": "k", "label": "Message Sam"}}, approver=2)
+    assert _said_go(TEAMMATE, monkeypatch) == [False]
+    # The owner's own card, read for real, with room: it teaches.
+    lead["card"] = _card({"kind": "training", "allow": {"key": "k", "label": "Message Sam"}})
+    assert _said_go(OWNER, monkeypatch) == [True]
