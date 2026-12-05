@@ -869,3 +869,16 @@ def test_editing_a_line_said_openly_drops_its_old_mail_copy(db: Any) -> None:
     [page] = topics.list_pages(1)
     assert [(x["text"], x["private"]) for x in page["known"]] == [("Flight: BA 119", False)]
     assert page["private"] is False
+
+
+def test_a_hidden_mail_copy_never_pushes_its_open_line_out(db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(topics, "MAX_KNOWN", 2)
+    flight = {"text": "Flight: BA 117", "source": topic_pass.FROM_STEP, "at": "2026-12-05", "from_outside": False}
+    topics.save_update(1, title="You", kind="you", private=True, session_id="mail", known=[flight])
+    # Said openly in an older chat, looked back on late.
+    topics.save_update(1, title="You", kind="you", session_id="old", known=[
+        dict(flight, at="2026-11-01"), {"text": "Home: 12 Oak Lane", "source": topic_pass.SAID, "at": "2026-11-02",
+                                        "from_outside": False}])
+    [page] = topics.list_pages(1)
+    assert sorted((x["text"], x["private"]) for x in page["known"]) == [
+        ("Flight: BA 117", False), ("Home: 12 Oak Lane", False)]

@@ -266,14 +266,7 @@ def save_update(
                     conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(line["id"]),))  # noqa: S608
                     changed = True
             for section, cap in (("known", MAX_KNOWN), ("done", MAX_DONE)):
-                conn.execute(
-                    # Lines the person wrote are theirs to remove, so the cap
-                    # trims only the Executive's own.
-                    f"DELETE FROM {LINES} WHERE page_id = ? AND section = ? AND by != 'person' AND id NOT IN ("  # noqa: S608
-                    f"SELECT id FROM {LINES} WHERE page_id = ? AND section = ? AND by != 'person' "
-                    "ORDER BY at DESC, id DESC LIMIT ?)",
-                    (page_id, section, page_id, section, cap),
-                )
+                _trim(conn, page_id, section, cap)
             if changed:
                 conn.execute(f"UPDATE {PAGES} SET updated_at = ? WHERE id = ?", (when, page_id))  # noqa: S608
             conn.commit()
@@ -283,6 +276,22 @@ def save_update(
     except Exception:
         logger.warning("topics: couldn't save a page", exc_info=True)
         return None
+
+
+def _trim(conn: sqlite3.Connection, page_id: int, section: str, cap: int) -> None:
+    """Keep the newest ``cap`` of the Executive's lines in a section (the
+    person's own are theirs to remove). A mail copy hidden behind an open
+    line doesn't take a place, and goes with its open line."""
+    rows = conn.execute(f"SELECT id, text, private, by FROM {LINES} WHERE page_id = ? AND section = ? "  # noqa: S608
+                        "ORDER BY at DESC, id DESC", (page_id, section)).fetchall()
+    open_keys = {title_key(str(r["text"])) for r in rows if not r["private"]}
+    twins = [r for r in rows if r["private"] and title_key(str(r["text"])) in open_keys]
+    counted = [r for r in rows if r not in twins and r["by"] != "person"]
+    gone = counted[cap:]
+    gone_keys = {title_key(str(r["text"])) for r in gone if not r["private"]}
+    gone += [r for r in twins if title_key(str(r["text"])) in gone_keys]
+    for r in gone:
+        conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(r["id"]),))  # noqa: S608
 
 
 def _drop_mail_twins(conn: sqlite3.Connection, line_id: int, person_id: int) -> None:
@@ -532,6 +541,7 @@ def _page_out(row: sqlite3.Row, lines: list[sqlite3.Row], now: datetime) -> dict
     return {
         "id": int(row["id"]), "title": str(row["title"]), "kind": str(row["kind"]),
         "stands": str(row["stands"]), "stands_private": bool(row["stands_private"]),
+        "stands_at": str(row["stands_at"] or ""),
         "stands_outside": bool(row["stands_outside"]),
         "title_outside": bool(row["title_outside"]),
         # Private while something from their mailbox is on it: a line, where
@@ -634,7 +644,8 @@ def shared_part(page: dict[str, Any]) -> dict[str, Any] | None:
         return None
     # Dated by what is left, so a mail chat's change doesn't show as when.
     if page["stands_private"] or len(out["known"]) + len(out["done"]) < len(page["known"]) + len(page["done"]):
-        out["updated_at"] = max([page["created_at"], *(x["at"] for x in out["known"] + out["done"])])
+        out["updated_at"] = max([page["created_at"], *(x["at"] for x in out["known"] + out["done"]),
+                                 *([page["stands_at"]] if out["stands"] else [])])
     return out
 
 
