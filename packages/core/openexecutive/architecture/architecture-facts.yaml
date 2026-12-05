@@ -13482,7 +13482,10 @@ browser:
     makes API and scheduled runs theirs, and _workflow refuses a run started
     by someone else, a pass or another person's workflow, or with no creator
     (no principal stand-in). Model-written _at/_element/_own/_side are dropped
-    by levels.hold_many on any hold but the tool's own SEND_SITE one.
+    by levels.hold_many on any hold but the tool's own SEND_SITE one; a click
+    or typing held for another reason gets the same keys from the tool itself
+    (ExtraTool.held_keys, browser.tools.held_keys: the chat's last page and the
+    element its last look listed under that number), so the card names them.
     In the extension's own window, Approvals in
     the step (extensions.workflow_hold), and extensions.workflow_wait when
     not connected; browser.relay resumes the run when the extension asks.
