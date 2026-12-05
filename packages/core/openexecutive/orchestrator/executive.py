@@ -1906,9 +1906,9 @@ class Executive:
                 schedule_open_loop_pass(
                     speaker_text, full_response, person_id=person_id,
                     session_id=session.session_id,
-                    # The turn's pinned mode: solo opens the principal's own
-                    # dated commitments, team does not — and only when this
-                    # surface verified the speaker is the principal.
+                    # The turn's pinned mode. Both modes open the principal's
+                    # own dated commitments, but only when this surface
+                    # verified the speaker is the principal.
                     workspace_mode=workspace_mode,
                     principal_verified=is_principal_on_verified_surface(session),
                     private_to_person_id=private_owner(session),
