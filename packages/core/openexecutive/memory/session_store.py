@@ -770,6 +770,24 @@ def delete_session(session_id: str, db_path: Path = DB_PATH) -> bool:
     return deleted
 
 
+def titles_and_times(session_ids: list[str], db_path: Path = DB_PATH) -> dict[str, dict[str, Any]]:
+    """Each listed chat's ``title`` and ``updated_at`` (UTC), read in a few
+    queries rather than one per chat. Chats with no row are left out."""
+    if not session_ids or not db_path.exists():
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    with _get_conn(db_path) as conn:
+        for i in range(0, len(session_ids), _IN_BATCH):
+            batch = session_ids[i : i + _IN_BATCH]
+            rows = conn.execute(
+                f"SELECT session_id, title, updated_at FROM sessions WHERE session_id IN ({','.join('?' * len(batch))})",
+                batch,
+            ).fetchall()
+            for row in rows:
+                out[str(row["session_id"])] = _times_utc({"title": row["title"], "updated_at": row["updated_at"]})
+    return out
+
+
 def get_session_metadata(session_id: str, db_path: Path = DB_PATH) -> dict[str, Any] | None:
     if not db_path.exists():
         return None

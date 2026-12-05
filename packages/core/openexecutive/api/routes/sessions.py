@@ -298,7 +298,7 @@ def get_working(request: Request) -> WorkingNow:
     their turn, waiting on them, or done and not opened yet. Only their own
     chats; one in a chat app is read there and left out."""
     from openexecutive.alerts.store import open_cards_by_chat
-    from openexecutive.memory.session_store import unread_chats
+    from openexecutive.memory.session_store import titles_and_times, unread_chats
 
     caller = _resolve_caller_person_id(request)
     if caller is None:
@@ -347,10 +347,11 @@ def get_working(request: Request) -> WorkingNow:
     out.extend(waiting_on_you)
     cutoff = datetime.now(UTC).timestamp() - _WORKING_DONE_HOURS * 3600
     done: list[WorkingChat] = []
-    for session_id in unread_chats(caller):
-        if session_id in seen:
-            continue
-        meta = get_session_metadata(session_id)
+    unread = [sid for sid in unread_chats(caller) if sid not in seen]
+    # One read for all of them: this is polled while anything works.
+    metas = titles_and_times(unread)
+    for session_id in unread:
+        meta = metas.get(session_id)
         if meta is None or not _recent(meta.get("updated_at"), cutoff):
             continue
         done.append(WorkingChat(
