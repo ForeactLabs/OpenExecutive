@@ -753,6 +753,11 @@ def _note_page(person_id: int, chat: Any, name: str, result: dict[str, Any]) -> 
     if not isinstance(chat, str) or not chat:
         return
     key = (person_id, chat)
+    if name in ACTS:
+        # A click or typing may move the page without saying where (a
+        # single-page site), so what was looked at is unknown until the next look.
+        _PAGES.pop(key, None)
+        return
     url, elements, _at = _PAGES.get(key, ("", "", 0.0))
     reported = str(result.get("url"))[:2048] if _url_ok(result.get("url")) else ""
     if name in _NEW_PAGE or (reported and reported != url):

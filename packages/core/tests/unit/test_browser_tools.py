@@ -383,10 +383,15 @@ async def test_a_step_held_by_approvals_names_the_page_and_element_it_would_act_
         assert extensions.held_keys("browser_click", {"ref": 10}) == {"_at": other, "_chat": "chat-1", "_side": True}
     finally:
         current_session.reset(token)
-    # A step that reports another address drops them too (a link clicked).
+    # A step that reports another address drops them too.
     browser_tools._note_page(7, "chat-3", "browser_look", {"url": page, "elements": elements})
-    browser_tools._note_page(7, "chat-3", "browser_click", {"url": "https://disneyworld.disney.go.com/help"})
+    browser_tools._note_page(7, "chat-3", "browser_scroll", {"url": "https://disneyworld.disney.go.com/help"})
     assert browser_tools._PAGES[(7, "chat-3")][1] == ""
+    # A click or typing may move the page without saying so: nothing is pinned
+    # until the next look.
+    browser_tools._note_page(7, "chat-3", "browser_look", {"url": page, "elements": elements})
+    browser_tools._note_page(7, "chat-3", "browser_click", {"ok": True, "done": True})
+    assert (7, "chat-3") not in browser_tools._PAGES
     # A page with no web address (a file, a blank tab) pins nothing.
     browser_tools._note_page(7, "chat-4", "browser_look", {"url": page, "elements": elements})
     browser_tools._note_page(7, "chat-4", "browser_look", {"url": "about:blank", "elements": elements})
