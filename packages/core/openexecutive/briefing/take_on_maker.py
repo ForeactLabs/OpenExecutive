@@ -920,21 +920,28 @@ def _answered_none(raw: str) -> bool:
     return "{" not in raw and re.search(r"\[\s*\]", raw) is not None
 
 
-# Passes in a row that got no answer, per person: past ``RETRIES`` the
-# failure is taken to be the same every time (a reply that never holds a
-# list, a request that is always refused) and the pass counts as done, as it
-# did before, so it waits for the usual pass instead of calling every
-# ``CHECK_AGAIN``.
+# Passes in a row that got no answer, per person: past ``RETRIES`` the pass
+# backs off to the usual spacing (``TOP_UP_EVERY`` while the list is short,
+# else ``PASS_EVERY``) instead of calling every ``CHECK_AGAIN``, but is
+# never recorded as done over those inputs, so a long outage doesn't leave
+# the list empty until what it reads changes.
 RETRIES = 2
 _misses: dict[str, int] = {}
 
 
 def _retry_later(person: str) -> None:
     """A pass that got no answer runs again on a read after ``CHECK_AGAIN``,
-    not after a day, up to ``RETRIES`` times in a row. Never raises."""
+    not after a day, up to ``RETRIES`` times in a row; then at the usual
+    spacing, over the same inputs too. Never raises."""
     misses = _misses.get(person, 0) + 1
     if misses > RETRIES:
         _misses.pop(person, None)
+        try:
+            # When it ran, but over nothing: ``due`` waits the usual spacing,
+            # then runs it whatever the inputs.
+            take_on.record_pass(person, "")
+        except Exception:  # noqa: BLE001 - the pass row stays as it was
+            logger.warning("take_on_maker: couldn't mark the failed pass", exc_info=True)
         return
     _misses[person] = misses
     try:

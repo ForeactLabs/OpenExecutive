@@ -558,7 +558,12 @@ async def test_a_pass_that_never_gets_a_list_stops_retrying(monkeypatch: pytest.
         assert await maker.run_pass(ME, _inputs()) == 0
         assert take_on.last_pass(ME) == (None, "")
     assert await maker.run_pass(ME, _inputs()) == 0
-    assert take_on.last_pass(ME)[1] == _inputs().hash
+    # Backs off to the usual spacing, but over the same inputs it runs
+    # again then (an outage that outlasts the retries).
+    assert take_on.last_pass(ME)[1] == ""
+    assert not maker.due(ME, _inputs())
+    later = datetime.now(UTC) + maker.TOP_UP_EVERY + timedelta(seconds=1)
+    assert maker.due(ME, _inputs(), now=later, short=True)
     assert not maker.due(ME, _inputs())
 
 
@@ -574,7 +579,12 @@ async def test_a_pass_that_fails_after_its_reply_stops_retrying_too(monkeypatch:
         assert await maker.run_pass(ME, _inputs()) == 0
         assert take_on.last_pass(ME) == (None, "")
     assert await maker.run_pass(ME, _inputs()) == 0
-    assert take_on.last_pass(ME)[1] == _inputs().hash
+    # Backs off to the usual spacing, but over the same inputs it runs
+    # again then (an outage that outlasts the retries).
+    assert take_on.last_pass(ME)[1] == ""
+    assert not maker.due(ME, _inputs())
+    later = datetime.now(UTC) + maker.TOP_UP_EVERY + timedelta(seconds=1)
+    assert maker.due(ME, _inputs(), now=later, short=True)
 
 
 async def test_a_pass_that_found_nothing_to_offer_counts(monkeypatch: pytest.MonkeyPatch) -> None:
