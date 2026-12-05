@@ -157,7 +157,11 @@ _PICKER_TIME_END = re.compile(
     # ... or a date ("Dec 9", "December 9th") or an amount ("$50") with no " to ".
     r"|\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?"
     r"|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?(?:\s+\d{1,2}(?:st|nd|rd|th)?)?(?:,?\s+\d{2,4})?"
-    r"|\s+[$€£¥]\s?\d[\d,.]*)$",
+    r"|\s+[$€£¥]\s?\d[\d,.]*"
+    # ... or a date in numbers ("12/09", "2026-12-09") or day first ("9 December").
+    r"|\s+\d{1,2}/\d{1,2}(?:/\d{2,4})?|\s+\d{4}-\d{1,2}-\d{1,2}"
+    r"|\s+\d{1,2}(?:st|nd|rd|th)?\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+    r"|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?(?:,?\s+\d{2,4})?)$",
     re.IGNORECASE,
 )
 _PICKER_NUMBER_END = re.compile(r"(?:\s+\d[\d:.,]*(?:\s*(?:am|pm))?)+$", re.IGNORECASE)
