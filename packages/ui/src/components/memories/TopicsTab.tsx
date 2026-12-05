@@ -2,27 +2,38 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import Button from "@/components/ui/Button";
 import { PageSpinner } from "@/components/ui/Spinner";
 import {
   editTopicPage,
   forgetTopicPage,
+  getHistory,
+  listStandingFacts,
   listTopicPages,
+  listWorkedOut,
   removeTopicLine,
+  type StandingFact,
   type TopicKind,
   type TopicLine,
   type TopicPage,
+  type WorkedOutFigure,
 } from "@/lib/api";
+import type { HistoryNote } from "@/lib/history";
+import { aboutPage } from "@/lib/topicRelated";
 
-import { EmptyState } from "./shared";
+import { AboutYouBlock } from "./KnowsOverview";
+import { EmptyState, formatDate } from "./shared";
 
 // Memory → Topics: one page per thing the signed-in person works on with the
 // Executive (memory.topics): where it stands, what it knows and what it did.
 // The look-back keeps them up to date after each chat; the person renames a
 // page, rewrites where it stands, removes a line, or forgets the page.
-// Theirs alone. `?page=<id>` opens one page.
+// Theirs alone. `?page=<id>` opens one page, with the facts, decisions,
+// figures and notes the person can read that are about it (their own
+// stores, picked here by the page's name), and on their You page what it
+// learned about them and what they said.
 
 const NOTHING_YET =
   "Nothing here yet. After we talk about something, I keep a page for it: what I know, where it stands, and what I've done.";
@@ -86,18 +97,84 @@ export default function TopicsTab() {
     );
   }
   if (pages.length === 0) return <EmptyState message={NOTHING_YET} />;
-  return (
-    <ul className="divide-y divide-line">
-      {pages.map((p) => (
-        <li key={p.id}>
-          <TopicRow page={p} />
-        </li>
-      ))}
-    </ul>
+  return <TopicsHome topics={pages} all />;
+}
+
+/** Whether ``query`` is in the page's name or any of its lines. */
+function pageHas(page: TopicPage, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return [page.title, page.stands, ...page.known.map((l) => l.text), ...page.done.map((l) => l.text)].some((t) =>
+    t.toLowerCase().includes(q),
   );
 }
 
-export function TopicRow({ page }: { page: TopicPage }) {
+const PREVIEW_TOPICS = 8;
+
+/** The way into what it knows: a search box, the person's You page, then
+ *  their other pages newest first (a few, or ``all``). Nothing when topic
+ *  pages aren't kept for this person (``topics`` null). */
+export function TopicsHome({ topics, all = false }: { topics: TopicPage[] | null | undefined; all?: boolean }) {
+  const [query, setQuery] = useState("");
+  const you = topics?.find((p) => p.kind === "you");
+  const others = useMemo(
+    () =>
+      (topics ?? [])
+        .filter((p) => p.kind !== "you" && pageHas(p, query))
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
+    [topics, query],
+  );
+  if (topics === null) return null;
+  if (topics === undefined) return <PageSpinner />;
+  const shown = all || query ? others : others.slice(0, PREVIEW_TOPICS);
+  return (
+    <div className="space-y-4">
+      <input
+        type="search"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="Find a topic…"
+        aria-label="Find a topic"
+        className="w-full bg-surface border border-line rounded-2xl px-4 py-3 text-[15px] text-fg placeholder:text-fg-muted focus:outline-none focus:ring-2 focus:ring-accent/40"
+      />
+      {you && pageHas(you, query) && (
+        <div className="rounded-2xl border border-accent/40 bg-surface px-4 ring-4 ring-accent/10">
+          <TopicRow page={you} summary={topicSummary(you) || "Home, family, how you like things done"} />
+        </div>
+      )}
+      {topics.length === 0 ? (
+        <p className="px-1 text-[15px] text-fg-muted">{NOTHING_YET}</p>
+      ) : (
+        <div>
+          <h3 className="px-1 text-xs font-semibold uppercase tracking-wide text-fg-muted">Topics · newest first</h3>
+          {shown.length === 0 ? (
+            <p className="mt-2 px-1 text-[15px] text-fg-muted">
+              {query ? "Nothing here matches that." : "Nothing yet. After we talk about something, its page shows up here."}
+            </p>
+          ) : (
+            <ul className="mt-2 rounded-2xl border border-line bg-surface px-4 divide-y divide-line">
+              {shown.map((p) => (
+                <li key={p.id}>
+                  <TopicRow page={p} />
+                </li>
+              ))}
+            </ul>
+          )}
+          {!all && !query && others.length > PREVIEW_TOPICS && (
+            <Link
+              href="/memories?tab=topics"
+              className="mt-2 inline-flex h-10 items-center rounded-xl px-2 text-sm font-semibold text-accent hover:bg-surface-overlay transition-colors"
+            >
+              All {others.length} topics ›
+            </Link>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function TopicRow({ page, summary }: { page: TopicPage; summary?: string }) {
   return (
     <Link
       href={`/memories?tab=topics&page=${page.id}`}
@@ -108,7 +185,7 @@ export function TopicRow({ page }: { page: TopicPage }) {
       </span>
       <span className="min-w-0 flex-1">
         <span className="block text-[15px] font-semibold text-fg break-words group-hover:underline">{page.title}</span>
-        <span className="block text-sm text-fg-muted break-words line-clamp-1">{topicSummary(page)}</span>
+        <span className="block text-sm text-fg-muted break-words line-clamp-1">{summary ?? topicSummary(page)}</span>
       </span>
       {page.new_lines > 0 && (
         <span className="shrink-0 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-600">
@@ -250,6 +327,8 @@ function TopicPageView({
         </ul>
       )}
 
+      <AlsoKept page={page} />
+
       {error && <p className="mt-4 text-sm text-red-500">{error}</p>}
       <div className="mt-6 flex flex-wrap items-center gap-2">
         {editing ? (
@@ -314,5 +393,125 @@ function TopicPageView({
         )}
       </div>
     </div>
+  );
+}
+
+const PREVIEW_NOTES = 5;
+
+interface Kept {
+  facts: StandingFact[];
+  figures: WorkedOutFigure[];
+  notes: HistoryNote[];
+}
+
+/** What else it keeps that is about this page, from the stores the person
+ *  can already read: decisions, facts and figures that name it, and their
+ *  own notes that do. On their You page: the facts about them, and what it
+ *  learned from talking with them with what they said (About you). */
+function AlsoKept({ page }: { page: TopicPage }) {
+  const [kept, setKept] = useState<Kept | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    // Each list on its own: one that can't be read leaves the others.
+    void Promise.all([
+      listStandingFacts().then((p) => p.facts.filter((f) => f.status === "active" && f.kind !== "profile")).catch(() => []),
+      listWorkedOut().then((rows) => rows ?? []).catch(() => []),
+      getHistory().then((h) => (h ? h.notes : [])).catch(() => []),
+    ]).then(([facts, figures, notes]) => {
+      if (!cancelled) setKept({ facts, figures, notes });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  if (kept === null) return null;
+
+  if (page.kind === "you") {
+    // A fact kept for one person alone is about them ("remember that I…").
+    const aboutYou = kept.facts.filter((f) => !f.decision && f.private_to_person_id != null);
+    return (
+      <>
+        {aboutYou.length > 0 && (
+          <>
+            <SectionTitle>What you told me about you</SectionTitle>
+            <KeptList rows={aboutYou.map((f) => ({ key: `f${f.id}`, text: f.statement, detail: `You told me, ${topicDate(f.created_at)}`, href: "/memories?tab=corrections" }))} />
+          </>
+        )}
+        <div className="mt-6">
+          <AboutYouBlock />
+        </div>
+      </>
+    );
+  }
+
+  const decided = aboutPage(kept.facts.filter((f) => f.decision), page.title, (f) => `${f.subject} ${f.statement}`);
+  const facts = aboutPage(kept.facts.filter((f) => !f.decision), page.title, (f) => `${f.subject} ${f.statement}`);
+  const figures = aboutPage(kept.figures, page.title, (f) => `${f.subject} ${f.figure}`);
+  const notes = aboutPage(kept.notes, page.title, (n) => `${n.subject} ${n.counterpart} ${n.correction || n.summary}`);
+  return (
+    <>
+      {decided.length > 0 && (
+        <>
+          <SectionTitle>Decided</SectionTitle>
+          <KeptList
+            rows={decided.map((f) => ({
+              key: `d${f.id}`,
+              text: f.statement,
+              detail: `Decided ${topicDate(f.created_at)}${f.outcome ? ` · outcome: ${f.outcome}` : ""}`,
+              href: "/memories?tab=corrections",
+            }))}
+          />
+        </>
+      )}
+      {facts.length + figures.length > 0 && (
+        <>
+          <SectionTitle>Also kept about this</SectionTitle>
+          <KeptList
+            rows={[
+              ...facts.map((f) => ({
+                key: `f${f.id}`,
+                text: f.statement,
+                detail: `${f.recorded_by_role === "teammate" ? `${(f.recorded_by_name || "A teammate").split(" ")[0]} told me` : "You told me"}, ${topicDate(f.created_at)}`,
+                href: "/memories?tab=corrections",
+              })),
+              ...figures.map((f) => ({
+                key: `g${f.id}`,
+                text: `${f.subject}: ${f.figure}`,
+                detail: `I worked it out${f.source ? ` from ${f.source}` : ""}, ${topicDate(f.as_of || f.created_at)}`,
+                href: "/memories?tab=worked_out",
+              })),
+            ]}
+          />
+        </>
+      )}
+      {notes.length > 0 && (
+        <>
+          <SectionTitle>Your notes</SectionTitle>
+          <KeptList
+            rows={notes.slice(0, PREVIEW_NOTES).map((n) => ({
+              key: `n${n.id}`,
+              text: n.correction || n.summary,
+              detail: formatDate(n.occurred_at || n.created_at),
+              href: "/memories?tab=history",
+            }))}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
+function KeptList({ rows }: { rows: { key: string; text: string; detail: string; href: string }[] }) {
+  return (
+    <ul className="mt-1 divide-y divide-line">
+      {rows.map((r) => (
+        <li key={r.key} className="py-3 min-w-0">
+          <Link href={r.href} className="group block min-w-0" title="Open to edit">
+            <span className="block text-[15px] text-fg break-words group-hover:underline">{r.text}</span>
+            <span className="block text-sm text-fg-muted mt-0.5">{r.detail}</span>
+          </Link>
+        </li>
+      ))}
+    </ul>
   );
 }

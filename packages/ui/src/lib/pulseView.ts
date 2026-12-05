@@ -13,6 +13,7 @@ export type PulseView =
   | "activity"
   | "worked_out"
   | "topics"
+  | "everything"
   | "skills"
   | "initiatives"
   | "advice"
@@ -59,6 +60,7 @@ export function pulseViewFor(tab: string | null | undefined): PulseView {
     case "month":
       return "value";
     case "topics":
+    case "everything":
     case "skills":
     case "initiatives":
     case "advice":

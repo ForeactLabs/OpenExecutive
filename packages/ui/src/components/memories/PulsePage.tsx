@@ -17,8 +17,9 @@ import { getHeldBack, type HeldBackItem } from "@/lib/api";
 import { scheduleHref } from "@/lib/schedule";
 
 // The Memory page (it was Pulse): what the Executive knows and what it does.
-// Two tabs. What it knows: About you, About the company, What you taught it,
-// What it worked out, and Learning (KnowsOverview). What it does: the
+// Two tabs. What it knows: the person's You page and topic pages, What I
+// learned and How I do things, with everything by kind (About you, About the
+// company) a link away (KnowsOverview). What it does: the
 // heartbeat card with its numbers, then Coming up beside Done for you. Each
 // links to a focused screen picked by `?tab=`, so older links still land
 // (lib/pulseView.ts). What it learned about the signed-in person is theirs
@@ -41,6 +42,11 @@ const SCREENS: Record<Exclude<PulseView, "overview" | "does" | "schedule">, { ti
     title: "Topics",
     description:
       "One page for each thing we work on: what I know, where it stands, and what I've done. I check these first when you ask about something. Only you see your pages.",
+  },
+  everything: {
+    title: "Everything it knows, by kind",
+    description:
+      "What it learned about you and what you said, and what you told it and worked out about the business, as one list. Each also shows on the topic page it's about.",
   },
   skills: {
     title: "How I do things",
@@ -112,10 +118,17 @@ export default function PulsePage() {
           {view === "activity" && <RecentActivity />}
           {view === "value" && <ValueScreen />}
           {isMemoryView(view) && <MemoryList view={view} />}
+          {view === "everything" && <Everything lastVisit={lastVisit} />}
         </FocusedScreen>
       )}
     </div>
   );
+}
+
+/** Everything it knows, listed by kind (the link under What it knows). */
+function Everything({ lastVisit }: { lastVisit: string | null }) {
+  const pulse = usePulseData();
+  return <KnowsOverview pulse={pulse} lastVisit={lastVisit} view="everything" />;
 }
 
 type Tab = "overview" | "does";
