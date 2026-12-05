@@ -150,14 +150,27 @@ test("a closed component's boxes are found too, where the browser lets the exten
   const closed = { host, children: [], activeElement: null };
   const card = el("INPUT", closed);
   assert.equal(OE.deepFind(html, (x) => x.tagName === "INPUT").length, 0, "the page alone can't see in");
-  sandbox.chrome = { dom: { openOrClosedShadowRoot: (x) => (x === host ? closed : null) } };
+  // Chrome reads only HTML elements and throws on any other (an SVG icon).
+  sandbox.HTMLElement = function HTMLElement() {};
+  for (const x of [html, html.children[0], host]) Object.setPrototypeOf(x, sandbox.HTMLElement.prototype);
+  const icon = el("svg", html.children[0]);
+  sandbox.chrome = {
+    dom: {
+      openOrClosedShadowRoot: (x) => {
+        if (!(x instanceof sandbox.HTMLElement)) throw new TypeError("Error in invocation of dom.openOrClosedShadowRoot(HTMLElement element)");
+        return x === host ? closed : null;
+      },
+    },
+  };
   try {
     const found = OE.deepFind(html, (x) => x.tagName === "INPUT");
     assert.ok(found.length === 1 && found[0] === card, "masked like any other box");
+    assert.ok(OE.deepFind(html, (x) => x === icon).length === 1, "an SVG icon on the page doesn't fail the look");
     closed.activeElement = card;
     assert.equal(OE.deepActive({ activeElement: host }), card);
   } finally {
     delete sandbox.chrome;
+    delete sandbox.HTMLElement;
   }
 });
 
