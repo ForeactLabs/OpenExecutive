@@ -78,6 +78,18 @@ def test_a_name_inside_a_question_still_finds_who_it_is(roster: SimpleNamespace)
     assert "Dana Lee (a contact)" in result and "$48,200" in result
 
 
+def test_a_question_word_is_not_taken_for_the_start_of_a_name(roster: SimpleNamespace) -> None:
+    from openexecutive.people import registry as people_registry
+    from openexecutive.people import store as people_store
+
+    people_store.upsert_person(full_name="Hasan Ali", email="hasan@other.example", kind="contact")
+    people_store.upsert_person(full_name="Sam Ortiz", email="sam.o@other.example", kind="contact")
+    people_registry.invalidate()
+    result = _recall(_web(roster.principal), query="Has Sam replied?")["result"]
+    assert "Sam Ortiz (a contact)" in result
+    assert "Hasan" not in result
+
+
 def test_a_fact_is_found_by_its_words_without_any_name(roster: SimpleNamespace) -> None:
     facts.record_fact(subject="Christmas house check-in", statement="Check-in is 4 PM on December 23.",
                       source_quote="check-in is 4 PM")
@@ -124,6 +136,26 @@ def test_reading_a_note_keeps_the_conversation_the_speakers(roster: SimpleNamesp
     _chat("live", roster.principal, "Chat")
     _recall(_web(roster.principal, session_id="live"), query="Dana Lee")
     assert session_store.session_mail_private("live") is True
+
+
+def test_a_recall_that_finds_no_note_leaves_the_turn_as_it_was(roster: SimpleNamespace, meaning_on: None) -> None:
+    from openexecutive.delegation.settings import turn_delegation
+
+    facts.record_fact(subject="Product launch", statement="Goes live on January 6.", source_quote="January 6")
+    _note(roster.principal, "Agreed the venue.", "the venue is fine", "Kim")
+    session = _web(roster.principal)
+    out = _recall(session, query="launch date")
+    assert "Goes live on January 6." in out["result"] and "notes" not in out
+    pinned = turn_delegation(session)
+    assert pinned is not None and not pinned.read_mail and not pinned.touched_mail
+
+
+def test_a_note_close_only_loosely_in_meaning_stays_out(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, meaning_on: None
+) -> None:
+    _note(roster.principal, "Agreed the venue.", "the venue is fine", "Kim")
+    monkeypatch.setattr(meaning, "close_to", lambda q, texts: [rt.NOTE_CLOSE_AT - 0.05] * len(texts))
+    assert "notes" not in _recall(_web(roster.principal), query="launch date")
 
 
 def test_nothing_found_points_to_earlier_chats(roster: SimpleNamespace) -> None:

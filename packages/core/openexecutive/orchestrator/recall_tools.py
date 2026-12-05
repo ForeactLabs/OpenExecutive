@@ -37,6 +37,11 @@ MAX_FIGURES = 8
 # words alone find few.
 _NOTES_POOL = 200
 _FEW_NOTES = 5
+# A note found only by meaning must be this close. A note keeps the turn the
+# speaker's (``_keep_private``: their mail-read rules for the rest of the
+# turn), so a loose match must not bring one into a turn that asked about
+# something else.
+NOTE_CLOSE_AT = 0.55
 
 RECALL_TOOL: dict[str, Any] = {
     "name": RECALL,
@@ -88,7 +93,8 @@ def _error(message: str) -> str:
 
 def _note_matches(person_id: int, query: str) -> list[Any]:
     """The speaker's notes for ``query``: every word in the note first, then
-    (when that finds few) the newest notes closest to it in meaning."""
+    (when that finds few) the newest notes very close to it in meaning
+    (``NOTE_CLOSE_AT``, stricter than facts and figures)."""
     from openexecutive.memory import history, meaning
 
     found = history.list_notes(person_id, query=query or None, limit=MAX_NOTES)
@@ -101,7 +107,7 @@ def _note_matches(person_id: int, query: str) -> list[Any]:
     if close is None:
         return found
     ranked = sorted(
-        ((score, n) for score, n in zip(close, pool, strict=True) if score >= meaning.CLOSE_AT),
+        ((score, n) for score, n in zip(close, pool, strict=True) if score >= NOTE_CLOSE_AT),
         key=lambda t: t[0],
         reverse=True,
     )
@@ -109,19 +115,30 @@ def _note_matches(person_id: int, query: str) -> list[Any]:
 
 
 def _linked(session: Any, reader: int, query: str) -> dict[str, Any] | None:
-    """What ``links_tools._gather`` finds for the whole query, or for the
-    first capitalised word in it that names someone ("Quinton" in
-    "Quinton's wedding booking")."""
+    """What ``links_tools._gather`` finds for the whole query, or else for
+    a capitalised word in it that is someone's first or whole name, or a
+    company's ("Quinton" in "Quinton's wedding booking"). A word only counts
+    when it names someone as it is written, never as the start of a longer
+    name, so "Has Sam replied?" looks up Sam, not a Hasan."""
+    from openexecutive.memory import links
     from openexecutive.orchestrator.links_tools import _gather
 
     if not query:
         return None
     tries = [query]
+    words: list[str] = []
     for word in query.split():
         bare = word.strip(".,;:!?()\"'").removesuffix("'s").removesuffix("’s")
-        if len(bare) > 2 and bare[:1].isupper() and bare not in tries:
-            tries.append(bare)
-    for name in tries[:4]:
+        if len(bare) > 2 and bare[:1].isupper() and bare not in words:
+            words.append(bare)
+    if words:
+        try:
+            links.ensure_fresh()
+            names = links.names()
+            tries += [w for w in words if names.people_called(w) or names.things_called(w)]
+        except Exception:  # noqa: BLE001 - the whole query is still tried
+            logger.warning("recall: couldn't read the names", exc_info=True)
+    for name in tries[:5]:
         try:
             found = _gather(session, reader, name)
         except Exception:  # noqa: BLE001 - the other stores still answer
