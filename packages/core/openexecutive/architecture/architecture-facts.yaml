@@ -5956,6 +5956,18 @@ chat:
     the change when the person asked for it, else offers it. Why: a
     reply said "I just messaged her" with no send and skipped the word
     check (no "messaged" in CLAIM_RE).
+    Test lab 12-05: a file reply invented "when I called Pat today, they
+    confirmed Saturday" (no claim word for a call; and a claim about
+    earlier work never counted), and an SMS retry kept "it's already set
+    up, every Friday" when only one recap was booked (checked once a
+    turn). Now call/talk words and "already set up" are claim words; a
+    claim of earlier work counts only for what a lookup can check (set up
+    for later or on a timetable; a call or talk and what was said; history
+    is text only) unless a call this turn shows it as said, and its nudge
+    asks to look it up, say only what that shows and never redo anything;
+    the retry is checked once more (MAX_CHECKS 2). Asking for a rule
+    Your rules already has adds no copy (take_the_lead.add_rule keeps
+    one; the chat action says "Nothing added").
   memory_editing: |
     Everything it keeps about a person can be changed by that person, in
     their own words (Rufus's rule: gate who sees a memory, not what is

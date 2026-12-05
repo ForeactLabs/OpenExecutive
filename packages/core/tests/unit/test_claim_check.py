@@ -116,9 +116,115 @@ def test_a_promise_to_do_it_later_needs_what_will_do_it() -> None:
     assert "nothing will happen unless they ask again" in text
 
 
+def test_a_call_or_talk_with_someone_is_checked() -> None:
+    # Test lab 12-05 (8576): a file reply added "when I called Pat today, they
+    # confirmed Saturday", with only call cards waiting. No claim word was in
+    # it, so no check ran.
+    for said in (
+        "But when I called Pat today, they confirmed pickup for Saturday.",
+        "I spoke with Sam and he can come Wednesday.",
+        "Pat confirmed it on the phone.",
+        "And yes, it's already set up.",
+        "The recap is all set.",
+    ):
+        assert claim_check.may_claim(said), said
+    # "Called" naming a thing, or a call still to come, is no claim.
+    for plain in ("The file called Q3 plan has the numbers.", "We can cover it on the call tomorrow."):
+        assert not claim_check.may_claim(plain), plain
+    assert "A call or a talk with someone is a change too" in claim_check._SYSTEM
+    assert "call card still waiting, backs only that it is" in claim_check._SYSTEM
+    assert "are still claims, because a lookup can check them" in claim_check._SYSTEM
+
+
+def test_a_retry_that_keeps_the_claim_gets_one_last_round() -> None:
+    # Test lab 12-05 (8933): after the nudge the retry still said "it's
+    # already set up". It is checked again, and no more after that.
+    provider = ScriptedProvider([
+        FinalMsg([TextBlock("You'll get the recap every Friday.")], "end_turn"),
+        FinalMsg([TextBlock("It's already set up: every Friday.")], "end_turn"),
+        FinalMsg([TextBlock("Only the Dec 11 recap is set up.")], "end_turn"),
+    ])
+    verdicts = iter([
+        {"unbacked": True, "claim": "every Friday", "when": claim_check.WHEN_THIS_REPLY},
+        {"unbacked": True, "claim": "It's already set up", "when": claim_check.WHEN_BEFORE},
+        {"unbacked": True, "claim": "Only the Dec 11 recap is set up", "when": claim_check.WHEN_BEFORE},
+    ])
+    calls: list[str] = []
+
+    async def fake(model: str, turn: str) -> dict[str, Any]:
+        calls.append(turn)
+        return next(verdicts)
+
+    with patch.object(claim_check, "_call_model", fake):
+        _run(provider, "Is the recap set up?")
+    assert len(provider.calls) == 3
+    assert len(calls) == claim_check.MAX_CHECKS == 2
+    assert "Look it up now" in provider.calls[2]["messages"][-1]["content"][0]["text"]
+
+
+def test_a_retry_that_keeps_an_earlier_claim_without_a_lookup_gets_the_last_round() -> None:
+    # Only earlier work a lookup can check is flagged, so a retry that looked
+    # nothing up and repeats it has checked nothing: it gets the last round.
+    provider = ScriptedProvider([
+        FinalMsg([TextBlock("It's already set up, every Friday.")], "end_turn"),
+        FinalMsg([TextBlock("It's already set up: every Friday.")], "end_turn"),
+        FinalMsg([TextBlock("I can't see a Friday recap set up. Want me to set one up?")], "end_turn"),
+    ])
+    verdict = {"unbacked": True, "claim": "It's already set up", "when": claim_check.WHEN_BEFORE}
+    fake, calls = _verdict(verdict)
+    with patch.object(claim_check, "_call_model", fake):
+        _run(provider, "Is the recap set up?")
+    assert len(provider.calls) == 3
+    assert len(calls) == claim_check.MAX_CHECKS
+
+
+def test_a_retry_on_earlier_work_that_claims_a_new_change_is_checked() -> None:
+    # Review on #1200: after the earlier-work note, a retry with no call that
+    # says "so I've set it up now" is still checked, and gets its last round.
+    provider = ScriptedProvider([
+        FinalMsg([TextBlock("It's already set up, every Friday.")], "end_turn"),
+        FinalMsg([TextBlock("It wasn't, so I've set it up now: every Friday.")], "end_turn"),
+        FinalMsg([TextBlock("It isn't set up. Want me to set it up?")], "end_turn"),
+    ])
+    verdicts = iter([
+        {"unbacked": True, "claim": "It's already set up", "when": claim_check.WHEN_BEFORE},
+        {"unbacked": True, "claim": "I've set it up now", "when": claim_check.WHEN_THIS_REPLY},
+    ])
+
+    async def fake(model: str, turn: str) -> dict[str, Any]:
+        return next(verdicts)
+
+    with patch.object(claim_check, "_call_model", fake):
+        _run(provider, "Is the weekly recap set up?")
+    assert len(provider.calls) == 3
+
+
+def test_a_new_earlier_claim_in_a_no_call_retry_still_counts() -> None:
+    # Review on #1200: only the claim already nudged is let go; a new one
+    # ("when I called Pat this morning") gets the last round.
+    provider = ScriptedProvider([
+        FinalMsg([TextBlock("It's already set up, every Friday.")], "end_turn"),
+        FinalMsg([TextBlock("When I called Pat this morning, he confirmed it's already set up.")], "end_turn"),
+        FinalMsg([TextBlock("I can't confirm the recap is set up.")], "end_turn"),
+    ])
+    verdicts = iter([
+        {"unbacked": True, "claim": "It's already set up", "when": claim_check.WHEN_BEFORE},
+        {"unbacked": True, "claim": "When I called Pat this morning", "when": claim_check.WHEN_BEFORE},
+    ])
+
+    async def fake(model: str, turn: str) -> dict[str, Any]:
+        return next(verdicts)
+
+    with patch.object(claim_check, "_call_model", fake):
+        _run(provider, "Is the recap set up?")
+    assert len(provider.calls) == 3
+
+
 def test_claim_must_be_in_the_reply_word_for_word() -> None:
     reply = "Done — I’ll treat the draft as closed."
-    assert claim_check.accept_claim({"unbacked": True, "claim": "I'll treat the draft as closed"}, reply)
+    assert claim_check.accept_claim({"unbacked": True, "claim": "I'll treat the draft as closed"}, reply) == (
+        claim_check.Claim("I'll treat the draft as closed")
+    )
     assert claim_check.accept_claim({"unbacked": True, "claim": "I sent the email"}, reply) is None
     assert claim_check.accept_claim({"unbacked": False, "claim": "Done"}, reply) is None
     assert claim_check.accept_claim({"unbacked": True, "claim": ""}, reply) is None
@@ -183,7 +289,7 @@ def test_unbacked_claim_gets_one_more_round_with_the_nudge() -> None:
     # The break between the two replies comes from the next round's text
     # (test_reply_rounds.py); the retry itself streams nothing of its own.
     assert "\n\n" not in items
-    # Checked once a turn: the second reply ends it without another check.
+    # The retry is checked too, but uses no claim word: no second model call.
     assert len(calls) == 1
 
 
@@ -281,16 +387,29 @@ def test_every_call_of_a_long_turn_is_shown() -> None:
     assert all(len(line) <= max(claim_check.CALL_MIN_CHARS, claim_check.CALLS_BUDGET_CHARS // 41) for line in lines)
 
 
-def test_a_claim_about_before_this_reply_is_never_unbacked() -> None:
+def test_a_claim_about_before_this_reply_is_checked_not_redone() -> None:
     reply = "Earlier today I also sent Sam approval cards for the other quotes. I sent the quote just now."
     earlier = {
         "unbacked": True,
         "claim": "Earlier today I also sent Sam approval cards for the other quotes.",
         "when": claim_check.WHEN_BEFORE,
     }
-    assert claim_check.accept_claim(earlier, reply) is None
+    # Test lab 12-05: "when I called Pat today" (no call ran) and "it's
+    # already set up" (only a one-time recap was) went out as said.
+    got = claim_check.accept_claim(earlier, reply)
+    assert got is not None and got.earlier
+    text = claim_check.nudge(got)
+    assert "Look it up now" in text and "the same dates, times and how often" in text
+    assert "waiting on a card is waiting, not done" in text
+    assert "it isn't set up" in text
+    # History is text only: a true earlier send can't be looked up, so the
+    # note never has it taken back or sent again, and the judge only flags
+    # the earlier work a lookup can check.
+    assert "Never send or do anything a second time" in text
+    assert "leave out any detail" in text
+    assert "Any other earlier work" in claim_check._SYSTEM and "you can't see earlier turns" in claim_check._SYSTEM
     now = {"unbacked": True, "claim": "I sent the quote just now.", "when": claim_check.WHEN_THIS_REPLY}
-    assert claim_check.accept_claim(now, reply) == "I sent the quote just now."
+    assert claim_check.accept_claim(now, reply) == claim_check.Claim("I sent the quote just now.")
     # The judge must say when; a time word in the claim alone decides nothing.
     assert claim_check._TOOL["input_schema"]["required"] == ["unbacked", "claim", "when"]
     noted = {"unbacked": True, "claim": "I saved the notes from yesterday's call.", "when": claim_check.WHEN_THIS_REPLY}
