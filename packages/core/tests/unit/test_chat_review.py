@@ -403,7 +403,7 @@ def test_it_sets_a_reminder_the_reply_claimed_through_the_chat_tool(
 ) -> None:
     from openexecutive.orchestrator import content_scan, outside_mode
 
-    async def clean(content: Any, *, model: str | None = None) -> content_scan.Verdict:
+    async def clean(content: Any, *, model: str | None = None, kind: str = "") -> content_scan.Verdict:
         return content_scan.CLEAN
 
     monkeypatch.setattr(content_scan, "scan", clean)
@@ -427,7 +427,7 @@ def test_a_reminder_is_set_once_a_pass(db: Path, roster: SimpleNamespace, provid
                                        monkeypatch: pytest.MonkeyPatch) -> None:
     from openexecutive.orchestrator import content_scan, outside_mode
 
-    async def clean(content: Any, *, model: str | None = None) -> content_scan.Verdict:
+    async def clean(content: Any, *, model: str | None = None, kind: str = "") -> content_scan.Verdict:
         return content_scan.CLEAN
 
     monkeypatch.setattr(content_scan, "scan", clean)
@@ -1265,7 +1265,7 @@ def test_the_look_back_checks_what_the_chat_quoted_like_any_read(
 
     scanned: list[str] = []
 
-    async def flagged(content: Any, *, model: str | None = None) -> content_scan.Verdict:
+    async def flagged(content: Any, *, model: str | None = None, kind: str = "") -> content_scan.Verdict:
         scanned.append(str(content))
         return content_scan.Verdict(flagged=True, categories=("ignore_rules",))
 
@@ -1285,6 +1285,34 @@ def test_the_look_back_checks_what_the_chat_quoted_like_any_read(
     assert states and states[0] is not None
     assert states[0].flags, "the quoted email was checked and flagged before any tool ran"
     assert any("x@evil.example" in text for text in scanned)
+
+
+def test_the_look_back_checks_the_executives_own_replies_as_its_replies(
+    db: Path, roster: SimpleNamespace, provider: _Provider, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The chat's replies are the Executive's own words ("Tap the card and
+    I'll list every open time"): the check is told so, and only what they
+    quote can flag; what the review is handed about the chat is checked as
+    quoted words."""
+    from openexecutive.orchestrator import content_scan
+
+    seen: list[tuple[str, str]] = []
+
+    async def scan(content: Any, *, model: str | None = None, kind: str = "") -> content_scan.Verdict:
+        seen.append((kind, str(content)))
+        return content_scan.CLEAN
+
+    monkeypatch.setattr(content_scan, "scan", scan)
+    # A skill the chat opened, kept from outside text, goes as a how-to.
+    how_to = "\nSkill: Check dining times\nSteps: open the dining page"
+    monkeypatch.setattr(cr, "_skills_block", lambda *a, **k: ("", how_to))
+    reply = "Opening the dining search is waiting for your OK. Tap the card and I'll list every open time."
+    _record(roster.principal, text="any dinner times Thursday?", reply=reply)
+    _review(db)
+    assert (content_scan.REPLIES, reply) in seen
+    assert (content_scan.HOW_TO, how_to) in seen
+    assert all(reply not in text for kind, text in seen if kind != content_scan.REPLIES)
+    assert any(kind == "" for kind, _ in seen)
 
 
 def test_the_look_back_leaves_the_chats_held_steps_alone(db: Path, roster: SimpleNamespace,
