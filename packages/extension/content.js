@@ -356,7 +356,7 @@
     }
     // Past the numbered ones the page wasn't counted: whether one was the
     // only one like it isn't known then, so none is found again.
-    for (const [ref, key] of shown) keys.set(ref, { key, of: more ? null : seen.get(key) });
+    for (const [ref, key] of shown) keys.set(ref, { key, of: more ? null : seen.get(key), url: location.href });
     return {
       ok: true,
       url: location.href,
@@ -536,14 +536,15 @@
   // The element a number names. One the site drew again since the look (no
   // longer on the page) is found again: the element that is the same (name,
   // role, link), when it was the only one like it at the look and is the
-  // only one now (OE.sameAgain). Anything less sure is gone, never a guess.
+  // only one now, on the page the look was taken on (OE.sameAgain). Anything
+  // less sure is gone, never a guess.
   function element(ref) {
     const el = refs.get(Number(ref));
     if (el && el.isConnected) return el;
     const was = keys.get(Number(ref));
     if (!was) return null;
     const same = Array.from(document.querySelectorAll(INTERACTIVE)).filter((x) => visible(x) && keyOf(x) === was.key);
-    const at = OE.sameAgain(was, same.length);
+    const at = OE.sameAgain(was, same.length, location.href);
     if (at < 0) return null;
     const found = same[at];
     refs.set(Number(ref), found);

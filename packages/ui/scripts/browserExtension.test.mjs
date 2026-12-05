@@ -323,22 +323,28 @@ test("the Waiting on you bar shows what it waits on as text, never markup", () =
 });
 
 test("a button the site drew again since the look is found again when it was the only one like it", () => {
+  const here = "https://shop.example.com/deal?step=2";
   // Papa John's redrew its "Add deal to cart" between the look and the click.
-  assert.equal(OE.sameAgain({ key: "k", of: 1 }, 1), 0);
+  assert.equal(OE.sameAgain({ key: "k", of: 1, url: here }, 1, here), 0);
   // Look-alikes are never told apart by place: a re-sorted list keeps the
   // count and changes which "Add to cart" is which.
-  assert.equal(OE.sameAgain({ key: "k", of: 3 }, 3), -1);
-  assert.equal(OE.sameAgain({ key: "k", of: 2 }, 1), -1);
-  assert.equal(OE.sameAgain({ key: "k", of: 1 }, 2), -1);
-  assert.equal(OE.sameAgain({ key: "k", of: 1 }, 0), -1);
+  assert.equal(OE.sameAgain({ key: "k", of: 3, url: here }, 3, here), -1);
+  assert.equal(OE.sameAgain({ key: "k", of: 2, url: here }, 1, here), -1);
+  assert.equal(OE.sameAgain({ key: "k", of: 1, url: here }, 2, here), -1);
+  assert.equal(OE.sameAgain({ key: "k", of: 1, url: here }, 0, here), -1);
+  // An app that moved to another view (/orders/123 to /orders/456) may show
+  // the same "Cancel order" for another order: never found again there.
+  assert.equal(OE.sameAgain({ key: "k", of: 1, url: "https://shop.example.com/orders/123" }, 1, "https://shop.example.com/orders/456"), -1);
+  assert.equal(OE.sameAgain({ key: "k", of: 1 }, 1, here), -1);
   // The look didn't count them all: not known to be the only one.
-  assert.equal(OE.sameAgain({ key: "k", of: null }, 1), -1);
-  assert.equal(OE.sameAgain(undefined, 1), -1);
+  assert.equal(OE.sameAgain({ key: "k", of: null, url: here }, 1, here), -1);
+  assert.equal(OE.sameAgain(undefined, 1, here), -1);
   const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
   const lookup = content.slice(content.indexOf("function element(ref)"), content.indexOf("const GONE"));
   assert.ok(lookup.includes("if (el && el.isConnected) return el;"), "the element numbered, while it is on the page");
   assert.ok(lookup.includes("visible(x) && keyOf(x) === was.key"), "else one that is the same, on screen");
-  assert.ok(lookup.includes("OE.sameAgain(was, same.length)"));
+  assert.ok(lookup.includes("OE.sameAgain(was, same.length, location.href)"), "on the page it is on now");
+  assert.ok(content.includes("url: location.href });"), "the look keeps the page it numbered on");
 });
 
 test("knows email and chat sites", () => {

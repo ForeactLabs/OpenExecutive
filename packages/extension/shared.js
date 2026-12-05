@@ -368,9 +368,12 @@
   // like it at the look (`was.of`, null when the look didn't count them all)
   // and is the only one now. Look-alikes ("Add to cart" on each product) are
   // never told apart by place: a re-sorted list keeps the count and changes
-  // which is which. 0 for the one found, -1 when it can't be sure.
-  function sameAgain(was, count) {
-    return was && was.of === 1 && count === 1 ? 0 : -1;
+  // which is which. Only on the page the look was taken on (`was.url`): an
+  // app that moved to another view (a click that changed the route) may show
+  // the same button for something else. 0 for the one found, -1 when it
+  // can't be sure.
+  function sameAgain(was, count, url) {
+    return was && was.of === 1 && count === 1 && typeof was.url === "string" && was.url === url ? 0 : -1;
   }
 
   // The person's answers matched to the page's sign-in boxes now: each by
