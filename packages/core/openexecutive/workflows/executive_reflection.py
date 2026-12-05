@@ -591,19 +591,16 @@ def _render_reflection_context(
         from openexecutive.orchestrator.content_trust import wrap_untrusted
 
         # What the watch list showed the person this week: a card, or a line
-        # in their brief. Kept past the card's expiry, with the initiative
-        # each one touched, so a find isn't forgotten because nobody opened
-        # its card. The words are the watched source's, so they are fenced.
+        # in their brief. Kept past the card's expiry, so a find isn't
+        # forgotten because nobody opened its card. The words are the
+        # watched source's, so they are fenced.
         lines: list[str] = []
         for s in external_signals[:10]:
             shown = "card" if s.get("processed_outcome") == "alerted" else "brief line"
-            enrichment = s.get("enrichment") or {}
-            touches = str(enrichment.get("matched_initiative") or "").strip()
             day = str(s.get("captured_at") or "")[:10]
             lines.append(
                 f"- {day + ' ' if day else ''}[{s.get('source_kind', '?')}, {shown}] "
                 f"{(s.get('normalized_summary') or '')[:160]}"
-                + (f" (touches: {touches[:80]})" if touches else "")
             )
         parts.append("FOUND ON THE WATCH LIST (last 7 days, shown as a card or a brief line):")
         parts.append(wrap_untrusted("\n".join(lines), source="watch list"))

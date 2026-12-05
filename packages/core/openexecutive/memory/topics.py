@@ -62,6 +62,9 @@ LINE_MAX = 240
 SOURCE_MAX = 120
 # A line this new shows as new on the Memory page.
 NEW_FOR = timedelta(days=1)
+# A project page that changed within this long is still in play: the morning
+# brief and the weekly review read those, and leave older ones be.
+PROJECT_IN_PLAY = timedelta(days=30)
 YOU_TITLE = "You"
 # How close by meaning alone a private page must be to be found.
 PRIVATE_CLOSE_AT = 0.55
@@ -680,6 +683,28 @@ def shared_pages(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     what is left on it."""
     kept = [s for p in pages if (s := shared_part(p)) is not None]
     return sorted(kept, key=lambda p: (p["kind"] == "you", str(p["updated_at"])), reverse=True)
+
+
+def own_projects(person_id: int | None, *, now: datetime | None = None,
+                 db_path: Path | None = None) -> list[dict[str, Any]]:
+    """The person's project pages still in play (changed within
+    ``PROJECT_IN_PLAY``), for a read that goes to them alone (their morning
+    brief, their weekly review): ``{id, title, updated_at}``, the least
+    recently changed first. Only what isn't from their mailbox counts
+    (``shared_part``), and a page named from outside text is left out. []
+    with pages off, no person, or nothing in play. Never raises."""
+    if person_id is None or not enabled():
+        return []
+    try:
+        current = now or _now()
+        cutoff = (current - PROJECT_IN_PLAY).isoformat()
+        pages = [p for p in shared_pages(list_pages(person_id, db_path=db_path, now=current))
+                 if p["kind"] == "project" and not p["title_outside"] and str(p["updated_at"]) >= cutoff]
+    except Exception:  # noqa: BLE001 - the brief goes on without them
+        logger.warning("topics: couldn't read project pages", exc_info=True)
+        return []
+    pages.sort(key=lambda p: (str(p["updated_at"]), p["id"]))
+    return [{"id": p["id"], "title": p["title"], "updated_at": p["updated_at"]} for p in pages]
 
 
 def render_page(page: dict[str, Any], *, outside_ok: bool = True) -> tuple[str, str]:

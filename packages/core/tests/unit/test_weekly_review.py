@@ -72,14 +72,14 @@ def _decision(db: Path, *, days_ago: float, summary: str, outcome: str = "") -> 
     return fact.id
 
 
-def _initiative(db: Path, *, title: str, status: str, days_ago: float) -> int:
-    ts = (datetime.now(UTC) - timedelta(days=days_ago)).isoformat()
-    with sqlite3.connect(str(db)) as conn:
-        cur = conn.execute(
-            "INSERT INTO initiatives (title, status, created_at, updated_at) VALUES (?, ?, ?, ?)",
-            (title, status, ts, ts),
-        )
-        return int(cur.lastrowid or 0)
+def _project_pages(monkeypatch: pytest.MonkeyPatch, pages: list[tuple[str, float]]) -> list[int]:
+    """The principal's project topic pages, as ``topics.own_projects`` gives
+    them: ``(title, days since it changed)``."""
+    now = datetime.now(UTC)
+    rows = [{"id": i + 1, "title": title, "updated_at": (now - timedelta(days=days)).isoformat()}
+            for i, (title, days) in enumerate(pages)]
+    monkeypatch.setattr("openexecutive.memory.topics.own_projects", lambda reader, **kw: rows)
+    return [r["id"] for r in rows]
 
 
 # --------------------------------------------------------------------------- #
@@ -272,9 +272,7 @@ def test_review_lists_due_quiet_week_and_revisit(
              "due_date": "2026-09-28", "state": "soon"},
         ],
     )
-    quiet_id = _initiative(_isolated, title="Template kit launch", status="active", days_ago=12)
-    _initiative(_isolated, title="Fresh project", status="active", days_ago=2)
-    _initiative(_isolated, title="Paused project", status="paused", days_ago=30)
+    quiet_id, _ = _project_pages(monkeypatch, [("Template kit launch", 12), ("Fresh project", 2)])
     _decision(_isolated, days_ago=2, summary="Raise the sprint price")
     revisit_id = _decision(_isolated, days_ago=40, summary="Drop hourly billing")
 
@@ -284,7 +282,7 @@ def test_review_lists_due_quiet_week_and_revisit(
     assert "- OVERDUE (was due 2026-09-23): Send the revised invoice" in artifact
     assert "- due 2026-09-28: Draft the proposal" in artifact
     assert "**Template kit launch** — no update in 12 days" in artifact
-    assert "Fresh project" not in artifact and "Paused project" not in artifact
+    assert "Fresh project" not in artifact
     assert "Raise the sprint price" in artifact
     assert f"[decision {revisit_id}]" in artifact and "Drop hourly billing" in artifact
     result = next(e for e in events if e.type == "result").data

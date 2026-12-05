@@ -103,9 +103,7 @@ def _fire(action_id: int, reply: object) -> tuple[AsyncMock, str]:
                new_callable=AsyncMock, return_value=reply) as chat, patch(
         "openexecutive.onboarding.profile_builder.load_or_create_profile",
         return_value=MagicMock(is_empty=lambda: True),
-    ), patch("openexecutive.knowledge.retriever.retrieve", return_value=""), patch(
-        "openexecutive.memory.episodic.format_for_prompt", return_value="",
-    ), patch.object(runner, "_setter_decision", new_callable=AsyncMock, return_value=("", None)):
+    ), patch("openexecutive.knowledge.retriever.retrieve", return_value=""), patch.object(runner, "_setter_decision", new_callable=AsyncMock, return_value=("", None)):
         asyncio.run(runner._execute_action(action, gateway=None))
     return chat, str(chat.call_args.kwargs["user_message"])
 
@@ -216,9 +214,7 @@ def _fire_decided(
                new_callable=AsyncMock, return_value=reply) as chat, patch(
         "openexecutive.onboarding.profile_builder.load_or_create_profile",
         return_value=MagicMock(is_empty=lambda: True),
-    ), patch("openexecutive.knowledge.retriever.retrieve", return_value=""), patch(
-        "openexecutive.memory.episodic.format_for_prompt", return_value="",
-    ), patch.object(runner, "_setter_decision", new_callable=AsyncMock,
+    ), patch("openexecutive.knowledge.retriever.retrieve", return_value=""), patch.object(runner, "_setter_decision", new_callable=AsyncMock,
                          return_value=(decided, when)) as decide, \
             patch.object(runner, "deliver_to_person", new_callable=AsyncMock) as tell:
         tell.return_value = SimpleNamespace(ok=True, detail="")

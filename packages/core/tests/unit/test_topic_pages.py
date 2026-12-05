@@ -929,3 +929,58 @@ def test_a_line_the_person_rewrote_from_mail_is_never_stood_in_for(db: Any) -> N
     assert topics.remove_line(page["known"][0]["id"], person_id=1)
     pages = topics.list_pages(1)
     assert all(x["text"] != "Flight: BA 119" for p in pages for x in p["known"])
+
+
+# --------------------------------------------------------------------------- #
+# Projects in play: what the morning brief and weekly review read
+# --------------------------------------------------------------------------- #
+
+
+def test_own_projects_are_the_persons_project_pages_still_in_play(roster: SimpleNamespace) -> None:
+    from datetime import timedelta
+
+    now = datetime(2026, 12, 5, 15, 0, tzinfo=UTC)
+    me, them = roster.principal, roster.teammate
+    stale = topics.save_update(me, title="Template kit launch", kind="project",
+                               stands="Waiting on the last two templates.", now=now - timedelta(days=12))
+    fresh = topics.save_update(me, title="Website refresh", kind="project",
+                               stands="Copy is in review.", now=now - timedelta(days=1))
+    topics.save_update(me, title="Old rebrand", kind="project", stands="Shelved.", now=now - timedelta(days=45))
+    topics.save_update(me, title="Cabin trip", kind="errand", stands="Booked.", now=now)
+    topics.save_update(me, title="Read about Pine Lake", kind="project", stands="x", outside=True, now=now)
+    topics.save_update(them, title="Their launch", kind="project", stands="Going well.", now=now)
+
+    got = topics.own_projects(me, now=now)
+    assert [p["id"] for p in got] == [stale, fresh]  # least recently changed first
+    assert got[0]["title"] == "Template kit launch" and set(got[0]) == {"id", "title", "updated_at"}
+    assert [p["title"] for p in topics.own_projects(them, now=now)] == ["Their launch"]
+    assert topics.own_projects(None, now=now) == []
+
+
+def test_own_projects_leave_mail_only_pages_out(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    topics.save_update(me, title="Vendor renewal", kind="project", stands="From a mail thread.", private=True)
+    assert topics.own_projects(me) == []
+
+
+def test_own_projects_are_empty_with_pages_off(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    me = roster.principal
+    topics.save_update(me, title="Website refresh", kind="project", stands="Copy is in review.")
+    monkeypatch.setattr(topics, "enabled", lambda: False)
+    assert topics.own_projects(me) == []
+
+
+def test_the_brief_reads_project_pages_only_when_it_goes_to_the_principal_alone(
+    roster: SimpleNamespace,
+) -> None:
+    from openexecutive.briefing import top_three
+    from openexecutive.workflows.morning_brief import PRINCIPAL_DELIVERY
+
+    topics.save_update(roster.principal, title="Website refresh", kind="project", stands="Copy is in review.")
+    assert top_three.gather_goals_and_projects()[1] == []
+    token = PRINCIPAL_DELIVERY.set(True)
+    try:
+        _, projects = top_three.gather_goals_and_projects()
+    finally:
+        PRINCIPAL_DELIVERY.reset(token)
+    assert [p["title"] for p in projects] == ["Website refresh"]

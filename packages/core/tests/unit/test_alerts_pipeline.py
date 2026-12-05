@@ -863,14 +863,14 @@ def test_a_step_the_grounding_rewrote_loses_its_buttons_words(monkeypatch: pytes
         return headline, body, "Email Dana", True
 
     monkeypatch.setattr(grounding, "ground_alert_text", rewrite)
-    grounded = pipeline._ground_decision(decision, event, [])
+    grounded = pipeline._ground_decision(decision, event)
     assert (grounded.suggested_action, grounded.action_label) == ("Email Dana", "")
 
     def keep(headline: str, body: str, action: str, **_: object) -> tuple[str, str, str, bool]:
         return headline, "other body", action, True
 
     monkeypatch.setattr(grounding, "ground_alert_text", keep)
-    assert pipeline._ground_decision(decision, event, []).action_label == "Email Dana and Sam"
+    assert pipeline._ground_decision(decision, event).action_label == "Email Dana and Sam"
 
 
 def _paced(monkeypatch):  # type: ignore[no-untyped-def]

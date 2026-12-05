@@ -86,7 +86,6 @@ def quiet(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
     monkeypatch.setattr("openexecutive.memory.honcho_client.prefetch", no_prefetch)
     monkeypatch.setattr("openexecutive.memory.honcho_client.sync_turn", lambda *a, **kw: None)
-    monkeypatch.setattr("openexecutive.memory.episodic.schedule_extraction", lambda *a, **kw: None)
     monkeypatch.setattr("openexecutive.attunement.open_loops.schedule_open_loop_pass", lambda *a, **kw: None)
     monkeypatch.setattr("openexecutive.attunement.style.schedule_style_pass", lambda *a, **kw: None)
     monkeypatch.setattr(gw, "_call_model", composer)

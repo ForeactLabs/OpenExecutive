@@ -643,23 +643,6 @@ def _drive_memory_block(session: Session, person_id: int | None) -> str:
         return ""
 
 
-def _with_own_projects(episodic_context: str, session: Any) -> str:
-    """``episodic_context`` (the team's projects) plus the speaker's own
-    private ones, in a conversation that is theirs alone (``own_chat_person``).
-    A store failure leaves the team's as they are."""
-    from openexecutive.memory.episodic import format_own_for_prompt
-    from openexecutive.orchestrator.fact_tools import own_chat_person
-
-    try:
-        own = format_own_for_prompt(own_chat_person(session))
-    except Exception:  # noqa: BLE001 - the turn goes on without them
-        logger.warning("executive: own projects unreadable", exc_info=True)
-        return episodic_context
-    if not own:
-        return episodic_context
-    return f"{episodic_context}\n\n{own}" if episodic_context else own
-
-
 def _focus_area_block(session: Session, person_id: int | None) -> str:
     """The ``<focus_area>`` body for this turn, or "". Privacy: it is read
     only in a conversation that is the area owner's own (``own_chat_person``:
@@ -916,7 +899,7 @@ def _note_outside_chat(session: Session, outside_turn: Any) -> None:
 
 def _speaker_text(memory_text: str | None, user_message: str) -> str:
     """The speaker's own words for this turn, which every post-turn pass reads
-    instead of the prompt — episodic extraction, open loops and peer memory:
+    instead of the prompt — open loops and peer memory:
     the caller's ``memory_text`` when given (``""`` included — it means
     "nothing the person wrote"), else the prompt itself."""
     return memory_text if memory_text is not None else user_message
@@ -1046,7 +1029,6 @@ def _emit_memory_snapshot(
     session_id: str | None,
     turn_id: str,
     user_message: str,
-    episodic_context: str,
     retrieved_context: str,
     system_blocks: list[dict[str, Any]],
     history_len: int,
@@ -1059,7 +1041,7 @@ def _emit_memory_snapshot(
     """One memory_snapshot per turn: what was in the prompt before the API call.
 
     Fire-and-forget. Captures both the *summary* (for the audit list view)
-    and the *full* episodic + profile text (for the flow-chart detail pane).
+    and the *full* retrieved + profile text (for the flow-chart detail pane).
     """
     # Only hash the company profile — the rendered prompt block can contain
     # revenue, headcount, hiring plans, and other commercially sensitive
@@ -1077,7 +1059,7 @@ def _emit_memory_snapshot(
             profile_hash = None
     audit_log(
         "memory_snapshot",
-        f"turn entry: model={model} history={history_len} episodic={len(episodic_context)}c rag={len(retrieved_context)}c",
+        f"turn entry: model={model} history={history_len} rag={len(retrieved_context)}c",
         session_id=session_id,
         turn_id=turn_id,
         actor="executive",
@@ -1085,7 +1067,6 @@ def _emit_memory_snapshot(
             "model": model,
             "committee_review": committee,
             "history_len": history_len,
-            "episodic_chars": len(episodic_context),
             "retrieved_chars": len(retrieved_context),
             "user_message_preview": user_message[:160],
             "company_profile_hash": profile_hash,
@@ -1094,12 +1075,11 @@ def _emit_memory_snapshot(
             "standing_facts_chars": len(standing_facts),
         },
         # Do NOT duplicate the raw user_message here — chat_turn already
-        # persists it in its own row. The episodic_context and
-        # retrieved_context are LLM-generated summaries / retrieved chunks
-        # already produced for this turn; capturing them here lets the
+        # persists it in its own row. The retrieved_context is the
+        # retrieved chunks already produced for this turn; capturing it
+        # here lets the
         # flow chart show "what the agent saw" without re-running RAG.
         full={
-            "episodic_context": episodic_context,
             "retrieved_context": retrieved_context,
             "system_blocks": _system_block_names(system_blocks),
             "working_style": working_style,
@@ -1361,7 +1341,6 @@ class Executive:
         session: Session,
         user_message: str,
         retrieved_context: str = "",
-        episodic_context: str = "",
         attachment_blocks: list[dict[str, Any]] | None = None,
         peer_memory_context: str = "",
         person_id: int | None = None,
@@ -1454,10 +1433,6 @@ class Executive:
             user_content_parts.append(
                 {"type": "text", "text": f"<standing_facts>\n{standing_facts}\n</standing_facts>"}
             )
-        if episodic_context:
-            user_content_parts.append(
-                {"type": "text", "text": f"<past_decisions>\n{episodic_context}\n</past_decisions>"}
-            )
         # Current open-alert digest (the items behind the /today "What's going
         # on" narrative + proposal cards) so the Executive can discuss an item
         # the principal clicked or named. Lives in the user turn alongside the
@@ -1479,7 +1454,7 @@ class Executive:
                 }
             )
         # Per-person memory from Honcho (when HONCHO_ENABLED + person_id
-        # available). Goes in the user turn alongside episodic / retrieved
+        # available). Goes in the user turn alongside the retrieved
         # context so it never lives in the cached system block.
         if peer_memory_context:
             user_content_parts.append(
@@ -1581,7 +1556,6 @@ class Executive:
         user_message: str,
         session: Session,
         retrieved_context: str = "",
-        episodic_context: str = "",
         debug_collector: DebugCollector | None = None,
         attachment_blocks: list[dict[str, Any]] | None = None,
         person_id: int | None = None,
@@ -1625,7 +1599,7 @@ class Executive:
         ``"medium"`` since it already pays the deep-review latency cost.
 
         ``memory_text`` is the person's own words for this turn — what peer
-        memory records, and what episodic extraction and the open-loop pass
+        memory records, and what the open-loop pass
         must quote a commitment from; ``None`` uses ``user_message``. Pass it
         whenever ``user_message`` carries text the person did not write (an
         inbound email's headers and quoted chain, a briefing card's body, an
@@ -1733,8 +1707,8 @@ class Executive:
             # multiple round trips. The wrapper enforces a hard timeout and
             # returns "" on any error, so a Honcho outage degrades silently.
             #
-            # Callers can pre-resolve this in parallel with RAG and episodic
-            # context (see api/routes/chat.py) and pass the result through —
+            # Callers can pre-resolve this in parallel with RAG
+            # (see api/routes/chat.py) and pass the result through —
             # in that case we skip the await here entirely.
             if peer_memory_context is None:
                 from openexecutive.memory.honcho_client import prefetch as _honcho_prefetch
@@ -1771,12 +1745,10 @@ class Executive:
                 )
             # A SQLite read: off the event loop, like the other context.
             focus_area = await asyncio.to_thread(_focus_area_block, session, person_id)
-            episodic_context = await asyncio.to_thread(_with_own_projects, episodic_context, session)
             messages = self._build_messages(
                 session,
                 user_message,
                 retrieved_context,
-                episodic_context,
                 attachment_blocks,
                 peer_memory_context=peer_memory_context,
                 person_id=person_id,
@@ -1796,7 +1768,6 @@ class Executive:
                 session_id=session.session_id,
                 turn_id=turn_id,
                 user_message=user_message,
-                episodic_context=episodic_context,
                 retrieved_context=retrieved_context,
                 system_blocks=system_blocks,
                 history_len=len(session.get_recent_history()),
@@ -1824,7 +1795,6 @@ class Executive:
                     system_blocks,
                     messages,
                     model=effective_model,
-                    episodic_context=episodic_context,
                     debug_collector=debug_collector,
                     consulted_out=consulted,
                     calls_out=turn_calls,
@@ -1893,13 +1863,8 @@ class Executive:
                 private=touched_mail,
             )
 
-        from openexecutive.memory.episodic import (
-            schedule_extraction,
-            should_extract,
-        )
-
         # Everything below reads the speaker's own words, not the prompt: the
-        # extraction and open-loop passes accept an item only with a verbatim
+        # open-loop pass accepts an item only with a verbatim
         # quote from this text, and peer memory records it as what the person
         # said. A quoted Executive email or a briefing card's body in the
         # prompt would otherwise satisfy that quote gate with the Executive's
@@ -1908,15 +1873,15 @@ class Executive:
         # (``mail_words``): their private notes and their own peer memory,
         # without the reply (it quotes a draft built from other people's
         # mail). Its lessons come from the review (``record_turn``'s
-        # ``mail``). Extraction, open loops and style skip it.
+        # ``mail``). Open loops and style skip it.
         own_text = with_added(_speaker_text(memory_text, user_message), inbox)
         # A host-surface turn (Session.from_host) is kept nowhere either: its
         # words may be a script's on the host's page, never the person's own.
         host_words = getattr(session, "from_host", False) is True
         speaker_text = "" if touched_mail or host_words else own_text
         # A replay of a graded turn (memory.replay) is kept nowhere: no open
-        # loops, style, review or mirror of it (should_extract and
-        # schedule_chat_notes refuse a replay session themselves).
+        # loops, style, review or mirror of it (schedule_chat_notes refuses
+        # a replay session itself).
         kept = not touched_mail and not host_words and not chat_replay.is_replay(session)
         repeat_offer: dict[str, Any] | None = None
         mail_words = _mail_turn_words(session, own_text, touched_mail=touched_mail, host_words=host_words)
@@ -1925,22 +1890,12 @@ class Executive:
         # the fire-and-forget tasks they schedule can snapshot the right
         # session_id/turn_id (the main `with set_turn(...)` block above
         # exited at the end of the `async for` so the ContextVars are back
-        # to None by now). Without this wrapper, every extraction /
+        # to None by now). Without this wrapper, every
         # sync_turn / sync_department_turn audit row would land with
         # session_id=NULL and be invisible in the per-session audit view.
         # private_rows: the passes scheduled here copy the context, so a turn
         # that touched the speaker's mailbox keeps their rows private too.
         with set_turn(session_id=session.session_id, turn_id=turn_id), private_rows(touched_mail):
-            # Inside the wrapper: schedule_extraction snapshots the vars at
-            # call time, so scheduling it out here would snapshot (None,
-            # None) and the memory_extractor's model call would record
-            # unattributed however correct the snapshot itself was.
-            if should_extract(speaker_text, session=session):
-                schedule_extraction(
-                    speaker_text, full_response, session_id=session.session_id,
-                    private_to_person_id=private_owner(session),
-                )
-
             # Open loops from ANY rostered speaker (not just the principal):
             # "I'll send the quote Thursday" becomes a loop the nudge engine
             # chases once due. `person_id` is the resolved speaker, so an
@@ -2066,7 +2021,6 @@ class Executive:
         user_message: str,
         session: Session,
         retrieved_context: str = "",
-        episodic_context: str = "",
         debug_collector: DebugCollector | None = None,
         attachment_blocks: list[dict[str, Any]] | None = None,
         person_id: int | None = None,
@@ -2222,12 +2176,10 @@ class Executive:
                 reader=own_chat_person(session),
             )
         focus_area = await asyncio.to_thread(_focus_area_block, session, person_id)
-        episodic_context = await asyncio.to_thread(_with_own_projects, episodic_context, session)
         messages = self._build_messages(
             session,
             user_message,
             retrieved_context,
-            episodic_context,
             attachment_blocks,
             peer_memory_context=peer_memory_context,
             person_id=person_id,
@@ -2258,7 +2210,6 @@ class Executive:
             session_id=session.session_id,
             turn_id=turn_id,
             user_message=user_message,
-            episodic_context=episodic_context,
             retrieved_context=retrieved_context,
             system_blocks=system_blocks,
             history_len=len(session.get_recent_history()),
@@ -2290,7 +2241,6 @@ class Executive:
                 system_blocks,
                 messages,
                 model=effective_model,
-                episodic_context=episodic_context,
                 debug_collector=debug_collector,
                 consulted_out=consulted,
                 specialist_outputs_out=specialist_outputs,
@@ -2556,11 +2506,7 @@ class Executive:
             },
         )
 
-        from openexecutive.memory.episodic import (
-            schedule_extraction,
-            should_extract,
-        )
-        # The speaker's own words, for extraction, open loops and peer
+        # The speaker's own words, for open loops and peer
         # memory alike — none for a turn that touched their mailbox; see
         # stream_chat.
         own_text = with_added(_speaker_text(memory_text, user_message), inbox)
@@ -2574,12 +2520,6 @@ class Executive:
         repeat_offer: dict[str, Any] | None = None
         mail_words = _mail_turn_words(session, own_text, touched_mail=touched_mail, host_words=host_words)
         with private_rows(touched_mail):
-            if should_extract(speaker_text, session=session):
-                schedule_extraction(
-                    speaker_text, final_response, session_id=session.session_id,
-                    private_to_person_id=private_owner(session),
-                )
-
             # Open loops — see stream_chat.
             from openexecutive.attunement.open_loops import schedule_open_loop_pass
 
@@ -2672,7 +2612,6 @@ class Executive:
         system_blocks: list[dict[str, Any]],
         messages: list[dict[str, Any]],
         model: str = "",
-        episodic_context: str = "",
         debug_collector: DebugCollector | None = None,
         consulted_out: list[str] | None = None,
         specialist_outputs_out: dict[str, str] | None = None,
@@ -3846,7 +3785,6 @@ class Executive:
                 )
                 specialist_results = await route_parallel(
                     run_calls,
-                    episodic_context=episodic_context,
                     session_id=session_id,
                     debug_collector=debug_collector,
                     company_stage=(
@@ -4700,7 +4638,6 @@ class Executive:
         user_message: str,
         session: Session,
         retrieved_context: str = "",
-        episodic_context: str = "",
         committee_review: bool = False,
         debug_collector: DebugCollector | None = None,
         attachment_blocks: list[dict[str, Any]] | None = None,
@@ -4766,7 +4703,6 @@ class Executive:
             "user_message": user_message,
             "session": session,
             "retrieved_context": retrieved_context,
-            "episodic_context": episodic_context,
             "debug_collector": debug_collector,
             "attachment_blocks": attachment_blocks,
             "person_id": person_id,

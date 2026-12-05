@@ -1,7 +1,7 @@
 """Open loops — what each person owes, tracked until it's done.
 
 Until this existed, commitments were only captured from the principal's own
-words (``memory.episodic.should_extract``), and nothing in production ever set
+words, and nothing in production ever set
 ``scheduled_actions.awaiting_response_since`` — so the nudge engine's
 commitment source had nothing to chase. A teammate's "I'll send the vendor
 quote by Thursday" simply vanished.
@@ -17,16 +17,16 @@ Now, after every chat turn from a rostered speaker, one narrow extraction pass
   any loop when the principal says so.
 
 Every item must quote the speaker's own message verbatim, so the Executive's
-suggestions are never logged as someone's promise (the same hard gate the
-episodic extractor uses). The stored text must be verbatim too: it is
+suggestions are never logged as someone's promise
+(``episodic._is_valid_user_commitment``). The stored text must be verbatim too: it is
 re-injected into the nudge intent, so it is never a model paraphrase.
 
-The principal's own commitments are dropped in a team install (they are the
-episodic extractor's job). In solo mode — one person using Open Executive for
+The principal's own commitments are dropped in a team install (their topic
+pages keep what they are working on). In solo mode — one person using Open Executive for
 themselves, with nobody else to chase — a commitment of the principal's that
 states when it is due ("I'll send Northwind the proposal by Friday") IS opened
 as a loop they own, so it is chased when due and listed in their brief; an
-undated one ("I'll look into pricing") is an initiative and stays dropped.
+undated one ("I'll look into pricing") is ongoing work and stays dropped.
 
 Storage is ``scheduled_actions`` with ``kind='open_loop'``, inserted already
 ``done`` on the ``__internal__`` channel so the runner never dispatches it,
@@ -260,7 +260,7 @@ _TOOL: dict[str, Any] = {
     },
 }
 
-# Strong references for fire-and-forget passes (see schedule_extraction).
+# Strong references for fire-and-forget passes, so GC cannot cancel one mid-flight.
 _background_tasks: set[asyncio.Task[None]] = set()
 
 
@@ -1497,8 +1497,8 @@ def _accept_loop(
         # paraphrase that could carry instructions of its own.
         return "text_not_verbatim"
     quote = str(item.get("quote", ""))[:_QUOTE_MAX]
-    # A commitment must be a declarative statement in the speaker's words (the
-    # episodic extractor's gate); an ask is usually a question, so it only has
+    # A commitment must be a declarative statement in the speaker's words
+    # (``_is_valid_user_commitment``); an ask is usually a question, so it only has
     # to appear verbatim.
     quote_ok = (
         _is_valid_user_commitment(quote, user_message)
@@ -1523,7 +1523,7 @@ def _accept_loop(
         return "hearsay"
     if principal is not None and owner.id == principal.id and kind == "commitment":
         if not solo:
-            # The principal's own commitments are the episodic extractor's job.
+            # The principal's own work is kept on their topic pages.
             return "principal_commitment"
         # Solo: nobody else chases the principal's promises, so a DATED one is
         # a loop they own — but only from a surface that verified the speaker
@@ -1557,7 +1557,7 @@ def schedule_open_loop_pass(
     in; ``principal_verified`` says the surface verified the principal, and
     ``private_to_person_id`` whose own chat it was (the Executive computes
     all three from the turn's session). Safe to call from sync
-    or async context, like ``schedule_extraction``."""
+    or async context."""
     if person_id is None or not user_message.strip():
         return
     from openexecutive.config import get_settings

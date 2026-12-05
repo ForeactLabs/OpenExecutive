@@ -6,7 +6,8 @@ is stable and testable, from what the principal owns:
 1. their commitments that are overdue, then due today,
 2. goals that are off track, then at risk,
 3. commitments due later this week,
-4. active projects (initiatives), the longest-untouched first.
+4. their own projects still in play (project topic pages, ``memory.topics``),
+   the longest-untouched first.
 
 When the Executive can read a calendar (the MCP gateway is up and the Google
 Workspace server is one it runs), one ``get_events`` call lists today's events
@@ -164,8 +165,8 @@ def pick_top_three(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def gather_goals_and_projects() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Goals at risk (by area) and active projects from the stores. A read
-    failure is logged and reads as empty."""
+    """Goals at risk (by area) and the principal's own projects in play (their
+    project topic pages). A read failure is logged and reads as empty."""
     goals: list[dict[str, Any]] = []
     projects: list[dict[str, Any]] = []
     try:
@@ -181,14 +182,12 @@ def gather_goals_and_projects() -> tuple[list[dict[str, Any]], list[dict[str, An
     except Exception:
         logger.warning("top_three: goals unreadable", exc_info=True)
     try:
-        from openexecutive.memory.episodic import _resolve_db_path, get_active_initiatives
+        from openexecutive.memory import topics
         from openexecutive.memory.facts import brief_reader
 
-        # The principal's own private projects too, in a brief that goes to
-        # them alone (as their private decisions are read there).
-        for i in get_active_initiatives(db_path=_resolve_db_path(None), reader=brief_reader()):
-            if i.status == "active":
-                projects.append({"id": i.id, "title": i.title, "updated_at": i.updated_at})
+        # Topic pages are their person's alone: read only in a brief that
+        # goes to the principal alone (brief_reader is None otherwise).
+        projects = topics.own_projects(brief_reader())
     except Exception:
         logger.warning("top_three: projects unreadable", exc_info=True)
     return goals, projects

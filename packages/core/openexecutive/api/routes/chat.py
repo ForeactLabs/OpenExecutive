@@ -162,7 +162,7 @@ def _clean_client_turn_id(client_turn_id: str | None) -> str | None:
 
 
 # Strong references to detached rename tasks, so GC cannot cancel one
-# mid-flight. Mirrors `memory.episodic._background_tasks`.
+# mid-flight.
 _rename_tasks: set[asyncio.Task[None]] = set()
 
 
@@ -1408,7 +1408,6 @@ async def _run_chat_turn(
     """
     from openexecutive.config import get_settings
     from openexecutive.knowledge.retriever import chat_builtin_results, retrieve
-    from openexecutive.memory.episodic import format_for_prompt
     from openexecutive.memory.session_store import create_session
     from openexecutive.orchestrator.executive import Executive
     from openexecutive.orchestrator.people_tools import (
@@ -1746,25 +1745,17 @@ async def _run_chat_turn(
         except Exception:
             logger.exception("chat.host_mark_failed session_id=%s", session.session_id)
 
-    # Fan out the three context-fetching steps in parallel. Each one is a few
+    # Fan out the context-fetching steps in parallel. Each one is a few
     # hundred ms to a few seconds on its own and they are mutually independent,
     # so the previous serial layout was paying the sum of their latencies on
     # every turn:
     #   retrieve()          — ChromaDB query (sync, wrapped in to_thread)
-    #   format_for_prompt() — SQLite read   (sync, wrapped in to_thread)
     #   _honcho_prefetch()  — Honcho HTTP roundtrip (async; ~3s avg, 3s budget)
     # The prefetch helper already swallows its own exceptions and returns ""
     # on timeout, so failure modes are unchanged.
     from openexecutive.audit import set_turn
     from openexecutive.memory.honcho_client import prefetch as _honcho_prefetch
     from openexecutive.orchestrator.schedule_tools import set_session
-
-    async def _do_episodic() -> str:
-        try:
-            return await asyncio.to_thread(format_for_prompt)
-        except Exception:
-            logger.exception("chat.format_for_prompt_failed turn_id=%s", turn_id)
-            return ""
 
     async def _do_briefing() -> str:
         # Current open-alert digest so the Executive can discuss a briefing item
@@ -1805,8 +1796,7 @@ async def _run_chat_turn(
         # used to run inside stream_chat's `with set_turn(...)` block; moving it
         # to the route detached it from that context).
         # What the Executive remembers about the speaker is theirs: not in a
-        # chat others read. (Episodic context is the company's decisions and
-        # initiatives, which everyone in the chat may see.)
+        # chat others read.
         if session.shared_chat:
             return ""
         with set_turn(session_id=session.session_id, turn_id=turn_id):
@@ -1861,7 +1851,7 @@ async def _run_chat_turn(
             pinned_viewer(viewer_for_person(caller_person_id)),
         ):
             (
-                retrieved_context, episodic_context, peer_memory_context, briefing_context,
+                retrieved_context, peer_memory_context, briefing_context,
             ) = await asyncio.gather(
                 asyncio.to_thread(
                     retrieve,
@@ -1872,7 +1862,6 @@ async def _run_chat_turn(
                     max_chars=get_settings().knowledge_chat_max_chars,
                     n_builtin=chat_builtin_results(),
                 ),
-                _do_episodic(),
                 _do_prefetch(),
                 _do_briefing(),
             )
@@ -2075,7 +2064,6 @@ async def _run_chat_turn(
                     user_message=exec_message,
                     session=session,
                     retrieved_context=retrieved_context,
-                    episodic_context=episodic_context,
                     debug_collector=collector,
                     person_id=caller_person_id,
                     attachment_blocks=attachment_blocks,
@@ -2093,7 +2081,6 @@ async def _run_chat_turn(
                     user_message=exec_message,
                     session=session,
                     retrieved_context=retrieved_context,
-                    episodic_context=episodic_context,
                     debug_collector=collector,
                     person_id=caller_person_id,
                     attachment_blocks=attachment_blocks,

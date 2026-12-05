@@ -39,7 +39,8 @@ def test_render_includes_external_signals_section() -> None:
     )
     assert "FOUND ON THE WATCH LIST" in rendered
     assert "- 2026-05-27 [stock, card] Apple (AAPL) down 7.0% vs prev close" in rendered
-    assert "- [query, brief line] Rival cuts prices (touches: Pricing refresh)" in rendered
+    assert "- [query, brief line] Rival cuts prices" in rendered
+    assert "Pricing refresh" not in rendered  # an older row's project isn't shown
     assert "<untrusted_content" in rendered
 
 

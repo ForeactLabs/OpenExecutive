@@ -504,11 +504,9 @@ def test_a_replay_is_offered_no_act_as_me_history_or_extension_tools() -> None:
 
 
 def test_a_replay_turn_is_kept_nowhere(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
-    from openexecutive.memory import episodic as ep
     from openexecutive.memory import history_chat
 
     session = Session(replay=True, from_web_chat=True, web_caller_signed_in=True, caller_person_id=roster.principal.id)
-    assert ep.should_extract("Approve option B.", session=session) is False
     noted: list[Any] = []
     monkeypatch.setattr(history_chat, "note_chat_message", lambda *a, **k: noted.append(a))
     history_chat.schedule_chat_notes("Remember the vendor renewal is on Thursday", session=session,
