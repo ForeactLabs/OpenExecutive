@@ -858,7 +858,12 @@
         el.dispatchEvent(new KeyboardEvent("keyup", opts));
       };
       const now = await OE.pressToward({
-        read: () => ({ number: el.getAttribute("aria-valuenow"), text: el.getAttribute("aria-valuetext") || "" }),
+        read: () => ({
+          number: el.getAttribute("aria-valuenow"),
+          text: el.getAttribute("aria-valuetext") || "",
+          min: el.getAttribute("aria-valuemin"),
+          max: el.getAttribute("aria-valuemax"),
+        }),
         press: (way, sideways) => keyDown(sideways ? (way > 0 ? "ArrowRight" : "ArrowLeft") : way > 0 ? "ArrowUp" : "ArrowDown"),
         settle,
         wanted: asNumber ?? wanted,

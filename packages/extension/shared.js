@@ -592,8 +592,12 @@
       if (wm == null) return null;
       // Midnight past an evening is the day's end: a slider reading "12:00 AM"
       // with a number above its start, or midnight asked of one in the evening.
-      const nn0 = now.number == null || now.number === "" ? null : Number(now.number);
-      if (tm === 0 && nn0 != null && nn0 > 0) tm = 24 * 60;
+      // At its top: its number is its max (when the page gives one), else
+      // above zero.
+      const num = (v) => (v == null || v === "" ? null : Number(v));
+      const nn0 = num(now.number);
+      const top = num(now.max) != null ? nn0 != null && nn0 === num(now.max) && nn0 !== num(now.min) : nn0 != null && nn0 > 0;
+      if (tm === 0 && top) tm = 24 * 60;
       if (wm === 0 && tm >= 12 * 60) wm = 24 * 60;
       return Math.sign(wm - tm);
     }

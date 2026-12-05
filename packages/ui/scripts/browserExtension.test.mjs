@@ -1797,6 +1797,9 @@ test("a custom slider is moved the right way until it reads the value", () => {
   assert.equal(OE.stepToward({ number: "1440", text: "12:00 AM" }, "11:00 PM"), -1);
   assert.equal(OE.stepToward({ number: "1440", text: "12:00 AM" }, "midnight"), 0);
   assert.equal(OE.stepToward({ number: "0", text: "12:00 AM" }, "6:00 AM"), 1);
+  // With its min and max known, only its max is the day's end (a number from 1 or a timestamp isn't).
+  assert.equal(OE.stepToward({ number: "1", text: "12:00 AM", min: "1", max: "96" }, "1:00 AM"), 1);
+  assert.equal(OE.stepToward({ number: "96", text: "12:00 AM", min: "1", max: "96" }, "11:00 PM"), -1);
   // A word that only starts like a month isn't one.
   assert.equal(OE.stepToward({ number: "1", text: "1 - Novice" }, "3"), 1);
   assert.equal(OE.stepToward({ number: "2", text: "Decaf 2" }, "3"), 1);
