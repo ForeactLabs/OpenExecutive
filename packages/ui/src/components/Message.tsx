@@ -9,6 +9,7 @@ import AnswerSourcesFooter from "@/components/AnswerSourcesFooter";
 import BrandMark from "@/components/BrandMark";
 import OverflowMenu from "@/components/ui/OverflowMenu";
 import type { AnswerSources } from "@/lib/answerSources";
+import { ADDED_HREF, changesMarkdown } from "@/lib/answerChanges";
 import { htmlLinks, opensInNewTab } from "@/lib/htmlLinks";
 import type { ActionTaken } from "@/lib/api";
 import { dropReplaced, groupActions, heldCardIds, opensDetails, type ChipGroup } from "@/lib/actionChips";
@@ -104,6 +105,13 @@ interface MessageProps {
   // The chat shows this reply's cards itself, under it (a reply still
   // streaming: the cards stay put from before its first words).
   cardsShownBelow?: boolean;
+  // The Executive is taking a second look at this reply (`second_look`):
+  // it stays as it is, with a line saying it may change.
+  secondLook?: boolean;
+  // What this reply said before the second look wrote it again: the changes
+  // show in it (removed words crossed out, added ones highlighted), with
+  // "Edited" under it.
+  editedFrom?: string;
 }
 
 // The small text buttons under a message (Copy, Try again, Edit).
@@ -335,6 +343,8 @@ export default function Message({
   onApproveCard,
   approveDisabled,
   cardsShownBelow,
+  secondLook,
+  editedFrom,
 }: MessageProps) {
   const executiveName = useExecutiveName();
   // Approval cards this reply left, shown under it (ActionCards).
@@ -347,6 +357,12 @@ export default function Message({
   // A chip marked failed only ties a line to its step (a text that didn't
   // go): never shown.
   const shownChips = useMemo(() => dropReplaced(actions ?? []).filter((a) => !a.failed), [actions]);
+  // Links and card numbers are made first, so the marks go around them
+  // (never a link inside a link) and a link taken out is only its words.
+  const shown = useMemo(() => {
+    const now = linkCardMentions(htmlLinks(content));
+    return editedFrom && !isStreaming ? changesMarkdown(linkCardMentions(htmlLinks(editedFrom)), now) : now;
+  }, [editedFrom, isStreaming, content]);
   if (role === "user" && author && !author.mine) {
     return (
       <div className="flex gap-2.5 mb-6">
@@ -410,6 +426,12 @@ export default function Message({
           {executiveName}
         </div>
         {steps && onOpenSteps && !isStreaming && <StepsChip timeline={steps} onOpen={onOpenSteps} />}
+        {secondLook && (
+          <div className="mb-2 inline-flex items-center gap-2 rounded-lg bg-amber-500/10 px-2.5 py-1 text-xs text-amber-700 dark:text-amber-300" aria-live="polite">
+            <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+            Taking a second look…
+          </div>
+        )}
         <div className="prose prose-invert prose-sm max-w-none
           prose-code:px-1.5 prose-code:py-0.5 prose-code:rounded prose-code:text-xs prose-code:bg-surface-overlay prose-code:before:content-none prose-code:after:content-none
           prose-pre:bg-surface-overlay prose-pre:text-fg prose-pre:border
@@ -424,8 +446,11 @@ export default function Message({
             components={{
               // A link to another site opens in a new tab, so the chat stays
               // open; an in-app link (/people, #…) opens in place.
+              // Words a second look added (answerChanges).
               a: ({ node: _node, href, children, ...rest }) =>
-                opensInNewTab(href) ? (
+                href === ADDED_HREF ? (
+                  <ins className="no-underline rounded-sm bg-emerald-500/15 px-0.5 text-fg">{children}</ins>
+                ) : opensInNewTab(href) ? (
                   <a {...rest} href={href} target="_blank" rel="noopener noreferrer nofollow">
                     {children}
                   </a>
@@ -445,9 +470,11 @@ export default function Message({
                     {alt || "Image"} ({hostOf(src)})
                   </a>
                 ) : null,
+              // Words a second look took out.
+              del: ({ children }) => <del className="text-fg-muted">{children}</del>,
             }}
           >
-            {linkCardMentions(htmlLinks(content))}
+            {shown}
           </ReactMarkdown>
           {isStreaming && !paused && (
             <span className="inline-block w-0.5 h-4 bg-accent cursor-blink ml-0.5 align-text-bottom rounded-full" />
@@ -469,6 +496,8 @@ export default function Message({
         {stopped && !isStreaming && (
           <p className="mt-2 text-xs text-fg-muted">Stopped by you</p>
         )}
+
+        {editedFrom && !isStreaming && <p className="mt-2 text-xs text-fg-muted">Edited</p>}
 
         {!isStreaming && (content.trim() || onRetry || onFeedback) && (
           <div className="mt-2 flex flex-wrap items-center gap-1">
