@@ -805,7 +805,8 @@ def test_recall_without_notes_shows_a_page_without_its_mail_lines(roster: Simple
     _you_with_a_mail_line(me)
     session = _web(me, session_id="plain")
     result = _recall(session, query="Oak Lane")["result"]
-    assert "12 Oak Lane" in result and "Northside" not in result and "notes: true" in result
+    # Shown in part, it isn't also counted as held back.
+    assert "12 Oak Lane" in result and "Northside" not in result and "notes: true" not in result
     pinned = dsettings.turn_delegation(session)
     assert pinned is not None and not pinned.read_mail
     # Matched only by what came from mail, the page isn't brought in at all.
@@ -844,3 +845,14 @@ def test_removing_a_line_said_openly_takes_its_mail_copy_too(db: Any) -> None:
     [page] = topics.list_pages(1)
     assert topics.remove_line(page["known"][0]["id"], person_id=1)
     assert topics.list_pages(1) == [] or topics.list_pages(1)[0]["known"] == []
+
+
+def test_a_shared_part_is_dated_by_what_is_left(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", session_id="a", known=[
+        {"text": "Home: 12 Oak Lane", "source": topic_pass.SAID, "at": "2026-11-01T09:00:00", "from_outside": False}])
+    topics.save_update(1, title="You", kind="you", private=True, session_id="mail", known=[
+        {"text": "Flight: BA 117", "source": topic_pass.FROM_STEP, "at": "2026-12-05T09:00:00", "from_outside": False}])
+    [page] = topics.list_pages(1)
+    shared = topics.shared_part(page)
+    assert shared is not None and not shared["updated_at"].startswith("2026-12-05T09")
+    assert shared["updated_at"] < page["updated_at"]

@@ -624,11 +624,16 @@ def shared_part(page: dict[str, Any]) -> dict[str, Any] | None:
     out["private"] = False
     if not (out["stands"] or out["known"] or out["done"]):
         return None
+    # Dated by what is left, so a mail chat's change doesn't show as when.
+    if page["stands_private"] or len(out["known"]) + len(out["done"]) < len(page["known"]) + len(page["done"]):
+        out["updated_at"] = max([page["created_at"], *(x["at"] for x in out["known"] + out["done"])])
     return out
 
 
 def shared_pages(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [s for p in pages if (s := shared_part(p)) is not None]
+    """Each page's ``shared_part``, newest first by what is left on it."""
+    kept = [s for p in pages if (s := shared_part(p)) is not None]
+    return sorted(kept, key=lambda p: str(p["updated_at"]), reverse=True)
 
 
 def render_page(page: dict[str, Any], *, outside_ok: bool = True) -> tuple[str, str]:

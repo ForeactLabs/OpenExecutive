@@ -281,7 +281,10 @@ async def handle_recall(tool_input: dict[str, Any]) -> str:
     held_back = 0
     if not read_notes:
         # A page kept from their mailbox is counted with the notes.
-        held_back = len(notes) + sum(1 for c in chats if c["mail_private"]) + sum(1 for p in pages if p["private"])
+        # A page shown in part (without its mail lines) isn't counted again.
+        shown = {p["id"] for p in found.get("shared_pages") or []}
+        held_back = len(notes) + sum(1 for c in chats if c["mail_private"]) + sum(
+            1 for p in pages if p["private"] and p["id"] not in shown)
         notes = []
         chats = [c for c in chats if not c["mail_private"]]
         pages = list(found.get("shared_pages") or [])
