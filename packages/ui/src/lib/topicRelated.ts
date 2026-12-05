@@ -12,9 +12,9 @@ const COMMON = new Set([
   "llc", "inc", "ltd", "corp", "co",
 ]);
 
-/** One word as it is compared: lower case, without a trailing "'s" or plural "s". */
+/** One word as it is compared: lower case, without a trailing "'s" or "'" or plural "s". */
 function stem(word: string): string {
-  let w = word.toLowerCase().replace(/'s$/, "");
+  let w = word.toLowerCase().replace(/'s?$/, "");
   if (w.length > 4 && w.endsWith("ies")) w = `${w.slice(0, -3)}y`;
   else if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) w = w.slice(0, -1);
   return w;

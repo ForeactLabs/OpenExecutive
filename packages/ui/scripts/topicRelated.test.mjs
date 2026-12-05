@@ -22,6 +22,7 @@ test("mentions needs every word of a short name, two of a long one", () => {
 
 test("mentions reads plurals and possessives as the same word", () => {
   assert.ok(mentions("Riley's channel passed 1,240 followers", nameWords("Riley channels")));
+  assert.ok(mentions("Dropped off at the Lees' house", nameWords("Lee house")));
 });
 
 test("a page whose name starts with a common word still finds its lines", () => {
