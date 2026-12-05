@@ -15,9 +15,9 @@ import {
   type ReflectionReplay,
   type ReflectionState,
 } from "@/lib/api";
-import { DeferredForget, learningStats, nowRight, thirdStat, toggleAll, unhelpfulLessonIds } from "@/lib/learning";
+import { DeferredForget, nowRight, toggleAll, unhelpfulLessonIds } from "@/lib/learning";
 
-import { EmptyState, STAT_VALUE_TONE, formatDate, formatRunAt, type StatTone } from "./shared";
+import { EmptyState, formatDate, formatRunAt } from "./shared";
 import { PageSpinner } from "@/components/ui/Spinner";
 
 // Learning (the Reflection screen). After a chat goes quiet, the conversation
@@ -179,7 +179,7 @@ export default function ReflectionTab() {
 
   return (
     <div className="space-y-5">
-      <GettingBetter lessons={lessons} misses={misses} replay={replay} wentRight={state.went_right ?? 0} />
+      <GettingBetter replay={replay} />
 
       {hasFixed && (
         <SectionTabs<View>
@@ -362,39 +362,10 @@ const STEPS: { title: string; body: string; when?: string }[] = [
   },
 ];
 
-/** What came of the learning so far, with the four steps of how it learns behind a link. */
-function GettingBetter({
-  lessons,
-  misses,
-  replay,
-  wentRight,
-}: {
-  lessons: ReflectionLesson[];
-  misses: ReflectionMiss[];
-  replay: ReflectionReplay;
-  wentRight: number;
-}) {
+/** The four steps of how it learns, behind a link. No numbers. */
+function GettingBetter({ replay }: { replay: ReflectionReplay }) {
   const [how, setHow] = useState(false);
-  const stats = learningStats(lessons, misses, wentRight);
   const lastRun = replay.last_run_at ? formatRunAt(replay.last_run_at).absolute : null;
-  const numbers: { value: string; label: string; tone: StatTone }[] = [
-    { value: String(stats.lessons), label: stats.lessons === 1 ? "lesson in use" : "lessons in use", tone: "accent" },
-    { value: String(stats.uses), label: stats.uses === 1 ? "time used in a chat" : "times used in chats", tone: "default" },
-  ];
-  const third = thirdStat(stats);
-  if (third?.kind === "now_right") {
-    numbers.push({
-      value: String(third.value),
-      label: third.value === 1 ? "thing I now get right" : "things I now get right",
-      tone: "emerald",
-    });
-  } else if (third?.kind === "went_right") {
-    numbers.push({
-      value: String(third.value),
-      label: third.value === 1 ? "reply that went right with a lesson" : "replies that went right with a lesson",
-      tone: "emerald",
-    });
-  }
   return (
     <section aria-labelledby="learning-getting-better" className="rounded-2xl border border-line bg-surface-elevated p-4 sm:p-6">
       <div className="flex items-center justify-between gap-3 mb-3">
@@ -411,16 +382,6 @@ function GettingBetter({
           <Icon name="chevron-right" size="w-4 h-4" className={how ? "rotate-90" : ""} />
         </button>
       </div>
-      <dl className={`grid ${numbers.length === 3 ? "grid-cols-3" : "grid-cols-2"} gap-4 sm:gap-6`}>
-        {numbers.map((n) => (
-          <div key={n.label} className="min-w-0 flex flex-col-reverse">
-            <dt className="text-sm text-fg-muted mt-1">{n.label}</dt>
-            <dd className={`text-2xl sm:text-3xl font-bold tabular-nums leading-tight ${STAT_VALUE_TONE[n.tone]}`}>
-              {n.value}
-            </dd>
-          </div>
-        ))}
-      </dl>
       {how && (
         <div className="mt-5 border-t border-line pt-5">
           <ol className="grid grid-cols-1 lg:grid-cols-4 gap-3">
