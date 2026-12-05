@@ -1775,6 +1775,12 @@ test("a custom slider is moved the right way until it reads the value", () => {
   // Across a new year, "December 30" is the one just before Jan 2, 2027.
   assert.equal(OE.stepToward({ number: null, text: "Jan 2, 2027" }, "December 30"), -1);
   assert.equal(OE.stepToward({ number: null, text: "December 30" }, "Jan 2, 2027"), 1);
+  // A slot slider showing a date and a time: both count.
+  assert.equal(OE.stepToward({ number: "100", text: "Wed, Dec 9, 5:00 PM" }, "Wed, Dec 9, 7:00 PM"), 1);
+  assert.equal(OE.stepToward({ number: "100", text: "Wed, Dec 9, 7:00 PM" }, "Dec 9 7:00 PM"), 0);
+  assert.equal(OE.stepToward({ number: "100", text: "Wed, Dec 9, 5:00 PM" }, "Dec 8, 9:00 PM"), -1);
+  assert.equal(OE.stepToward({ number: "100", text: "Wed, Dec 9, 5:00 PM" }, "December 10"), 1);
+  assert.equal(OE.stepToward({ number: "100", text: "Wed, Dec 9, 5:00 PM" }, "December 9"), null);
 });
 
 test("a plain field's value is checked against its min and max", () => {

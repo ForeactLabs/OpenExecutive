@@ -569,10 +569,25 @@
       const wm = minutesOfDay(w) ?? (bare != null && bare >= 0 && bare <= 24 ? Math.round(bare * 60) : null);
       return wm == null ? null : Math.sign(wm - tm);
     }
-    const td = dateParts(text, 0);
+    // A date with a time of day ("Wed, Dec 9, 5:00 PM"): the time apart.
+    const TIME_IN = /\b(\d{1,2}(?::\d{2})\s*(?:am|pm|a\.m\.|p\.m\.)?|\d{1,2}\s*(?:am|pm|a\.m\.|p\.m\.))(?=\W*$|\s)/i;
+    const split = (t) => {
+      const m = t.match(TIME_IN);
+      const mins = m ? minutesOfDay(m[1]) : null;
+      return mins == null ? [t, null] : [t.replace(m[0], " "), mins];
+    };
+    const [textDay, textTime] = split(text);
+    const [wantedDay, wantedTime] = split(w);
+    const td = dateParts(textDay, 0);
     if (td) {
-      const wd = dateParts(w, 0);
+      const wd = dateParts(wantedDay, 0);
       if (!wd) return null;
+      if (textTime != null || wantedTime != null) {
+        const byDay = stepToward({ number: null, text: textDay.trim() }, wantedDay.trim());
+        if (byDay !== 0) return byDay;
+        // Same day: the times decide, and both must have one.
+        return textTime == null || wantedTime == null ? null : Math.sign(wantedTime - textTime);
+      }
       const hasYear = (t) => /\b\d{4}\b/.test(t);
       const day = (p, y) => Date.UTC(y, p[1] - 1, p[2]);
       // A year on one side only: the year that puts the two closest
