@@ -13,9 +13,9 @@ Everything else, in order:
 - **In training** (``Lead.training``, ``PUT /take-the-lead``) sits above the
   level: while it is on, everything not yet allowed waits, on any level, as
   a card that says what it would have done (``hold`` with kind
-  ``TRAINING``). Approving does it once; ticked "Do this on its own next
-  time" it also allows that kind of step (``allowance``: sending messages
-  and emails, booking meetings, one connected tool, ``allow``), and from then
+  ``TRAINING``), once: the owner's Approve does it and allows that kind of
+  step (``allowance``: sending messages and emails, booking meetings, one
+  connected tool, ``allow``; a card that says so sends ``allow`` with it), and from then
   on steps of that kind go by the level like any other;
 - Hands-off runs everything else;
 - a Goes rule (``rule_goes``) lets it go where Balanced would hold it:

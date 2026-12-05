@@ -98,11 +98,11 @@ test("a card shown while the turn still runs can't be approved until it ends", a
   // lockApprove turns Approve off with or without a chat handler (the live
   // slot and a streaming reply pass none); approveDisabled alone still only
   // stops an Approve that goes through the chat. Every yes on the card:
-  // Edit's, the button's, and In training's "and on its own next time".
+  // Edit's and the button's (In training's Approve is the same button).
   const card = await src("ChatHeldActionCard.tsx");
   assert.equal(
     card.split("busy !== null || lockApprove || (onApprove !== undefined && approveDisabled)").length - 1,
-    3,
+    2,
   );
   // Every kind of card under a running turn is locked alike, and a card
   // held after the first is loaded when its id arrives.
@@ -145,6 +145,7 @@ test("the chat shows every held step's card by the server's word, never by its k
   // Your rules, Careful, In training): the chat must not pick by kind.
   assert.match(card, /raw\.held_step === true/);
   assert.doesNotMatch(card, /decision_class/);
-  // In training's "on its own next time" goes through the chat's approve too.
-  assert.match(card, /viaChat\(undefined, true\)/);
+  // In training asks once: its Approve is the one button, and says so.
+  assert.doesNotMatch(card, /on its own next time/);
+  assert.match(card, /Approving lets me do this on my own from now on/);
 });

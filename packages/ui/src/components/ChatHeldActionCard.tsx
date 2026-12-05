@@ -36,7 +36,7 @@ interface HeldPayload {
   // check held it (Approvals, Your rules, Careful, In training):
   // decisions.get_decision's ``held_step``. Never told from its kind here.
   heldStep: boolean;
-  // In training: what "on its own next time" lets it do from now on.
+  // In training: what approving lets it do on its own from now on.
   allowLabel: string | null;
   summary: string;
   reason: string;
@@ -55,7 +55,7 @@ function readPayload(instance: DecisionInstance): HeldPayload | null {
     const details = Array.isArray(raw.details) ? raw.details : [];
     return {
       heldStep: raw.held_step === true,
-      // Only for a reader whose "on its own next time" the server takes
+      // Only for a reader whose Approve the server learns from
       // (decisions.get_decision's ``may_allow``).
       allowLabel:
         raw.may_allow === true && typeof raw.allow?.label === "string" && raw.allow.label ? raw.allow.label : null,
@@ -115,7 +115,7 @@ export default function ChatHeldActionCard({
   // Approve through the chat: "Approved" while its turn runs, then the
   // card as the server has it now (done, or still waiting when it was
   // refused or nothing was sent), so it never stays "Approved" on a guess.
-  const viaChat = async (input?: Record<string, string>, allow = false) => {
+  const viaChat = async (input?: Record<string, string>) => {
     if (!onApprove || approveDisabled || lockApprove) return;
     setHanded(true);
     setEditing(false);
@@ -124,7 +124,8 @@ export default function ChatHeldActionCard({
       await nextTime.withRule(
         async () => {
           try {
-            await onApprove(instance.id, input, allow);
+            // `allow` only when this card says its Approve teaches the kind.
+            await onApprove(instance.id, input, payload.allowLabel ? true : undefined);
           } finally {
             try {
               now = await getDecision(instance.id);
@@ -179,7 +180,9 @@ export default function ChatHeldActionCard({
               return;
             }
             void act("Doing it…", () =>
-              input ? approveLeadCard(instance.id, { input }) : approveDecision(instance.id),
+              input || payload.allowLabel
+                ? approveLeadCard(instance.id, { ...(input ? { input } : {}), ...(payload.allowLabel ? { allow: true } : {}) })
+                : approveDecision(instance.id),
             );
           }}
         />
@@ -204,6 +207,10 @@ export default function ChatHeldActionCard({
         </dl>
       )}
       {!done && nextTime.box}
+      {!done && payload.allowLabel && (
+        // In training asks once: Approve is the OK for this kind of step.
+        <p className="mt-3 text-sm leading-snug text-fg-muted">{`Approving lets me do this on my own from now on: ${payload.allowLabel}.`}</p>
+      )}
       {done ? (
         <p className="mt-3 text-sm font-semibold text-emerald-700 dark:text-emerald-300">{DONE.has(instance.status) ? "✓ Done." : "✓ Approved."}</p>
       ) : (
@@ -215,28 +222,14 @@ export default function ChatHeldActionCard({
                 void viaChat();
                 return;
               }
-              void act("Doing it…", () => approveDecision(instance.id));
+              void act("Doing it…", () =>
+                payload.allowLabel ? approveLeadCard(instance.id, { allow: true }) : approveDecision(instance.id),
+              );
             }}
             disabled={busy !== null || lockApprove || (onApprove !== undefined && approveDisabled)}
           >
             {busy ?? payload.yes}
           </Button>
-          {payload.allowLabel && (
-            <Button
-              variant="secondary"
-              title={`From now on: ${payload.allowLabel}.`}
-              onClick={() => {
-                if (onApprove) {
-                  void viaChat(undefined, true);
-                  return;
-                }
-                void act("Doing it…", () => approveLeadCard(instance.id, { allow: true }));
-              }}
-              disabled={busy !== null || lockApprove || (onApprove !== undefined && approveDisabled)}
-            >
-              {`${payload.yes}, and on its own next time`}
-            </Button>
-          )}
           {payload.fields.length > 0 && !isText && (
             <Button variant="secondary" onClick={() => setEditing(true)} disabled={busy !== null || lockApprove}>
               Edit

@@ -179,6 +179,9 @@ def version(decision_id: int, text: str, instance: Any = None) -> str:
     except ValueError:
         payload = {}
     whole = {k: payload.get(k) for k in _SHOWN_IN_PART} if isinstance(payload, dict) else {}
+    # The "Approving lets me…" line is part of it: a tap or a go teaches
+    # only from a card that said so, so a card that gains or loses the line
+    # (the allowed list filled or freed up) is a changed card.
     step = _without_quote(text)
     return hashlib.sha256(json.dumps([step, whole], sort_keys=True, default=str).encode()).hexdigest()[:8]
 
@@ -271,6 +274,7 @@ def card_text(decision_id: int, instance: Any = None) -> str | None:
     # Where each quote block is (start, count, whether it is Since then):
     # cut first when the card is long.
     quoted: list[tuple[int, int, bool]] = []
+    learns: str | None = None
     if instance.decision_class == "meeting_scheduling":
         title = str(payload.get("title") or "Meeting").strip()[:200]
         lines.append(title)
@@ -344,6 +348,9 @@ def card_text(decision_id: int, instance: Any = None) -> str | None:
             if detail.get("href"):
                 value = f"{value} ({detail['href']})"
             lines.append(f"{detail['field']}: {value}")
+        # Added after the length checks below: it follows the allowed list's
+        # room, so it never changes what is cut or whether the card shows.
+        learns = _learns_line(instance, payload)
     elif instance.decision_class == "app_action":
         # Written by the server from the change itself (workflow_change.card_text).
         # Never cut: workflow_change stages only a card that fits.
@@ -374,7 +381,61 @@ def card_text(decision_id: int, instance: Any = None) -> str | None:
     if instance.decision_class in _WHOLE_CLASSES and len(text) > CARD_MAX:
         # Too long to show whole: it waits in the app instead.
         return None
-    return text
+    return f"{text}\n\n{learns}" if learns else text
+
+
+def _learns_line(instance: Any, payload: dict[str, Any]) -> str | None:
+    """The line an Executive's In training card ends with when its Approve
+    will also allow that kind of step (its Approve carries ``ALLOW``): it
+    goes to the owner, with room on the allowed list. As the web cards
+    say it, so a tap here never teaches it without saying so. Never raises."""
+    line = _learns_text(instance, payload)
+    if line is None:
+        return None
+    try:
+        from openexecutive.orchestrator import take_the_lead
+
+        return line if take_the_lead.room_for(str(payload["allow"]["key"])) else None
+    except Exception:
+        return None
+
+
+def _learns_text(instance: Any, payload: dict[str, Any]) -> str | None:
+    """``_learns_line``'s words whether or not the list has room: an In
+    training card with a grant, waiting on the owner. Never raises."""
+    if getattr(instance, "decision_class", None) != "take_the_lead_action" or not isinstance(payload, dict):
+        return None
+    try:
+        from openexecutive.orchestrator import take_the_lead
+        from openexecutive.people.store import find_principal_person
+
+        grant = payload.get("allow")
+        if payload.get("kind") != take_the_lead.TRAINING or not isinstance(grant, dict) or not grant.get("key"):
+            return None
+        principal = find_principal_person()
+        if principal is None or principal.id != instance.approver_person_id:
+            return None
+        label = str(grant.get("label") or "this")
+        if len(label) > LEARNS_LABEL_MAX:
+            label = label[: LEARNS_LABEL_MAX - 1].rstrip() + "…"
+        return f"{LEARNS} {label}."
+    except Exception:
+        return None
+
+
+def _payload_of(instance: Any) -> dict[str, Any]:
+    try:
+        payload = json.loads(instance.proposed_payload_json or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+# How an Executive In training card's last line opens (``_learns_line``).
+LEARNS = "Approving lets me do this on my own from now on:"
+# The line goes on after the CARD_MAX cut, so it is kept short enough that a
+# card never runs past what the chat apps show (Discord: 1900 characters).
+LEARNS_LABEL_MAX = 45
 
 
 # A button's label is cut to this (Slack's limit for a button's text).
@@ -425,8 +486,13 @@ def card_options(decision_id: int, shown: str) -> tuple[tuple[str, str], ...]:
         # A follow-up goes from them alone, as on the app's card.
         if card_payload(instance).get("source") != "follow_up":
             other = (me if from_executive else executive, SWITCH)
-    options = [(label, APPROVE)]
-    if instance is not None and allow_label(instance):
+    # The Executive's In training card asks once: when it says its Approve
+    # allows the kind (``_learns_line``), that Approve carries ALLOW, so a tap
+    # teaches only from a card that said so. No second button.
+    line = _learns_line(instance, _payload_of(instance)) if instance is not None else None
+    learns = bool(line) and shown.endswith(f"\n\n{line}")
+    options = [(label, ALLOW if learns else APPROVE)]
+    if instance is not None and kind != "take_the_lead_action" and allow_label(instance):
         options.append((f"{label}, and do this on its own next time", ALLOW))
     if other is not None:
         options.append(other)

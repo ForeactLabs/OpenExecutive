@@ -1646,9 +1646,59 @@ def test_allowing_needs_a_provable_owner(client: TestClient, owner: Any, monkeyp
     assert response.status_code == 403 and done == [] and ttl.list_allowed() == []
 
 
+def test_an_approve_from_a_card_that_says_so_allows_its_kind(
+    client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # In training makes a new kind of step a card once: the owner's Approve
+    # on a card that says it allows the kind (``allow``, sent by the card
+    # that showed the line) is the OK for the kind, with no extra tick. A
+    # plain Approve, from a card that didn't say so, only does the step.
+    _carry_out_into([], monkeypatch)
+    sam = _teammate()
+    _training()
+    plain = ttl.hold("message_person", {"person_id": sam, "text": "Note"},
+                     ttl.Hit(ttl.TRAINING, "it's in training"), source="reflection", mcp=False)
+    assert client.post(f"/decisions/{plain}/approve", json={}).status_code == 200
+    assert client.get("/take-the-lead").json()["learned"] == []
+    says = ttl.hold("message_person", {"person_id": sam, "text": "Note 2"},
+                    ttl.Hit(ttl.TRAINING, "it's in training"), source="reflection", mcp=False)
+    assert client.post(f"/decisions/{says}/approve", json={"edits": {"allow": True}}).status_code == 200
+    body = client.get("/take-the-lead").json()
+    assert [a["label"] for a in body["learned"]] == ["Send messages and emails"]
+    key, _label = ttl.allowance("message_person", {"person_id": sam, "text": "Another"}, mcp=False)
+    assert ttl.find_allowed(key) is not None
+
+
+def test_a_go_said_on_a_card_that_says_so_allows_its_kind(
+    client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # "Change it to 3pm and go", said on the card, keeps the card's promise
+    # as its Approve does.
+    from fastapi import HTTPException
+
+    _carry_out_into([], monkeypatch)
+    sam = _teammate()
+    _training()
+    says = ttl.hold("message_person", {"person_id": sam, "text": "Note"},
+                    ttl.Hit(ttl.TRAINING, "it's in training"), source="reflection", mcp=False)
+
+    async def go(instance: Any, text: str, *, approve: Any, **_: Any) -> Any:
+        await approve(instance, {})
+        raise HTTPException(status_code=418, detail="done")
+
+    monkeypatch.setattr(decisions_route, "say_on_held", go)
+    assert client.post(f"/decisions/{says}/say", json={"text": "go"}).status_code == 418
+    assert [a["label"] for a in client.get("/take-the-lead").json()["learned"]] == ["Send messages and emails"]
+
+
 def test_suggests_after_unchanged_approvals_and_allows_from_settings(
     client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # An Approve that can't be tied to the owner does the step without
+    # learning it; after a few, Settings offers to allow it.
+    from openexecutive.api.routes import decisions
+
+    monkeypatch.setattr(decisions, "_provably_principal", lambda _request: False)
     _carry_out_into([], monkeypatch)
     sam = _teammate()
     _training()
@@ -1795,17 +1845,19 @@ def test_a_card_for_several_calls_is_not_changed_before_approving(
     assert response.status_code == 422 and done == []
 
 
-def test_a_full_list_refuses_the_allow_before_acting(
+def test_a_list_that_filled_since_the_card_does_the_step_once(
     client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # The card said its Approve teaches, then the list filled: the step is
+    # done, once, and nothing more is learned.
     done: list[dict[str, Any]] = []
     _carry_out_into(done, monkeypatch)
     monkeypatch.setattr(ttl, "ALLOWED_MAX", 1)
     ttl.allow("take_the_lead|workflow|x", "Start the x workflow", created_by="t")
     decision_id, _ = _training_card(owner)
     response = client.post(f"/decisions/{decision_id}/approve", json={"edits": {"allow": True}})
-    assert response.status_code == 409 and done == []
-    assert ledger.get_decision_instance(decision_id).status == ledger.STATUS_PROPOSED  # type: ignore[union-attr]
+    assert response.status_code == 200 and len(done) == 1
+    assert [a.label for a in ttl.list_allowed()] == ["Start the x workflow"]
 
 
 def test_the_learned_note_keeps_wording_only_and_stays_short() -> None:
@@ -1845,7 +1897,7 @@ def test_examples_are_fenced_as_quoted_data() -> None:
     assert note.rstrip().endswith("</owner_examples>")
 
 
-def test_a_removed_one_isnt_suggested_straight_back(
+def test_a_removed_one_asks_once_again(
     client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _carry_out_into([], monkeypatch)
@@ -1857,17 +1909,12 @@ def test_a_removed_one_isnt_suggested_straight_back(
                                ttl.Hit(ttl.TRAINING, "it's in training"), source="reflection", mcp=False)
         assert client.post(f"/decisions/{decision_id}/approve", json={"edits": edits}).status_code == 200
 
-    for n in range(ttl.SUGGEST_AFTER - 1):
-        approve(n)
-    approve(99, allow=True)
+    approve(0, allow=True)
     [learned] = client.get("/take-the-lead").json()["learned"]
     body = client.delete(f"/take-the-lead/learned/{learned['id']}").json()
     assert body["learned"] == [] and body["suggested"] == []
-    for n in range(ttl.SUGGEST_AFTER):
-        approve(100 + n)
-    assert [s["approvals"] for s in client.get("/take-the-lead").json()["suggested"]] == [ttl.SUGGEST_AFTER]
-    # Allowing it again starts fresh.
-    approve(200, allow=True)
+    # Removed, the next one is a card again; its Approve allows it afresh.
+    approve(1, allow=True)
     [again] = client.get("/take-the-lead").json()["learned"]
     assert again["uses"] == 0 and again["example"] == {}
 
@@ -3331,6 +3378,11 @@ def test_on_its_own_next_time_is_offered_only_to_whom_it_is_taken_from(
     from openexecutive.api.routes import decisions
 
     decision_id, _ = _training_card(owner)
+    monkeypatch.setattr(ttl, "room_for", lambda key: False)
+    # With the allowed list full, an Approve wouldn't teach it: no promise.
+    shown = json.loads(client.get(f"/decisions/{decision_id}").json()["proposed_payload_json"])
+    assert shown["may_allow"] is False
+    monkeypatch.setattr(ttl, "room_for", lambda key: True)
     monkeypatch.setattr(decisions, "_approver_is_principal", lambda request: False)
     shown = json.loads(client.get(f"/decisions/{decision_id}").json()["proposed_payload_json"])
     assert shown["may_allow"] is False

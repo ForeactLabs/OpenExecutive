@@ -508,10 +508,17 @@ def get_decision(instance_id: int, request: Request) -> DecisionInstance:
     top = card_details.top(
         proposed, approver_id=instance.approver_person_id, viewer_id=_resolve_caller_person_id(request),
     )
-    # ``may_allow``: whether this reader's "on its own next time" would be
-    # taken (Approve's ``allow``), so a page offers it only to them.
+    # ``may_allow``: whether this reader's Approve would teach the card's
+    # kind of step (the owner, provably, with room on the allowed list): a
+    # page that shows the promise sends ``allow`` with its Approve, and only
+    # then does the Approve teach (``_carry_out_lead``).
     try:
         may_allow = _approver_is_principal(request) and _provably_principal(request)
+        grant = proposed.get("allow")
+        if may_allow and isinstance(grant, dict) and grant.get("key"):
+            from openexecutive.orchestrator import take_the_lead
+
+            may_allow = take_the_lead.room_for(str(grant.get("key")))
     except Exception:
         may_allow = False
     # ``held_step``: the card for one held step, whichever check held it
@@ -741,17 +748,36 @@ async def _carry_out_lead(
                 status_code=403,
                 detail="Only the account owner can allow this, from a signed-in session on this server.",
             )
-        # Checked before anything is done, so a full list refuses the allow
-        # instead of failing after the action went out.
-        if not take_the_lead.room_for(str(grant.get("key"))):
-            raise HTTPException(
-                status_code=409,
-                detail=f"It can learn at most {take_the_lead.ALLOWED_MAX} things. Remove one in Settings first.",
-            )
+    # Approve allows the kind only when the card said so (``allow``, sent by
+    # a card that showed "Approving lets me do this on my own…"), and only
+    # with room on the list: a list that filled since the card was drawn
+    # does the step once, as a card without that line does.
+    learning = allowing and _room_for(grant)
     return await _run_lead(
         instance, payload, resolver, by_principal=_approver_is_principal(request), changed=changed,
-        grant=grant if allowing else None,
+        grant=grant if learning else None,
     )
+
+
+def _card_learns(instance: DecisionInstance) -> bool:
+    """Whether the card says its Approve allows the kind from now on
+    (``channel_cards._learns_line``). Never raises."""
+    try:
+        from openexecutive.integrations import channel_cards
+
+        return channel_cards._learns_line(instance, channel_cards._payload_of(instance)) is not None
+    except Exception:
+        return False
+
+
+def _room_for(grant: dict[str, Any] | None) -> bool:
+    """Whether the allowed list has room for ``grant``'s kind. Never raises."""
+    from openexecutive.orchestrator import take_the_lead
+
+    try:
+        return grant is not None and take_the_lead.room_for(str(grant.get("key")))
+    except Exception:
+        return False
 
 
 def _own_card(instance: DecisionInstance, resolver: int | None, *, by_principal: bool) -> bool:
@@ -1470,7 +1496,11 @@ async def say_on_step(instance_id: int, body: StepSayBody, request: Request) -> 
     resolver = _resolver(instance, request)
 
     async def approve(fresh: DecisionInstance, edits: dict[str, str]) -> DecisionInstance:
-        return await _spec_for(fresh).approve(fresh, ApproveBody(edits={"input": edits}), request, resolver)
+        # A go said on a card that says its Approve teaches the kind keeps
+        # that promise, as its button does.
+        learns = _card_learns(fresh) and _approver_is_principal(request) and _provably_principal(request)
+        body = {"input": edits, **({"allow": True} if learns else {})}
+        return await _spec_for(fresh).approve(fresh, ApproveBody(edits=body), request, resolver)
 
     return await say_on_held(
         instance, body.text, resolver=resolver, may_change=_may_change(instance, request, resolver),
@@ -1806,15 +1836,14 @@ async def resolve_in_chat(
                 raise HTTPException(status_code=422, detail="This one can't be allowed from its card.")
             if principal is None or not is_principal or caller_refusal(tap, normalize_email(principal.email or "")) is not None:
                 raise HTTPException(status_code=403, detail="Only the account owner can allow this.")
-            if not take_the_lead.room_for(str(grant.get("key"))):
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"It can learn at most {take_the_lead.ALLOWED_MAX} things. Remove one in Settings first.",
-                )
         # As the chat card showed it: the step with what was said on it.
         payload, changed = _with_edits(payload, _said_input(payload) if edits is None else edits or None)
+        # The tap teaches only from a card that said so: its Approve carries
+        # ALLOW (``channel_cards.card_options``), and the list still has room.
+        learning = allow and _room_for(grant)
         return await _run_lead(
-            instance, payload, person.id, by_principal=is_principal, changed=changed, grant=grant if allow else None,
+            instance, payload, person.id, by_principal=is_principal, changed=changed,
+            grant=grant if learning else None,
         )
     if instance.decision_class == _DEPARTMENT_ACTION.name:
         payload = _parse_payload(instance)
@@ -1873,8 +1902,10 @@ async def say_in_chat(instance_id: int, person: Any, text: str, *, shown: str) -
     )
 
     async def approve(fresh: DecisionInstance, edits: dict[str, str]) -> DecisionInstance:
-        # The fields the go was judged on, not a newer read of the card.
-        return await resolve_in_chat(fresh.id, person, approve=True, edits=edits)
+        # The fields the go was judged on, not a newer read of the card; a
+        # card that says its Approve teaches the kind keeps that promise.
+        learns = person.id == fresh.approver_person_id and _card_learns(fresh)
+        return await resolve_in_chat(fresh.id, person, approve=True, edits=edits, allow=learns)
 
     return await say_on_held(
         instance, text, resolver=person.id, may_change=may_change,
