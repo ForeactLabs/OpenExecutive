@@ -876,10 +876,12 @@ def _turn_speaker_id(session: Any) -> int | None:
 
 
 def _is_principal_recipient(
-    channel: str, channel_ref: str, assigned_to_person_id: int | None
+    channel: str, channel_ref: str, assigned_to_person_id: int | None,
+    speaker_id: int | None = None,
 ) -> bool:
     """Whether a follow-up is addressed to the principal: ``channel_ref`` is
-    the principal's own ref on ``channel``, and it is not assigned to anyone
+    the principal's own ref on ``channel`` (for ``chat``, the principal is
+    the one asking there, ``speaker_id``), and it is not assigned to anyone
     else. Fails closed — an unreadable roster answers False, which leaves the
     follow-up to the authority gate as before."""
     try:
@@ -893,6 +895,8 @@ def _is_principal_recipient(
         return False
     if assigned_to_person_id is not None and assigned_to_person_id != principal.id:
         return False
+    if channel == "chat":
+        return speaker_id is not None and speaker_id == principal.id
     field = _FOLLOWUP_CHANNEL_FIELD.get(channel)
     own_ref = str(getattr(principal, field, "") or "").strip() if field else ""
     if not own_ref:
@@ -1028,7 +1032,7 @@ async def handle_schedule_followup(tool_input: dict[str, Any]) -> str:
         from openexecutive.memory.workspace_settings import effective_workspace_mode
 
         if effective_workspace_mode(session) == "solo" and _is_principal_recipient(
-            channel, channel_ref, assigned_to_person_id
+            channel, channel_ref, assigned_to_person_id, _turn_speaker_id(session),
         ):
             department = ""
             required_scope = None

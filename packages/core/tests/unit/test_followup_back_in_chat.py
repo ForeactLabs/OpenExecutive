@@ -267,3 +267,19 @@ def test_a_chat_shared_since_it_was_set_sends_it_on_their_channel(db: Path, rost
     assert load_messages("web-chat-7", db_path=db) == []
     deliver.assert_called_once()
     assert deliver.call_args.args[0].id == roster.owner.id
+
+
+@pytest.mark.parametrize(("who", "kept"), [("owner", ""), ("emerson", "finance")])
+def test_solo_chat_follow_up_for_the_principal_drops_its_department(
+    db: Path, roster: SimpleNamespace, who: str, kept: str
+) -> None:
+    """A chat follow-up goes to whoever asks there: in solo mode the
+    principal's own isn't sent through a department (a card asking them to
+    approve a message to themselves); anyone else's keeps it."""
+    person = getattr(roster, who)
+    create_session("web-chat-5", "t", _iso(-timedelta(hours=1)), caller_person_id=person.id, db_path=db)
+    session = Session(session_id="web-chat-5", from_web_chat=True, caller_person_id=person.id, workspace_mode="solo")
+    out = _schedule(session, department="finance", repeat="", until="")
+    assert out["status"] == "scheduled"
+    row = episodic.get_scheduled_action(out["id"])
+    assert row is not None and (row.department or "") == kept
