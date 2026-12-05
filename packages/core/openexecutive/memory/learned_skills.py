@@ -424,6 +424,9 @@ def check_route(raw: Any, visited: Mapping[str, frozenset[str] | set[str]]) -> d
     given = raw.get("clicks")
     for item in (given if isinstance(given, list) else [])[:MAX_CLICKS]:
         label = " ".join(str(item or "").split())
+        if label.endswith(PICKER_MARK):
+            # A picker step is kept by its name; its value is each request's own.
+            label = re.sub(r"\s+to\s+.*$", "", label[: -len(PICKER_MARK)], flags=re.IGNORECASE) + PICKER_MARK
         if 1 <= len(label) <= _CLICK_MAX and not _SECRET.search(_NOT_SECRET.sub(" ", label)) \
                 and not re.search(r"\d{4,}", label):
             clicks.append(label)

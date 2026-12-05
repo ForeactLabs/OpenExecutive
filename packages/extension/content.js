@@ -694,7 +694,9 @@
         if (el.disabled || el.readOnly) return { now: { ok: false, error: "That field is turned off on the page right now. Look again." } };
         // A key the page script sends never moves a plain slider or number
         // box by itself (only a person's does), so step it as the key would.
-        stepNative(el, arrow);
+        // On a right-to-left page Right lowers a slider, as a person's key does.
+        const rtl = (args.key === "ArrowLeft" || args.key === "ArrowRight") && getComputedStyle(el).direction === "rtl";
+        stepNative(el, rtl ? -arrow : arrow);
         return { now: { ok: true, done: true, reads: readingOf(el) } };
       }
       const opts = { key: args.key, code: args.key, bubbles: true, cancelable: true, composed: true };

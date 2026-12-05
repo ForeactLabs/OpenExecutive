@@ -1845,6 +1845,14 @@ test("a slider that doesn't move with keys says so", async () => {
   assert.match(r.error, /doesn't move with keys/);
 });
 
+test("a slider that reaches its end before the value says it stopped there", async () => {
+  const s = fakeSlider({ value: 20, max: 22 });
+  const r = await OE.pressToward({ read: s.read, press: s.press, settle: noWait, wanted: "30" });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /its end/);
+  assert.equal(s.value, 22);
+});
+
 test("a slider stops pressing at its time and at its most presses", async () => {
   let t = 0;
   const s = fakeSlider({ value: 0, max: 1000 });

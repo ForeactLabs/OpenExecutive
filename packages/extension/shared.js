@@ -670,6 +670,10 @@
         await settle();
       }
       const after = read();
+      if (key(after) === key(now) && i > 0) {
+        // It moved before and now won't: it's at its end.
+        return { ok: false, error: `It stops at ${JSON.stringify(reads)}, its end; it doesn't go to ${asked}.` };
+      }
       if (key(after) === key(now)) {
         return { ok: false, error: `It doesn't move with keys; it still reads ${JSON.stringify(reads)}. Drag or click on it instead (browser_click_at).` };
       }
