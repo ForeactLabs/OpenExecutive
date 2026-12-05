@@ -356,6 +356,16 @@ export default function KnowsOverview({
               </a>
             </div>
           )}
+          {facts && facts.toApprove > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-2xl bg-amber-500/10 px-5 py-3.5 text-[15px] text-fg">
+              <p className="min-w-0 font-semibold">
+                {facts.toApprove === 1
+                  ? "1 fact is waiting for your OK"
+                  : `${facts.toApprove} facts are waiting for your OK`}
+              </p>
+              <MoreLink href="/memories?tab=corrections">Approve</MoreLink>
+            </div>
+          )}
           <NewSinceCard since={lastVisit} />
           <TopicsHome topics={topics} />
           <FirstLookMemory />
