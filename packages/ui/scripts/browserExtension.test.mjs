@@ -1759,6 +1759,12 @@ test("a custom slider is moved the right way until it reads the value", () => {
   assert.equal(OE.stepToward({ number: "3", text: "" }, "6"), 1);
   assert.equal(OE.stepToward({ number: "6", text: "" }, "6"), 0);
   assert.equal(OE.stepToward({ number: null, text: "Dec 9, 2026" }, "December 12, 2026"), 1);
+  // A year on one side only: the other's year, so it moves forward.
+  assert.equal(OE.stepToward({ number: null, text: "Dec 9, 2026" }, "December 12"), 1);
+  assert.equal(OE.stepToward({ number: null, text: "Dec 9" }, "December 7, 2026"), -1);
+  // What it shows comes first: a number behind "5:00 PM" may be minutes.
+  assert.equal(OE.stepToward({ number: "360", text: "6:00 AM" }, "17"), 1);
+  assert.equal(OE.stepToward({ number: "1080", text: "6:00 PM" }, "5:00 PM"), -1);
   // Nothing to compare: it says so rather than guessing a way.
   assert.equal(OE.stepToward({ number: null, text: "Medium" }, "Large"), null);
 });

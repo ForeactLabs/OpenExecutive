@@ -510,7 +510,7 @@
       y = nums.find((n) => n >= 1000) || thisYear;
       if (!d) return null;
     }
-    if (!(y >= 1000 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31)) return null;
+    if (!((y >= 1000 || y === thisYear) && mo >= 1 && mo <= 12 && d >= 1 && d <= 31)) return null;
     return [y, mo, d];
   }
 
@@ -561,18 +561,28 @@
     const w = String(wanted || "").trim();
     const text = String(now.text || "").trim();
     if (text && text.toLowerCase().replace(/\s+/g, " ") === w.toLowerCase().replace(/\s+/g, " ")) return 0;
-    const wn = /^-?\d+(\.\d+)?$/.test(w) ? Number(w) : null;
-    const nn = now.number == null || now.number === "" ? null : Number(now.number);
-    if (wn != null && nn != null && Number.isFinite(nn)) return Math.sign(wn - nn);
-    const wm = minutesOfDay(w);
+    const bare = /^-?\d+(\.\d+)?$/.test(w) ? Number(w) : null;
+    // What it shows comes first: its number may be in another unit (minutes
+    // behind a "5:00 PM").
     const tm = minutesOfDay(text);
-    if (wm != null && tm != null) return Math.sign(wm - tm);
-    const wd = dateParts(w, 2000);
-    const td = dateParts(text, 2000);
-    if (wd && td) {
-      const a = wd[0] * 400 + wd[1] * 32 + wd[2];
-      const b = td[0] * 400 + td[1] * 32 + td[2];
-      return Math.sign(a - b);
+    if (tm != null) {
+      const wm = minutesOfDay(w) ?? (bare != null && bare >= 0 && bare <= 24 ? Math.round(bare * 60) : null);
+      return wm == null ? null : Math.sign(wm - tm);
+    }
+    const td = dateParts(text, 0);
+    if (td) {
+      const wd = dateParts(w, 0);
+      if (!wd) return null;
+      // A year on one side only: the other's.
+      const year = (p, other, t) => (/\b\d{4}\b/.test(t) ? p[0] : other[0]);
+      const a = [year(wd, td, w), wd[1], wd[2]];
+      const b = [year(td, wd, text), td[1], td[2]];
+      return Math.sign(a[0] * 400 + a[1] * 32 + a[2] - (b[0] * 400 + b[1] * 32 + b[2]));
+    }
+    const nn = now.number == null || now.number === "" ? null : Number(now.number);
+    // A number it shows as words ("Medium") can't be compared.
+    if (bare != null && nn != null && Number.isFinite(nn) && (!text || /^-?\d+(\.\d+)?$/.test(text))) {
+      return Math.sign(bare - nn);
     }
     return null;
   }
