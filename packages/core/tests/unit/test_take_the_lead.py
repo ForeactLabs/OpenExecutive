@@ -3638,3 +3638,32 @@ async def test_a_click_held_on_a_teammates_own_follow_up_is_theirs_and_runs_in_t
         assert step["args"]["at"] == page and step["args"]["chat"] == "run-1"
         assert step["args"].get("element") == held.get("_element")
     browser_relay._reset_for_tests()
+
+
+async def test_a_step_its_gate_lets_go_on_an_own_follow_up_logs_no_row_per_click(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A click the run's gate lets go in someone's own browser is one of the
+    run's many steps: no Done for you row for it, and something they allowed
+    counts as used only when the click worked."""
+    from openexecutive.orchestrator import extensions
+
+    allowed = ttl.Allowed(
+        id=11, key="k", label="Clicking on dining sites", feature="lead", example="", uses=0,
+        last_used_at=None, created_at="2026-12-05T00:00:00Z",
+    )
+    used: list[int] = []
+    rows: list[dict[str, Any]] = []
+    monkeypatch.setattr(extensions, "acts_unattended", lambda name: name == "browser_click")
+    monkeypatch.setattr(ttl, "_hit", lambda name, tool_input, *, mcp: (None, allowed))
+    monkeypatch.setattr(ttl, "_used", lambda allowed_id, **_: used.append(allowed_id))
+    monkeypatch.setattr(ttl, "record", lambda **kw: rows.append(kw) or 1)
+    answers = iter(['{"done": true}', '{"error": "That didn\'t work in the browser."}'])
+
+    async def click(_: dict[str, Any]) -> str:
+        return next(answers)
+
+    assert json.loads(await ttl._gated("browser_click", click, {"ref": 4}, source="scheduled", mcp=False)) == {"done": True}
+    assert used == [11] and rows == []
+    assert "error" in json.loads(await ttl._gated("browser_click", click, {"ref": 4}, source="scheduled", mcp=False))
+    assert used == [11] and rows == []
