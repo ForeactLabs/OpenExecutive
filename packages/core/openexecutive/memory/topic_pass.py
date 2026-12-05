@@ -286,11 +286,13 @@ async def update_pages(
     # happens" switch and how long they keep it, like their notes.
     from openexecutive.memory import history
 
-    kept = history.person_settings(int(person.id), db_path=db_path)
-    if not history.can_keep_notes(person) or not kept.reply_notes:
+    # What they kept before still expires by their notes' length (the
+    # scheduler's sweep does it too).
+    days = history.effective_retention(int(person.id), db_path=db_path)
+    if days:
+        topics.drop_older(int(person.id), days=int(days), db_path=db_path)
+    if not history.can_keep_notes(person) or not history.person_settings(int(person.id), db_path=db_path).reply_notes:
         return []
-    if kept.retention_days:
-        topics.drop_older(int(person.id), days=int(kept.retention_days), db_path=db_path)
     try:
         settings = _settings()
         model = settings.chat_review_model or settings.routing_model

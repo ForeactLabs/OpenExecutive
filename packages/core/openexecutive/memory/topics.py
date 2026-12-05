@@ -95,6 +95,7 @@ def _make_tables(conn: sqlite3.Connection) -> None:
         "  stands_private INTEGER NOT NULL DEFAULT 0,"
         "  stands_outside INTEGER NOT NULL DEFAULT 0,"
         "  stands_session TEXT NOT NULL DEFAULT '',"
+        "  stands_at TEXT NOT NULL DEFAULT '',"
         "  title_outside INTEGER NOT NULL DEFAULT 0,"
         "  private INTEGER NOT NULL DEFAULT 0,"
         "  created_at TEXT NOT NULL,"
@@ -203,9 +204,10 @@ def save_update(
             changed = False
             if stands is not None and _clean(stands, STANDS_MAX):
                 conn.execute(
-                    f"UPDATE {PAGES} SET stands = ?, stands_private = ?, stands_outside = ?, stands_session = ? "  # noqa: S608
-                    "WHERE id = ?",
-                    (_clean(stands, STANDS_MAX), 1 if private else 0, 1 if outside else 0, str(session_id), page_id),
+                    f"UPDATE {PAGES} SET stands = ?, stands_private = ?, stands_outside = ?, stands_session = ?, "  # noqa: S608
+                    "stands_at = ? WHERE id = ?",
+                    (_clean(stands, STANDS_MAX), 1 if private else 0, 1 if outside else 0, str(session_id), when,
+                     page_id),
                 )
                 changed = True
             have = {(str(r["section"]), title_key(str(r["text"])))
@@ -278,10 +280,12 @@ def edit_line(line_id: int, *, person_id: int, text: str, db_path: Path | None =
         conn.close()
 
 
-def drop_older(person_id: int, *, days: int, db_path: Path | None = None) -> None:
-    """Drop the lines the look-back kept for ``person_id`` more than
-    ``days`` ago (their notes' length); lines they wrote stay."""
-    cutoff = (_now() - timedelta(days=days)).isoformat()
+def drop_older(person_id: int, *, days: int, now: datetime | None = None, db_path: Path | None = None) -> None:
+    """Drop what the look-back kept for ``person_id`` more than ``days``
+    ago, as their notes expire: its lines, where it stands when the
+    look-back set it, and a page left with nothing on it. What they wrote
+    themselves stays."""
+    cutoff = ((now or _now()) - timedelta(days=days)).isoformat()
     try:
         conn = _connect(db_path)
     except sqlite3.Error:
@@ -289,11 +293,41 @@ def drop_older(person_id: int, *, days: int, db_path: Path | None = None) -> Non
     try:
         conn.execute(f"DELETE FROM {LINES} WHERE person_id = ? AND by != 'person' AND created_at < ?",  # noqa: S608
                      (person_id, cutoff))
+        conn.execute(f"UPDATE {PAGES} SET stands = '', stands_outside = 0, stands_private = 0, "  # noqa: S608
+                     "stands_session = '' WHERE person_id = ? AND stands_session != '' AND stands_at < ?",
+                     (person_id, cutoff))
+        conn.execute(f"DELETE FROM {PAGES} WHERE person_id = ? AND stands = '' "  # noqa: S608
+                     f"AND id NOT IN (SELECT page_id FROM {LINES})", (person_id,))
         conn.commit()
     except sqlite3.OperationalError:
         return
     finally:
         conn.close()
+
+
+def sweep_expired(*, now: datetime | None = None, db_path: Path | None = None) -> None:
+    """Expire what the pages kept for each person by their notes' length
+    (``history.effective_retention``), from the same sweep that expires
+    their notes. A DB without pages is a no-op. Never raises."""
+    from openexecutive.memory import history
+    from openexecutive.memory.episodic import _resolve_db_path
+
+    try:
+        if not _resolve_db_path(db_path).exists():
+            return
+        conn = sqlite3.connect(str(_resolve_db_path(db_path)))
+        try:
+            if conn.execute(f"SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '{PAGES}'").fetchone() is None:
+                return
+            people = [int(r[0]) for r in conn.execute(f"SELECT DISTINCT person_id FROM {PAGES}")]  # noqa: S608
+        finally:
+            conn.close()
+        for person_id in people:
+            days = history.effective_retention(person_id, db_path=db_path)
+            if days:
+                drop_older(person_id, days=int(days), now=now, db_path=db_path)
+    except Exception:  # noqa: BLE001 - the sweep goes on next time
+        logger.warning("topics: expiry sweep failed", exc_info=True)
 
 
 def forget_session(session_id: str, *, db_path: Path | None = None) -> None:

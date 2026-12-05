@@ -543,3 +543,15 @@ def test_lines_past_their_note_length_go(db: Any) -> None:
         now=datetime.now(UTC) - timedelta(days=40))
     topics.drop_older(1, days=30)
     assert pid is not None and topics.get_page(pid, person_id=1)["known"] == []
+
+
+def test_the_sweep_expires_pages_by_the_default_note_length(db: Any) -> None:
+    from datetime import timedelta
+
+    old = datetime.now(UTC) - timedelta(days=200)
+    gone = topics.save_update(1, title="Cabin trip", kind="errand", stands="Booked", session_id="s", known=[
+        {"text": "Budget: $300", "source": topic_pass.SAID, "at": "", "from_outside": False}], now=old)
+    fresh = topics.save_update(1, title="Launch", kind="project", stands="Planning", session_id="s2")
+    topics.sweep_expired()
+    ids = {p["id"] for p in topics.list_pages(1)}
+    assert gone not in ids and fresh in ids
