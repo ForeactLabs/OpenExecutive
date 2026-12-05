@@ -1582,6 +1582,9 @@ async def _run_chat_turn(
     own_words = notes_text if notes_text is not None else message
     if not session.from_host and own_words.strip():
         _turn_asks[session.session_id] = (caller_person_id, own_words)
+    else:
+        # Not the last turn's words either: this turn is the one running.
+        _turn_asks.pop(session.session_id, None)
 
     # A chat its owner shared (``chat_people``): everyone in it reads every
     # turn, so it is no private conversation (``Session.shared_chat``), the
