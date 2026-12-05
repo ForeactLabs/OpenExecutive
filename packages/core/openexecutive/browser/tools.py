@@ -1310,7 +1310,9 @@ def _handler(name: str) -> Any:
             # The extension holds an approved step to its page as it acts
             # (0.4.21 on); one from before did so only on an email or chat
             # site, so ask which page is open first (named only, nothing
-            # done) and go only if it is still that one.
+            # done) and go only if it is still that one. The relay doesn't
+            # say which extension it is, so this runs for every one; it can
+            # go once no extension older than 0.4.21 is in use.
             try:
                 here = await browser_relay.run(person_id, action, {**args, "hold": True})
             except browser_relay.Busy:
