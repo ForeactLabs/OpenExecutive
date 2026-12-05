@@ -1575,6 +1575,8 @@ async def _run_chat_turn(
             session.from_host = True
     line_surface = "host" if host_call else None
     is_first_turn = len(session.conversation_history) == 0
+    # A new turn starts with no step of its own yet, not the last turn's.
+    _turn_doing.pop(session.session_id, None)
     if not session.from_host:
         # Read by a chat started alongside this one while it works.
         _turn_asks[session.session_id] = (caller_person_id, message)
