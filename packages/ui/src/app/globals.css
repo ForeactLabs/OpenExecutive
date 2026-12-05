@@ -190,47 +190,6 @@
   }
 }
 
-/* Speak: the Council mark while the Executive works on a reply (CouncilMark
- * with `consulting`). The pulse a voice shows while it talks: the Executive in
- * the middle beats, a soft glow sits behind the mark, and three rings ripple
- * out from the seats, a third of a beat apart. The base styles below are the
- * still mark, so with reduced motion (animation: none, no glow) no ring
- * shows. */
-.council-consult circle {
-  transform-box: fill-box;
-  transform-origin: center;
-}
-.council-consult .council-glow {
-  transform: scale(1.2);
-}
-.council-consult .council-waves {
-  opacity: 0.7;
-}
-.council-consult .council-wave {
-  stroke-opacity: 0.7;
-  opacity: 0;
-  animation: council-wave 1.3s ease-out infinite;
-}
-.council-consult .council-core {
-  animation: council-speak 0.9s ease-in-out infinite;
-}
-@keyframes council-speak {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.3); }
-}
-@keyframes council-wave {
-  0% { opacity: 0.9; transform: scale(0.55); }
-  100% { opacity: 0; transform: scale(1.9); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .council-consult * {
-    animation: none !important;
-  }
-  .council-consult .council-glow {
-    display: none;
-  }
-}
-
 /* Respect user motion preferences. */
 @media (prefers-reduced-motion: reduce) {
   *,
