@@ -259,6 +259,29 @@ def call_key(name: str, tool_input: Any, result: Any) -> str:
     ).hexdigest()
 
 
+# Browser steps that act on the page. Pressing the same key or button again
+# is how a slider, a time picker or a calendar's next month moves (one press
+# per 15 minutes on a booking site's time slider), and each press that went
+# through answers the same short "done": counted as a repeat, the fourth
+# press ended the turn part way (Rufus, 12-05, an Epcot dinner search). A
+# look that shows nothing changed still counts, and so does a step that
+# failed or waited.
+PAGE_STEPS = frozenset({
+    "browser_click", "browser_click_at", "browser_key", "browser_type", "browser_select", "browser_scroll",
+})
+
+
+def moved_the_page(name: str, result: Any) -> bool:
+    """Whether this was a browser step on the page that went through."""
+    if name not in PAGE_STEPS:
+        return False
+    try:
+        out = json.loads(str(result))
+    except ValueError:
+        return False
+    return isinstance(out, dict) and out.get("done") is True and not out.get("error")
+
+
 # Smallest cap for which the never-exceeds-limit guarantee holds: the marker
 # is reserved inside the limit, and it is well under this.
 _MIN_USEFUL_CAP = 1_000
@@ -481,7 +504,10 @@ class TurnReadingBudget:
 
     def came_back(self, name: str, tool_input: Any, result: Any) -> int:
         """Note what one call returned; how many times it has now come back
-        the same (``repeating`` at REPEAT_LIMIT)."""
+        the same (``repeating`` at REPEAT_LIMIT). A browser step that went
+        through is never a repeat (``moved_the_page``)."""
+        if moved_the_page(name, result):
+            return 0
         key = call_key(name, tool_input, result)
         self._repeats[key] = seen = self._repeats.get(key, 0) + 1
         return seen
