@@ -288,8 +288,18 @@
    * extension see them. */
   function shadowOf(el) {
     const dom = typeof chrome !== "undefined" && chrome && chrome.dom;
-    const any = dom && typeof dom.openOrClosedShadowRoot === "function" ? dom.openOrClosedShadowRoot(el) : null;
-    return any || el.shadowRoot || null;
+    // Chrome takes only an HTML element here and throws on any other (an
+    // SVG icon, MathML), which would fail the whole look: those have no
+    // component inside the extension can read.
+    if (dom && typeof dom.openOrClosedShadowRoot === "function" && typeof HTMLElement === "function" && el instanceof HTMLElement) {
+      try {
+        const any = dom.openOrClosedShadowRoot(el);
+        if (any) return any;
+      } catch {
+        // Not one Chrome reads: its open inside, if any, below.
+      }
+    }
+    return (el && el.shadowRoot) || null;
   }
 
   /** Every element under `root` that `match` keeps, in the order the page
