@@ -16,6 +16,8 @@ export const REWRITTEN_SHARE = 0.6;
 
 // Word pairs compared at most (the table's size); past it, rewritten.
 const MAX_CELLS = 2_500_000;
+// Longer than this, either answer is shown as rewritten without comparing.
+const MAX_CHARS = 60_000;
 
 // What starts a Markdown line and must stay outside a mark: a heading, a
 // list item or a quote.
@@ -34,10 +36,15 @@ interface Op extends Word {
 }
 
 function words(text: string): Word[] {
+  // Each word, with the space since the last one: one pass, no backtracking.
   const out: Word[] = [];
-  const re = /(\s*)(\S+)/g;
+  const re = /\S+/g;
+  let last = 0;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) out.push({ space: m[1], word: m[2] });
+  while ((m = re.exec(text)) !== null) {
+    out.push({ space: text.slice(last, m.index), word: m[0] });
+    last = m.index + m[0].length;
+  }
   return out;
 }
 
@@ -107,9 +114,10 @@ function crossedOut(text: string): string {
 
 /** The new answer with what changed from ``before`` marked in it. */
 export function changesMarkdown(before: string, after: string): string {
-  const a = words(before);
-  const b = words(after);
-  const ops = diff(a, b);
+  const long = before.length > MAX_CHARS || after.length > MAX_CHARS;
+  const a = long ? [] : words(before);
+  const b = long ? [] : words(after);
+  const ops = long ? null : diff(a, b);
   const changed = ops ? ops.filter((o) => o.kind !== "same").length : a.length + b.length;
   if (!ops || changed / Math.max(1, a.length + b.length) > REWRITTEN_SHARE) {
     return `${crossedOut(before.trim())}\n\n${after}`;
@@ -135,6 +143,5 @@ export function changesMarkdown(before: string, after: string): string {
     k = end;
   }
   // Blank space after the last word, as the new answer has it.
-  const tail = /\s*$/.exec(after);
-  return out + (tail ? tail[0] : "");
+  return out + after.slice(after.trimEnd().length);
 }

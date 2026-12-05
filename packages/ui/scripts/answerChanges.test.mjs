@@ -43,3 +43,9 @@ test("added text with its own link is left unmarked, never a link in a link", ()
   assert.ok(!out.includes(`](https://x.example)](${ADDED_HREF})`));
   assert.match(out, /~~old page~~/);
 });
+
+test("a long run of blank space is fast", () => {
+  const start = Date.now();
+  changesMarkdown("First." + " ".repeat(100_000), "Second." + "\n".repeat(100_000) + "x");
+  assert.ok(Date.now() - start < 1000);
+});
