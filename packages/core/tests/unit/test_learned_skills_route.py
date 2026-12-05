@@ -251,15 +251,19 @@ def _keep_named(chat: str, turn: str, name: str, website: Any = WEBSITE, *urls: 
 
 def test_the_same_job_on_the_same_site_in_another_chat_updates_its_skill() -> None:
     [sid] = _keep_named("c1", "t1", "Download the Northwind invoice PDF")
-    again = _keep_named("c2", "t2", "Get the Northwind invoice PDF for March")
+    again = _keep_named("c2", "t2", "Download the Northwind invoice PDF from the portal")
     assert again == [sid] and len(ls.list_skills(1)) == 1
     # Without a website part of its own, the sites it clicked on that turn count.
-    assert _keep_named("c3", "t3", "Northwind invoice PDF download", None) == [sid]
-    # Another job on that site, or the same words on another site: added.
+    assert _keep_named("c3", "t3", "Northwind invoice download", None) == [sid]
+    # A sibling job (statement, not invoice), another job on that site, or the
+    # same words on another site: added.
+    sibling = _keep_named("c6", "t6", "Download the Northwind statement PDF")
+    assert sibling != [sid]
+    assert ls.get_skill(sid, person_id=1)["name"] == "Northwind invoice download"  # type: ignore[index]
     other = _keep_named("c4", "t4", "Update the Northwind billing contact")
     elsewhere = _keep_named("c5", "t5", "Download the Contoso invoice PDF",
                             {"start": "https://billing.contoso.example/"}, "https://billing.contoso.example/")
-    assert sid not in other + elsewhere and len(ls.list_skills(1)) == 3
+    assert sid not in other + elsewhere and len(ls.list_skills(1)) == 4
 
 
 def test_a_page_that_isnt_a_web_page_leaves_no_last_site_behind() -> None:

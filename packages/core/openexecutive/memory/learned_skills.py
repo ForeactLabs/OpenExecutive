@@ -492,14 +492,18 @@ def _route_host(text: Any) -> str:
     return _host(str(route["start"])) if route else ""
 
 
-def _same_job(draft: Draft, row: sqlite3.Row) -> bool:
+def _same_job(draft: Draft, row: sqlite3.Row, *, every_word: bool = False) -> bool:
     """Whether ``draft`` and the kept ``row`` are named for the same job:
     their names share two or more words that say which job it is, at least
-    half of the shorter name's."""
+    half of the shorter name's. With ``every_word`` (a skill from another
+    chat), every such word of one name is in the other, so a word that tells
+    two jobs apart (invoice or statement, lunch or dinner) keeps them apart."""
     from openexecutive.memory.lessons import _stems
 
     new, old = _stems(draft.name) - _EVERY_JOB, _stems(str(row["name"])) - _EVERY_JOB
     shared = len(new & old)
+    if every_word:
+        return shared >= 2 and (new <= old or old <= new)
     return shared >= 2 and 2 * shared >= min(len(new), len(old))
 
 
@@ -519,7 +523,8 @@ def save_skill(person_id: int, draft: Draft, *, session_id: str = "", private: b
     a job done again in a chat is kept again under new words. ``sites``:
     the websites the one skill kept this turn was done on; under another
     name it updates the one skill of theirs whose way round one of those
-    sites is kept and that is named for the same job, from any chat.
+    sites is kept and whose name says the same job in fewer or more words,
+    from any chat.
     Past ``MAX_PER_PERSON`` the least recently used go. Returns its id."""
     from openexecutive.memory.worked_out import same_subject
 
@@ -542,7 +547,7 @@ def save_skill(person_id: int, draft: Draft, *, session_id: str = "", private: b
         if same is None and sites:
             there = [r for r in conn.execute(
                 f"SELECT * FROM {TABLE} WHERE person_id = ? AND route != ''", (person_id,))  # noqa: S608
-                if _route_host(r["route"]) in sites and _same_job(draft, r)]
+                if _route_host(r["route"]) in sites and _same_job(draft, r, every_word=True)]
             if len(there) == 1:
                 same = there[0]
         values = (draft.name, key, draft.when, json.dumps(list(draft.steps)), json.dumps(list(draft.watch_out)),
