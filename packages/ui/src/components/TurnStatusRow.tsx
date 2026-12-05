@@ -41,7 +41,7 @@ export function useTurnClock(isLoading: boolean) {
 }
 
 // `showMark` is off where the Executive's avatar beside the row already plays
-// the Consult animation, so the turn doesn't show it twice.
+// the working pulse, so the turn doesn't show it twice.
 export default function TurnStatusRow({
   status,
   committeePhase,
