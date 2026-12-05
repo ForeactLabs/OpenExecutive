@@ -778,7 +778,9 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
 
   async function startAlongside() {
     const text = input.trim();
-    if (!text || alongsideBusy) return;
+    // A new chat started alongside takes only words: attached files would
+    // be left behind for the busy chat, so it waits until they are sent.
+    if (!text || alongsideBusy || pendingFiles.length > 0) return;
     setAlongsideBusy(true);
     setRedoError(null);
     try {
@@ -2040,11 +2042,15 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                 <button
                   type="button"
                   onClick={() => void startAlongside()}
-                  disabled={alongsideBusy}
+                  disabled={alongsideBusy || pendingFiles.length > 0}
                   className="flex min-h-[3.25rem] flex-col items-start justify-center rounded-lg bg-accent-strong px-3 py-2 text-left text-white hover:bg-accent-strong/90 disabled:opacity-60 cursor-pointer"
                 >
                   <span className="text-sm font-semibold">{alongsideBusy ? "Starting…" : "Start alongside"}</span>
-                  <span className="text-xs text-white/80">A new chat works on it at the same time</span>
+                  <span className="text-xs text-white/80">
+                    {pendingFiles.length > 0
+                      ? "Not with files attached: they go with your next message here"
+                      : "A new chat works on it at the same time"}
+                  </span>
                 </button>
               </div>
               <p className="mt-2 text-xs text-fg-subtle">Enter again adds it to this. Esc to keep typing.</p>
