@@ -759,6 +759,10 @@
   // The most presses a custom slider gets to reach its value: a whole day in
   // 5-minute steps.
   const MAX_PRESSES = 300;
+  // And the longest it presses, well inside the background's step time
+  // (STEP_MS, 40 s): a hidden page's timers run slowly, and a step answered
+  // "didn't finish" must not go on moving the slider under later steps.
+  const PRESS_MS = 25000;
 
   function nativeStepper(el) {
     return el.tagName === "INPUT" && ["range", "number"].includes((el.getAttribute("type") || "").toLowerCase());
@@ -846,6 +850,7 @@
       const asNumber = el.getAttribute("aria-valuetext") ? null : OE.fieldValue("range", wanted, { min, max });
       const target = asNumber ?? wanted;
       let last = null;
+      const until = Date.now() + PRESS_MS;
       for (let i = 0; i <= MAX_PRESSES; i += 1) {
         const now = { number: el.getAttribute("aria-valuenow"), text: el.getAttribute("aria-valuetext") || "" };
         const way = OE.stepToward(now, target);
@@ -859,6 +864,9 @@
           return { now: { ok: true, done: true, reads, presses: i, note: "It doesn't stop exactly there; this is the nearest step." } };
         }
         if (i === MAX_PRESSES) break;
+        if (Date.now() > until) {
+          return { now: { ok: false, error: `It reads ${JSON.stringify(reads)} after ${i} steps and stopped there for time. Set it again to go on.` } };
+        }
         const before = `${now.number}|${now.text}`;
         const key = way > 0 ? "ArrowRight" : "ArrowLeft";
         const opts = { key, code: key, bubbles: true, cancelable: true, composed: true };
