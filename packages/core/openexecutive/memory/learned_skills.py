@@ -605,13 +605,20 @@ def _undo_one(conn: sqlite3.Connection, skill_id: int, person_id: int, expected:
         return True
     before = json.loads(last["before"])
     _name_free(conn, skill_id, person_id, str(before["name"]))
+    row = conn.execute(f"SELECT * FROM {TABLE} WHERE id = ?", (int(skill_id),)).fetchone()  # noqa: S608
+    now_was = json.loads(_snapshot(row)) if row is not None else {}
+    # Putting back only the job (Take it off undone) leaves the counts and a
+    # set-aside skill as they are, as taking it off did.
+    only_job = 1 if all(before.get(k) == now_was.get(k)
+                        for k in ("name", "when_to_use", "steps", "watch_out", "check")) else 0
     conn.execute(
         f"UPDATE {TABLE} SET name = ?, name_key = ?, when_to_use = ?, steps = ?, watch_out = ?, "  # noqa: S608
-        "check_text = ?, updated_at = ?, fine_after = 0, miss_after = 0, retired_at = NULL, job = CASE WHEN from_outside THEN '' "
-        "ELSE COALESCE(?, job) END WHERE id = ? AND person_id = ?",
+        "check_text = ?, updated_at = ?, fine_after = CASE WHEN ? THEN fine_after ELSE 0 END, "
+        "miss_after = CASE WHEN ? THEN miss_after ELSE 0 END, retired_at = CASE WHEN ? THEN retired_at ELSE NULL END, "
+        "job = CASE WHEN from_outside THEN '' ELSE COALESCE(?, job) END WHERE id = ? AND person_id = ?",
         (before["name"], _key(before["name"]), before["when_to_use"], json.dumps(before["steps"]),
-         json.dumps(before["watch_out"]), before["check"], _now().isoformat(), before.get("job"), int(skill_id),
-         int(person_id)),
+         json.dumps(before["watch_out"]), before["check"], _now().isoformat(), only_job, only_job, only_job,
+         before.get("job"), int(skill_id), int(person_id)),
     )
     conn.execute(f"DELETE FROM {CHANGES} WHERE id = ?", (int(last["id"]),))  # noqa: S608
     return False

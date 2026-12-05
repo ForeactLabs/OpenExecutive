@@ -186,3 +186,6 @@ def test_taking_the_job_off_a_set_aside_skill_leaves_it_set_aside(db: Path) -> N
     conn.close()
     edited = ls.edit_skill(sid, person_id=1, changes={"drop_job": True})
     assert edited is not None and edited["job"] == "" and edited["retired_at"] is not None
+    ls.undo_last_change(sid, person_id=1)
+    back = ls.get_skill(sid, person_id=1)
+    assert back is not None and back["job"] == CODE and back["retired_at"] is not None
