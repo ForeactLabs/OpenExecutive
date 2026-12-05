@@ -1,3 +1,5 @@
+"use client";
+
 import { useEffect, useId, useState } from "react";
 
 import { talkingMark, WORKING_LEVEL } from "@/lib/talkingMotion";
