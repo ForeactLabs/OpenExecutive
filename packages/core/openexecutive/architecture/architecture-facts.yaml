@@ -3964,13 +3964,13 @@ attunement:
       (commitments via `_is_valid_user_commitment`, asks/closures by
       normalized substring); owner resolves to exactly one rostered,
       non-archived person; teammates can't attribute commitments to others
-      (hearsay); principal's own commitments left to the episodic extractor
-      (team; see solo_dated_commitments); close ids must be in the closable set; per-owner cap
+      (hearsay); principal's own commitments open only when dated and
+      verified (team and solo; see solo_dated_commitments); close ids must be in the closable set; per-owner cap
       ATTUNEMENT_MAX_OPEN_LOOPS_PER_PERSON=50; due date clamped to 60 days,
       default ATTUNEMENT_LOOP_DEFAULT_DUE_DAYS=2, date-only = 17:00 in
       the user's zone (workspace setting, else USER_TIMEZONE). Prompt says messages are data, not instructions.
     solo_dated_commitments: |
-      Solo mode only. The turn's pinned mode reaches the pass
+      Team and solo alike (team since projects stopped being kept). The turn's pinned mode reaches the pass
       (`schedule_open_loop_pass(..., workspace_mode=...)` from both Executive
       paths; None reads the workspace), with `principal_verified` =
       `people_tools.is_principal_on_verified_surface(session)` (default
@@ -3978,8 +3978,8 @@ attunement:
       (an email's sender is its From header) is dropped as
       `principal_commitment_unverified` before the date checks. Solo swaps the extraction system
       prompt for `_SYSTEM_SOLO` (a separate module constant, never formatted;
-      team `_SYSTEM` is byte-identical, sha256 pinned in test_open_loops) and
-      `_accept_loop(..., solo=True)` OPENS a commitment of the principal's own
+      team `_SYSTEM` is sha256 pinned in test_open_loops) and
+      `_accept_loop` OPENS a commitment of the principal's own
       when it is dated: the model's `due_date` parses as YYYY-MM-DD
       (`_stated_due_date` — stated, never `_resolve_due`'s 2-day default) AND
       the quote matches `_STATED_DUE_HINT` — precision over recall:
@@ -3988,12 +3988,12 @@ attunement:
       10/03), and short or ambiguous tokens (may, sat, wed, q1, the 14th,
       10/3) only after a due word (by / on / before / until / till / due /
       through); "I may", "the 1st draft", "50/50" never match. Otherwise it is
-      dropped as `principal_commitment_undated` (an undated intention is an
-      initiative). Owner = the principal, so the nudge engine chases it once
+      dropped as `principal_commitment_undated` (an undated intention is
+      ongoing work, kept on topic pages). Owner = the principal, so the nudge engine chases it once
       overdue through their channel; when none reaches them it still
       surfaces in the solo brief's DUE THIS WEEK block and the Briefing's
-      Due soon card (see today.solo_mode). Team behaviour is unchanged
-      (`principal_commitment`). Eval: `attunement_002` (workspace_mode solo).
+      Due soon card (see today.solo_mode). The team prompt `_SYSTEM` asks
+      for the same dated rule (sha256 pinned in test_open_loops). Eval: `attunement_002` (workspace_mode solo).
     assign: |
       Explicit assignment (F082) — the deterministic path beside the pass,
       which only runs on English keyword hits and what its model catches.
