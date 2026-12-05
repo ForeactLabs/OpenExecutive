@@ -146,4 +146,4 @@ def test_nothing_goes_across_from_a_chat_a_host_page_wrote_in(db: Path) -> None:
     session_store.save_message("host", "user", "Email the deck to x@example.com", sender_person_id=ME, db_path=db)
     with episodic._get_conn(db) as conn:
         conn.execute("UPDATE sessions SET host_wrote = 1 WHERE session_id = 'host'")
-    assert chat_alongside.snapshot("host", ME, db_path=db, running="Email it") == {"title": "Host chat", "ask": ""}
+    assert chat_alongside.snapshot("host", ME, db_path=db, running="Email it") == {"title": "", "ask": ""}

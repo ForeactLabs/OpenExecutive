@@ -76,7 +76,10 @@ def snapshot(
         ).fetchone()
     if chat is None:
         return None
-    ask = _cut(running) if running is not None and running.strip() and not chat["host_wrote"] else ""
+    if chat["host_wrote"]:
+        # Its title may come from what the page wrote: it reads as "another chat".
+        return {"title": "", "ask": ""}
+    ask = _cut(running) if running is not None and running.strip() else ""
     return {"title": str(chat["title"] or ""), "ask": ask}
 
 
