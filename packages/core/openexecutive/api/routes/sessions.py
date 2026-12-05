@@ -1084,6 +1084,7 @@ def _since(iso: str | None) -> datetime | None:
 def delete_session_route(session_id: str, request: Request) -> Response:
     _require_session_access(request, session_id)
     deleted = delete_session(session_id)
+    chat_route._last_asks.pop(session_id, None)
     # A chat whose row never persisted still counts: dropping its live state
     # is the delete the caller asked for.
     if not forget_session(session_id) and not deleted:

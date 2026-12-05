@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import collections
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -328,23 +329,21 @@ def test_a_tapped_go_ahead_is_never_the_ask_a_chat_alongside_carries(
     temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch, earlier: str | None
 ) -> None:
     """A button's words ("Go ahead") sent as a chat turn are not the
-    person's ask: the turn keeps their own earlier ask, or carries none."""
+    person's ask: the turn carries on their own earlier ask in that chat,
+    after the turn that asked it has ended, or carries none."""
     from openexecutive.orchestrator import executive as exec_mod
 
-    sid = "tap-chat"
-    session_store.create_session(sid, "Denver trip", "2026-12-05T10:00:00+00:00", db_path=temp_db)
-    if earlier is not None:
-        monkeypatch.setitem(chat_route._session_turn_users, sid, 1)
-        monkeypatch.setitem(chat_route._turn_asks, sid, (None, earlier))
+    monkeypatch.setattr(chat_route, "_last_asks", collections.OrderedDict())
     asks: list[str | None] = []
 
     class _Exec:
         _THINKING = exec_mod.Executive._THINKING
 
-        def __init__(self, **_kwargs: Any) -> None:
+        def __init__(self, **kwargs: Any) -> None:
             pass
 
-        async def stream_chat(self, **_kwargs: Any) -> AsyncIterator[str]:
+        async def stream_chat(self, **kwargs: Any) -> AsyncIterator[str]:
+            sid = kwargs["session"].session_id
             asks.append(chat_route.running_ask(sid, None))
             yield "On it."
 
@@ -355,9 +354,17 @@ def test_a_tapped_go_ahead_is_never_the_ask_a_chat_alongside_carries(
     app = FastAPI()
     app.include_router(chat_route.router)
     with TestClient(app) as client:
+        body: dict[str, Any] = {"message": earlier if earlier is not None else "Go ahead", "tapped": earlier is None}
+        assert client.post("/chat", json=body).status_code == 200
+        import sqlite3
+
+        with sqlite3.connect(temp_db) as conn:
+            [(sid,)] = conn.execute("SELECT session_id FROM sessions").fetchall()
+        assert not chat_route.turn_running(sid)
         resp = client.post("/chat", json={"message": "Go ahead", "session_id": sid, "tapped": True})
         assert resp.status_code == 200
-    assert asks == [earlier]
+    assert asks[-1] == earlier
+    assert "Go ahead" not in asks
 
 
 @pytest.mark.parametrize("source", ["theirs", "slack:dm:theirs"])

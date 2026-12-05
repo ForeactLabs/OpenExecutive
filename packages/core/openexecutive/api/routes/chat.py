@@ -618,6 +618,18 @@ _turn_doing: dict[str, str] = {}
 # saved to the chat only when the turn ends, so a chat started alongside a
 # busy one reads it from here (``running_ask``). Dropped with the turn lock.
 _turn_asks: dict[str, tuple[int | None, str]] = {}
+# The person's last own ask in each chat, kept past its turn: a tap there
+# later ("Go ahead") carries it on, so a chat started alongside the tap's
+# turn still knows what it is about. The oldest chats drop off first.
+_last_asks: collections.OrderedDict[str, tuple[int | None, str]] = collections.OrderedDict()
+_LAST_ASKS_KEPT = 500
+
+
+def _remember_ask(session_id: str, person_id: int | None, words: str) -> None:
+    _last_asks[session_id] = (person_id, words)
+    _last_asks.move_to_end(session_id)
+    while len(_last_asks) > _LAST_ASKS_KEPT:
+        _last_asks.popitem(last=False)
 
 
 def turn_doing(session_id: str) -> str | None:
@@ -1583,12 +1595,13 @@ async def _run_chat_turn(
     # person's own words, never a button's or a card's text.
     own_words = notes_text if notes_text is not None else message
     button_turn = tapped or approve_card is not None or focus_offer_topic_id is not None
-    earlier = _turn_asks.get(session.session_id)
+    earlier = _turn_asks.get(session.session_id) or _last_asks.get(session.session_id)
     if button_turn and not session.from_host and earlier and earlier[0] == caller_person_id:
-        # A tap ("Go ahead") carries on the person's last own ask: keep it.
-        pass
+        # A tap ("Go ahead") carries on the person's last own ask there.
+        _turn_asks[session.session_id] = earlier
     elif not button_turn and not session.from_host and own_words.strip():
         _turn_asks[session.session_id] = (caller_person_id, own_words)
+        _remember_ask(session.session_id, caller_person_id, own_words)
     else:
         # Not the last turn's words either: this turn is the one running.
         _turn_asks.pop(session.session_id, None)
