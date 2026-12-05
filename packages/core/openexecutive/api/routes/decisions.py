@@ -836,21 +836,14 @@ def _back_on_card(instance: DecisionInstance, payload: dict[str, Any], result: s
     when it is back on its card."""
     from openexecutive.alerts import card_talk
     from openexecutive.alerts.store import get_alert_by_external
-    from openexecutive.memory.decision_ledger import (
-        decision_alert_external_id,
-        release_claim,
-        update_open_payload,
-    )
+    from openexecutive.memory.decision_ledger import decision_alert_external_id, release_claim
     from openexecutive.orchestrator import take_the_lead
 
-    if not take_the_lead.nothing_went(result) or not release_claim(instance.id):
+    if not take_the_lead.nothing_went(result) or not release_claim(
+        instance.id, proposed_payload=payload if edited else None,
+    ):
         return False
     logger.warning("decisions/approve: step %d failed, back on its card: %s", instance.id, result[:300])
-    if edited:
-        try:
-            update_open_payload(instance.id, payload)
-        except Exception:
-            logger.warning("decisions/approve: couldn't keep the edit on card %d", instance.id, exc_info=True)
     try:
         alert = get_alert_by_external(DECISION_ALERT_SOURCE, decision_alert_external_id(instance.id))
         if alert is not None and alert.id is not None:

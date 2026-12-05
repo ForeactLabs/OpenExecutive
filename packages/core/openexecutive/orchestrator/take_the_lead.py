@@ -3653,9 +3653,12 @@ _FAILED_WHY: tuple[tuple[re.Pattern[str], str], ...] = tuple(
 )
 
 
-# A failed result that may still have gone through (it timed out): never
-# "try again", or a retry could do it twice.
-_MAYBE_WENT_RE = re.compile(r"time.?out|timed out", re.IGNORECASE)
+# A failed result that may still have gone through (it timed out, or the
+# gateway's own "did not answer within ... It may still have run",
+# ``"timed_out": true``): never "try again", or a retry could do it twice.
+_MAYBE_WENT_RE = re.compile(
+    r"time[sd]?[\s_-]?out|did not answer|may still have run|may not have gone", re.IGNORECASE,
+)
 
 
 def nothing_went(result: str) -> bool:
@@ -3668,9 +3671,10 @@ def nothing_went(result: str) -> bool:
         return False
     with contextlib.suppress(TypeError, ValueError):
         parsed = json.loads(text)
-        done = parsed.get("done") if isinstance(parsed, dict) else None
-        if isinstance(done, int) and done > 0:
-            return False
+        if isinstance(parsed, dict):
+            done = parsed.get("done")
+            if (isinstance(done, int) and done > 0) or parsed.get("timed_out") or parsed.get("raised"):
+                return False
     return True
 
 
@@ -4201,12 +4205,16 @@ async def carry_out(
                 # after a failure runs and the result says which went through.
                 results: list[str] = []
                 failure = ""
+                raised = False
                 for step in steps:
                     try:
                         text = _as_text(await run(step))
                     except Exception as exc:  # noqa: BLE001 - reported on the card
                         text = str(exc) or type(exc).__name__
                         failure = text
+                        # The call broke rather than being turned down: it
+                        # may have reached the app (``nothing_went``).
+                        raised = True
                         break
                     if result_failed(text):
                         failure = text
@@ -4221,6 +4229,7 @@ async def carry_out(
                         ),
                         "done": done,
                         "of": len(steps),
+                        **({"raised": True} if raised else {}),
                     })
                     if failure else json.dumps({"done": done, "results": [r[:300] for r in results]})
                 )

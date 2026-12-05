@@ -849,9 +849,45 @@ def test_a_step_that_went_nowhere_stays_on_its_card(
     assert tries == ["Prep", "Prep"]
 
 
+def test_an_edit_made_on_a_tap_that_went_nowhere_is_kept(
+    client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tries: list[str] = []
+
+    async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bool = False, own_ask: bool = False) -> str:
+        tries.append(payload["input"]["text"])
+        return "Error: Slack said no" if len(tries) == 1 else json.dumps({"status": "sent"})
+
+    monkeypatch.setattr(ttl, "carry_out", carry_out)
+    decision_id = _held(owner)
+    edited = {"edits": {"input": {"text": "Pay it Friday"}}}
+    assert client.post(f"/decisions/{decision_id}/approve", json=edited).status_code == 502
+    after = ledger.get_decision_instance(decision_id)
+    assert after is not None and after.status == ledger.STATUS_PROPOSED
+    assert json.loads(after.proposed_payload_json)["input"]["text"] == "Pay it Friday"
+    assert client.post(f"/decisions/{decision_id}/approve", json={}).status_code == 200
+    assert tries == ["Pay it Friday", "Pay it Friday"]
+
+
+def test_a_card_for_several_whose_call_broke_says_it_may_have_gone() -> None:
+    """``carry_out`` marks a call that raised, so ``nothing_went`` never
+    offers it again."""
+    assert ttl.nothing_went("Error: HttpError 400 bad request")
+    assert not ttl.nothing_went(json.dumps({"error": "x", "done": 0, "of": 2, "raised": True}))
+
+
 @pytest.mark.parametrize("result", [
     "Error: the request timed out",
+    # The gateway's own timeout, exactly as it returns it.
+    json.dumps({
+        "error": "google_workspace__send_gmail_message did not answer within 60s. It may still have run: check its "
+                 "effect before calling it again.",
+        "timed_out": True,
+    }),
     json.dumps({"error": "1 of 2 went through, then step 2 didn't: no", "done": 1, "of": 2}),
+    # A card for several whose first call broke rather than being turned down.
+    json.dumps({"error": "0 of 2 went through, then step 1 didn't: Server disconnected", "done": 0, "of": 2,
+                "raised": True}),
     "Error: It did run, but its result was withheld.",
 ])
 def test_a_step_that_may_have_gone_closes_as_failed(
