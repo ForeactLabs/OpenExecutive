@@ -391,7 +391,8 @@ def _start_address(value: Any) -> str | None:
     path = parts.path or "/"
     if _looks_like_a_code(path) or _SIGN_IN_PATH.search(path) or _SECRET.search(_NOT_SECRET.sub(" ", path)):
         return None
-    out = urlunsplit((parts.scheme.lower(), host + (f":{port}" if port else ""), path, "", ""))
+    netloc = (f"[{host}]" if ":" in host else host) + (f":{port}" if port else "")
+    out = urlunsplit((parts.scheme.lower(), netloc, path, "", ""))
     if len(out) > _ADDRESS_MAX or _CODE_SECRET.search(out):
         return None
     return out

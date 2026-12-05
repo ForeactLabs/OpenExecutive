@@ -134,6 +134,11 @@ def test_an_address_that_cant_be_kept_safely_keeps_no_way_there(given: str) -> N
     assert ls.check_route({"start": given}, VISITED) is None
 
 
+def test_an_ipv6_address_keeps_its_brackets() -> None:
+    route = ls.check_route({"start": "http://[::1]:8080/app/billing"}, {"::1": frozenset({ls.ACTED})})
+    assert route is not None and route["start"] == "http://[::1]:8080/app/billing"
+
+
 def test_a_site_only_looked_at_keeps_no_way_there_and_sign_in_needs_a_hand_over() -> None:
     assert ls.check_route({"start": START}, {"portal.northwind.example": frozenset({ls.SEEN})}) is None
     route = ls.check_route({"start": START, "sign_in": True}, VISITED)
