@@ -534,8 +534,9 @@ def checks_for(content: Any) -> int:
 
 
 def checks_a_turn() -> int:
-    """The checks one turn may make: ``MAX_PER_TURN`` reads, and the pieces
-    of as much long text as a turn can read."""
+    """The pieces of long reads one turn may check: as much long text as a
+    turn can read, and ``MAX_PER_TURN`` more. A read that fits one check is
+    never counted (``outside_content._past_budget``)."""
     step = MAX_CHARS - _PIECE_OVERLAP
     return MAX_PER_TURN + -(-_most_a_turn_reads() // step)
 
