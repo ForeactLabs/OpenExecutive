@@ -503,12 +503,13 @@ def test_chain_never_lands_within_half_a_week() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def _fake_review(artifact: str = "REVIEW") -> Any:
+def _fake_review(artifact: str = "REVIEW", *, private: bool = False) -> Any:
     from openexecutive.workflows.base import WorkflowEvent
 
     class _Fake(WeeklyReviewWorkflow):
         async def run(self, inputs: Any, store: Any):  # type: ignore[override]
             yield WorkflowEvent(type="artifact", content=artifact)
+            yield WorkflowEvent(type="result", data={"private_to_principal": private})
             yield WorkflowEvent(type="done")
 
     return _Fake()
@@ -516,14 +517,14 @@ def _fake_review(artifact: str = "REVIEW") -> Any:
 
 def _fire(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, deliver_ok: bool = True,
-    real_chain: bool = False,
+    real_chain: bool = False, private: bool = False,
 ) -> tuple[int, list[tuple[str, str]], list[str]]:
     from openexecutive.briefing import narrative_cache
     from openexecutive.workflows import persistence as wf_persistence
 
     monkeypatch.setattr(narrative_cache, "DB_PATH", tmp_path / "cache.db")
     monkeypatch.setattr(wf_persistence, "DB_PATH", episodic.DB_PATH)
-    monkeypatch.setitem(WORKFLOW_REGISTRY, "weekly_review", _fake_review())
+    monkeypatch.setitem(WORKFLOW_REGISTRY, "weekly_review", _fake_review(private=private))
     sent: list[tuple[str, str]] = []
 
     async def _deliver(text: str, *, label: str = "") -> runner.PrincipalDelivery:
@@ -572,6 +573,19 @@ def test_runner_runs_stores_delivers_and_chains_in_solo(
     assert outcome is not None
     assert (outcome.kind, outcome.reason, outcome.channel) == (KIND, "delivered", "telegram")
     assert brief_state.brief_name(KIND) == "weekly review"
+
+
+def test_a_review_that_lists_project_pages_stays_out_of_the_shared_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.workflows.persistence import PRIVATE_RUN_ARTIFACT, get_run, list_runs
+
+    _solo()
+    _action_id, sent, _ = _fire(tmp_path, monkeypatch, private=True)
+    assert sent == [("REVIEW", "Weekly Review")]  # the principal still gets it
+    (run,) = list_runs(workflow_name="weekly_review")
+    stored = get_run(run["run_id"])
+    assert stored is not None and stored["artifact"] == PRIVATE_RUN_ARTIFACT
 
 
 def test_runner_records_a_review_that_was_not_sent(

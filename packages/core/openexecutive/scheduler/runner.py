@@ -3308,11 +3308,16 @@ async def _run_principal_brief(action: ScheduledAction, now: datetime) -> None:
                 event = ensure_workflow_event(event, site="scheduler.principal_brief")
                 if event.type == "artifact" and event.content:
                     artifact = event.content
-                elif event.type == "result" and event.data and event.data.get("brief_fingerprint"):
+                elif event.type == "result" and event.data:
+                    # Any of these workflows may say its text drew on what is
+                    # the principal's alone (the weekly review's project pages
+                    # carry no brief fingerprint).
+                    private_to_principal = private_to_principal or bool(event.data.get("private_to_principal"))
+                    if not event.data.get("brief_fingerprint"):
+                        continue
                     fingerprint = str(event.data["brief_fingerprint"])
                     suppressed = bool(event.data.get("suppressed"))
                     quiet = bool(event.data.get("quiet"))
-                    private_to_principal = bool(event.data.get("private_to_principal"))
                     raw_items = event.data.get("brief_items")
                     if isinstance(raw_items, dict):
                         told_items = {str(k): str(v) for k, v in raw_items.items()}
