@@ -199,6 +199,29 @@ def test_a_retry_on_earlier_work_that_claims_a_new_change_is_checked() -> None:
     assert len(provider.calls) == 3
 
 
+def test_a_new_earlier_claim_in_a_no_call_retry_still_counts() -> None:
+    # Review on #1200: only the claim already nudged is let go; a new one
+    # ("when I called Pat this morning") gets the last round.
+    provider = ScriptedProvider([
+        FinalMsg([TextBlock("It's already set up, every Friday.")], "end_turn"),
+        FinalMsg([TextBlock("When I called Pat this morning, he confirmed it's already set up.")], "end_turn"),
+        FinalMsg([TextBlock("I can't confirm the recap is set up.")], "end_turn"),
+    ])
+    verdicts = iter([
+        {"unbacked": True, "claim": "It's already set up", "when": claim_check.WHEN_BEFORE},
+        {"unbacked": True, "claim": "When I called Pat this morning", "when": claim_check.WHEN_BEFORE},
+    ])
+
+    async def fake(model: str, turn: str) -> dict[str, Any]:
+        return next(verdicts)
+
+    with patch.object(claim_check, "_call_model", fake):
+        _run(provider, "Is the recap set up?")
+    assert len(provider.calls) == 3
+    assert claim_check.same_claim("It's already set up", "it’s already set up, every Friday")
+    assert not claim_check.same_claim("When I called Pat", "It's already set up")
+
+
 def test_claim_must_be_in_the_reply_word_for_word() -> None:
     reply = "Done — I’ll treat the draft as closed."
     assert claim_check.accept_claim({"unbacked": True, "claim": "I'll treat the draft as closed"}, reply) == (
