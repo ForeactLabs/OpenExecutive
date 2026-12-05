@@ -4497,9 +4497,14 @@ async def get_top_three(request: Request) -> TopThreeToday | None:
         return None
     from openexecutive.attunement.open_loops import principal_due_soon
     from openexecutive.briefing.top_three import build_top_three
+    from openexecutive.people.registry import get_principal
 
     due_soon = await asyncio.to_thread(principal_due_soon)
-    items, _calendar = await build_top_three(due_soon)
+    # The view is the principal's own, so their project pages are theirs to see.
+    principal = await asyncio.to_thread(get_principal)
+    items, _calendar = await build_top_three(
+        due_soon, reader=principal.id if principal else None
+    )
     return TopThreeToday(items=[TopThreeItem(**item) for item in items])
 
 
