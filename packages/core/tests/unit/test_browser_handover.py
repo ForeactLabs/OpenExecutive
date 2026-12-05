@@ -103,6 +103,23 @@ async def test_done_carries_the_turn_on_and_closes_its_card(alerts_db: Path, cha
     assert alert_store.get_alert(handover.card_id).status == "ack"  # type: ignore[union-attr]
 
 
+async def test_a_hand_over_notes_a_sign_in_for_a_skills_website_part(alerts_db: Path, chat_turn: None) -> None:
+    from openexecutive.audit.context import set_turn
+    from openexecutive.memory import learned_skills
+
+    with set_turn(session_id="s1", turn_id="t-sign-in"):
+        run, step = await _handed({"need": "sign in to Shop"})
+        browser_handover.finish(step["args"]["id"], 7, "done")
+        await run
+        assert learned_skills._pages_this_turn() == {"shop.example.com": frozenset({learned_skills.SIGNED_IN})}
+    # A hand-over that isn't a sign-in notes none.
+    with set_turn(session_id="s1", turn_id="t-seat"):
+        run, step = await _handed({"need": "pick your seat"}, sign_in=False)
+        browser_handover.finish(step["args"]["id"], 7, "done")
+        await run
+        assert learned_skills._pages_this_turn() == {}
+
+
 async def test_a_done_pressed_before_the_turn_waits_is_not_lost(alerts_db: Path, chat_turn: None) -> None:
     await browser_relay.next_step(7, wait=0)
     run = asyncio.create_task(browser_tools._handler("browser_hand_over")({"need": "sign in to Shop"}))
