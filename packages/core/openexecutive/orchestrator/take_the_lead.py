@@ -673,6 +673,9 @@ def add_rule(
     try:
         # The same rule twice is one rule: asked again, the one already
         # there is kept and returned, so "added" is never said of a copy.
+        # One writer at a time from the look to the insert, so two adds of
+        # the same rule at once still make one (and the count holds).
+        conn.execute("BEGIN IMMEDIATE")
         # Compared in Python (casefold), like ``has_rule``: SQLite's lower()
         # folds ASCII only.
         same = next((
