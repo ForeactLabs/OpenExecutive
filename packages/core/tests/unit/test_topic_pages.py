@@ -882,3 +882,19 @@ def test_a_hidden_mail_copy_never_pushes_its_open_line_out(db: Any, monkeypatch:
     [page] = topics.list_pages(1)
     assert sorted((x["text"], x["private"]) for x in page["known"]) == [
         ("Flight: BA 117", False), ("Home: 12 Oak Lane", False)]
+
+
+def test_a_line_the_person_wrote_is_never_trimmed_as_a_hidden_copy(db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(topics, "MAX_KNOWN", 1)
+    topics.save_update(1, title="You", kind="you", private=True, session_id="mail", known=[
+        {"text": "Flight: BA 117", "source": topic_pass.FROM_STEP, "at": "2026-11-01", "from_outside": False}])
+    [page] = topics.list_pages(1)
+    assert topics.edit_line(page["known"][0]["id"], person_id=1, text="Flight: BA 119")
+    said = {"source": topic_pass.SAID, "from_outside": False}
+    topics.save_update(1, title="You", kind="you", session_id="b", known=[dict(said, text="Flight: BA 119", at="2026-11-02")])
+    topics.save_update(1, title="You", kind="you", session_id="c", known=[dict(said, text="Home: Oak", at="2026-12-01")])
+    conn = topics._connect(None)
+    try:
+        assert conn.execute(f"SELECT count(*) FROM {topics.LINES} WHERE by = 'person'").fetchone()[0] == 1
+    finally:
+        conn.close()

@@ -285,7 +285,8 @@ def _trim(conn: sqlite3.Connection, page_id: int, section: str, cap: int) -> Non
     rows = conn.execute(f"SELECT id, text, private, by FROM {LINES} WHERE page_id = ? AND section = ? "  # noqa: S608
                         "ORDER BY at DESC, id DESC", (page_id, section)).fetchall()
     open_keys = {title_key(str(r["text"])) for r in rows if not r["private"]}
-    twins = [r for r in rows if r["private"] and title_key(str(r["text"])) in open_keys]
+    # The person's own lines are never trimmed, nor taken as a hidden copy.
+    twins = [r for r in rows if r["private"] and r["by"] != "person" and title_key(str(r["text"])) in open_keys]
     counted = [r for r in rows if r not in twins and r["by"] != "person"]
     gone = counted[cap:]
     gone_keys = {title_key(str(r["text"])) for r in gone if not r["private"]}
@@ -303,7 +304,7 @@ def _drop_mail_twins(conn: sqlite3.Connection, line_id: int, person_id: int) -> 
         return
     key = title_key(str(row["text"]))
     for twin in conn.execute(f"SELECT id, text FROM {LINES} WHERE page_id = ? AND section = ? "  # noqa: S608
-                             "AND private = 1", (int(row["page_id"]), str(row["section"]))).fetchall():
+                             "AND private = 1 AND by != 'person'", (int(row["page_id"]), str(row["section"]))).fetchall():
         if title_key(str(twin["text"])) == key:
             conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(twin["id"]),))  # noqa: S608
 
@@ -662,9 +663,10 @@ def held_back_matches(page: dict[str, Any], query: str) -> bool:
 
 
 def shared_pages(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Each page's ``shared_part``, newest first by what is left on it."""
+    """Each page's ``shared_part``, the You page first, then newest first by
+    what is left on it."""
     kept = [s for p in pages if (s := shared_part(p)) is not None]
-    return sorted(kept, key=lambda p: str(p["updated_at"]), reverse=True)
+    return sorted(kept, key=lambda p: (p["kind"] == "you", str(p["updated_at"])), reverse=True)
 
 
 def render_page(page: dict[str, Any], *, outside_ok: bool = True) -> tuple[str, str]:
