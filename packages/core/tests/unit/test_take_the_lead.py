@@ -3616,6 +3616,9 @@ async def test_a_click_held_on_a_teammates_own_follow_up_is_theirs_and_runs_in_t
             "browser_click", {"ref": 4, "_at": "https://elsewhere.example/"},
             mcp=False, reason=levels.OUTSIDE_READ,
         ))["decision_instance_id"]
+        # A Waits rule or In training is the owner's say-so: their card.
+        for hit in (ttl.Hit("rule", "Your rule: always wait", rule_id=3), ttl.Hit(ttl.TRAINING, "new kind")):
+            assert ttl.card_of("browser_click", {"ref": 4}, hit, source="scheduled") == owner.id
         # Held by the browser on a site that sends.
         sent = json.loads(levels.hold(
             "browser_click", {"ref": 5, "_own": True, "_at": page, "_chat": "run-1"},
