@@ -643,9 +643,10 @@
     }
     const nn = now.number == null || now.number === "" ? null : Number(now.number);
     // A number it shows as words ("Medium") can't be compared; one it shows
-    // with a unit ("$50", "50 km") can, when that number is the slider's own.
+    // with a unit ("$50", "50 km") or out of a whole ("3 of 10") can, when its
+    // first number is the slider's own.
     const shown = text.replace(/(\d),(\d{3})/g, "$1$2").match(/-?\d+(\.\d+)?/g);
-    const sameNumber = !text || /^-?\d+(\.\d+)?$/.test(text) || (shown && shown.length === 1 && Number(shown[0]) === nn);
+    const sameNumber = !text || /^-?\d+(\.\d+)?$/.test(text) || (shown && Number(shown[0]) === nn);
     // "$60" next to "$50": the same words around one number.
     // "1 guest" and "2 guests" are one unit: a trailing plural "s" doesn't count.
     const unit = (t) => t.replace(/(\d),(\d{3})/g, "$1$2").replace(/-?\d+(\.\d+)?/, "#").replace(/\s+/g, "").toLowerCase().replace(/(?<=[a-z])s$/, "");

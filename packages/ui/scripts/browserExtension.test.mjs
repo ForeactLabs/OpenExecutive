@@ -1786,6 +1786,10 @@ test("a custom slider is moved the right way until it reads the value", () => {
   assert.equal(OE.stepToward({ number: "50", text: "$50" }, "80"), 1);
   assert.equal(OE.stepToward({ number: "50", text: "$50" }, "$40"), -1);
   assert.equal(OE.stepToward({ number: "1000", text: "$1,000" }, "$1,000"), 0);
+  // Out of a whole: its first number is the slider's own.
+  assert.equal(OE.stepToward({ number: "3", text: "3 of 10" }, "5"), 1);
+  assert.equal(OE.stepToward({ number: "2", text: "Step 2 of 5" }, "1"), -1);
+  assert.equal(OE.stepToward({ number: "7", text: "3 of 10" }, "5"), null);
   // One unit, singular or plural.
   assert.equal(OE.stepToward({ number: "1", text: "1 guest" }, "2 guests"), 1);
   assert.equal(OE.stepToward({ number: "3", text: "3 guests" }, "1 guest"), -1);
