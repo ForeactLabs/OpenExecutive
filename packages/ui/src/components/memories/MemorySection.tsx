@@ -6,6 +6,7 @@ import {
   deleteInitiative,
   listAdvice,
   listInitiatives,
+  shareInitiative,
   updateAdvice,
   updateInitiative,
   type Advice,
@@ -115,6 +116,15 @@ function InitiativesTab({ onCount }: { onCount: (n: number) => void }) {
             void refresh();
           }}
           onDelete={() => handleDelete(it.id)}
+          onShare={async (shared) => {
+            try {
+              await shareInitiative(it.id, shared);
+            } catch {
+              window.alert("Couldn't change who sees it");
+              return;
+            }
+            void refresh();
+          }}
         />
       ))}
     </div>
@@ -128,6 +138,7 @@ function InitiativeRow({
   onCancel,
   onSave,
   onDelete,
+  onShare,
 }: {
   initiative: Initiative;
   editing: boolean;
@@ -135,6 +146,7 @@ function InitiativeRow({
   onCancel: () => void;
   onSave: (patch: Partial<Initiative>) => void;
   onDelete: () => void;
+  onShare: (shared: boolean) => void;
 }) {
   const [title, setTitle] = useState(initiative.title);
   const [status, setStatus] = useState(initiative.status);
@@ -154,12 +166,17 @@ function InitiativeRow({
         <div className="flex items-center gap-2 text-sm text-fg-muted">
           <span className="px-2 py-0.5 rounded-lg bg-surface-overlay text-fg font-medium capitalize">{editing ? status : initiative.status}</span>
           <span>updated {formatDate(initiative.updated_at)}</span>
+          {initiative.private && (
+            <span className="px-2 py-0.5 rounded border border-line font-medium text-fg">Only you</span>
+          )}
         </div>
         {!editing && (
           <OverflowMenu
             size="sm"
             label="Memory actions"
             items={[
+              ...(initiative.can_share ? [{ label: "Share with team", onSelect: () => onShare(true) }] : []),
+              ...(initiative.can_make_private ? [{ label: "Make private", onSelect: () => onShare(false) }] : []),
               { label: "Edit", onSelect: onEdit },
               { label: "Delete", danger: true, onSelect: onDelete },
             ]}

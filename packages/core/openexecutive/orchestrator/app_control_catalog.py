@@ -783,8 +783,11 @@ async def _find_memories(request: Any) -> list[Item]:
         for d in await _call(episodic.get_decisions, request)
     ]
     items += [
-        Item(id=f"initiative:{i.id}", title=i.title[:120], detail=f"initiative, {i.status}")
-        for i in await _call(episodic.get_initiatives)
+        Item(
+            id=f"initiative:{i.id}", title=i.title[:120], detail=f"initiative, {i.status}",
+            private=bool(i.private),
+        )
+        for i in await _call(episodic.get_initiatives, request)
     ]
     # Advice from someone's own chat is theirs (``api.own_rows``): only they see it.
     owners = _Owners()

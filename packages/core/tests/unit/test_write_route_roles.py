@@ -142,6 +142,7 @@ EVERYONE: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/evals/runs/{run_id}/cancel"), ("POST", "/evals/runs"),
     # A person's own decisions, advice, notes, lessons and figures.
     ("POST", "/memories/decisions/{decision_id}/share"),
+    ("POST", "/memories/initiatives/{initiative_id}/share"),
     ("PATCH", "/memories/advice/{advice_id}"), ("DELETE", "/memories/advice/{advice_id}"),
     ("DELETE", "/memories/people/{person_id}/conclusions/{conclusion_id}"),
     ("PUT", "/memories/history/settings"), ("PATCH", "/memories/history/{note_id}"),

@@ -182,8 +182,11 @@ def gather_goals_and_projects() -> tuple[list[dict[str, Any]], list[dict[str, An
         logger.warning("top_three: goals unreadable", exc_info=True)
     try:
         from openexecutive.memory.episodic import _resolve_db_path, get_active_initiatives
+        from openexecutive.memory.facts import brief_reader
 
-        for i in get_active_initiatives(db_path=_resolve_db_path(None)):
+        # The principal's own private projects too, in a brief that goes to
+        # them alone (as their private decisions are read there).
+        for i in get_active_initiatives(db_path=_resolve_db_path(None), reader=brief_reader()):
             if i.status == "active":
                 projects.append({"id": i.id, "title": i.title, "updated_at": i.updated_at})
     except Exception:

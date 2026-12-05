@@ -638,6 +638,23 @@ def _drive_memory_block(session: Session, person_id: int | None) -> str:
         return ""
 
 
+def _with_own_projects(episodic_context: str, session: Any) -> str:
+    """``episodic_context`` (the team's projects) plus the speaker's own
+    private ones, in a conversation that is theirs alone (``own_chat_person``).
+    A store failure leaves the team's as they are."""
+    from openexecutive.memory.episodic import format_own_for_prompt
+    from openexecutive.orchestrator.fact_tools import own_chat_person
+
+    try:
+        own = format_own_for_prompt(own_chat_person(session))
+    except Exception:  # noqa: BLE001 - the turn goes on without them
+        logger.warning("executive: own projects unreadable", exc_info=True)
+        return episodic_context
+    if not own:
+        return episodic_context
+    return f"{episodic_context}\n\n{own}" if episodic_context else own
+
+
 def _focus_area_block(session: Session, person_id: int | None) -> str:
     """The ``<focus_area>`` body for this turn, or "". Privacy: it is read
     only in a conversation that is the area owner's own (``own_chat_person``:
@@ -1736,6 +1753,7 @@ class Executive:
                 )
             # A SQLite read: off the event loop, like the other context.
             focus_area = await asyncio.to_thread(_focus_area_block, session, person_id)
+            episodic_context = await asyncio.to_thread(_with_own_projects, episodic_context, session)
             messages = self._build_messages(
                 session,
                 user_message,
@@ -1901,7 +1919,8 @@ class Executive:
             # unattributed however correct the snapshot itself was.
             if should_extract(speaker_text, session=session):
                 schedule_extraction(
-                    speaker_text, full_response, session_id=session.session_id
+                    speaker_text, full_response, session_id=session.session_id,
+                    private_to_person_id=private_owner(session),
                 )
 
             # Open loops from ANY rostered speaker (not just the principal):
@@ -2185,6 +2204,7 @@ class Executive:
                 reader=own_chat_person(session),
             )
         focus_area = await asyncio.to_thread(_focus_area_block, session, person_id)
+        episodic_context = await asyncio.to_thread(_with_own_projects, episodic_context, session)
         messages = self._build_messages(
             session,
             user_message,
@@ -2535,7 +2555,8 @@ class Executive:
         with private_rows(touched_mail):
             if should_extract(speaker_text, session=session):
                 schedule_extraction(
-                    speaker_text, final_response, session_id=session.session_id
+                    speaker_text, final_response, session_id=session.session_id,
+                    private_to_person_id=private_owner(session),
                 )
 
             # Open loops — see stream_chat.
