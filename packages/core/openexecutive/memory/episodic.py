@@ -1529,7 +1529,7 @@ def delete_advice(advice_id: int, db_path: Path | None = None) -> bool:
 # "__internal__" is reserved for system-generated actions (department
 # cadences, workflow steps) that bypass outbound message dispatch.
 _VALID_SCHEDULED_CHANNELS = {
-    "email", "telegram", "slack_dm", "discord_dm", "__internal__",
+    "chat", "email", "telegram", "slack_dm", "discord_dm", "__internal__",
 }
 _MAX_INTENT_CHARS = 2000
 
@@ -2057,6 +2057,25 @@ def claim_due_actions(
             (now.isoformat(), limit),
         ).fetchall()
     return [ScheduledAction(**dict(row)) for row in rows]
+
+
+# ``read_since_turn_in`` for words counted from an ask already answered
+# (``mark_read_since``): names no conversation, so no turn is left out.
+ANSWERED_ASK = "answered"
+
+
+def mark_read_since(action_id: int, read_since: datetime, db_path: Path | None = None) -> bool:
+    """Count the setter's words for ``action_id`` from ``read_since`` on
+    (``ScheduledAction.read_since``), for whether it goes and for the run
+    that writes it, leaving everything else as it is, so an ask already
+    answered (a move it couldn't make) is not read again on a retry of the
+    same occurrence."""
+    with _get_conn(_resolve_db_path(db_path)) as conn:
+        cursor = conn.execute(
+            "UPDATE scheduled_actions SET read_since = ?, read_since_turn_in = ? WHERE id = ?",
+            (read_since.isoformat(), ANSWERED_ASK, action_id),
+        )
+        return cursor.rowcount > 0
 
 
 def reschedule_action(

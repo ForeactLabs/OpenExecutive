@@ -1728,7 +1728,9 @@ def _resolve_channel_target(
     Email channel_refs sometimes carry a "|thread_id" suffix (written by the
     scheduler runner) — strip it before the email lookup.
     """
-    if not channel_ref:
+    # A follow-up back into a chat is addressed by that chat's id, which is
+    # no one's name: it goes to whoever asked there.
+    if not channel_ref or channel == "chat":
         return None
     return lookup.get(_channel_key(channel, channel_ref), channel_ref)
 
@@ -3668,7 +3670,10 @@ def _watching(request: Request, caller: int | None, *, limit: int = _WATCHING_MA
         names = {p.id: p.full_name for p in list_people(include_archived=True) if p.id is not None}
         lookup = _build_channel_lookup()
         for action in _watched_actions(request, caller, owner=owner, limit=limit):
-            to_reader = caller is not None and action.assigned_to_person_id == caller
+            to_reader = caller is not None and (
+                action.assigned_to_person_id == caller
+                or (action.channel == "chat" and action.created_by_person_id == caller)
+            )
             target = names.get(action.assigned_to_person_id) if action.assigned_to_person_id else None
             target = target or _resolve_channel_target(lookup, action.channel, action.channel_ref or "")
             if to_reader or (target and " ".join(target.split()).casefold() == reader):

@@ -2744,6 +2744,40 @@ def test_watching_next_lists_follow_ups_and_standing_jobs_and_stop_ends_one(
     assert [w["key"] for w in client.get("/today", headers=owner).json()["watching"]] == [f"action:{owners}"]
 
 
+def test_a_follow_up_back_in_chat_tells_whoever_asked_and_shows_no_chat_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A follow-up set to come back into the app chat is addressed by that
+    chat's id: whoever asked sees "I'll tell you", never the id as a name,
+    and nobody else lists it."""
+    db = tmp_path / "chat_follow_up.db"
+    _setup_isolated_db(db, monkeypatch)
+    monkeypatch.setenv("OE_LOCAL_LOGIN", "1")
+    jordan = people_store.upsert_person(full_name="Jordan", is_principal=True, email="jordan@example.com", db_path=db)
+    emerson = people_store.upsert_person(full_name="Emerson Cole", email="emerson@example.com", db_path=db)
+    people_store.upsert_person(full_name="Priya Nair", email="priya@example.com", db_path=db)
+    people_registry.invalidate()
+    soon = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    theirs = episodic.insert_scheduled_action(
+        run_at=soon, channel="chat", channel_ref="web-chat-7", intent_text="Check the inbox for Pat Kim",
+        created_by_person_id=emerson, repeat="every@1h",
+    )
+    owners = episodic.insert_scheduled_action(
+        run_at=soon, channel="chat", channel_ref="web-chat-1", intent_text="Check the bank statement",
+        created_by_person_id=jordan,
+    )
+    client = _make_client()
+
+    def lines(email: str) -> list[tuple[str, str]]:
+        got = client.get("/today", headers={"x-caller-email": email}).json()["watching"]
+        return [(w["key"], w["detail"]) for w in got if w["kind"] == "follow_up"]
+
+    assert lines("emerson@example.com") == [(f"action:{theirs}", "I'll tell you")]
+    assert lines("jordan@example.com") == [(f"action:{owners}", "I'll tell you")]
+    assert lines("priya@example.com") == []
+    assert today_route._resolve_channel_target({}, "chat", "web-chat-7") is None
+
+
 def test_coming_up_shows_a_follow_ups_short_title_not_its_instruction(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

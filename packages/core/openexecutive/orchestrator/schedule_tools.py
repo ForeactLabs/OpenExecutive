@@ -502,13 +502,19 @@ SCHEDULE_FOLLOWUP_TOOL: dict[str, Any] = {
             },
             "channel": {
                 "type": "string",
-                "enum": ["email", "telegram", "slack_dm"],
-                "description": "Channel to deliver via.",
+                "enum": ["chat", "email", "telegram", "slack_dm"],
+                "description": (
+                    "Channel to deliver via. 'chat' is back into this same chat in the app, "
+                    "for the person asking here: use it when they asked in the app's chat to "
+                    "hear back here (\"tell me here\", \"ping me in chat\"), or named no "
+                    "channel. Use their email or chat app when they asked for that."
+                ),
             },
             "channel_ref": {
                 "type": "string",
                 "description": (
                     "Who the follow-up reaches: the person who asked, or someone else. "
+                    "For chat: leave it empty (it is this chat). "
                     "For telegram: the numeric chat_id as a string. "
                     "For email: the email address (optionally with thread_id appended as "
                     "'address|thread_id'). For slack_dm: the Slack user id."
@@ -846,6 +852,22 @@ _FOLLOWUP_CHANNEL_FIELD: dict[str, str] = {
 }
 
 
+def _own_private_chat(person_id: int | None, session_id: str) -> bool:
+    """Whether ``session_id`` is ``person_id``'s own app chat that nobody
+    else reads (``runner.own_private_chat``). Unreadable answers False."""
+    if person_id is None:
+        return False
+    try:
+        from openexecutive.people.store import get_person
+        from openexecutive.scheduler.runner import own_private_chat
+
+        person = get_person(person_id)
+        return person is not None and own_private_chat(person, session_id)
+    except Exception:
+        logger.warning("schedule_followup: couldn't read chat %s", session_id, exc_info=True)
+        return False
+
+
 def _turn_speaker_id(session: Any) -> int | None:
     """The person whose turn this is (``Session.caller_person_id``), kept on
     a row the turn queues so the scheduler can run it as them."""
@@ -854,10 +876,12 @@ def _turn_speaker_id(session: Any) -> int | None:
 
 
 def _is_principal_recipient(
-    channel: str, channel_ref: str, assigned_to_person_id: int | None
+    channel: str, channel_ref: str, assigned_to_person_id: int | None,
+    speaker_id: int | None = None,
 ) -> bool:
     """Whether a follow-up is addressed to the principal: ``channel_ref`` is
-    the principal's own ref on ``channel``, and it is not assigned to anyone
+    the principal's own ref on ``channel`` (for ``chat``, the principal is
+    the one asking there, ``speaker_id``), and it is not assigned to anyone
     else. Fails closed — an unreadable roster answers False, which leaves the
     follow-up to the authority gate as before."""
     try:
@@ -871,6 +895,8 @@ def _is_principal_recipient(
         return False
     if assigned_to_person_id is not None and assigned_to_person_id != principal.id:
         return False
+    if channel == "chat":
+        return speaker_id is not None and speaker_id == principal.id
     field = _FOLLOWUP_CHANNEL_FIELD.get(channel)
     own_ref = str(getattr(principal, field, "") or "").strip() if field else ""
     if not own_ref:
@@ -922,8 +948,34 @@ async def handle_schedule_followup(tool_input: dict[str, Any]) -> str:
             "error": f"intent must be {_MAX_INTENT_CHARS} characters or fewer",
         })
 
-    if channel not in {"email", "telegram", "slack_dm"}:
+    if channel not in {"chat", "email", "telegram", "slack_dm"}:
         return json.dumps({"error": f"unknown channel {channel!r}"})
+    if channel == "chat":
+        # Back into the chat it was asked in, to the person asking there:
+        # the row keeps that chat as its address.
+        chat_session = current_session.get()
+        chat_id = getattr(chat_session, "session_id", None) if chat_session is not None else None
+        if (
+            chat_session is None or not getattr(chat_session, "from_web_chat", False)
+            or not chat_id or _turn_speaker_id(chat_session) is None
+        ):
+            return json.dumps({"error": (
+                "channel 'chat' is only for someone asking in the app's chat; "
+                "here, use their email or chat app"
+            )})
+        if assigned_to_person_id is not None and assigned_to_person_id != _turn_speaker_id(chat_session):
+            return json.dumps({"error": (
+                "channel 'chat' is back to the person asking here; for someone else, "
+                "use their email or chat app"
+            )})
+        if not await asyncio.to_thread(_own_private_chat, _turn_speaker_id(chat_session), str(chat_id)):
+            # A chat shared with teammates (or someone else's) would show
+            # them a follow-up meant for the asker alone.
+            return json.dumps({"error": (
+                "this chat isn't theirs alone here (others read it, or it is read in a "
+                "chat app), so channel 'chat' won't reach just them; use their email or chat app"
+            )})
+        channel_ref = str(chat_id)
 
     parsed = company_time(run_at_raw)
     if parsed is None:
@@ -985,7 +1037,7 @@ async def handle_schedule_followup(tool_input: dict[str, Any]) -> str:
         from openexecutive.memory.workspace_settings import effective_workspace_mode
 
         if effective_workspace_mode(session) == "solo" and _is_principal_recipient(
-            channel, channel_ref, assigned_to_person_id
+            channel, channel_ref, assigned_to_person_id, _turn_speaker_id(session),
         ):
             department = ""
             required_scope = None

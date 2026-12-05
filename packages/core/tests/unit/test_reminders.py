@@ -223,3 +223,68 @@ def test_it_rides_with_act_as_me_but_opens_no_mailbox() -> None:
 
 def test_it_stays_on_after_mail_is_read() -> None:
     assert not lockdown.mail_touched_withholds(rt.REMIND_ME, {})
+
+
+# --------------------------------------------------------------------------- #
+# Back in the chat it was set in (Test lab 12-05: "just ping me here" was emailed)
+# --------------------------------------------------------------------------- #
+
+
+def test_one_set_in_the_app_chat_is_posted_back_there(
+    roster: SimpleNamespace, delivered: list[tuple[int, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.memory import episodic
+    from openexecutive.memory.session_store import create_session, load_messages
+
+    monkeypatch.setattr("openexecutive.scheduler.runner.delivery_order", lambda _p, **_k: [])
+    session = _session(FakeMailbox())
+    session.session_id, session.from_web_chat = "web-chat-1", True
+    create_session("web-chat-1", "t", NOW.isoformat(), caller_person_id=roster.principal, db_path=episodic.DB_PATH)
+    result = _remind(session, {"text": "Call Sam about the banners", "when": _soon()})
+    # No DM or email needed: it comes back in this chat.
+    assert result["status"] == "set" and "this chat" in result["note"]
+    due = datetime.now(UTC) + timedelta(days=3)
+    assert asyncio.run(reminders.send_due(due)) == 1
+    assert delivered == []
+    said = [m["content"] for m in load_messages("web-chat-1", db_path=episodic.DB_PATH)]
+    assert said == ["Reminder you set on " + f"{datetime.now(UTC):%b} {datetime.now(UTC).day}: Call Sam about the banners"]
+
+
+def test_one_whose_chat_is_gone_goes_on_their_channel(
+    roster: SimpleNamespace, delivered: list[tuple[int, str]]
+) -> None:
+    reminders.add(roster.principal, "Reply to Dana", NOW - timedelta(minutes=1), now=NOW, session_id="deleted-chat")
+    assert asyncio.run(reminders.send_due(NOW)) == 1
+    assert delivered == [(roster.principal, "Reminder you set on Oct 7: Reply to Dana")]
+
+
+def test_one_set_in_a_shared_chat_goes_on_their_channel(
+    roster: SimpleNamespace, delivered: list[tuple[int, str]]
+) -> None:
+    from openexecutive.memory import episodic
+    from openexecutive.memory.session_store import create_session, load_messages, set_shares
+
+    session = _session(FakeMailbox())
+    session.session_id, session.from_web_chat = "web-chat-2", True
+    create_session("web-chat-2", "t", NOW.isoformat(), caller_person_id=roster.principal, db_path=episodic.DB_PATH)
+    set_shares("web-chat-2", [roster.principal + 1], roster.principal, db_path=episodic.DB_PATH)
+    result = _remind(session, {"text": "Call Sam about the banners", "when": _soon()})
+    assert result["status"] == "set" and "this chat" not in result["note"]
+    due = datetime.now(UTC) + timedelta(days=3)
+    assert asyncio.run(reminders.send_due(due)) == 1
+    assert load_messages("web-chat-2", db_path=episodic.DB_PATH) == []
+    assert [who for who, _ in delivered] == [roster.principal]
+
+
+def test_one_set_in_chat_with_no_other_way_to_reach_them_says_so(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.memory import episodic
+    from openexecutive.memory.session_store import create_session
+
+    monkeypatch.setattr("openexecutive.scheduler.runner.delivery_order", lambda _p, **_k: [])
+    session = _session(FakeMailbox())
+    session.session_id, session.from_web_chat = "web-chat-3", True
+    create_session("web-chat-3", "t", NOW.isoformat(), caller_person_id=roster.principal, db_path=episodic.DB_PATH)
+    result = _remind(session, {"text": "x", "when": _soon()})
+    assert result["status"] == "set" and "delete this chat" in result["note"]
