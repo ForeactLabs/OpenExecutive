@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { changeLine, linesOf, shortWhen, skillBadge, skillUseLine } from "../src/lib/skillLines.ts";
+import { changeLine, linesOf, shortWhen, siteAddress, skillBadge, skillUseLine } from "../src/lib/skillLines.ts";
 
 const at = (y, m, d, h = 9) => new Date(y, m, d, h).toISOString();
 const NOW = new Date(2026, 11, 4, 12);
@@ -33,4 +33,10 @@ test("linesOf keeps one item per non-empty line", () => {
 test("changeLine says whose change it was", () => {
   assert.equal(changeLine({ by: "person", note: "" }), "You edited it.");
   assert.equal(changeLine({ by: "executive", note: "The pay button moved." }), "The pay button moved.");
+});
+
+test("siteAddress shows a start address the way people read it", () => {
+  assert.equal(siteAddress("https://www.portal.example.com/billing/invoices/"), "portal.example.com/billing/invoices");
+  assert.equal(siteAddress("http://example.com/"), "example.com");
+  assert.equal(siteAddress("https://example.com/a?month=3"), "example.com/a?month=3");
 });

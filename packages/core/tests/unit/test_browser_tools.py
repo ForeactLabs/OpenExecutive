@@ -227,6 +227,33 @@ async def test_the_tool_runs_in_the_speakers_own_browser() -> None:
         current_session.reset(token)
 
 
+async def test_a_step_that_ran_notes_its_site_for_a_skills_website_part() -> None:
+    from openexecutive.audit.context import set_turn
+    from openexecutive.memory import learned_skills
+
+    token = current_session.set(_session())
+    try:
+        with set_turn(session_id="s1", turn_id="t-route"):
+            await browser_relay.next_step(7, wait=0)
+            for name, url in (("browser_navigate", "https://news.example/"),
+                              ("browser_click", "https://shop.example/orders"),
+                              ("browser_look", "https://shop.example/orders/list")):
+                run = asyncio.create_task(browser_tools._handler(name)(
+                    {"url": url} if name == "browser_navigate" else {"ref": 1}))
+                await _extension(7, {"ok": True, "url": url})
+                assert "error" not in json.loads(await run)
+            # A step that failed notes nothing.
+            run = asyncio.create_task(browser_tools._handler("browser_click")({"ref": 2}))
+            await _extension(7, {"ok": False, "error": "Gone.", "url": "https://failed.example/"})
+            await run
+            assert learned_skills._pages_this_turn() == {
+                "news.example": frozenset({learned_skills.SEEN}),
+                "shop.example": frozenset({learned_skills.ACTED, learned_skills.SEEN}),
+            }
+    finally:
+        current_session.reset(token)
+
+
 async def test_on_an_email_or_chat_site_a_click_waits_on_the_card_below_hands_off(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

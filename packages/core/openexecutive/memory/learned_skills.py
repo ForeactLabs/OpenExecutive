@@ -61,6 +61,22 @@ and never code that carries a secret. Opening the skill gives the code
 back; running it is a workbench job like any other, under the same
 Approvals level. The screen shows it, and a person's edit can drop it.
 
+**On the website.** When the job was done in the person's browser
+(``browser.tools``), the skill can keep how it got around the site
+(``route``): the address to start at, the buttons and links to click there by
+their names, and whether the site asks them to sign in (which they always do
+themselves; it is handed over). The Executive writes it in ``keep_skill``
+(``website``); it is kept only for a site the browser was on in that turn
+where a step acted or a sign-in was handed over (``note_page``), as an address
+with no query, fragment or code-like part, and never a password, code or
+anything typed.
+Opening the skill gives the way there, so the next time goes straight to the
+start address and checks the page still has what it expects; when it doesn't
+(the site changed), it finds the way as usual and keeps the new one. The way
+there is the site's own text, so a skill keeps it even when learned from
+outside text, and opening such a skill is checked like any outside read.
+The screen shows it, and a person can take it off.
+
 **Format.** ``to_skill_md`` writes a skill in the open Agent Skills format (a
 ``SKILL.md``: front matter with ``name`` and ``description``, then the body),
 so skills can later move in and out of this app.
@@ -75,6 +91,7 @@ import logging
 import re
 import sqlite3
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -117,6 +134,15 @@ MAX_CHANGES_KEPT = 20
 # among them, it is set aside (``note_outcome``).
 RETIRE_AFTER = 5
 _NAME_MAX = 80
+# The way round a website a skill keeps (``check_route``).
+MAX_CLICKS = 8
+_CLICK_MAX = 60
+_ADDRESS_MAX = 300
+# Path words of a sign-in, invite or reset link: such an address isn't kept.
+_SIGN_IN_PATH = re.compile(
+    r"(^|/)(magic|verify|verification|invite|invitation|reset|confirm|activate|token|auth|oauth|sso|callback|"
+    r"login|signin|sign-in|logout|unsubscribe|share)(/|$|[-_.])", re.IGNORECASE)
+_UUID = re.compile(r"[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}", re.IGNORECASE)
 _WHEN_MAX = 200
 _LINE_MAX = 240
 
@@ -200,8 +226,8 @@ def _connect(db_path: Path | None) -> sqlite3.Connection:
     # Each key marks a step of the tables done; a DB missing one (made before
     # that step) is brought up to date once.
     if made is None or conn.execute(  # noqa: S608
-            f"SELECT COUNT(*) FROM {META} WHERE key IN ('outside_marked_since', 'outcome_columns', 'job_column')"
-            ).fetchone()[0] < 3:
+            f"SELECT COUNT(*) FROM {META} WHERE key IN ('outside_marked_since', 'outcome_columns', 'job_column', "
+            "'route_column')").fetchone()[0] < 4:
         _make_tables(conn)
     return conn
 
@@ -229,7 +255,8 @@ def _make_tables(conn: sqlite3.Connection) -> None:
     conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{TABLE}_person ON {TABLE}(person_id, updated_at DESC)")
     have = {str(r[1]) for r in conn.execute(f"PRAGMA table_info({TABLE})")}
     for column, kind in (("fine_after", "INTEGER NOT NULL DEFAULT 0"), ("miss_after", "INTEGER NOT NULL DEFAULT 0"),
-                         ("retired_at", "TEXT"), ("job", "TEXT NOT NULL DEFAULT ''")):
+                         ("retired_at", "TEXT"), ("job", "TEXT NOT NULL DEFAULT ''"),
+                         ("route", "TEXT NOT NULL DEFAULT ''")):
         if column not in have:
             try:
                 conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN {column} {kind}")
@@ -258,6 +285,7 @@ def _make_tables(conn: sqlite3.Connection) -> None:
     conn.execute(f"CREATE TABLE IF NOT EXISTS {META} (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     conn.execute(f"INSERT OR IGNORE INTO {META} (key, value) VALUES ('outcome_columns', '1')")  # noqa: S608
     conn.execute(f"INSERT OR IGNORE INTO {META} (key, value) VALUES ('job_column', '1')")  # noqa: S608
+    conn.execute(f"INSERT OR IGNORE INTO {META} (key, value) VALUES ('route_column', '1')")  # noqa: S608
     conn.execute(f"INSERT OR IGNORE INTO {META} (key, value) VALUES ('outside_marked_since', ?)",  # noqa: S608
                  (_now().isoformat(),))
     conn.commit()
@@ -320,6 +348,98 @@ def check_skill(raw: Any) -> Draft | None:
     return Draft(name=name, when=when, steps=steps, watch_out=watch, check=check, note=note)
 
 
+def _host(url: str) -> str:
+    from urllib.parse import urlsplit
+
+    try:
+        return (urlsplit(url).hostname or "").casefold()
+    except ValueError:
+        return ""
+
+
+def _looks_like_a_code(path: str) -> bool:
+    """Whether a part of ``path`` looks like a code, a token or a record id:
+    a word of 12+ characters mixing letters and digits, 16+ hex characters,
+    9+ digits, or an id like a UUID."""
+    if _UUID.search(path):
+        return True
+    for word in re.split(r"[/\-_.~%+=]", path):
+        if (len(word) >= 12 and re.search(r"[A-Za-z]", word) and re.search(r"\d", word)) \
+                or re.fullmatch(r"[0-9a-fA-F]{16,}", word) or re.fullmatch(r"\d{9,}", word):
+            return True
+    return False
+
+
+def _start_address(value: Any) -> str | None:
+    """``value`` as the address a website part starts at: http(s), with no
+    user or password, no query, no fragment, no ``;`` parameters and no path
+    part that looks like a code or token. None when it isn't one."""
+    from urllib.parse import urlsplit, urlunsplit
+
+    text = str(value or "").strip()
+    if (not text.lower().startswith(("http://", "https://")) or any(c.isspace() for c in text)
+            or any(c in text for c in "<>\"'`\\;")):
+        return None
+    try:
+        parts = urlsplit(text)
+        host = parts.hostname
+        port = parts.port
+    except ValueError:
+        return None
+    if not host or parts.username or parts.password:
+        return None
+    path = parts.path or "/"
+    if _looks_like_a_code(path) or _SIGN_IN_PATH.search(path) or _SECRET.search(_NOT_SECRET.sub(" ", path)):
+        return None
+    netloc = (f"[{host}]" if ":" in host else host) + (f":{port}" if port else "")
+    out = urlunsplit((parts.scheme.lower(), netloc, path, "", ""))
+    if len(out) > _ADDRESS_MAX or _CODE_SECRET.search(out):
+        return None
+    return out
+
+
+SEEN, ACTED, SIGNED_IN = "seen", "acted", "sign_in"
+
+
+def check_route(raw: Any, visited: Mapping[str, frozenset[str] | set[str]]) -> dict[str, Any] | None:
+    """``raw`` (``keep_skill``'s ``website``) as the way round a website to
+    keep, or None: a start address on a site the browser did something on
+    in this turn (``visited``: host -> what happened there, ``note_page``),
+    up to ``MAX_CLICKS`` short names of what to click there, and whether the
+    site asks them to sign in (only when a sign-in was handed over this turn).
+    A click name that carries a secret, a code or a number is left out; an
+    address that can't be kept safely drops the whole part."""
+    if not isinstance(raw, dict) or not visited:
+        return None
+    start = _start_address(raw.get("start"))
+    marks = visited.get(_host(start)) if start else None
+    if start is None or not marks or not (marks & {ACTED, SIGNED_IN}):
+        return None
+    clicks: list[str] = []
+    given = raw.get("clicks")
+    for item in (given if isinstance(given, list) else [])[:MAX_CLICKS]:
+        label = " ".join(str(item or "").split())
+        if 1 <= len(label) <= _CLICK_MAX and not _SECRET.search(_NOT_SECRET.sub(" ", label)) \
+                and not re.search(r"\d{4,}", label):
+            clicks.append(label)
+    # A sign-in handed over anywhere this turn counts: many sites sign in
+    # on another site's page (their sign-in provider).
+    signed_in = any(SIGNED_IN in m for m in visited.values())
+    return {"start": start, "clicks": clicks, "sign_in": raw.get("sign_in") is True and signed_in}
+
+
+def _route_json(route: dict[str, Any] | None) -> str:
+    return json.dumps(route, ensure_ascii=False) if route else ""
+
+
+def _route_of(text: Any) -> dict[str, Any] | None:
+    try:
+        route = json.loads(text) if text else None
+    except (TypeError, ValueError):
+        return None
+    return route if isinstance(route, dict) and isinstance(route.get("start"), str) else None
+
+
 # --------------------------------------------------------------------------- #
 # Store
 # --------------------------------------------------------------------------- #
@@ -335,13 +455,14 @@ def _out(row: sqlite3.Row) -> dict[str, Any]:
         "uses": int(row["uses"]), "last_used_at": row["last_used_at"],
         # Outside text never keeps a job (``save_skill``); read the same way.
         "retired_at": row["retired_at"], "job": "" if row["from_outside"] else (row["job"] or ""),
+        "route": _route_of(row["route"]),
     }
 
 
 def _snapshot(row: sqlite3.Row) -> str:
     return json.dumps({"name": row["name"], "when_to_use": row["when_to_use"], "steps": json.loads(row["steps"]),
                        "watch_out": json.loads(row["watch_out"]), "check": row["check_text"],
-                       "job": row["job"] or ""})
+                       "job": row["job"] or "", "route": row["route"] or ""})
 
 
 def _record(conn: sqlite3.Connection, skill_id: int, person_id: int, *, by: str, note: str,
@@ -360,12 +481,13 @@ def _record(conn: sqlite3.Connection, skill_id: int, person_id: int, *, by: str,
 
 def save_skill(person_id: int, draft: Draft, *, session_id: str = "", private: bool = False,
                from_outside: bool = False, by: str = BY_EXECUTIVE, job: str = "",
-               db_path: Path | None = None) -> int:
+               route: dict[str, Any] | None = None, db_path: Path | None = None) -> int:
     """Keep ``draft`` for ``person_id``: a skill under the same name is
     updated (what it replaces is kept as a change), else a new one is added.
     ``job``: the code of the job that did it (``keep_job``); an update
     without one keeps the skill's only while the steps and check are
-    unchanged.
+    unchanged. ``route``: the way round the website it was done on
+    (``check_route``); an update without one keeps the skill's.
     Past ``MAX_PER_PERSON`` the least recently used go. Returns its id."""
     from openexecutive.memory.worked_out import same_subject
 
@@ -393,20 +515,21 @@ def save_skill(person_id: int, draft: Draft, *, session_id: str = "", private: b
                 # New steps start a new count, and a set-aside skill comes back
                 # with them. Outside text never keeps a job.
                 "fine_after = 0, miss_after = 0, retired_at = NULL, "
-                "job = CASE WHEN ? OR from_outside THEN '' WHEN ? != '' THEN ? WHEN ? THEN '' ELSE job END "
-                "WHERE id = ?",
+                "job = CASE WHEN ? OR from_outside THEN '' WHEN ? != '' THEN ? WHEN ? THEN '' ELSE job END, "
+                # A new way round the site replaces the old one (the site changed).
+                "route = CASE WHEN ? != '' THEN ? ELSE route END WHERE id = ?",
                 (*values, 1 if private else 0, 1 if from_outside else 0, now, 1 if from_outside else 0,
-                 job, job, 1 if new_steps else 0, skill_id),
+                 job, job, 1 if new_steps else 0, _route_json(route), _route_json(route), skill_id),
             )
             _record(conn, skill_id, person_id, by=by, note=draft.note or "Updated the steps.",
                     before=_snapshot(same), session_id=session_id)
         else:
             cur = conn.execute(
                 f"INSERT INTO {TABLE} (person_id, name, name_key, when_to_use, steps, watch_out, check_text, "  # noqa: S608
-                "private, from_outside, session_id, created_at, updated_at, job) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "private, from_outside, session_id, created_at, updated_at, job, route) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (person_id, *values, 1 if private else 0, 1 if from_outside else 0, session_id, now, now,
-                 "" if from_outside else job),
+                 "" if from_outside else job, _route_json(route)),
             )
             skill_id = int(cur.lastrowid or 0)
             _record(conn, skill_id, person_id, by=by, note=draft.note or "Learned how to do this.", before=None,
@@ -494,9 +617,15 @@ def _edited(row: sqlite3.Row, changes: dict[str, Any]) -> Draft:
                               "steps": json.loads(row["steps"]), "watch_out": json.loads(row["watch_out"]),
                               "check": row["check_text"]}
     merged.update({k: v for k, v in changes.items() if k in merged and v is not None})
-    merged["change"] = ("You took the job that worked off it."
-                        if changes.get("drop_job") is True and not (changes.keys() & {*merged} - {"change"})
-                        else "You edited it.")
+    only_off = not (changes.keys() & {*merged} - {"change"})
+    if changes.get("drop_job") is True and changes.get("drop_route") is True and only_off:
+        merged["change"] = "You took the job that worked and the website part off it."
+    elif changes.get("drop_job") is True and only_off:
+        merged["change"] = "You took the job that worked off it."
+    elif changes.get("drop_route") is True and only_off:
+        merged["change"] = "You took the website part off it."
+    else:
+        merged["change"] = "You edited it."
     for key, limit, what in (("steps", MAX_STEPS, "steps"), ("watch_out", MAX_WATCH, "things to watch out for")):
         if isinstance(merged[key], list) and len(merged[key]) > limit:
             # The model's notes are cut to the limit; a person's edit is never
@@ -540,7 +669,7 @@ def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any], expect
                 if last is None or last["id"] is None or int(last["id"]) != int(expected):
                     raise ChangedSince(skill_id)
             draft = _edited(row, changes)
-            only_job = 1 if changes.get("drop_job") is True and not (
+            only_job = 1 if (changes.get("drop_job") is True or changes.get("drop_route") is True) and not (
                 changes.keys() & {"name", "when_to_use", "steps", "watch_out", "check"}) else 0
             # New steps or check may be different work, so the old job goes.
             drop = 1 if changes.get("drop_job") is True or (
@@ -560,11 +689,13 @@ def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any], expect
                 "retired_at = CASE WHEN ? THEN retired_at ELSE NULL END, "
                 # ``drop_job``: they took the job that worked off it; new
                 # steps or check drop it too.
-                "job = CASE WHEN ? THEN '' ELSE job END WHERE id = ? AND person_id = ?",
+                "job = CASE WHEN ? THEN '' ELSE job END, "
+                # ``drop_route``: they took the website part off it.
+                "route = CASE WHEN ? THEN '' ELSE route END WHERE id = ? AND person_id = ?",
                 (draft.name, _key(draft.name), draft.when, json.dumps(list(draft.steps)),
                  json.dumps(list(draft.watch_out)), draft.check, _now().isoformat(),
                  only_job, only_job, only_job,
-                 drop, int(skill_id), int(person_id)),
+                 drop, 1 if changes.get("drop_route") is True else 0, int(skill_id), int(person_id)),
             )
             _record(conn, int(skill_id), int(person_id), by=BY_PERSON, note=draft.note, before=_snapshot(row))
         except BaseException:
@@ -617,18 +748,19 @@ def _undo_one(conn: sqlite3.Connection, skill_id: int, person_id: int, expected:
     _name_free(conn, skill_id, person_id, str(before["name"]))
     row = conn.execute(f"SELECT * FROM {TABLE} WHERE id = ?", (int(skill_id),)).fetchone()  # noqa: S608
     now_was = json.loads(_snapshot(row)) if row is not None else {}
-    # Putting back only the job (Take it off undone) leaves the counts and a
-    # set-aside skill as they are, as taking it off did.
+    # Putting back only the job or the website part (Take it off undone)
+    # leaves the counts and a set-aside skill as they are, as taking it off did.
     only_job = 1 if all(before.get(k) == now_was.get(k)
                         for k in ("name", "when_to_use", "steps", "watch_out", "check")) else 0
     conn.execute(
         f"UPDATE {TABLE} SET name = ?, name_key = ?, when_to_use = ?, steps = ?, watch_out = ?, "  # noqa: S608
         "check_text = ?, updated_at = ?, fine_after = CASE WHEN ? THEN fine_after ELSE 0 END, "
         "miss_after = CASE WHEN ? THEN miss_after ELSE 0 END, retired_at = CASE WHEN ? THEN retired_at ELSE NULL END, "
-        "job = CASE WHEN from_outside THEN '' ELSE COALESCE(?, job) END WHERE id = ? AND person_id = ?",
+        "job = CASE WHEN from_outside THEN '' ELSE COALESCE(?, job) END, route = COALESCE(?, route) "
+        "WHERE id = ? AND person_id = ?",
         (before["name"], _key(before["name"]), before["when_to_use"], json.dumps(before["steps"]),
          json.dumps(before["watch_out"]), before["check"], _now().isoformat(), only_job, only_job, only_job,
-         before.get("job"), int(skill_id), int(person_id)),
+         before.get("job"), before.get("route"), int(skill_id), int(person_id)),
     )
     conn.execute(f"DELETE FROM {CHANGES} WHERE id = ?", (int(last["id"]),))  # noqa: S608
     return False
@@ -893,6 +1025,16 @@ def render_skill(skill: dict[str, Any]) -> str:
         parts.append("A workbench job did this last time; its code comes with this skill. Check it still "
                      "fits the request, then run that code instead of writing it again, giving it this "
                      "request's files, inputs and sites again (only the code is kept).")
+    route = skill.get("route")
+    if isinstance(route, dict) and route.get("start"):
+        clicks = " → ".join(str(c) for c in route.get("clicks") or [])
+        parts.append(f"On the website, from last time: start at {route['start']}"
+                     + (f", then click {clicks}" if clicks else "") + ".")
+        if route.get("sign_in"):
+            parts.append("The site asks them to sign in: hand that over to them (browser_hand_over).")
+        parts.append("Go straight to that address and check the page has what this expects. If it doesn't, "
+                     "the site changed: find the way as usual, then keep_skill with the new website part "
+                     "and tell them in a line that the site changed.")
     return no_tags("\n".join(parts))
 
 
@@ -915,6 +1057,13 @@ def to_skill_md(skill: dict[str, Any]) -> str:
         longest = max((len(run) for run in re.findall(r"`+", skill["job"])), default=0)
         fence = "`" * max(3, longest + 1)
         lines += ["", "## The job that worked", "", f"{fence}python", skill["job"].rstrip("\n"), fence]
+    route = skill.get("route")
+    if isinstance(route, dict) and route.get("start"):
+        lines += ["", "## On the website", "", f"- Start at <{route['start']}>"]
+        if route.get("clicks"):
+            lines.append("- Then click: " + " → ".join(str(c) for c in route["clicks"]))
+        if route.get("sign_in"):
+            lines.append("- The site asks you to sign in")
     return "\n".join(lines) + "\n"
 
 
@@ -1074,6 +1223,46 @@ def note_job(code: str) -> None:
         logger.debug("learned_skills: job not noted", exc_info=True)
 
 
+# The sites (host names) the browser was on in each turn (audit turn id), and
+# what happened on each (``SEEN``, ``ACTED``, ``SIGNED_IN``), so a skill's
+# website part is kept only for a site the job was done on. Bounded, oldest out.
+_PAGES: dict[str, dict[str, set[str]]] = {}
+_PAGES_LOCK = threading.Lock()
+_SITES_PER_TURN = 20
+
+
+def note_page(url: Any, what: str = SEEN) -> None:
+    """Note the site of a page the browser was on in this turn, and what
+    happened there (``browser.tools``). Never raises."""
+    try:
+        from openexecutive.audit.context import get_active_turn_id
+
+        turn = get_active_turn_id()
+        host = _host(str(url or "")) if str(url or "").lower().startswith(("http://", "https://")) else ""
+        if not turn or not host or what not in (SEEN, ACTED, SIGNED_IN):
+            return
+        with _PAGES_LOCK:
+            if turn not in _PAGES:
+                while len(_PAGES) >= _JOBS_REMEMBERED:
+                    _PAGES.pop(next(iter(_PAGES)))
+                _PAGES[turn] = {}
+            sites = _PAGES[turn]
+            if host in sites or len(sites) < _SITES_PER_TURN:
+                sites.setdefault(host, set()).add(what)
+    except Exception:
+        logger.debug("learned_skills: page not noted", exc_info=True)
+
+
+def _pages_this_turn() -> dict[str, frozenset[str]]:
+    from openexecutive.audit.context import get_active_turn_id
+
+    turn = get_active_turn_id()
+    if not turn:
+        return {}
+    with _PAGES_LOCK:
+        return {host: frozenset(marks) for host, marks in _PAGES.pop(turn, {}).items()}
+
+
 def _job_this_turn() -> str:
     from openexecutive.audit.context import get_active_turn_id
 
@@ -1114,12 +1303,14 @@ def keep_turn_skills(calls: list[tuple[str, str]] | None, *, session: Any, perso
         # The job that worked goes with the skill only when there is one
         # skill it can be for.
         job = _job_this_turn() if len(kept) == 1 and any(n == JOB_TOOL for n, _ in calls) else ""
+        visited = _pages_this_turn()
         for raw in kept:
             draft = check_skill(raw)
             if draft is not None:
                 came_in = private or outside or raw.get("outside") is True
                 ids.append(save_skill(person_id, draft, session_id=sid, private=private,
-                                      from_outside=came_in, job=job, db_path=db_path))
+                                      from_outside=came_in, job=job,
+                                      route=check_route(raw.get("website"), visited), db_path=db_path))
     except Exception:
         logger.warning("learned_skills: keeping skills failed", exc_info=True)
         return []

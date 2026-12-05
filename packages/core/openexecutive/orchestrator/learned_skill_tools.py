@@ -5,7 +5,8 @@ and reads it back the next time (``memory.learned_skills``).
 ``learned_skills.keep_turn_skills`` checks it again and keeps it for the
 speaker alone. ``open_skill`` reads one of the speaker's own skills, offered
 by name in the turn's ``<skills>`` block, and counts a use; a skill kept with
-the workbench job that did it gives that job's code back too.
+the workbench job that did it gives that job's code back too, and one kept
+with a website part gives the way round that site.
 
 Neither tool allows a step: following a skill, every step goes through the
 usual Approvals level, Your rules and In training. Neither is offered to an
@@ -32,7 +33,8 @@ KEEP_SKILL_TOOL: dict[str, Any] = {
         "skill you opened, when a step no longer worked (same name, with what changed). Never for a "
         "one-off lookup or a plain answer; most turns keep nothing. Write it in plain everyday words, "
         "naming sites, folders and services by name: no links, addresses, tool names, record ids, "
-        "passwords or codes. It allows nothing: every step still goes through the usual approvals. "
+        "passwords or codes in the steps. Done in their browser? Give the website part too (where to "
+        "start and what to click), so next time goes straight there. It allows nothing: every step still goes through the usual approvals. "
         "They can see, edit and remove it under Memories."
     ),
     "input_schema": {
@@ -63,6 +65,36 @@ KEEP_SKILL_TOOL: dict[str, Any] = {
             "change": {
                 "type": "string",
                 "description": "When updating a skill: what you changed and why, in one line.",
+            },
+            "website": {
+                "type": "object",
+                "description": (
+                    "Only when you did the job in their browser: how you got around the site, so next time "
+                    "you can go straight there. Kept only for a site you were on in this reply."
+                ),
+                "properties": {
+                    "start": {
+                        "type": "string",
+                        "description": (
+                            "The page address to start at next time (the page after any sign-in). Never a "
+                            "sign-in, invite or reset link, or an address carrying a code; leave out anything "
+                            "after '?'."
+                        ),
+                    },
+                    "clicks": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": (
+                            "The buttons and links to click from there, in order, by the words on them. "
+                            "Never anything you typed."
+                        ),
+                    },
+                    "sign_in": {
+                        "type": "boolean",
+                        "description": "Whether the site asked them to sign in.",
+                    },
+                },
+                "required": ["start"],
             },
         },
         "required": ["name", "when_to_use", "steps"],
@@ -108,6 +140,16 @@ def _count_this_turn() -> int:
         return _NOTED_THIS_TURN[turn]
 
 
+def _website(raw: Any) -> dict[str, Any] | None:
+    """The website part as given, in its known shape only."""
+    if not isinstance(raw, dict):
+        return None
+    clicks = raw.get("clicks")
+    return {"start": str(raw.get("start") or "")[:400],
+            "clicks": [str(c)[:120] for c in clicks[:20]] if isinstance(clicks, list) else [],
+            "sign_in": raw.get("sign_in") is True}
+
+
 def _keep_skill(tool_input: dict[str, Any]) -> str:
     from openexecutive.memory import learned_skills
     from openexecutive.orchestrator import outside_content
@@ -130,6 +172,9 @@ def _keep_skill(tool_input: dict[str, Any]) -> str:
         "status": "noted",
         "skill": {"name": draft.name, "when_to_use": draft.when, "steps": list(draft.steps),
                   "watch_out": list(draft.watch_out), "check": draft.check, "change": draft.note,
+                  # Checked again once the reply is written, against the sites
+                  # the browser was on in the whole turn.
+                  "website": _website(tool_input.get("website")),
                   # Read so far this turn; the keep step adds what was read after.
                   "outside": learned_skills.read_outside(outside_content.current())},
         "message": (
@@ -177,7 +222,7 @@ def _open_skill(tool_input: dict[str, Any]) -> str:
         from openexecutive.orchestrator import outside_content
 
         outside_content.mark_pending(outside_content.QUOTED, text)
-    out = {"status": "ok", "name": skill["name"], "skill": text}
+    out: dict[str, Any] = {"status": "ok", "name": skill["name"], "skill": text}
     if skill.get("job") and not skill.get("from_outside"):
         # The workbench job that did it last time: run it the same way
         # (run_python_job's code), under the same Approvals level.

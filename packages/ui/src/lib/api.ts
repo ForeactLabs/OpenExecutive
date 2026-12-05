@@ -112,6 +112,10 @@ export interface ChatChunk {
     // The reply is written again whole (a check found it said something
     // untrue): drop what streamed so far; the next chunks replace it.
     | "rewrite"
+    // Sent just before the `rewrite` of a reply the check sent round again:
+    // the page keeps the first reply up with a note, and puts the new one in
+    // place, its changes marked, when the turn ends.
+    | "second_look"
     | "done"
     | "error"
     | "thinking"
@@ -124,6 +128,8 @@ export interface ChatChunk {
   session_id?: string;
   // On `done`: row id of the persisted assistant reply, used to attach 👍/👎.
   message_id?: number;
+  // On `done`: the turn broke, and what was sent last is the reply kept.
+  failed?: boolean;
   message?: string;
   // committee fields (when type === "phase" or "committee_critique")
   phase?: CommitteePhase;
@@ -1647,6 +1653,9 @@ export interface LiveTurnSnapshot {
   actions: ActionTaken[];
   /** The reply is being written again: the next chunk replaces it. */
   rewriting?: boolean;
+  /** The reply shown is being looked at again: it stays as it is, and the
+   * saved one (its changes marked) comes when the turn ends. */
+  second_look?: boolean;
 }
 
 /** What GET /sessions/{id}/live sends (`api/chat_live.py`). */
@@ -1661,6 +1670,7 @@ export type LiveChatEvent =
     }
   | { type: "chunk"; turn_key: string; content: string }
   | { type: "rewrite"; turn_key: string }
+  | { type: "second_look"; turn_key: string }
   | { type: "thinking"; turn_key: string }
   | { type: "activity"; turn_key: string; label: string }
   | ({ turn_key: string } & ActionTaken)
@@ -1831,6 +1841,9 @@ export interface ChatMessage {
   // `chat_messages.stopped`, so the marker survives a reload rather than
   // letting a truncated reply read as a complete one.
   stopped?: boolean;
+  // Assistant rows only: what the reply said before a second look wrote it
+  // again (`chat_messages.edited_from`). The chat marks the changes in it.
+  edited_from?: string;
   // Assistant rows only: what the reply looked at and which part of the
   // analysis it left out — from the stream's `sources` event, and persisted
   // to `chat_messages.sources` so a reloaded chat still shows it.
@@ -8446,12 +8459,23 @@ export interface LearnedSkill {
   retired_at?: string | null;
   /** The code of the workbench job that did it last time; "" when none. */
   job?: string;
+  /** How it got around the website it was done on: the address to start
+   *  at, what to click there, and whether the site asks them to sign in. */
+  route?: LearnedSkillRoute | null;
   changes: LearnedSkillChange[];
+}
+
+export interface LearnedSkillRoute {
+  start: string;
+  clicks?: string[];
+  sign_in?: boolean;
 }
 
 export type LearnedSkillEdit = Partial<Pick<LearnedSkill, "name" | "when_to_use" | "steps" | "watch_out" | "check">> & {
   /** Take the job that worked off it. */
   drop_job?: boolean;
+  /** Take the website part off it. */
+  drop_route?: boolean;
 };
 
 async function learnedSkillError(res: Response, fallback: string): Promise<Error> {
