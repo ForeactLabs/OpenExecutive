@@ -523,6 +523,9 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     setClosed(null);
     setStepsOpen(null);
     setSharing(false);
+    // What was started alongside the chat left behind is not this one's.
+    setStartedAlongside(null);
+    setChoiceOpen(false);
     if (initialSessionId && endsOnReply(initialMessages)) loadFollowup(initialSessionId);
     if (initialSessionId) loadBranch(initialSessionId);
     if (initialSessionId && endsOnReply(initialMessages))

@@ -2661,6 +2661,8 @@ _queued_turns: dict[str, tuple[int | None, str, str]] = {}
 # The task of each waiting turn, by the same key: deleting the chat it is
 # for calls it off (``cancel_queued``).
 _queued_tasks: dict[str, asyncio.Task[None]] = {}
+# Who may stop each waiting turn (``_stop_owner_key``), by the same key.
+_queued_owners: dict[str, str] = {}
 # What each waiting turn was asked, by the same key: (caller key, words, the
 # chat it carries on in or None for a new chat) and its chat id, so the same
 # ask sent again while it waits is that turn rather than another.
@@ -2727,15 +2729,17 @@ def _release_background_slot(owner: str) -> None:
 # The same ask sent again while it waits joins the turn already waiting.
 
 
-def cancel_queued(session_id: str, person_id: int | None, *, everyone: bool = False) -> bool:
-    """Call off this person's turns waiting in ``session_id`` (deleting the
-    chat they were for), or everyone's (``everyone``: the chat itself is
-    deleted, so none may bring it back): True when one was. A turn already
-    running is not touched here."""
+def cancel_queued(session_id: str, owner: str, *, everyone: bool = False) -> bool:
+    """Call off the caller's turns waiting in ``session_id`` (deleting the
+    chat they were for), matched on who may stop them (``_stop_owner_key``,
+    which tells unrostered callers apart), or everyone's (``everyone``: the
+    chat itself is deleted, so none may bring it back): True when one was. A
+    turn already running is not touched here."""
     called_off = False
-    for key, (who, sid, _title) in list(_queued_turns.items()):
+    for key, (_who, sid, _title) in list(_queued_turns.items()):
         task = _queued_tasks.get(key)
-        if (everyone or who == person_id) and sid == session_id and task is not None and not task.done():
+        mine = _queued_owners.get(key) == owner
+        if (everyone or mine) and sid == session_id and task is not None and not task.done():
             task.cancel()
             called_off = True
     return called_off
@@ -2984,10 +2988,12 @@ async def start_background_turn(
     _background_tasks.add(task)
     if queued:
         _queued_tasks[queue_key] = task
+        _queued_owners[queue_key] = owner
 
     def _done(t: asyncio.Task[None]) -> None:
         _background_tasks.discard(t)
         _queued_tasks.pop(queue_key, None)
+        _queued_owners.pop(queue_key, None)
         # A task cancelled before its first step never ran later()'s
         # finally: it is not waiting any more either.
         _queued_turns.pop(queue_key, None)
