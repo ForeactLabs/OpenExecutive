@@ -2664,7 +2664,7 @@ _queued_tasks: dict[str, asyncio.Task[None]] = {}
 # What each waiting turn was asked, by the same key: (caller key, words, the
 # chat it carries on in or None for a new chat) and its chat id, so the same
 # ask sent again while it waits is that turn rather than another.
-_queued_asks: dict[str, tuple[tuple[str, str, str | None], str]] = {}
+_queued_asks: dict[str, tuple[tuple[str, str, str | None, str | None, str | None], str]] = {}
 
 
 def _take_background_slot(owner: str, *, now: bool = False) -> bool:
@@ -2939,6 +2939,10 @@ async def start_background_turn(
         owner,
         message,
         turn_id if carries_on else (f"alongside:{alongside[0]}" if alongside else None),
+        # What the turn says the person's words were: the same message with
+        # other words behind it is another ask.
+        memory_text,
+        notes_text,
     )
     if queued and on_finished is None:
         # The same ask sent again while it still waits (a retried request, a
