@@ -6092,6 +6092,17 @@ chat:
     the Approvals level as if the turn had read that text again. Without it,
     an email's words could come back on a later clean turn as the person's
     own know-how. The skill itself never decides (no new gate).
+    The job that worked: workflows.python_job notes the code of each job that
+    worked on the turn (note_job, keyed by audit turn id, written code only,
+    never a kept Custom tool, never on a turn that read outside text, not
+    over MAX_JOB_CHARS or with a secret, prose- or code-shaped); keep_turn_skills
+    stores it in the skill's job column when exactly one job worked on the
+    turn (two may each do part) and it kept exactly one skill, never on a
+    from_outside skill. An update without a job keeps
+    the old one. open_skill returns it as "job", so the next time the same
+    code runs instead of being written again (a workbench job like any
+    other, same Approvals level). The Memory page shows it under "The job
+    that worked" with Take it off (PATCH drop_job), and Undo puts it back.
   chat_review: |
     Conversation review (memory/chat_review.py). The post-turn block keeps a
     verified speaker's turn (principal on a people_tools-verified surface, or

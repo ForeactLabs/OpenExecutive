@@ -52,6 +52,8 @@ class SkillOut(BaseModel):
     # When the look-back set it aside (the jobs that followed it kept going
     # wrong); None while it is in use.
     retired_at: str | None = None
+    # The code of the workbench job that did it last time; "" when none.
+    job: str = ""
     changes: list[SkillChangeOut] = []
 
 
@@ -65,6 +67,8 @@ class SkillEdit(BaseModel):
     steps: list[str] | None = None
     watch_out: list[str] | None = None
     check: str | None = None
+    # True: take the job that worked off it.
+    drop_job: bool | None = None
 
 
 class UndoOut(BaseModel):
