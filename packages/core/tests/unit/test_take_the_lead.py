@@ -3563,3 +3563,134 @@ def test_a_replaced_text_says_it_did_not_go_and_names_the_card() -> None:
     for failed in ("not json", json.dumps({"error": "send_text was not done"})):
         result = json.loads(ttl.replaced_text_result(failed))
         assert result["status"] == "replaced" and "on the card" not in result["note"]
+
+
+async def test_a_click_held_on_a_teammates_own_follow_up_is_theirs_and_runs_in_their_browser(
+    owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A follow-up Sam set for himself ("check the dining times every 3
+    hours") clicks in his browser when it runs. A click its gate holds, or
+    the browser holds on a site that sends, is Sam's card, and his tap does
+    it in his browser's own window, only on the page the run was on."""
+    from types import SimpleNamespace
+
+    from openexecutive.browser import relay as browser_relay
+    from openexecutive.browser import tools as browser_tools
+    from openexecutive.orchestrator import extensions, levels
+
+    from .test_browser_tools import _extension
+
+    sam = people_store.upsert_person(full_name="Sam Team", email=SAM)
+    people_registry.invalidate()
+    seen: list[Any] = []
+    original = extensions.register_tool
+    extensions.register_tool = seen.append  # type: ignore[assignment]
+    try:
+        browser_tools.register()
+    finally:
+        extensions.register_tool = original  # type: ignore[assignment]
+    monkeypatch.setattr(extensions, "_tools", {**extensions._tools, **{t.name: t for t in seen}})
+    browser_relay._reset_for_tests()
+    run = SimpleNamespace(
+        unattended=True, set_by_person_id=sam, message_for_person_id=sam, run_for_person_id=sam,
+        caller_person_id=None, session_id="run-1", from_web_chat=False, from_host=False, from_mcp_client=False,
+    )
+    page = "https://disneyworld.disney.go.com/dine-res"
+    token = schedule_tools.current_session.set(run)
+    try:
+        await browser_relay.next_step(sam, wait=0)
+        look = asyncio.create_task(browser_tools._handler("browser_look")({}))
+        await _extension(sam, {
+            "ok": True, "url": page, "text": "Dining times",
+            "elements": '[3] link "Cancel reservation" -> https://x.example/\n[4] button "Check \\"all\\" times"',
+        })
+        await look
+        # Held by the run's gate (Careful): the model's own "_" keys are dropped.
+        gated = ttl.hold(
+            "browser_click", {"ref": 4, "_at": "https://elsewhere.example/"},
+            ttl.Hit("level", "Approvals is on Careful"), source="scheduled", mcp=False,
+        )
+        # The next run (every 3 hours) holding the same click on the same
+        # page is the card still waiting, not a new one.
+        later = schedule_tools.current_session.set(SimpleNamespace(**{**vars(run), "session_id": "run-2"}))
+        try:
+            browser_tools._RUN_PAGES["run-2"] = page
+            browser_tools._RUN_ELEMENTS["run-2"] = dict(browser_tools._RUN_ELEMENTS["run-1"])
+            assert ttl.hold(
+                "browser_click", {"ref": 4}, ttl.Hit("level", "Approvals is on Careful"), source="scheduled", mcp=False,
+            ) == gated
+        finally:
+            schedule_tools.current_session.reset(later)
+        # Held by a round's check before it reached the page (an outside
+        # read on Careful): the model's input, marked as the gate's is.
+        checked = json.loads(levels.hold(
+            "browser_click", {"ref": 4, "_at": "https://elsewhere.example/"},
+            mcp=False, reason=levels.OUTSIDE_READ,
+        ))["decision_instance_id"]
+        # A Waits rule or In training is the owner's say-so, and money goes
+        # to whoever holds that approval range: never the setter's card.
+        monkeypatch.setattr(ttl, "_approver_for", lambda kind, text, reason: 99 if kind == ttl.MONEY else owner.id)
+        for hit, whose in (
+            (ttl.Hit("rule", "Your rule: always wait", rule_id=3), owner.id),
+            (ttl.Hit(ttl.TRAINING, "new kind"), owner.id),
+            (ttl.Hit(ttl.MONEY, "it's about money"), 99),
+        ):
+            assert ttl.card_of("browser_type", {"ref": 4, "text": "Pay $12,000"}, hit, source="scheduled") == whose
+        # Held by the browser on a site that sends.
+        sent = json.loads(levels.hold(
+            "browser_click", {"ref": 5, "_own": True, "_at": page, "_chat": "run-1"},
+            mcp=False, reason=levels.SEND_SITE,
+        ))["decision_instance_id"]
+    finally:
+        schedule_tools.current_session.reset(token)
+    button = 'button "Check \\"all\\" times"'
+    for decision_id, held in (
+        (gated, {"ref": 4, "_element": button}),
+        (checked, {"ref": 4, "_element": button}),
+        (sent, {"ref": 5}),
+    ):
+        row = ledger.get_decision_instance(decision_id)
+        assert row is not None and row.approver_person_id == sam
+        payload = json.loads(row.proposed_payload_json)
+        assert payload["requested_by_person_id"] == sam
+        # Only on that page, and on the element its number named there.
+        assert payload["input"] == {**held, "_own": True, "_chat": "run-1", "_at": page}
+        # Sam's tap on his own card does it in his browser, on that page.
+        await browser_relay.next_step(sam, wait=0)
+        await browser_relay.next_step(owner.id, wait=0)
+        go = asyncio.create_task(ttl.carry_out({**payload, "tapped_by": sam}, by_principal=False, own_card=True))
+        step = await _extension(sam, {"ok": True})
+        assert json.loads(await go) == {"done": True}
+        assert step["args"]["window"] == browser_tools.OWN_WINDOW
+        assert step["args"]["at"] == page and step["args"]["chat"] == "run-1"
+        assert step["args"].get("element") == held.get("_element")
+    browser_relay._reset_for_tests()
+
+
+async def test_a_step_its_gate_lets_go_on_an_own_follow_up_logs_no_row_per_click(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A click the run's gate lets go in someone's own browser is one of the
+    run's many steps: no Done for you row for it, and something they allowed
+    counts as used only when the click worked."""
+    from openexecutive.orchestrator import extensions
+
+    allowed = ttl.Allowed(
+        id=11, key="k", label="Clicking on dining sites", feature="lead", example="", uses=0,
+        last_used_at=None, created_at="2026-12-05T00:00:00Z",
+    )
+    used: list[int] = []
+    rows: list[dict[str, Any]] = []
+    monkeypatch.setattr(extensions, "acts_unattended", lambda name: name == "browser_click")
+    monkeypatch.setattr(ttl, "_hit", lambda name, tool_input, *, mcp: (None, allowed))
+    monkeypatch.setattr(ttl, "_used", lambda allowed_id, **_: used.append(allowed_id))
+    monkeypatch.setattr(ttl, "record", lambda **kw: rows.append(kw) or 1)
+    answers = iter(['{"done": true}', '{"error": "That didn\'t work in the browser."}'])
+
+    async def click(_: dict[str, Any]) -> str:
+        return next(answers)
+
+    assert json.loads(await ttl._gated("browser_click", click, {"ref": 4}, source="scheduled", mcp=False)) == {"done": True}
+    assert used == [11] and rows == []
+    assert "error" in json.loads(await ttl._gated("browser_click", click, {"ref": 4}, source="scheduled", mcp=False))
+    assert used == [11] and rows == []

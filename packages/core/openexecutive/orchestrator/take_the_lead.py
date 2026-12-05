@@ -3012,6 +3012,19 @@ def _teammate_asking() -> Any:
         return None
 
 
+def _person(person_id: int | None) -> Any:
+    """The person ``person_id`` names, with a name, or None. Never raises."""
+    if person_id is None:
+        return None
+    try:
+        from openexecutive.people.store import get_person
+
+        person = get_person(int(person_id))
+    except Exception:
+        return None
+    return person if person is not None and person.full_name else None
+
+
 def _principal_id() -> int | None:
     from openexecutive.people.registry import get_principal
 
@@ -3090,6 +3103,18 @@ def _google_chat_space_named(tool: str, tool_input: dict[str, Any]) -> str:
         return f"“{google_chat.card_safe(title)}”" if title else space
     except Exception:
         return ""
+
+
+def same_step(tool: str, tool_input: dict[str, Any], *, mcp: bool = False) -> dict[str, Any]:
+    """``tool_input`` as a held card's key reads it: on a follow-up someone
+    set for themselves, without the run's own chat (``_chat``), which is new
+    on every run, so the same step held again every 3 hours is the card
+    still waiting, not a new one. Any other step is unchanged."""
+    from openexecutive.orchestrator import extensions
+
+    if mcp or extensions.own_run_step(tool) is None:
+        return tool_input
+    return {k: v for k, v in tool_input.items() if k != "_chat"}
 
 
 def own_device_for(tool: str, tool_input: dict[str, Any], *, card_of: int | None = None) -> dict[str, Any]:
@@ -3222,6 +3247,15 @@ def hold(
 
     tool_input = as_held(tool, tool_input)
     more = [as_held(tool, step) for step in more] if more else []
+    from openexecutive.orchestrator import extensions
+
+    # A step in someone's own browser on a follow-up they set for themselves:
+    # the card keeps where it was (``held_marks``), so their tap does it
+    # there, in their browser.
+    setter = None if mcp else extensions.own_run_step(tool)
+    if setter is not None:
+        tool_input = extensions.as_held_on_own_run(tool, tool_input)
+        more = [extensions.as_held_on_own_run(tool, step) for step in more]
     if more and tool in _OWN_DEVICE_TOOLS:
         # A text from someone's phone names who it reaches from its own
         # conversation (``own_device_for``): each has its own card.
@@ -3243,7 +3277,10 @@ def hold(
     device = own_device_for(tool, tool_input)
     base = "take_the_lead:" + hashlib.sha256(
         json.dumps(
-            [tool, tool_input, mcp, *([device.get("acting_for")] if device else []), *([more] if more else [])],
+            [
+                tool, same_step(tool, tool_input, mcp=mcp), mcp, *([device.get("acting_for")] if device else []),
+                *([[same_step(tool, step, mcp=mcp) for step in more]] if more else []),
+            ],
             sort_keys=True, default=str,
         ).encode()
     ).hexdigest()[:32]
@@ -3268,7 +3305,9 @@ def hold(
         approver = _principal_id()
     # A teammate's own ask: the card says they asked (web and phone show
     # "<name> asked"), not that the Executive wants to.
-    asker = _teammate_asking() if source == "chat" else None
+    # A follow-up someone set for themselves asked for its steps: their tap
+    # runs it as theirs (``carry_out``), in their own browser.
+    asker = _teammate_asking() if source == "chat" else _person(setter)
     # The card is the asker's own: it doesn't repeat their name to them.
     own = asker is not None and asker.id == approver
     private = _is_principal(approver)
@@ -3401,6 +3440,16 @@ def card_of(tool: str, tool_input: dict[str, Any], hit: Hit, *, source: str) -> 
     acting = own_device_for(tool, tool_input).get("acting_for")
     if isinstance(acting, int) and not isinstance(acting, bool):
         return acting
+    # So is a step in their own browser on a follow-up they set for
+    # themselves that their level (Careful) held: it does only what they
+    # could do there themselves. Anything else (a Waits rule, In training, a
+    # topic whose card goes to whoever holds its approval range, like money)
+    # goes where it always does; that tap still runs it as the setter's
+    # (``carry_out``).
+    from openexecutive.orchestrator import extensions
+
+    if hit.kind == "level" and (setter := extensions.own_run_step(tool)) is not None:
+        return setter
     if hit.kind == TRAINING or (hit.kind == "level" and source == "chat"):
         # Teaching it is the principal's: only they can allow anything. So is
         # a step Careful held on a turn someone is in, the owner's own ask
@@ -3622,6 +3671,16 @@ async def _gated(name: str, inner: _Handler, tool_input: dict[str, Any], *, sour
         # A check below the rules put it on a card: nothing was done yet.
         return text
     failed = result_failed(text)
+    if not mcp:
+        from openexecutive.orchestrator import extensions
+
+        if extensions.acts_unattended(name):
+            # A step in the person's own browser (a click, typing) is one of
+            # many a run takes: what the run found is its message, not a
+            # Done for you row per click.
+            if isinstance(allowed, Allowed) and not failed:
+                _used(allowed.id)
+            return text
     why = _SOURCE_WHY.get(source, "")
     if isinstance(allowed, Rule):
         why = f"{why} Your rule: {rule_text(allowed)}.".strip()
@@ -3800,10 +3859,14 @@ _SOURCE_WHY: dict[str, str] = {
 
 
 def gated_handlers(handlers: dict[str, Any], *, source: str) -> dict[str, Any]:
-    """``handlers`` with every acting tool behind the gate."""
+    """``handlers`` with every acting tool behind the gate: ours, and an
+    extension's that acts on a setter's own run (``extensions.acts_unattended``:
+    a click in their browser)."""
+    from openexecutive.orchestrator import extensions
+
     out = dict(handlers)
     for name, inner in handlers.items():
-        if name in ACTING_TOOLS:
+        if name in ACTING_TOOLS or extensions.acts_unattended(name):
             async def _wrapped(tool_input: dict[str, Any], _name: str = name, _inner: Any = inner) -> str:
                 return await _gated(_name, _inner, tool_input, source=source, mcp=False)
 

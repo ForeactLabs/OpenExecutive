@@ -13,7 +13,13 @@ An extension tool is offered only on a turn someone is in:
   registered ``unattended_read=True`` (it must be ``read_only``): it is
   offered on an unattended run a team person set up themselves
   (``Session.set_by_person_id``: a follow-up they scheduled), where its own
-  ``offered`` agrees (``offered_unattended_tools``);
+  ``offered`` agrees (``offered_unattended_tools``). A tool registered
+  ``unattended_own=True`` (one that works in that person's own space, like
+  their browser) is offered too, read-only or not, but only on a run that
+  is the setter's own: a follow-up they set for themselves (``own_run_for``).
+  Its calls that may change something go through the run's gate
+  (``acts_unattended``, ``take_the_lead.gated_handlers``), so Approvals
+  decides each step as for any unattended step;
 - never on a turn private to the principal (mail from one of their contacts);
 - never to a speaker who isn't on the People list (mail from a stranger, an
   unknown chat user), so text from outside the team can't reach these tools.
@@ -144,6 +150,17 @@ class ExtraTool:
     # Also offered on an unattended run a team person set up themselves (see
     # module doc); it must be read_only.
     unattended_read: bool = False
+    # Also offered on an unattended run that is its setter's own follow-up
+    # (``own_run_for``), read-only or not: for a tool that works in that
+    # person's own space (their browser). Its calls that may change
+    # something go through the run's gate (see module doc).
+    unattended_own: bool = False
+    # For an ``unattended_own`` tool: what a call the run's gate holds keeps
+    # beside the model's input, so its Approve card does it where it was
+    # (the page it was on, the element it names), read on the run that held
+    # it from the model's input. Keys start with "_" and are the handler's
+    # own: the model's "_" keys are dropped.
+    held_marks: Callable[[dict[str, Any]], dict[str, Any]] | None = None
     # Asked on a turn with no verified caller too (see module doc); needs
     # ``offered``.
     known_caller: bool = True
@@ -329,9 +346,10 @@ def offered_unattended_tools(session: Any) -> list[ExtraTool]:
     if not isinstance(getattr(session, "set_by_person_id", None), int):
         return []
     load()
+    own = own_run_for(session) is not None
     offered: list[ExtraTool] = []
     for tool in _tools.values():
-        if not tool.unattended_read or tool.read_only is not True:
+        if not (tool.unattended_read and tool.read_only is True) and not (own and tool.unattended_own):
             continue
         if tool.offered is not None:
             try:
@@ -342,6 +360,62 @@ def offered_unattended_tools(session: Any) -> list[ExtraTool]:
                 continue
         offered.append(tool)
     return offered
+
+
+def own_run_for(session: Any) -> int | None:
+    """The person an unattended run is the setter's own follow-up for: a
+    team person set it up (``Session.set_by_person_id``) and its message
+    goes back to them (``message_for_person_id``). A follow-up they set to
+    message someone else is not their own. None for any other turn. Never
+    raises."""
+    try:
+        if getattr(session, "unattended", False) is not True:
+            return None
+        setter = getattr(session, "set_by_person_id", None)
+        if not isinstance(setter, int) or isinstance(setter, bool):
+            return None
+        return setter if getattr(session, "message_for_person_id", None) == setter else None
+    except Exception:
+        return None
+
+
+def acts_unattended(tool_name: str) -> bool:
+    """Whether ``tool_name`` is an extension tool offered on a setter's own
+    unattended run (``unattended_own``) that may change something: the run's
+    gate holds it (``take_the_lead.gated_handlers``)."""
+    load()
+    tool = _tools.get(tool_name)
+    return tool is not None and tool.unattended_own and tool.read_only is not True
+
+
+def own_run_step(tool_name: str) -> int | None:
+    """For a call of ``tool_name`` that may change something on the setter's
+    own follow-up run (``acts_unattended``, ``own_run_for``): whose run it
+    is. Its card is theirs and its tap does it in their own space. None for
+    anything else. Never raises."""
+    try:
+        if not acts_unattended(tool_name):
+            return None
+        from openexecutive.orchestrator.schedule_tools import current_session
+
+        return own_run_for(current_session.get())
+    except Exception:
+        return None
+
+
+def as_held_on_own_run(tool_name: str, tool_input: dict[str, Any]) -> dict[str, Any]:
+    """A call ``own_run_step`` names, as its card keeps it: the model's input
+    without any "_" key, and the tool's own ``held_marks``. Never raises."""
+    kept = {k: v for k, v in tool_input.items() if not str(k).startswith("_")}
+    tool = _tools.get(tool_name)
+    if tool is None or tool.held_marks is None:
+        return kept
+    try:
+        marks = tool.held_marks(kept)
+    except Exception:
+        logger.warning("extensions: couldn't mark held %s", tool_name, exc_info=True)
+        return kept
+    return {**kept, **{k: v for k, v in marks.items() if str(k).startswith("_")}}
 
 
 def allowed_after_mail_read(tool_name: str) -> bool:
@@ -664,6 +738,8 @@ __all__ = [
     "ExtraTool",
     "WorkflowSignal",
     "activity_label",
+    "acts_unattended",
+    "as_held_on_own_run",
     "chip_fields",
     "collect_workflow_signals",
     "collection_for_tags",
@@ -679,6 +755,8 @@ __all__ = [
     "notify",
     "offered_tools",
     "offered_unattended_tools",
+    "own_run_for",
+    "own_run_step",
     "private_row",
     "register_collection",
     "register_tool",
