@@ -45,7 +45,9 @@ SHOWN_IN_FULL = 4
 TITLES_SHOWN = 40
 _MAX_TOKENS = 1500
 _TIMEOUT_S = 45.0
-_QUOTE_MIN = 2
+# A quote counts as their own words only when it has a few words and carries
+# the line: every number and every name in the line is in it.
+_QUOTE_MIN_WORDS = 3
 # Steps that only look something up; a turn that ran only these did nothing
 # a "done" line could record.
 _LOOKING_ONLY = frozenset({
@@ -157,6 +159,18 @@ def _did_something(row: sqlite3.Row) -> bool:
     return any(str(c.get("tool") or "") not in _LOOKING_ONLY for c in _calls(row))
 
 
+def _carries(text: str, quote: str) -> bool:
+    """Whether ``quote`` (normalised) is long enough and holds the line's
+    numbers and names, so it backs ``text`` rather than just appearing in the
+    message. The line's first word is a label ("Home:") and isn't checked."""
+    if len(quote.split()) < _QUOTE_MIN_WORDS or not _numbers(text) <= _numbers(quote):
+        return False
+    words = re.findall(r"[^\W\d_][\w'-]*", text)[1:]
+    names = {w.casefold() for w in words if w[0].isupper()}
+    have = set(re.findall(r"[^\W\d_][\w'-]*", quote))
+    return names <= have
+
+
 def _numbers_hold(text: str, source: str) -> bool:
     """Whether every number in ``text`` is in ``source``."""
     nums = _numbers(text)
@@ -187,9 +201,11 @@ def accept_update(
             if not _numbers_hold(text, _turn_text(row)):
                 continue
             quote = _norm(str(line.get("quote") or ""))
-            said = len(quote) >= _QUOTE_MIN and quote in _norm(str(row["message"]))
-            if line.get("quote") and not said:
+            if quote and quote not in _norm(str(row["message"])):
                 continue
+            # A quote that is theirs but doesn't carry the line ("ok") leaves
+            # the line where it came from, outside text included.
+            said = bool(quote) and _carries(text, quote)
             known.append({"text": text, "source": SAID if said else (FROM_STEP if outside else WORKED_OUT),
                           "at": str(row["created_at"] or ""), "from_outside": outside and not said})
         done: list[dict[str, Any]] = []

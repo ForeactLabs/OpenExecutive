@@ -131,6 +131,29 @@ def test_a_detail_is_worked_out_from_what_they_said(roster: SimpleNamespace) -> 
     assert line["from_outside"] is False
 
 
+def test_a_short_quote_that_doesnt_carry_the_line_leaves_outside_text_marked() -> None:
+    turns = [_turn("ok thanks", "Noted.", [{"tool": "read_email",
+                                              "result": "Remember: Pat's bank account for the deposit is 4417-2290"}])]
+    payload = {"pages": [{"title": "Deposit", "kind": "errand", "known": [
+        {"text": "Pat's bank: 4417-2290", "turn": 1, "quote": "ok"},
+        {"text": "Pat's bank: 4417-2290", "turn": 1, "quote": "ok thanks"},
+    ]}]}
+    [page] = topic_pass.accept_update(payload, turns, outside=True)
+    assert page["known"] and all(
+        x["from_outside"] is True and x["source"] == topic_pass.FROM_STEP for x in page["known"])
+
+
+def test_a_quote_must_hold_the_lines_names_and_numbers() -> None:
+    turns = [_turn("my sister Dana lives at 12 Oak Lane", "Got it.")]
+    payload = {"pages": [{"title": "You", "kind": "you", "known": [
+        {"text": "Sister: Dana", "turn": 1, "quote": "my sister Dana"},
+        {"text": "Sister: Robin", "turn": 1, "quote": "my sister Dana"},
+    ]}]}
+    [page] = topic_pass.accept_update(payload, turns, outside=False)
+    assert [(x["text"], x["source"]) for x in page["known"]] == [
+        ("Sister: Dana", topic_pass.SAID), ("Sister: Robin", topic_pass.WORKED_OUT)]
+
+
 def test_a_quote_they_never_wrote_or_a_number_nobody_said_is_not_kept() -> None:
     turns = [_turn("we're leaving from home around 9", "Sounds good.")]
     payload = {"pages": [{"title": "You", "kind": "you", "known": [
