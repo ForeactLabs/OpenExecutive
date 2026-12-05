@@ -626,3 +626,10 @@ def test_a_page_stops_being_private_once_its_mail_lines_go(db: Any) -> None:
     assert pid is not None and topics.get_page(pid, person_id=1)["private"] is True
     topics.forget_session("mail-chat")
     assert topics.get_page(pid, person_id=1)["private"] is False
+
+
+def test_private_pages_never_crowd_out_a_shared_one(db: Any) -> None:
+    for title in ("Move movers", "Move lease", "Move utilities", "Move boxes"):
+        topics.save_update(1, title=title, kind="errand", stands="x", private=True)
+    shared = topics.save_update(1, title="Move", kind="project", stands="Planning")
+    assert shared in {p["id"] for p in topics.pages_for(1, "move")}

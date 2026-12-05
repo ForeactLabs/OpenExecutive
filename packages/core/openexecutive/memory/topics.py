@@ -523,7 +523,8 @@ def _page_text(page: dict[str, Any]) -> str:
 
 
 def pages_for(person_id: int, query: str, *, limit: int = MAX_FOUND, db_path: Path | None = None) -> list[dict[str, Any]]:
-    """Up to ``limit`` of the person's pages that bear on ``query``, by the
+    """Up to ``limit`` of the person's pages that bear on ``query`` (and up
+    to ``limit`` more of their private ones), by the
     words in the title (two points each) and on the page, and by meaning
     (``memory.meaning``), best first."""
     from openexecutive.memory import meaning
@@ -544,7 +545,11 @@ def pages_for(person_id: int, query: str, *, limit: int = MAX_FOUND, db_path: Pa
         if score or sim >= close_at:
             scored.append((score + max(sim, 0.0), page["updated_at"], page))
     scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
-    return [p for _, _, p in scored[:limit]]
+    # Up to ``limit`` of each kind, so pages a caller leaves out (private
+    # ones, where the turn can't be kept theirs) never crowd out the rest.
+    shared = [t for t in scored if not t[2]["private"]][:limit]
+    private = [t for t in scored if t[2]["private"]][:limit]
+    return [p for _, _, p in sorted(shared + private, key=lambda t: (t[0], t[1]), reverse=True)]
 
 
 def render_page(page: dict[str, Any], *, outside_ok: bool = True) -> tuple[str, str]:
