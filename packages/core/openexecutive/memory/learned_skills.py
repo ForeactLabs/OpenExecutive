@@ -533,6 +533,8 @@ def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any], expect
                 if last is None or last["id"] is None or int(last["id"]) != int(expected):
                     raise ChangedSince(skill_id)
             draft = _edited(row, changes)
+            only_job = 1 if changes.get("drop_job") is True and not (
+                changes.keys() & {"name", "when_to_use", "steps", "watch_out", "check"}) else 0
             if _key(draft.name) != _key(str(row["name"])):
                 try:
                     _name_free(conn, skill_id, person_id, draft.name)
@@ -541,11 +543,16 @@ def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any], expect
                                      "or remove that one first.") from None
             conn.execute(
                 f"UPDATE {TABLE} SET name = ?, name_key = ?, when_to_use = ?, steps = ?, watch_out = ?, "  # noqa: S608
-                "check_text = ?, updated_at = ?, fine_after = 0, miss_after = 0, retired_at = NULL, "
+                # New steps start a new count and bring a set-aside skill
+                # back; taking only the job off changes neither.
+                "check_text = ?, updated_at = ?, fine_after = CASE WHEN ? THEN fine_after ELSE 0 END, "
+                "miss_after = CASE WHEN ? THEN miss_after ELSE 0 END, "
+                "retired_at = CASE WHEN ? THEN retired_at ELSE NULL END, "
                 # ``drop_job``: they took the job that worked off it.
                 "job = CASE WHEN ? THEN '' ELSE job END WHERE id = ? AND person_id = ?",
                 (draft.name, _key(draft.name), draft.when, json.dumps(list(draft.steps)),
                  json.dumps(list(draft.watch_out)), draft.check, _now().isoformat(),
+                 only_job, only_job, only_job,
                  1 if changes.get("drop_job") is True else 0, int(skill_id), int(person_id)),
             )
             _record(conn, int(skill_id), int(person_id), by=BY_PERSON, note=draft.note, before=_snapshot(row))

@@ -169,3 +169,15 @@ def test_two_jobs_that_each_did_part_keep_none() -> None:
         ls.note_job(CODE)
         [sid] = _keep([("read_file", "x"), (ls.JOB_TOOL, "{}"), (ls.JOB_TOOL, "{}"), _noted()])
     assert ls.get_skill(sid, person_id=1)["job"] == ""  # type: ignore[index]
+
+
+def test_taking_the_job_off_a_set_aside_skill_leaves_it_set_aside(db: Path) -> None:
+    with set_turn(session_id="s1", turn_id="t1"):
+        ls.note_job(CODE)
+        [sid] = _keep([("read_file", "x"), (ls.JOB_TOOL, "{}"), _noted()])
+    conn = ls._connect(None)
+    conn.execute(f"UPDATE {ls.TABLE} SET retired_at = '2026-12-05T09:00:00+00:00', miss_after = 4 WHERE id = ?", (sid,))
+    conn.commit()
+    conn.close()
+    edited = ls.edit_skill(sid, person_id=1, changes={"drop_job": True})
+    assert edited is not None and edited["job"] == "" and edited["retired_at"] is not None
