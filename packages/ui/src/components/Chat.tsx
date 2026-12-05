@@ -22,7 +22,7 @@ import InfoTip from "./InfoTip";
 import OverflowMenu from "./ui/OverflowMenu";
 import { SharePanel } from "./sessions/ChatHistory";
 import { MemoryUpdatedChip } from "./memories/MemoryChanges";
-import { CarriedCard, MovedNote } from "./ChatBranch";
+import { AlongsideNote, CarriedCard, MovedNote } from "./ChatBranch";
 import FocusOfferCard, { focusOfferYesText } from "./FocusOfferCard";
 import {
   ACCEPTED_FILE_TYPES,
@@ -46,6 +46,8 @@ import {
   seeFocusOffer,
   type FocusOffer,
   getSession,
+  startBackgroundChat,
+  type AlongsideOf,
   moveToNewChat,
   undoChatMove,
   type CarriedFrom,
@@ -95,6 +97,7 @@ import {
   type QueuedMessage,
 } from "@/lib/queuedMessages";
 import { newClientTurnId } from "@/lib/turn-id";
+import { nudgeWorkingNow, useWorkingNow } from "@/lib/workingNow";
 import RepeatOfferCard from "@/components/jobs/RepeatOfferCard";
 import { RunningJobs } from "@/components/RunningJobs";
 import type { RepeatOffer } from "@/lib/api";
@@ -383,6 +386,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     sessionId: string;
     carried?: CarriedFrom;
     moved: MovedOut[];
+    alongside?: AlongsideOf;
   } | null>(null);
   const [branchBusy, setBranchBusy] = useState(false);
   const branchCtrlRef = useRef<AbortController | null>(null);
@@ -396,7 +400,12 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
       .catch(() => null)
       .then((meta) => {
         if (branchCtrlRef.current !== ctrl) return;
-        setBranchOf({ sessionId: id, carried: meta?.carried_from, moved: meta?.moved_out ?? [] });
+        setBranchOf({
+          sessionId: id,
+          carried: meta?.carried_from,
+          moved: meta?.moved_out ?? [],
+          alongside: meta?.alongside_of,
+        });
       });
   }
 
@@ -517,6 +526,9 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     setClosed(null);
     setStepsOpen(null);
     setSharing(false);
+    // What was started alongside the chat left behind is not this one's.
+    setStartedAlongside(null);
+    setChoiceOpen(false);
     if (initialSessionId && endsOnReply(initialMessages)) loadFollowup(initialSessionId);
     if (initialSessionId) loadBranch(initialSessionId);
     if (initialSessionId && endsOnReply(initialMessages))
@@ -753,6 +765,56 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     setSessionId(id);
   }
 
+  // Sending while the Executive works asks first: Add to this (the running
+  // turn takes it) or Start alongside (a new chat works on it at the same
+  // time). The person picks; Enter again means Add to this.
+  const [choiceOpen, setChoiceOpen] = useState(false);
+  const [alongsideBusy, setAlongsideBusy] = useState(false);
+  // The chat just started alongside, for its "Started alongside · Open" line.
+  // `waits` (from the server) holds until a newer Working now read than the
+  // one at the start says otherwise.
+  const [startedAlongside, setStartedAlongside] = useState<{
+    sessionId: string;
+    text: string;
+    waits: boolean;
+    seen: ReturnType<typeof useWorkingNow>;
+  } | null>(null);
+  const workingNow = useWorkingNow();
+  const workingNowRef = useRef(workingNow);
+  workingNowRef.current = workingNow;
+  // A chat started alongside while three already run waits its turn: it has
+  // nothing to open until it starts.
+  const alongsideWaits = Boolean(
+    startedAlongside &&
+      ((startedAlongside.waits && workingNow === startedAlongside.seen) ||
+        workingNow.chats.some((c) => c.session_id === startedAlongside.sessionId && c.state === "waiting")),
+  );
+  // Only while the turn runs and there is something typed to place.
+  const showChoice = choiceOpen && isLoading && Boolean(input.trim());
+
+  async function startAlongside() {
+    const text = input.trim();
+    // A new chat started alongside takes only words: attached files would
+    // be left behind for the busy chat, so it waits until they are sent.
+    if (!text || alongsideBusy || pendingFiles.length > 0) return;
+    setAlongsideBusy(true);
+    setRedoError(null);
+    try {
+      const { sessionId: id, waits } = await startBackgroundChat(text, undefined, {
+        alongsideOf: sessionId || undefined,
+      });
+      setInput("");
+      if (textareaRef.current) textareaRef.current.style.height = "auto";
+      setChoiceOpen(false);
+      setStartedAlongside({ sessionId: id, text, waits, seen: workingNowRef.current });
+      nudgeWorkingNow();
+    } catch (err) {
+      setRedoError(err instanceof Error ? err.message : "Couldn't start that. Try again.");
+    } finally {
+      setAlongsideBusy(false);
+    }
+  }
+
   // A message typed while the Executive works goes to the running turn, which
   // folds it into the answer it is writing. If the turn can't take it any
   // more, it is sent as the next turn when this one ends.
@@ -775,15 +837,22 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     queuedFollowup = false,
     approveCard?: { id: number; input?: Record<string, string>; allow?: boolean },
     focusOfferTopicId?: number,
+    tapped = false,
   ) {
     // Carrying on in the chat ends the find, so the reply scrolls into view.
     closeFind();
     if (isLoading && text === undefined) {
+      if (!showChoice && input.trim()) {
+        setChoiceOpen(true);
+        return;
+      }
+      setChoiceOpen(false);
       addWhileWorking();
       return;
     }
     const message = (text ?? input).trim();
     if ((!message && pendingFiles.length === 0) || isLoading) return;
+    setChoiceOpen(false);
     setRedoError(null);
     const restored = restoredHandoffRef.current;
     restoredHandoffRef.current = undefined;
@@ -895,6 +964,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
         memoryText: turnMemoryText,
         approveCard,
         focusOfferTopicId,
+        tapped,
         focusAreaId: adoptedSessionIdRef.current ? undefined : startInFocusArea,
       })) {
         turnClock.markEvent();
@@ -1360,6 +1430,10 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
       e.preventDefault();
       cancelEdit();
     }
+    if (e.key === "Escape" && showChoice) {
+      e.preventDefault();
+      setChoiceOpen(false);
+    }
   }
 
   function handleTextareaChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
@@ -1701,6 +1775,12 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
             </div>
           ) : (
             <>
+              {branch?.alongside && (
+                <AlongsideNote
+                  alongside={branch.alongside}
+                  onOpen={branch.alongside.session_id && !member ? () => onOpenChat?.(branch.alongside?.session_id as string) : undefined}
+                />
+              )}
               {branch?.carried && (
                 <CarriedCard
                   carried={branch.carried}
@@ -1790,7 +1870,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                       steps={msg.held_steps}
                       reasons={msg.flags}
                       disabled={isLoading}
-                      onApprove={() => void handleSend(APPROVE_MESSAGE)}
+                      onApprove={() => void handleSend(APPROVE_MESSAGE, undefined, false, undefined, undefined, true)}
                       onDismiss={() => setHeldDismissed(i)}
                     />
                   )}
@@ -1829,7 +1909,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                     disabled={isLoading}
                     onGoAhead={() => {
                       setBrowserDismissed(i);
-                      void handleSend(BROWSER_GO_AHEAD);
+                      void handleSend(BROWSER_GO_AHEAD, undefined, false, undefined, undefined, true);
                     }}
                   />
                 )}
@@ -1975,6 +2055,71 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                 className="min-h-[2rem] px-2 rounded-md font-medium text-fg-muted hover:text-fg hover:bg-surface-overlay cursor-pointer"
               >
                 Cancel
+              </button>
+            </div>
+          )}
+          {showChoice && (
+            <div
+              role="group"
+              aria-label="What to do with this message"
+              className="mb-2 rounded-xl border border-accent/30 bg-surface-elevated p-3 shadow-sm"
+            >
+              <p className="mb-2 text-sm text-fg-muted">I&apos;m still working on this. What should I do with your message?</p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChoiceOpen(false);
+                    addWhileWorking();
+                  }}
+                  className="flex min-h-[3.25rem] flex-col items-start justify-center rounded-lg border border-line bg-surface px-3 py-2 text-left hover:bg-surface-overlay cursor-pointer"
+                >
+                  <span className="text-sm font-semibold text-fg">Add to this</span>
+                  <span className="text-xs text-fg-muted">Use it in what I&apos;m doing now</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void startAlongside()}
+                  disabled={alongsideBusy || pendingFiles.length > 0}
+                  className="flex min-h-[3.25rem] flex-col items-start justify-center rounded-lg bg-accent-strong px-3 py-2 text-left text-white hover:bg-accent-strong/90 disabled:opacity-60 cursor-pointer"
+                >
+                  <span className="text-sm font-semibold">{alongsideBusy ? "Starting…" : "Start alongside"}</span>
+                  <span className="text-xs text-white/80">
+                    {pendingFiles.length > 0
+                      ? "Not with files attached: they go with your next message here"
+                      : "A new chat works on it at the same time"}
+                  </span>
+                </button>
+              </div>
+              <p className="mt-2 text-xs text-fg-subtle">Enter again adds it to this. Esc to keep typing.</p>
+            </div>
+          )}
+          {startedAlongside && (
+            <div role="status" className="mb-2 flex items-center gap-2 rounded-lg border border-line bg-surface-elevated px-3 py-2 text-sm text-fg">
+              <span className="min-w-0 flex-1 truncate">
+                Started alongside: <span className="text-fg-muted">{startedAlongside.text}</span>
+              </span>
+              {alongsideWaits && <span className="flex-shrink-0 text-xs text-fg-subtle">Starts soon</span>}
+              {onOpenChat && !alongsideWaits && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = startedAlongside.sessionId;
+                    setStartedAlongside(null);
+                    onOpenChat(id);
+                  }}
+                  className="flex-shrink-0 font-semibold text-accent hover:underline cursor-pointer"
+                >
+                  Open
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setStartedAlongside(null)}
+                aria-label="Dismiss"
+                className="-my-1 inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md text-fg-muted hover:text-fg hover:bg-surface-overlay cursor-pointer"
+              >
+                <Icon name="close" size="w-3.5 h-3.5" />
               </button>
             </div>
           )}

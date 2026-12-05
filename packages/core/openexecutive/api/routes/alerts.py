@@ -1174,6 +1174,9 @@ async def _talk(alert: Alert, line: str, request: Request, person: int | None, *
             notes_text=line,
             notes_context=alert.headline,
             on_finished=_finished,
+            # A line they typed: past the turns running, it waits its turn as
+            # any other ask does (the card shows it working meanwhile).
+            run_now=False,
         )
     except HTTPException:
         # Nothing started: the card keeps no line of it, and the page shows
