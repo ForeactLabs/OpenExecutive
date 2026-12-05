@@ -345,6 +345,13 @@ test("a button the site drew again since the look is found again when it was the
   assert.ok(lookup.includes("visible(x) && keyOf(x) === was.key"), "else one that is the same, on screen");
   assert.ok(lookup.includes("OE.sameAgain(was, same.length, location.href)"), "on the page it is on now");
   assert.ok(content.includes("url: location.href });"), "the look keeps the page it numbered on");
+  assert.ok(
+    lookup.indexOf("keys.delete(Number(ref));") > -1 &&
+      lookup.indexOf("keys.delete(Number(ref));") < lookup.indexOf("if (el && el.isConnected) return el;"),
+    "a number is found again only on its first step after the look, so a retry never clicks a redrawn button twice",
+  );
+  assert.ok(content.includes("if (!labelOf(el).trim()) return null;"), "an element with no name is never found again");
+  assert.ok(content.includes("if (key) shown.push([n, key]);"), "the look keeps no key for one with no name");
 });
 
 test("knows email and chat sites", () => {

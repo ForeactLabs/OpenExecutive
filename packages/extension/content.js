@@ -348,10 +348,10 @@
         break;
       }
       const key = keyOf(el);
-      seen.set(key, (seen.get(key) || 0) + 1);
+      if (key) seen.set(key, (seen.get(key) || 0) + 1);
       n += 1;
       refs.set(n, el);
-      shown.push([n, key]);
+      if (key) shown.push([n, key]);
       lines.push(`[${n}] ${describe(el)}`);
     }
     // Past the numbered ones the page wasn't counted: whether one was the
@@ -529,7 +529,9 @@
 
   // What an element is, to find it again once the site drew it anew (a
   // button a page re-renders is a new element with the same name and role).
+  // One with no name has nothing to know it by, so it has no key.
   function keyOf(el) {
+    if (!labelOf(el).trim()) return null;
     return el.tagName === "A" && el.href ? `${nameOf(el)} -> ${el.href}` : nameOf(el);
   }
 
@@ -537,11 +539,14 @@
   // longer on the page) is found again: the element that is the same (name,
   // role, link), when it was the only one like it at the look and is the
   // only one now, on the page the look was taken on (OE.sameAgain). Anything
-  // less sure is gone, never a guess.
+  // less sure is gone, never a guess. A number is used to find one again
+  // only on its first step after the look: once a step has acted on it, a
+  // retry on a redrawn page (a second "Place order") is gone until a new look.
   function element(ref) {
     const el = refs.get(Number(ref));
-    if (el && el.isConnected) return el;
     const was = keys.get(Number(ref));
+    keys.delete(Number(ref));
+    if (el && el.isConnected) return el;
     if (!was) return null;
     const same = Array.from(document.querySelectorAll(INTERACTIVE)).filter((x) => visible(x) && keyOf(x) === was.key);
     const at = OE.sameAgain(was, same.length, location.href);
