@@ -269,6 +269,24 @@ def _pages_block(person_id: int, words: str, *, mail: bool, db_path: Path | None
     return "\n\n".join(parts)
 
 
+def _forgotten(person_id: int, session_id: str, row: sqlite3.Row, *, db_path: Path | None) -> bool:
+    """Whether they said "Don't remember this" about this chat (its key is
+    the one its notes use: where it came from and the chat id)."""
+    from types import SimpleNamespace
+
+    from openexecutive.memory import history
+    from openexecutive.memory.history_chat import chat_channel
+
+    try:
+        surface = json.loads(row["surface"] or "{}")
+    except (ValueError, TypeError, IndexError, KeyError):
+        surface = {}
+    channel = chat_channel(SimpleNamespace(**surface)) if isinstance(surface, dict) else ""
+    if not channel:
+        return False
+    return history.is_excluded(person_id, history.conversation_key(channel, session_id), db_path=db_path)
+
+
 async def update_pages(
     session_id: str, person: Any, turns: list[sqlite3.Row], *, rendered: str, mail: bool,
     db_path: Path | None = None,
@@ -292,6 +310,9 @@ async def update_pages(
     if days:
         topics.drop_older(int(person.id), days=int(days), db_path=db_path)
     if not history.can_keep_notes(person) or not history.person_settings(int(person.id), db_path=db_path).reply_notes:
+        return []
+    # Nor from a chat they asked not to remember.
+    if _forgotten(int(person.id), session_id, turns[-1], db_path=db_path):
         return []
     try:
         settings = _settings()

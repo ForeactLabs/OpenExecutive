@@ -556,3 +556,31 @@ def test_the_sweep_expires_pages_by_the_default_note_length(db: Any) -> None:
     topics.sweep_expired()
     ids = {p["id"] for p in topics.list_pages(1)}
     assert gone not in ids and fresh in ids
+
+
+def test_a_chat_they_asked_not_to_remember_writes_no_pages_and_loses_its_lines(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
+    from openexecutive.memory import history as h
+
+    pid = topics.save_update(roster.principal, title="Cabin trip", kind="errand", stands="Booked", session_id="s1")
+    key = h.conversation_key("web", "s1")
+    h.forget_conversation(roster.principal, key)
+    topics.forget_conversation(roster.principal, "web", key)
+    assert pid not in {p["id"] for p in topics.list_pages(roster.principal)}
+
+    person = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team")
+    turn = _turn("we're moving to 12 Oak Lane", "Noted.")
+    turn["surface"] = json.dumps({"from_web_chat": True})
+    changed, provider = _run_pass(monkeypatch, person, [turn], {"pages": [
+        {"title": "You", "kind": "you", "known": [
+            {"text": "Home: 12 Oak Lane", "turn": 1, "quote": "moving to 12 Oak Lane"}]},
+    ]})
+    assert changed == [] and provider.calls == []
+
+
+def test_cleanup_never_removes_a_page_someone_emptied_themselves(db: Any) -> None:
+    kept = topics.save_update(2, title="Notes", kind="project", stands="x", session_id="b")
+    assert kept is not None and topics.edit_page(kept, person_id=2, stands="")
+    topics.save_update(1, title="Cabin trip", kind="errand", stands="Booked", session_id="a")
+    topics.forget_session("a")
+    assert [p["id"] for p in topics.list_pages(2)] == [kept]

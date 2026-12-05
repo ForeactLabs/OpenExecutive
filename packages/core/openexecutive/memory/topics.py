@@ -280,6 +280,41 @@ def edit_line(line_id: int, *, person_id: int, text: str, db_path: Path | None =
         conn.close()
 
 
+def _page_ids(conn: sqlite3.Connection, sql: str, args: tuple[Any, ...]) -> list[int]:
+    return [int(r[0]) for r in conn.execute(sql, args)]
+
+
+def _drop_emptied(conn: sqlite3.Connection, page_ids: list[int]) -> None:
+    """Remove the pages in ``page_ids`` that a cleanup left with nothing on
+    them; no other page, so one a person emptied themselves stays."""
+    for page_id in set(page_ids):
+        conn.execute(f"DELETE FROM {PAGES} WHERE id = ? AND stands = '' "  # noqa: S608
+                     f"AND NOT EXISTS (SELECT 1 FROM {LINES} WHERE page_id = ?)", (page_id, page_id))
+
+
+def forget_conversation(person_id: int, channel: str, key: str, *, db_path: Path | None = None) -> None:
+    """"Don't remember this" on a note: drop what the pages kept from the
+    same conversation (``history.conversation_key(channel, chat id)``)."""
+    from openexecutive.memory import history
+
+    try:
+        conn = _connect(db_path)
+    except sqlite3.Error:
+        return
+    try:
+        sessions = {str(r[0]) for r in conn.execute(
+            f"SELECT session_id FROM {LINES} WHERE person_id = ? AND session_id != '' "  # noqa: S608
+            f"UNION SELECT stands_session FROM {PAGES} WHERE person_id = ? AND stands_session != ''",
+            (person_id, person_id))}
+    except sqlite3.OperationalError:
+        return
+    finally:
+        conn.close()
+    for sid in sessions:
+        if history.conversation_key(channel, sid) == key:
+            forget_session(sid, db_path=db_path)
+
+
 def drop_older(person_id: int, *, days: int, now: datetime | None = None, db_path: Path | None = None) -> None:
     """Drop what the look-back kept for ``person_id`` more than ``days``
     ago, as their notes expire: its lines, where it stands when the
@@ -291,13 +326,16 @@ def drop_older(person_id: int, *, days: int, now: datetime | None = None, db_pat
     except sqlite3.Error:
         return
     try:
+        touched = _page_ids(
+            conn, f"SELECT page_id FROM {LINES} WHERE person_id = ? AND by != 'person' AND created_at < ? "  # noqa: S608
+            f"UNION SELECT id FROM {PAGES} WHERE person_id = ? AND stands_session != '' AND stands_at < ?",
+            (person_id, cutoff, person_id, cutoff))
         conn.execute(f"DELETE FROM {LINES} WHERE person_id = ? AND by != 'person' AND created_at < ?",  # noqa: S608
                      (person_id, cutoff))
         conn.execute(f"UPDATE {PAGES} SET stands = '', stands_outside = 0, stands_private = 0, "  # noqa: S608
                      "stands_session = '' WHERE person_id = ? AND stands_session != '' AND stands_at < ?",
                      (person_id, cutoff))
-        conn.execute(f"DELETE FROM {PAGES} WHERE person_id = ? AND stands = '' "  # noqa: S608
-                     f"AND id NOT IN (SELECT page_id FROM {LINES})", (person_id,))
+        _drop_emptied(conn, touched)
         conn.commit()
     except sqlite3.OperationalError:
         return
@@ -341,11 +379,13 @@ def forget_session(session_id: str, *, db_path: Path | None = None) -> None:
     except sqlite3.Error:
         return
     try:
-        conn.execute(f"DELETE FROM {LINES} WHERE session_id = ? AND by != 'person'",  # noqa: S608
-                     (str(session_id),))
+        sid = str(session_id)
+        touched = _page_ids(conn, f"SELECT page_id FROM {LINES} WHERE session_id = ? AND by != 'person' "  # noqa: S608
+                            f"UNION SELECT id FROM {PAGES} WHERE stands_session = ?", (sid, sid))
+        conn.execute(f"DELETE FROM {LINES} WHERE session_id = ? AND by != 'person'", (sid,))  # noqa: S608
         conn.execute(f"UPDATE {PAGES} SET stands = '', stands_outside = 0, stands_private = 0, "  # noqa: S608
-                     "stands_session = '' WHERE stands_session = ?", (str(session_id),))
-        conn.execute(f"DELETE FROM {PAGES} WHERE stands = '' AND id NOT IN (SELECT page_id FROM {LINES})")  # noqa: S608
+                     "stands_session = '' WHERE stands_session = ?", (sid,))
+        _drop_emptied(conn, touched)
         conn.commit()
     except sqlite3.OperationalError:
         return
