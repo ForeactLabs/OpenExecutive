@@ -435,7 +435,10 @@ def _card_says_it_learns(alert: Any, person: Any) -> bool:
     (``channel_cards._learns_line``). Never raises."""
     try:
         from openexecutive.integrations import channel_cards
-        from openexecutive.memory.decision_ledger import decision_alert_external_id, get_decision_instance
+        from openexecutive.memory.decision_ledger import (
+            decision_alert_external_id,
+            get_decision_instance,
+        )
 
         external = str(alert.external_id or "")
         if not external.startswith("decision:"):
