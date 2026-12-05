@@ -151,3 +151,7 @@ test("a short answer with one fact fixed is marked", () => {
 test("no cents is the same amount", () => {
   assert.equal(changesMarkdown("The price is $5.00 each.", "The price is $5 each."), "The price is $5 each.");
 });
+
+test("a fact with a mark inside it is not crossed out", () => {
+  assert.equal(changesMarkdown("Ship in 3~5 days.", "Ship in 4~6 days."), "Ship in 4~6 days.");
+});

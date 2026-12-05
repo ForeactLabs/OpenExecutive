@@ -160,6 +160,8 @@ function factSwap(old: Word[], now: Word[]): boolean {
   if (old.length > MAX_SWAP_WORDS || now.length > MAX_SWAP_WORDS) return false;
   // Code, a link, or a table cell's pipes: never marked.
   if ([...old, ...now].some((x) => x.whole || !x.key || x.word.includes("|"))) return false;
+  // A *, _ or ~ inside a word (3~5, 2*3): crossing it out would mangle it.
+  if (old.some((x) => /[*_~]/.test(x.word.replace(/^[*_~]+|[*_~]+$/g, "")))) return false;
   if (old.slice(1).some((x) => x.space.includes("\n"))) return false;
   // The same fact written another way (3PM and 3 pm): not a change.
   // Also the same: a thousands comma ($1,000 and $1000), a whole hour's
