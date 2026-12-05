@@ -766,7 +766,7 @@ async def _check(state: TurnOutside, content: Any) -> Any:
     from openexecutive.orchestrator import content_scan
 
     state.outside_read = True
-    if _past_budget(state, content_scan.checks_for(content), text=isinstance(content, str)):
+    if _past_budget(state, content_scan.checks_for(content), text=_one_look(content)):
         return content_scan.TOO_BIG
     return _noted(state, await _unvetted_on_error(state, content_scan.scan(content)))
 
@@ -781,14 +781,33 @@ async def _check_list(state: TurnOutside, entries: list[Any]) -> Any:
     return _noted(state, await _unvetted_on_error(state, content_scan.scan_list(entries)))
 
 
+def _one_look(content: Any) -> bool:
+    """Whether ``content`` is plain text, or text with at most one picture
+    beside it (a browser look and its screenshot, ``tool_images.content``):
+    the reads ``_past_budget`` lets through without counting."""
+    if isinstance(content, str):
+        return True
+    if not isinstance(content, list):
+        return False
+    pictures = 0
+    for block in content:
+        kind = block.get("type") if isinstance(block, dict) else None
+        if kind == "image":
+            pictures += 1
+        elif kind != "text":
+            return False
+    return pictures <= 1
+
+
 def _past_budget(state: TurnOutside, cost: int, *, text: bool = True) -> bool:
     """Whether a read of ``cost`` checks goes past the turn's budget, which
     then marks the turn unvetted (it holds like content too big to check:
     otherwise the long read after the budget is a way past). Only a long
     text read in pieces counts: a read that fits one check is always
     checked, so a turn that looks at many pages (a browser session) never
-    runs out and holds its later steps for a check it skipped. A read that
-    isn't plain text (images, documents) always counts."""
+    runs out and holds its later steps for a check it skipped. A read with
+    documents or more than one picture (an attachment) always counts; text
+    with one screenshot beside it (a look) doesn't (``_one_look``)."""
     from openexecutive.orchestrator import content_scan
 
     if cost <= 1 and text:

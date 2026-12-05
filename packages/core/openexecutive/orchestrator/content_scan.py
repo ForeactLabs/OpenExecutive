@@ -124,8 +124,9 @@ MAX_MEDIA_BLOCKS = 5
 MAX_MEDIA_CHARS = 8_000_000
 # Pieces of long reads one turn may check beyond as much text as a turn can
 # read; past what a turn may check (``checks_a_turn``), a long read holds like
-# one too big to check. A text read that fits one check is always checked and
-# never counts (``outside_content._past_budget``).
+# one too big to check. A read that fits one check (text, or a look with its
+# one screenshot) is always checked and never counts
+# (``outside_content._past_budget``).
 MAX_PER_TURN = 30
 _MAX_TOKENS = 200
 _CACHE_SIZE = 2000
