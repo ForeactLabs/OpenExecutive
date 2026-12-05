@@ -1820,6 +1820,10 @@ test("a custom slider is moved the right way until it reads the value", () => {
 });
 
 test("a plain field's value is checked against its min and max", () => {
+  // A min or max written with seconds: a value on it is inside.
+  assert.equal(OE.nativeSetValue("time", "9:00 AM", { min: "09:00:00", max: "17:00:00" }).value, "09:00");
+  assert.ok(OE.nativeSetValue("time", "8:59 AM", { min: "09:00:00", max: "17:00:00" }).error);
+  assert.equal(OE.nativeSetValue("datetime-local", "Dec 9, 2026 5:00 PM", { max: "2026-12-09T17:00:00" }).value, "2026-12-09T17:00");
   assert.equal(OE.nativeSetValue("range", "5:00 PM", { min: "6", max: "24" }).value, "17");
   assert.match(OE.nativeSetValue("range", "30", { min: "6", max: "24" }).error, /from 6 to 24/);
   assert.match(OE.nativeSetValue("number", "-1", { min: "0" }).error, /from 0 to any/);

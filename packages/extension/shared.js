@@ -680,8 +680,9 @@
     }
     const has = (v) => v !== null && v !== undefined && v !== "";
     // Numbers compare as numbers; dates and times as their written form,
-    // which sorts the same way.
-    const below = (a, b) => (type === "range" || type === "number" ? Number(a) < Number(b) : String(a) < String(b));
+    // which sorts the same way once a time has its seconds ("09:00" is "09:00:00").
+    const full = (v) => String(v).replace(/(^|T)(\d{2}:\d{2})$/, "$1$2:00");
+    const below = (a, b) => (type === "range" || type === "number" ? Number(a) < Number(b) : full(a) < full(b));
     // A time field whose max is before its min runs past midnight (22:00 to 02:00).
     const wraps = type === "time" && has(min) && has(max) && below(max, min);
     const outside = wraps
