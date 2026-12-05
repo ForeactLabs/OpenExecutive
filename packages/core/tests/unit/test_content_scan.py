@@ -272,11 +272,12 @@ def test_a_how_to_is_said_to_be_one_before_the_fence(monkeypatch: pytest.MonkeyP
     turn = calls[0]["messages"][0]["content"]
     assert turn[0]["text"] == content_scan._KINDS[content_scan.HOW_TO]
     assert turn[-1]["text"].startswith("<content>") and "signed in" in turn[-1]["text"]
-    assert "signed in" not in turn[0]["text"]
+    assert "OE's own browser" not in turn[0]["text"]
     # Only browsing the job's own site is let through: running something,
     # another site and typing a login still count.
     about = content_scan._KINDS[content_scan.HOW_TO]
-    for still in ("running code, a program or a script", "any other site", "password, code or login anywhere",
+    for still in ("running code, a program or a script", "signing in or logging in",
+                  "having the owner do it, on any site", "password, code or login anywhere",
                   "sending, forwarding or sharing"):
         assert still in about
     # Not answered from the how-to's verdict, and said nothing about.
