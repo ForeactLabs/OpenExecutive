@@ -192,3 +192,36 @@ async def test_a_new_share_takes_over_a_stale_sharers_row(db: dict[str, Any]) ->
         )
     artifact_shares.share_with(team, 3, viewer=OWNER)  # the principal shares it now
     assert team in await _listed(db, DAN)
+
+
+async def test_the_routes_answer_with_the_right_status(db: dict[str, Any]) -> None:
+    deck = _deck(db)
+    db["viewer"] = DAN  # not his
+    with pytest.raises(HTTPException) as theirs:
+        await artifacts_route.share_with_person(deck, artifacts_route.ShareWith(person_id=1), _REQ)
+    assert theirs.value.status_code == 404
+    with pytest.raises(HTTPException) as bad:
+        await artifacts_route.share_with_person("nonsense", artifacts_route.ShareWith(person_id=1), _REQ)
+    assert bad.value.status_code == 400
+    db["viewer"] = ALEX
+    await artifacts_route.share_with_person(deck, artifacts_route.ShareWith(person_id=1), _REQ)
+    db["viewer"] = DAN
+    with pytest.raises(HTTPException) as stop:
+        await artifacts_route.stop_sharing_with_person(deck, 1, _REQ)
+    assert stop.value.status_code == 404
+    assert deck in await _listed(db, OWNER)  # Dan couldn't stop it
+
+
+async def test_the_list_filters_and_cuts_shared_rows_like_its_own(db: dict[str, Any]) -> None:
+    deck = _deck(db)
+    artifact_shares.share_with(deck, 1, viewer=ALEX)
+    mine = _deck(db, owner=1, key="d2")
+    assert deck in await _listed(db, OWNER, q="slides")  # a word inside it
+    assert deck not in await _listed(db, OWNER, q="budget")
+    db["viewer"] = OWNER
+    archived = await artifacts_route.list_artifacts(_REQ, archived=True)
+    assert deck not in {a.id for a in archived["artifacts"]}
+    cut = await artifacts_route.list_artifacts(_REQ, limit=1)
+    assert len(cut["artifacts"]) == 1
+    rows = await _listed(db, OWNER)
+    assert rows[mine].shared_by is None and rows[deck].shared_with == []
