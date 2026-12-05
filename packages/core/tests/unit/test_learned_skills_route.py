@@ -234,3 +234,35 @@ def test_a_click_after_a_page_that_isnt_a_web_page_counts_for_no_site() -> None:
     with set_turn(session_id="s1", turn_id="t2"):
         ls.note_page(None, ls.ACTED)  # nothing looked at this turn
         assert ls._pages_this_turn() == {}
+
+
+def _keep_named(chat: str, turn: str, name: str, website: Any = WEBSITE, *urls: str) -> list[int]:
+    session = SimpleNamespace(**{**vars(_session()), "session_id": chat})
+    with set_turn(session_id=chat, turn_id=turn):
+        token = current_session.set(session)
+        try:
+            result = tools._keep_skill({"name": name, "when_to_use": "When asked for it",
+                                        "steps": ["Open the page", "Get it"], "website": website})
+        finally:
+            current_session.reset(token)
+        calls = _browsed(*(urls or (START,)))
+        return ls.keep_turn_skills([*calls, (ls.KEEP_TOOL, result)], session=session, person_id=1, private=False)
+
+
+def test_the_same_job_on_the_same_site_in_another_chat_updates_its_skill() -> None:
+    [sid] = _keep_named("c1", "t1", "Download the Northwind invoice PDF")
+    again = _keep_named("c2", "t2", "Get the Northwind invoice PDF for March")
+    assert again == [sid] and len(ls.list_skills(1)) == 1
+    # Without a website part of its own, the sites it clicked on that turn count.
+    assert _keep_named("c3", "t3", "Northwind invoice PDF download", None) == [sid]
+    # Another job on that site, or the same words on another site: added.
+    other = _keep_named("c4", "t4", "Update the Northwind billing contact")
+    elsewhere = _keep_named("c5", "t5", "Download the Contoso invoice PDF",
+                            {"start": "https://billing.contoso.example/"}, "https://billing.contoso.example/")
+    assert sid not in other + elsewhere and len(ls.list_skills(1)) == 3
+
+
+def test_a_page_that_isnt_a_web_page_leaves_no_last_site_behind() -> None:
+    with set_turn(session_id="s1", turn_id="t1"):
+        ls.note_page("about:blank")
+    assert not ls._LAST_SITE and not ls._PAGES

@@ -487,6 +487,11 @@ _EVERY_JOB = frozenset({"ask", "check", "do", "find", "get", "make", "use", "run
                         "website", "look", "see", "help"})
 
 
+def _route_host(text: Any) -> str:
+    route = _route_of(text)
+    return _host(str(route["start"])) if route else ""
+
+
 def _same_job(draft: Draft, row: sqlite3.Row) -> bool:
     """Whether ``draft`` and the kept ``row`` are named for the same job:
     their names share two or more words that say which job it is, at least
@@ -501,7 +506,7 @@ def _same_job(draft: Draft, row: sqlite3.Row) -> bool:
 def save_skill(person_id: int, draft: Draft, *, session_id: str = "", private: bool = False,
                from_outside: bool = False, by: str = BY_EXECUTIVE, job: str = "",
                route: dict[str, Any] | None = None, same_chat: bool = False,
-               db_path: Path | None = None) -> int:
+               sites: frozenset[str] = frozenset(), db_path: Path | None = None) -> int:
     """Keep ``draft`` for ``person_id``: a skill under the same name is
     updated (what it replaces is kept as a change), else a new one is added.
     ``job``: the code of the job that did it (``keep_job``); an update
@@ -511,7 +516,10 @@ def save_skill(person_id: int, draft: Draft, *, session_id: str = "", private: b
     ``same_chat``: the one skill kept this turn, so under another name it
     still updates the skill kept earlier in this chat (``session_id``) when
     that is the chat's only one and is named for the same job (``_same_job``), as
-    a job done again in a chat is kept again under new words.
+    a job done again in a chat is kept again under new words. ``sites``:
+    the websites the one skill kept this turn was done on; under another
+    name it updates the one skill of theirs whose way round one of those
+    sites is kept and that is named for the same job, from any chat.
     Past ``MAX_PER_PERSON`` the least recently used go. Returns its id."""
     from openexecutive.memory.worked_out import same_subject
 
@@ -531,6 +539,12 @@ def save_skill(person_id: int, draft: Draft, *, session_id: str = "", private: b
                 (person_id, session_id)).fetchall()
             if len(mine) == 1 and _same_job(draft, mine[0]):
                 same = mine[0]
+        if same is None and sites:
+            there = [r for r in conn.execute(
+                f"SELECT * FROM {TABLE} WHERE person_id = ? AND route != ''", (person_id,))  # noqa: S608
+                if _route_host(r["route"]) in sites and _same_job(draft, r)]
+            if len(there) == 1:
+                same = there[0]
         values = (draft.name, key, draft.when, json.dumps(list(draft.steps)), json.dumps(list(draft.watch_out)),
                   draft.check)
         if same is not None:
@@ -1291,10 +1305,14 @@ def note_page(url: Any, what: str = SEEN) -> None:
         with _PAGES_LOCK:
             if not given:
                 host = _LAST_SITE.get(turn, "")
-            else:
+            elif host:
                 _LAST_SITE[turn] = host
+            else:
+                _LAST_SITE.pop(turn, None)
             if not host:
                 return
+            while len(_LAST_SITE) > _JOBS_REMEMBERED:
+                _LAST_SITE.pop(next(iter(_LAST_SITE)))
             if turn not in _PAGES:
                 while len(_PAGES) >= _JOBS_REMEMBERED:
                     gone = next(iter(_PAGES))
@@ -1332,6 +1350,14 @@ def _job_this_turn() -> str:
     return worked or ""
 
 
+def _done_on(route: dict[str, Any] | None, visited: Mapping[str, frozenset[str]]) -> frozenset[str]:
+    """The sites a skill kept this turn was done on: its own way round's,
+    else every site the browser clicked or typed on this turn."""
+    if route:
+        return frozenset({_host(str(route["start"]))})
+    return frozenset(host for host, marks in visited.items() if ACTED in marks)
+
+
 def keep_turn_skills(calls: list[tuple[str, str]] | None, *, session: Any, person_id: int | None,
                      private: bool, outside: bool = False, db_path: Path | None = None) -> list[int]:
     """Keep the skills the Executive chose this turn (its ``keep_skill``
@@ -1366,8 +1392,10 @@ def keep_turn_skills(calls: list[tuple[str, str]] | None, *, session: Any, perso
                 came_in = private or outside or raw.get("outside") is True
                 ids.append(save_skill(person_id, draft, session_id=sid, private=private,
                                       from_outside=came_in, job=job,
-                                      route=check_route(raw.get("website"), visited),
-                                      same_chat=len(kept) == 1, db_path=db_path))
+                                      route=(route := check_route(raw.get("website"), visited)),
+                                      same_chat=len(kept) == 1,
+                                      sites=_done_on(route, visited) if len(kept) == 1 else frozenset(),
+                                      db_path=db_path))
     except Exception:
         logger.warning("learned_skills: keeping skills failed", exc_info=True)
         return []
