@@ -759,6 +759,20 @@ async def test_a_wait_cancelled_as_its_slot_arrives_gives_the_slot_back() -> Non
     chat_route._background_counts.pop(owner, None)
 
 
+async def test_a_queued_turn_whose_running_ones_ended_first_still_runs() -> None:
+    """Turns that end between a turn being queued and it starting to wait
+    hand their slots to no one: the wait takes a free one at once."""
+    owner = "late-waiter"
+    chat_route._background_counts[owner] = chat_route._BACKGROUND_TURNS_PER_CALLER
+    assert not chat_route._take_background_slot(owner)
+    for _ in range(chat_route._BACKGROUND_TURNS_PER_CALLER):
+        chat_route._release_background_slot(owner)
+    await asyncio.wait_for(chat_route._wait_for_background_slot(owner), timeout=1)
+    assert chat_route._background_counts[owner] == 1
+    assert owner not in chat_route._background_waiters
+    chat_route._background_counts.pop(owner, None)
+
+
 async def test_a_slot_freed_past_the_cap_is_not_handed_on() -> None:
     """Taps run at once past the cap; as turns end, the count comes back
     down to the cap before a waiting turn gets a slot."""

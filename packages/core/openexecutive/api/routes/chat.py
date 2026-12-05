@@ -2662,6 +2662,11 @@ def _take_background_slot(owner: str, *, now: bool = False) -> bool:
 
 async def _wait_for_background_slot(owner: str) -> None:
     """Wait until a running turn of the caller's ends and hands its slot on."""
+    # The turns running may have ended between being queued and getting
+    # here (the request read the chat in between), with nobody waiting to
+    # hand a slot to: take a free one now rather than wait for no one.
+    if not _background_waiters.get(owner) and _take_background_slot(owner):
+        return
     fut: asyncio.Future[None] = asyncio.get_running_loop().create_future()
     _background_waiters.setdefault(owner, collections.deque()).append(fut)
     try:
