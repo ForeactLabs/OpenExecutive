@@ -285,6 +285,20 @@ def save_update(
         return None
 
 
+def _drop_mail_twins(conn: sqlite3.Connection, line_id: int, person_id: int) -> None:
+    """Drop the copies from their mailbox that this open line is shown in
+    place of (same page, section and words), before it changes or goes."""
+    row = conn.execute(f"SELECT page_id, section, text, private FROM {LINES} WHERE id = ? AND person_id = ?",  # noqa: S608
+                       (line_id, person_id)).fetchone()
+    if row is None or row["private"]:
+        return
+    key = title_key(str(row["text"]))
+    for twin in conn.execute(f"SELECT id, text FROM {LINES} WHERE page_id = ? AND section = ? "  # noqa: S608
+                             "AND private = 1", (int(row["page_id"]), str(row["section"]))).fetchall():
+        if title_key(str(twin["text"])) == key:
+            conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(twin["id"]),))  # noqa: S608
+
+
 def edit_line(line_id: int, *, person_id: int, text: str, db_path: Path | None = None) -> bool:
     """The person's own wording for one of their lines; it is theirs now
     (``by = person``, not from outside)."""
@@ -293,6 +307,7 @@ def edit_line(line_id: int, *, person_id: int, text: str, db_path: Path | None =
         return False
     conn = _connect(db_path)
     try:
+        _drop_mail_twins(conn, line_id, person_id)
         cur = conn.execute(
             f"UPDATE {LINES} SET text = ?, by = 'person', from_outside = 0 WHERE id = ? AND person_id = ?",  # noqa: S608
             (text, line_id, person_id),
@@ -474,16 +489,9 @@ def remove_line(line_id: int, *, person_id: int, db_path: Path | None = None) ->
     open one was shown in place of."""
     conn = _connect(db_path)
     try:
-        row = conn.execute(f"SELECT page_id, section, text FROM {LINES} WHERE id = ? AND person_id = ?",  # noqa: S608
-                           (line_id, person_id)).fetchone()
+        _drop_mail_twins(conn, line_id, person_id)
         cur = conn.execute(f"DELETE FROM {LINES} WHERE id = ? AND person_id = ?",  # noqa: S608
                            (line_id, person_id))
-        if row is not None:
-            key = title_key(str(row["text"]))
-            for twin in conn.execute(f"SELECT id, text FROM {LINES} WHERE page_id = ? AND section = ? "  # noqa: S608
-                                     "AND private = 1", (int(row["page_id"]), str(row["section"]))).fetchall():
-                if title_key(str(twin["text"])) == key:
-                    conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(twin["id"]),))  # noqa: S608
         conn.commit()
         return bool(cur.rowcount)
     finally:

@@ -856,3 +856,14 @@ def test_a_shared_part_is_dated_by_what_is_left(db: Any) -> None:
     shared = topics.shared_part(page)
     assert shared is not None and not shared["updated_at"].startswith("2026-12-05T09")
     assert shared["updated_at"] < page["updated_at"]
+
+
+def test_editing_a_line_said_openly_drops_its_old_mail_copy(db: Any) -> None:
+    flight = {"text": "Flight: BA 117", "source": topic_pass.FROM_STEP, "at": AT, "from_outside": False}
+    topics.save_update(1, title="You", kind="you", private=True, session_id="mail", known=[flight])
+    topics.save_update(1, title="You", kind="you", session_id="plain", known=[flight])
+    [page] = topics.list_pages(1)
+    assert topics.edit_line(page["known"][0]["id"], person_id=1, text="Flight: BA 119")
+    [page] = topics.list_pages(1)
+    assert [(x["text"], x["private"]) for x in page["known"]] == [("Flight: BA 119", False)]
+    assert page["private"] is False
