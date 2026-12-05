@@ -640,3 +640,11 @@ def test_rewriting_where_it_stands_takes_off_the_mail_mark(db: Any) -> None:
     assert pid is not None and topics.get_page(pid, person_id=1)["private"] is True
     assert topics.edit_page(pid, person_id=1, stands="Waiting on the landlord")
     assert topics.get_page(pid, person_id=1)["private"] is False
+
+
+def test_you_lines_never_land_on_a_page_renamed_you(db: Any) -> None:
+    pid = topics.save_update(1, title="Kitchen remodel", kind="project", stands="Quotes in")
+    assert pid is not None and topics.edit_page(pid, person_id=1, title="You")
+    assert topics.save_update(1, title="You", kind="you", known=[
+        {"text": "Home: 12 Oak Lane", "source": topic_pass.SAID, "at": "", "from_outside": False}]) is None
+    assert topics.get_page(pid, person_id=1)["known"] == []

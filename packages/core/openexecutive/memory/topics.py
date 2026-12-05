@@ -205,6 +205,10 @@ def save_update(
                 )
                 # Another look-back for them may have made it a moment ago.
                 made = _page_row(conn, person_id, title) if not cur.rowcount else None
+                if made is not None and str(made["kind"]) != kind:
+                    # The name is another kind of page's (one they renamed
+                    # "You"): nothing goes on it.
+                    return None
                 page_id = int(made["id"]) if made is not None else int(cur.lastrowid or 0)
             else:
                 page_id = int(row["id"])
