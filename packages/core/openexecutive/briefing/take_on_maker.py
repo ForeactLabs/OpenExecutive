@@ -886,9 +886,10 @@ async def run_pass(email: str, inputs: Inputs) -> int:
         # A reply that ran out of room holds no whole answer, even an empty
         # list somewhere inside it.
         if not items and (cut_off or not _answered_none(raw)):
-            # A whole reply with no list comes back the same over the same
-            # inputs; a cut-off one may not.
-            await asyncio.to_thread(_retry_later, person, inputs.hash, unparsed=not cut_off)
+            # A reply with no list (whole or cut off) tends to come back the
+            # same over the same inputs, and is paid for: it counts toward
+            # GIVE_UP. A failed call doesn't.
+            await asyncio.to_thread(_retry_later, person, inputs.hash, unparsed=True)
             logger.warning(
                 "take_on_maker: the pass got no list to read%s; it runs again later",
                 " (the reply was cut off)" if getattr(response, "stop_reason", "") == "max_tokens" else "",
@@ -929,11 +930,11 @@ def _answered_none(raw: str) -> bool:
 # never recorded as done over those inputs, so a long outage doesn't leave
 # the list empty until what it reads changes.
 RETRIES = 2
-# Past this many whole replies in a row with no list (offers that never
-# parse), the failure is taken to be the same every time: the pass counts as
-# done over its inputs, as it did before, and waits until what it reads
-# changes. Failed calls and cut-off replies never count here, so an outage
-# never gets there.
+# Past this many replies in a row with no list (offers that never parse, or
+# a reply always cut off), the failure is taken to be the same every time:
+# the pass counts as done over its inputs, as it did before, and waits until
+# what it reads changes. Failed calls never count here, so an outage never
+# gets there.
 GIVE_UP = 5
 _misses: dict[str, int] = {}
 _unparsed: dict[str, int] = {}
@@ -942,8 +943,8 @@ _unparsed: dict[str, int] = {}
 def _retry_later(person: str, input_hash: str, *, unparsed: bool = False) -> None:
     """A pass that got no answer runs again on a read after ``CHECK_AGAIN``,
     not after a day, up to ``RETRIES`` times in a row; then at the usual
-    spacing, over the same inputs too. ``unparsed``: a whole reply with no
-    list, which ``GIVE_UP`` of in a row settle. Never raises."""
+    spacing, over the same inputs too. ``unparsed``: a reply with no list,
+    which ``GIVE_UP`` of in a row settle. Never raises."""
     misses = _misses.get(person, 0) + 1
     _misses[person] = misses
     streak = _unparsed.get(person, 0) + 1 if unparsed else 0

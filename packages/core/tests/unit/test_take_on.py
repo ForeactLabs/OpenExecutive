@@ -551,10 +551,16 @@ async def _runs_again_later() -> None:
     assert maker.due(ME, _inputs())
 
 
-async def test_a_pass_that_never_gets_a_list_stops_retrying(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The same failure every time (a reply with no list) waits for the usual
-    # pass after RETRIES, instead of a call every CHECK_AGAIN.
-    _replying(monkeypatch, '[{"kind": "doc", "title": "I can draft the "Q3" plan"}]')
+@pytest.mark.parametrize(("reply", "stop"), [
+    ('[{"kind": "doc", "title": "I can draft the "Q3" plan"}]', "end_turn"),
+    ('[{"kind": "email", "title": "I can se', "max_tokens"),
+])
+async def test_a_pass_that_never_gets_a_list_stops_retrying(monkeypatch: pytest.MonkeyPatch, reply: str,
+                                                            stop: str) -> None:
+    # The same failure every time (a reply with no list, whole or always cut
+    # off) waits for the usual pass after RETRIES, instead of a call every
+    # CHECK_AGAIN, and after GIVE_UP for new inputs.
+    _replying(monkeypatch, reply, stop=stop)
     for _ in range(maker.RETRIES):
         assert await maker.run_pass(ME, _inputs()) == 0
         assert take_on.last_pass(ME) == (None, "")
@@ -580,11 +586,10 @@ async def test_a_pass_that_never_gets_a_list_stops_retrying(monkeypatch: pytest.
     assert take_on.last_pass(ME) == (None, "")
 
 
-@pytest.mark.parametrize("reply", [RuntimeError("overloaded"), '[{"kind": "email", "title": "I can se'])
-async def test_an_outage_never_settles_the_pass(monkeypatch: pytest.MonkeyPatch, reply: Any) -> None:
-    # Failed calls and cut-off replies may go another way next time, so past
-    # GIVE_UP they still run again at the usual spacing over the same inputs.
-    _replying(monkeypatch, reply, stop="max_tokens")
+async def test_an_outage_never_settles_the_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A failed call may go another way next time, so past GIVE_UP it still
+    # runs again at the usual spacing over the same inputs.
+    _replying(monkeypatch, RuntimeError("overloaded"))
     for _ in range(maker.GIVE_UP + 2):
         assert await maker.run_pass(ME, _inputs()) == 0
         assert take_on.last_pass(ME)[1] == ""
