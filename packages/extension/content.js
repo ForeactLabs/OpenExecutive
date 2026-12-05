@@ -687,7 +687,9 @@
         return { now: { ok: true, done: true } };
       }
       const arrow = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[args.key];
-      if (arrow && nativeStepper(el)) {
+      // A number box steps on Up and Down only; Left and Right move its caret.
+      const stepsHere = nativeStepper(el) && (el.getAttribute("type").toLowerCase() === "range" || args.key === "ArrowUp" || args.key === "ArrowDown");
+      if (arrow && stepsHere) {
         if (OE.sensitiveField(attrs(el))) return { now: { ok: false, error: "That's a sensitive field. Ask them to do it." } };
         if (el.disabled || el.readOnly) return { now: { ok: false, error: "That field is turned off on the page right now. Look again." } };
         // A key the page script sends never moves a plain slider or number
@@ -813,32 +815,24 @@
     if (el.disabled || el.getAttribute("aria-disabled") === "true") {
       return { now: { ok: false, error: "That field is turned off on the page right now. Look again." } };
     }
+    if (el.readOnly || el.getAttribute("aria-readonly") === "true") {
+      return { now: { ok: false, error: "That field can't be changed on the page; it only shows a value. Look for the control that sets it." } };
+    }
     if (tag === "INPUT" && NATIVE_SET.includes(type)) {
-      const value = OE.fieldValue(type, wanted, { min: el.getAttribute("min"), max: el.getAttribute("max") });
-      if (value == null) {
-        const range = el.getAttribute("min") && el.getAttribute("max") ? ` from ${el.getAttribute("min")} to ${el.getAttribute("max")}` : "";
-        return { now: { ok: false, error: `That ${type} field can't take ${JSON.stringify(OE.squeeze(wanted, 40))}. Give it a value it shows${range}.` } };
-      }
-      if (type === "range" || type === "number") {
-        // Out of its range a slider clamps to its end and a number box keeps
-        // a value the site refuses: neither is what was asked.
-        const lo = el.getAttribute("min");
-        const hi = el.getAttribute("max");
-        if ((lo !== null && lo !== "" && Number(value) < Number(lo)) || (hi !== null && hi !== "" && Number(value) > Number(hi))) {
-          return { now: { ok: false, error: `It goes from ${lo || "any"} to ${hi || "any"}; ${JSON.stringify(OE.squeeze(wanted, 40))} is outside that.` } };
-        }
-      }
+      const plan = OE.nativeSetValue(type, wanted, { min: el.getAttribute("min"), max: el.getAttribute("max") });
+      if (plan.error) return { now: { ok: false, error: plan.error } };
+      const value = plan.value;
       el.scrollIntoView({ block: "center" });
       el.focus();
       setValue(el, value);
       await settle();
-      if (type === "range" && Math.abs(Number(el.value) - Number(value)) > Number(el.getAttribute("step") || 1)) {
+      // A slider snaps to its nearest step; say where it landed.
+      if (type === "range" && !OE.landedOn(value, el.value, el.getAttribute("step"))) {
         return { now: { ok: false, error: `It reads ${JSON.stringify(el.value)}, not ${JSON.stringify(value)}. Look again.` } };
       }
       if (el.value !== value && type !== "range") {
         return { now: { ok: false, error: `It didn't take ${JSON.stringify(value)}; it reads ${JSON.stringify(el.value)}. Look again.` } };
       }
-      // A slider snaps to its nearest step; say where it landed.
       return { now: { ok: true, done: true, reads: readingOf(el) || el.value } };
     }
     if (role === "slider" || role === "spinbutton" || el.hasAttribute("aria-valuenow")) {
@@ -848,53 +842,20 @@
       const max = el.getAttribute("aria-valuemax");
       // A slider with only a number (6 to 24) given a time: its hours.
       const asNumber = el.getAttribute("aria-valuetext") ? null : OE.fieldValue("range", wanted, { min, max });
-      const target = asNumber ?? wanted;
-      let last = null;
-      let sideways = false;
-      const until = Date.now() + PRESS_MS;
-      for (let i = 0; i <= MAX_PRESSES; i += 1) {
-        const now = { number: el.getAttribute("aria-valuenow"), text: el.getAttribute("aria-valuetext") || "" };
-        const way = OE.stepToward(now, target);
-        const reads = readingOf(el);
-        if (way === 0) return { now: { ok: true, done: true, reads, presses: i } };
-        if (way == null) {
-          return { now: { ok: false, error: `It reads ${JSON.stringify(reads)}, which can't be compared with ${JSON.stringify(OE.squeeze(wanted, 40))}. Give a value like the one it reads.` } };
-        }
-        if (last != null && way !== last) {
-          // Stepped past it: the nearest it goes.
-          return { now: { ok: true, done: true, reads, presses: i, note: "It doesn't stop exactly there; this is the nearest step." } };
-        }
-        if (i === MAX_PRESSES) break;
-        if (Date.now() > until) {
-          return { now: { ok: false, error: `It reads ${JSON.stringify(reads)} after ${i} steps and stopped there for time. Set it again to go on.` } };
-        }
-        const before = `${now.number}|${now.text}`;
-        const after = () => `${el.getAttribute("aria-valuenow")}|${el.getAttribute("aria-valuetext") || ""}`;
-        // Up and Down raise and lower a slider whichever way the page's text
-        // runs (Right lowers one on a right-to-left page); a slider that
-        // takes only Right and Left gets those from its first press on.
-        const press = (key) => {
-          const opts = { key, code: key, bubbles: true, cancelable: true, composed: true };
-          el.dispatchEvent(new KeyboardEvent("keydown", opts));
-          el.dispatchEvent(new KeyboardEvent("keyup", opts));
-        };
-        press(sideways ? (way > 0 ? "ArrowRight" : "ArrowLeft") : way > 0 ? "ArrowUp" : "ArrowDown");
-        await settle();
-        if (after() === before && i === 0 && !sideways) {
-          sideways = true;
-          press(way > 0 ? "ArrowRight" : "ArrowLeft");
-          await settle();
-        }
-        if (after() === before) {
-          return { now: { ok: false, error: `It doesn't move with keys; it still reads ${JSON.stringify(reads)}. Drag or click on it instead (browser_click_at).` } };
-        }
-        const moved = Number(el.getAttribute("aria-valuenow")) - Number(now.number);
-        if (now.number != null && now.number !== "" && Number.isFinite(moved) && Math.sign(moved) === -way) {
-          return { now: { ok: false, error: `It moves the other way with keys; it reads ${JSON.stringify(readingOf(el))}. Drag or click on it instead (browser_click_at).` } };
-        }
-        last = way;
-      }
-      return { now: { ok: false, error: `It reads ${JSON.stringify(readingOf(el))} after ${MAX_PRESSES} steps. Look again.` } };
+      const keyDown = (key) => {
+        const opts = { key, code: key, bubbles: true, cancelable: true, composed: true };
+        el.dispatchEvent(new KeyboardEvent("keydown", opts));
+        el.dispatchEvent(new KeyboardEvent("keyup", opts));
+      };
+      const now = await OE.pressToward({
+        read: () => ({ number: el.getAttribute("aria-valuenow"), text: el.getAttribute("aria-valuetext") || "" }),
+        press: (way, sideways) => keyDown(sideways ? (way > 0 ? "ArrowRight" : "ArrowLeft") : way > 0 ? "ArrowUp" : "ArrowDown"),
+        settle,
+        wanted: asNumber ?? wanted,
+        maxPresses: MAX_PRESSES,
+        until: Date.now() + PRESS_MS,
+      });
+      return { now };
     }
     return {
       now: { ok: false, error: "That isn't a dropdown, slider, number, date or time field. Click it, look, then click the option." },

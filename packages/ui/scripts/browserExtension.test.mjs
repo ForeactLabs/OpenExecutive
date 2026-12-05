@@ -1767,4 +1767,101 @@ test("a custom slider is moved the right way until it reads the value", () => {
   assert.equal(OE.stepToward({ number: "1080", text: "6:00 PM" }, "5:00 PM"), -1);
   // Nothing to compare: it says so rather than guessing a way.
   assert.equal(OE.stepToward({ number: null, text: "Medium" }, "Large"), null);
+  // A number shown with a unit: its own number, the same unit.
+  assert.equal(OE.stepToward({ number: "50", text: "$50" }, "80"), 1);
+  assert.equal(OE.stepToward({ number: "50", text: "$50" }, "$40"), -1);
+  assert.equal(OE.stepToward({ number: "1000", text: "$1,000" }, "$1,000"), 0);
+  assert.equal(OE.stepToward({ number: "5", text: "Day 5" }, "December 30"), null);
+  // Across a new year, "December 30" is the one just before Jan 2, 2027.
+  assert.equal(OE.stepToward({ number: null, text: "Jan 2, 2027" }, "December 30"), -1);
+  assert.equal(OE.stepToward({ number: null, text: "December 30" }, "Jan 2, 2027"), 1);
+});
+
+test("a plain field's value is checked against its min and max", () => {
+  assert.equal(OE.nativeSetValue("range", "5:00 PM", { min: "6", max: "24" }).value, "17");
+  assert.match(OE.nativeSetValue("range", "30", { min: "6", max: "24" }).error, /from 6 to 24/);
+  assert.match(OE.nativeSetValue("number", "-1", { min: "0" }).error, /from 0 to any/);
+  assert.match(OE.nativeSetValue("date", "2027-03-01", { min: "2026-12-01", max: "2027-02-28" }).error, /outside/);
+  assert.equal(OE.nativeSetValue("date", "2027-01-15", { min: "2026-12-01", max: "2027-02-28" }).value, "2027-01-15");
+  assert.match(OE.nativeSetValue("time", "5:00 AM", { min: "06:00", max: "23:00" }).error, /outside/);
+  assert.match(OE.nativeSetValue("number", "six", {}).error, /can't take/);
+  // Snapped to a step: within one step is landed, "any" means exactly.
+  assert.equal(OE.landedOn("17", "17.5", null), true);
+  assert.equal(OE.landedOn("17", "19", "1"), false);
+  assert.equal(OE.landedOn("17.25", "17.25", "any"), true);
+  assert.equal(OE.landedOn("17.25", "17", "any"), false);
+});
+
+// A made-up slider for pressToward: `up` is what each key does to its value.
+function fakeSlider({ value, min = 0, max = 100, step = 1, keys = { ArrowUp: 1, ArrowDown: -1, ArrowRight: 1, ArrowLeft: -1 }, text = (v) => "" }) {
+  const s = { value, presses: [] };
+  s.read = () => ({ number: String(s.value), text: text(s.value) });
+  s.press = (way, sideways) => {
+    const key = sideways ? (way > 0 ? "ArrowRight" : "ArrowLeft") : way > 0 ? "ArrowUp" : "ArrowDown";
+    s.presses.push(key);
+    const by = keys[key] || 0;
+    s.value = Math.min(max, Math.max(min, s.value + by * step));
+  };
+  return s;
+}
+const noWait = async () => {};
+
+test("a custom slider is pressed until it reads the value", async () => {
+  const s = fakeSlider({ value: 6, min: 6, max: 24, step: 0.25, text: (v) => `${Math.floor(v) % 12 || 12}:${String((v % 1) * 60).padStart(2, "0")} ${v >= 12 ? "PM" : "AM"}` });
+  const r = await OE.pressToward({ read: s.read, press: s.press, settle: noWait, wanted: "5:00 PM" });
+  assert.deepEqual([r.ok, r.reads, r.presses], [true, "5:00 PM", 44]);
+  assert.ok(s.presses.every((k) => k === "ArrowUp"));
+});
+
+test("a slider that steps past the value stops at the nearest step", async () => {
+  const s = fakeSlider({ value: 0, step: 5 });
+  const r = await OE.pressToward({ read: s.read, press: s.press, settle: noWait, wanted: "12" });
+  assert.equal(r.ok, true);
+  assert.equal(r.reads, "15");
+  assert.match(r.note, /nearest step/);
+});
+
+test("a slider that takes only Right and Left gets them from its first press", async () => {
+  const s = fakeSlider({ value: 2, keys: { ArrowRight: 1, ArrowLeft: -1 } });
+  const r = await OE.pressToward({ read: s.read, press: s.press, settle: noWait, wanted: "5" });
+  assert.equal(r.ok, true);
+  assert.equal(s.value, 5);
+  assert.deepEqual(s.presses, ["ArrowUp", "ArrowRight", "ArrowRight", "ArrowRight"]);
+});
+
+test("a slider where Right lowers the value stops rather than running away", async () => {
+  // Takes no Up/Down, and Right lowers it (a right-to-left page).
+  const s = fakeSlider({ value: 2, keys: { ArrowRight: -1, ArrowLeft: 1 } });
+  const r = await OE.pressToward({ read: s.read, press: s.press, settle: noWait, wanted: "5" });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /other way/);
+  assert.equal(s.presses.length, 2);
+});
+
+test("a slider that doesn't move with keys says so", async () => {
+  const s = fakeSlider({ value: 2, keys: {} });
+  const r = await OE.pressToward({ read: s.read, press: s.press, settle: noWait, wanted: "5" });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /doesn't move with keys/);
+});
+
+test("a slider stops pressing at its time and at its most presses", async () => {
+  let t = 0;
+  const s = fakeSlider({ value: 0, max: 1000 });
+  const timed = await OE.pressToward({ read: s.read, press: s.press, settle: async () => { t += 10; }, wanted: "900", until: 50, clock: () => t });
+  assert.equal(timed.ok, false);
+  assert.match(timed.error, /for time/);
+  assert.ok(s.value < 10);
+  const s2 = fakeSlider({ value: 0, max: 1000 });
+  const capped = await OE.pressToward({ read: s2.read, press: s2.press, settle: noWait, wanted: "900", maxPresses: 20 });
+  assert.equal(capped.ok, false);
+  assert.match(capped.error, /after 20 steps/);
+  assert.equal(s2.value, 20);
+});
+
+test("a slider that can't be compared with the value isn't pressed", async () => {
+  const s = fakeSlider({ value: 1, text: () => "Medium" });
+  const r = await OE.pressToward({ read: s.read, press: s.press, settle: noWait, wanted: "Large" });
+  assert.equal(r.ok, false);
+  assert.deepEqual(s.presses, []);
 });

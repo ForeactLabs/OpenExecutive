@@ -573,19 +573,114 @@
     if (td) {
       const wd = dateParts(w, 0);
       if (!wd) return null;
-      // A year on one side only: the other's.
-      const year = (p, other, t) => (/\b\d{4}\b/.test(t) ? p[0] : other[0]);
-      const a = [year(wd, td, w), wd[1], wd[2]];
-      const b = [year(td, wd, text), td[1], td[2]];
-      return Math.sign(a[0] * 400 + a[1] * 32 + a[2] - (b[0] * 400 + b[1] * 32 + b[2]));
+      const hasYear = (t) => /\b\d{4}\b/.test(t);
+      const day = (p, y) => Date.UTC(y, p[1] - 1, p[2]);
+      // A year on one side only: the year that puts the two closest
+      // ("December 30" next to "Jan 2, 2027" is the December just before).
+      const nearest = (p, other) => {
+        const at = day(other, other[0]);
+        return [other[0] - 1, other[0], other[0] + 1].map((y) => day(p, y)).sort((x, z) => Math.abs(x - at) - Math.abs(z - at))[0];
+      };
+      if (hasYear(w) && hasYear(text)) return Math.sign(day(wd, wd[0]) - day(td, td[0]));
+      if (hasYear(text)) return Math.sign(nearest(wd, td) - day(td, td[0]));
+      if (hasYear(w)) return Math.sign(day(wd, wd[0]) - nearest(td, wd));
+      return Math.sign(day(wd, 2000) - day(td, 2000));
     }
     const nn = now.number == null || now.number === "" ? null : Number(now.number);
-    // A number it shows as words ("Medium") can't be compared.
-    if (bare != null && nn != null && Number.isFinite(nn) && (!text || /^-?\d+(\.\d+)?$/.test(text))) {
-      return Math.sign(bare - nn);
+    // A number it shows as words ("Medium") can't be compared; one it shows
+    // with a unit ("$50", "50 km") can, when that number is the slider's own.
+    const shown = text.replace(/(\d),(\d{3})/g, "$1$2").match(/-?\d+(\.\d+)?/g);
+    const sameNumber = !text || /^-?\d+(\.\d+)?$/.test(text) || (shown && shown.length === 1 && Number(shown[0]) === nn);
+    // "$60" next to "$50": the same words around one number.
+    const unit = (t) => t.replace(/(\d),(\d{3})/g, "$1$2").replace(/-?\d+(\.\d+)?/, "#").replace(/\s+/g, "").toLowerCase();
+    const wn = w.replace(/(\d),(\d{3})/g, "$1$2").match(/-?\d+(\.\d+)?/g);
+    const wantedNumber = bare ?? (wn && wn.length === 1 && text && unit(w) === unit(text) ? Number(wn[0]) : null);
+    if (wantedNumber != null && nn != null && Number.isFinite(nn) && sameNumber) {
+      return Math.sign(Number(wantedNumber) - nn);
     }
     return null;
   }
 
-  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, composedParent, composedContains, shadowOf, deepFind, deepActive, sameSite, matchSignInFields, signInStep, signInAnchor, pickSignInFields, pastSignIn, accountChooserPage, accountRow, otherAccountLabel, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, minutesOfDay, dateParts, fieldValue, stepToward, PROTOCOL };
+  /**
+   * What to put in a plain slider, number, date or time field for `wanted`:
+   * `{ value }`, or `{ error }` when it can't take it or it's outside the
+   * field's min and max.
+   */
+  function nativeSetValue(type, wanted, { min = null, max = null, year } = {}) {
+    const value = fieldValue(type, wanted, { min, max, year });
+    const asked = JSON.stringify(squeeze(wanted, 40));
+    if (value == null) {
+      const range = min && max ? ` from ${min} to ${max}` : "";
+      return { error: `That ${type} field can't take ${asked}. Give it a value it shows${range}.` };
+    }
+    const has = (v) => v !== null && v !== undefined && v !== "";
+    // Numbers compare as numbers; dates and times as their written form,
+    // which sorts the same way.
+    const below = (a, b) => (type === "range" || type === "number" ? Number(a) < Number(b) : String(a) < String(b));
+    if ((has(min) && below(value, min)) || (has(max) && below(max, value))) {
+      return { error: `It goes from ${has(min) ? min : "any"} to ${has(max) ? max : "any"}; ${asked} is outside that.` };
+    }
+    return { value };
+  }
+
+  /** Whether a slider set to `asked` landed on it, give or take one of its steps ("any": exactly). */
+  function landedOn(asked, reads, step) {
+    const s = step == null || step === "" ? 1 : Number(step);
+    const within = Number.isFinite(s) && s > 0 ? s : 1e-9;
+    return Math.abs(Number(reads) - Number(asked)) <= within;
+  }
+
+  /**
+   * Presses a custom slider toward `wanted` until it reads it. `read()` gives
+   * `{ number, text }`; `press(way, sideways)` presses once up (1) or down
+   * (-1), with Up/Down keys or, `sideways`, Right/Left; `settle()` waits for
+   * the page. Answers what the step answers: `{ ok, done, reads, presses }`,
+   * or `{ ok: false, error }`.
+   */
+  async function pressToward({ read, press, settle, wanted, maxPresses = 300, until = Infinity, clock = Date.now }) {
+    const shows = (r) => squeeze(r.text || (r.number == null ? "" : String(r.number)), 60);
+    const key = (r) => `${r.number}|${r.text || ""}`;
+    const asked = JSON.stringify(squeeze(wanted, 40));
+    let last = null;
+    let sideways = false;
+    for (let i = 0; i <= maxPresses; i += 1) {
+      const now = read();
+      const way = stepToward(now, wanted);
+      const reads = shows(now);
+      if (way === 0) return { ok: true, done: true, reads, presses: i };
+      if (way == null) {
+        return { ok: false, error: `It reads ${JSON.stringify(reads)}, which can't be compared with ${asked}. Give a value like the one it reads.` };
+      }
+      if (last != null && way !== last) {
+        // Stepped past it: the nearest it goes.
+        return { ok: true, done: true, reads, presses: i, note: "It doesn't stop exactly there; this is the nearest step." };
+      }
+      if (i === maxPresses) break;
+      if (clock() > until) {
+        return { ok: false, error: `It reads ${JSON.stringify(reads)} after ${i} steps and stopped there for time. Set it again to go on.` };
+      }
+      // Up and Down raise and lower a slider whichever way the page's text
+      // runs (Right lowers one on a right-to-left page); a slider that takes
+      // only Right and Left gets those from its first press on.
+      press(way, sideways);
+      await settle();
+      if (key(read()) === key(now) && i === 0 && !sideways) {
+        sideways = true;
+        press(way, true);
+        await settle();
+      }
+      const after = read();
+      if (key(after) === key(now)) {
+        return { ok: false, error: `It doesn't move with keys; it still reads ${JSON.stringify(reads)}. Drag or click on it instead (browser_click_at).` };
+      }
+      const moved = Number(after.number) - Number(now.number);
+      if (now.number != null && now.number !== "" && Number.isFinite(moved) && Math.sign(moved) === -way) {
+        return { ok: false, error: `It moves the other way with keys; it reads ${JSON.stringify(shows(after))}. Drag or click on it instead (browser_click_at).` };
+      }
+      last = way;
+    }
+    return { ok: false, error: `It reads ${JSON.stringify(shows(read()))} after ${maxPresses} steps. Look again.` };
+  }
+
+  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, composedParent, composedContains, shadowOf, deepFind, deepActive, sameSite, matchSignInFields, signInStep, signInAnchor, pickSignInFields, pastSignIn, accountChooserPage, accountRow, otherAccountLabel, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, minutesOfDay, dateParts, fieldValue, stepToward, nativeSetValue, landedOn, pressToward, PROTOCOL };
 })(globalThis);
