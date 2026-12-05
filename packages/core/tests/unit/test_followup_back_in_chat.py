@@ -471,8 +471,12 @@ def test_a_post_in_chat_tells_its_listeners(
     runner.on_posted_in_chat(broken)
     runner.on_posted_in_chat(listener)
     create_session("web-chat-7", "t", _iso(-timedelta(hours=1)), caller_person_id=roster.emerson.id, db_path=db)
-    result = asyncio.run(runner.post_in_chat(roster.emerson, "web-chat-7", "Storms moved up.", label="Reminder"))
-    assert result.ok
+    async def post_and_settle() -> Any:
+        result = await runner.post_in_chat(roster.emerson, "web-chat-7", "Storms moved up.", label="Reminder")
+        await asyncio.gather(*runner._chat_post_tasks)
+        return result
+
+    assert asyncio.run(post_and_settle()).ok
     assert heard == [
         runner.ChatPost(person_id=roster.emerson.id, session_id="web-chat-7", text="Storms moved up.", label="Reminder")
     ]
@@ -511,13 +515,28 @@ def test_the_chat_channel_says_it_notifies_only_where_a_deployment_does(
     assert "never make a card just to notify them" in words()
 
 
-def test_a_listener_that_hangs_never_holds_the_post(
+def test_a_slow_listener_never_holds_the_post(
     db: Path, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The post returns before a slow notifier finishes, so the follow-up is
+    marked done at once; one that hangs is given up on."""
+    finished: list[str] = []
+
+    async def slow(post: runner.ChatPost) -> None:
+        await asyncio.sleep(0.2)
+        finished.append("slow")
+
     async def hangs(post: runner.ChatPost) -> None:
         await asyncio.sleep(60)
 
-    monkeypatch.setattr(runner, "CHAT_POST_LISTENER_TIMEOUT_S", 0.05)
-    monkeypatch.setattr(runner, "_chat_post_listeners", [hangs])
+    monkeypatch.setattr(runner, "CHAT_POST_LISTENER_TIMEOUT_S", 0.5)
+    monkeypatch.setattr(runner, "_chat_post_listeners", [hangs, slow])
     create_session("web-chat-7", "t", _iso(-timedelta(hours=1)), caller_person_id=roster.emerson.id, db_path=db)
-    assert asyncio.run(runner.post_in_chat(roster.emerson, "web-chat-7", "Storms moved up.")).ok
+
+    async def post() -> None:
+        assert (await runner.post_in_chat(roster.emerson, "web-chat-7", "Storms moved up.")).ok
+        assert finished == []
+        await asyncio.gather(*runner._chat_post_tasks)
+        assert finished == ["slow"]
+
+    asyncio.run(post())

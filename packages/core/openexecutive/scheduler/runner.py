@@ -3044,9 +3044,12 @@ def on_posted_in_chat(listener: Callable[[ChatPost], Awaitable[None]]) -> None:
     _chat_post_listeners.append(listener)
 
 
-# How long one listener may take: the follow-up is marked done only once
-# they all return, so a hung notifier never holds it.
+# How long one listener may take before it is given up on.
 CHAT_POST_LISTENER_TIMEOUT_S = 30.0
+# Listeners still running, kept so a task isn't dropped. They run apart from
+# the post: the follow-up is marked done without waiting on a notifier, so
+# a restart while one runs never posts the message twice.
+_chat_post_tasks: set[asyncio.Task[None]] = set()
 
 
 async def _tell_listeners(post: ChatPost) -> None:
@@ -3055,6 +3058,14 @@ async def _tell_listeners(post: ChatPost) -> None:
             await asyncio.wait_for(listener(post), CHAT_POST_LISTENER_TIMEOUT_S)
         except Exception:
             logger.exception("scheduler: a listener failed on a message posted in a chat")
+
+
+def _start_listeners(post: ChatPost) -> None:
+    if not _chat_post_listeners:
+        return
+    task = asyncio.get_running_loop().create_task(_tell_listeners(post), name="chat-post-listeners")
+    _chat_post_tasks.add(task)
+    task.add_done_callback(_chat_post_tasks.discard)
 
 
 async def post_in_chat(person: Person, session_id: str, text: str, *, label: str = "Follow-up") -> PrincipalDelivery:
@@ -3079,7 +3090,7 @@ async def post_in_chat(person: Person, session_id: str, text: str, *, label: str
     await asyncio.to_thread(functools.partial(save_message, session_id, "assistant", text, db_path=path))
     # To the top of their chats, as any new message there is.
     await asyncio.to_thread(update_session_timestamp, session_id, path)
-    await _tell_listeners(ChatPost(person_id=person.id, session_id=session_id, text=text, label=label))
+    _start_listeners(ChatPost(person_id=person.id, session_id=session_id, text=text, label=label))
     return _sent("chat", session_id)
 
 
