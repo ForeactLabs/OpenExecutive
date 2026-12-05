@@ -481,12 +481,21 @@ def _record(conn: sqlite3.Connection, skill_id: int, person_id: int, *, by: str,
     )
 
 
+# Words nearly every skill's name or when-to-use has ("When asked to check
+# ..."), which say nothing about which job it is.
+_EVERY_JOB = frozenset({"ask", "check", "do", "find", "get", "make", "use", "run", "site", "page", "websit",
+                        "website", "look", "see", "help"})
+
+
 def _same_job(draft: Draft, row: sqlite3.Row) -> bool:
-    """Whether ``draft`` and the kept ``row`` say they are for the same job:
-    their names and when-to-use lines share two or more words."""
+    """Whether ``draft`` and the kept ``row`` are named for the same job:
+    their names share two or more words that say which job it is, at least
+    half of the shorter name's."""
     from openexecutive.memory.lessons import _stems
 
-    return len(_stems(f"{draft.name} {draft.when}") & _stems(f"{row['name']} {row['when_to_use']}")) >= 2
+    new, old = _stems(draft.name) - _EVERY_JOB, _stems(str(row["name"])) - _EVERY_JOB
+    shared = len(new & old)
+    return shared >= 2 and 2 * shared >= min(len(new), len(old))
 
 
 def save_skill(person_id: int, draft: Draft, *, session_id: str = "", private: bool = False,
@@ -501,7 +510,7 @@ def save_skill(person_id: int, draft: Draft, *, session_id: str = "", private: b
     (``check_route``); an update without one keeps the skill's.
     ``same_chat``: the one skill kept this turn, so under another name it
     still updates the skill kept earlier in this chat (``session_id``) when
-    that is the chat's only one and is for the same job (``_same_job``), as
+    that is the chat's only one and is named for the same job (``_same_job``), as
     a job done again in a chat is kept again under new words.
     Past ``MAX_PER_PERSON`` the least recently used go. Returns its id."""
     from openexecutive.memory.worked_out import same_subject

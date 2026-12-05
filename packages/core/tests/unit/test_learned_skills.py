@@ -381,10 +381,10 @@ def _keep_in_chat(chat: str = "s1", **kw: Any) -> list[int]:
 
 def test_the_same_job_kept_again_in_the_chat_under_new_words_updates_its_skill(own_turn: None) -> None:
     [sid] = _keep_in_chat()
-    again = _keep_in_chat(name="Settle the electricity bill", when_to_use="When asked to pay the power company")
+    again = _keep_in_chat(name="Pay the power company bill", when_to_use="When asked to pay the power company")
     assert again == [sid] and len(ls.list_skills(1)) == 1
     skill = ls.get_skill(sid, person_id=1)
-    assert skill is not None and skill["name"] == "Settle the electricity bill"
+    assert skill is not None and skill["name"] == "Pay the power company bill"
     assert ls.changes_for(sid, person_id=1)[0]["made"] is False  # an update, which undo takes back
     # Another job in the same chat, or the same job in another chat: added.
     other = _keep_in_chat(name="Weekly broker report", when_to_use="When asked for the broker numbers")
@@ -393,6 +393,19 @@ def test_the_same_job_kept_again_in_the_chat_under_new_words_updates_its_skill(o
     # Two skills kept in the chat: which one it was is unclear, so added.
     third = _keep_in_chat(name="Power company payment", when_to_use="When the power bill is due")
     assert third not in ([sid], other) and len(ls.list_skills(1)) == 4
+
+
+def test_another_job_in_the_chat_sharing_a_word_and_asked_is_added(own_turn: None) -> None:
+    [sid] = _keep_in_chat(chat="s3", name="Check Epcot dinner availability",
+                          when_to_use="When asked for Epcot dinner options")
+    hotel = _keep_in_chat(chat="s3", name="Check hotel availability", when_to_use="When asked to check hotel rooms")
+    assert hotel != [sid]
+    assert ls.get_skill(sid, person_id=1)["name"] == "Check Epcot dinner availability"  # type: ignore[index]
+    # The same job, reworded as in a real chat, still updates it.
+    [sid2] = _keep_in_chat(chat="s4", name="Check Epcot dinner availability on Disney's site",
+                           when_to_use="When asked for Epcot dinner options")
+    assert _keep_in_chat(chat="s4", name="Check Disney dining availability at Epcot",
+                         when_to_use="When asked to try again for dinner") == [sid2]
 
 
 def test_a_skill_kept_in_this_chat_is_offered_whatever_the_words(own_turn: None) -> None:
