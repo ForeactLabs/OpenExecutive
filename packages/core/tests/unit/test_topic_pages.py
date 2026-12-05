@@ -435,6 +435,20 @@ def test_notes_asked_for_where_they_cant_be_read_say_so(roster: SimpleNamespace)
     assert "can't be read here" in out["error"]
 
 
+def test_with_notes_off_a_private_page_is_still_read_when_asked(
+        roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.memory import history as h
+    from openexecutive.orchestrator import history_tools
+
+    h.set_person_settings(roster.principal, by="test", reply_notes=False)
+    topics.save_update(roster.principal, title="House move", kind="project", stands="Boxes packed", private=True)
+    first = _recall(_web(roster.principal), query="House move")["result"]
+    assert "Boxes packed" not in first and "notes: true" in first
+    monkeypatch.setattr(history_tools, "_keep_private", lambda session, person: True)
+    second = _recall(_web(roster.principal), query="House move", notes=True)["result"]
+    assert "Boxes packed" in second and "notes can't be read here" in second
+
+
 def test_a_renamed_you_page_stays_one_page(db: Any) -> None:
     pid = topics.save_update(1, title="You", kind="you", known=[
         {"text": "Home: 12 Oak Lane", "source": topic_pass.SAID, "at": "", "from_outside": False}])

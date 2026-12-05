@@ -246,7 +246,7 @@ async def handle_recall(tool_input: dict[str, Any]) -> str:
     reader = int(speaker.id)
     note_reader = recall_person(session)
     may_read_notes = note_reader is not None and int(note_reader.id) == reader
-    if read_notes and not may_read_notes:
+    if due and not may_read_notes:
         return _error(
             "Their notes can't be read here: keeping track of what they say is off for them, or this "
             "isn't their own chat. Don't say nothing is noted or due; the rest of memory is still there "
@@ -263,6 +263,11 @@ async def handle_recall(tool_input: dict[str, Any]) -> str:
     # Linked notes join the ones the words found, each once.
     seen = {n.id for n in notes}
     notes += [n for n in linked.get("notes", []) if n.id not in seen]
+    # Where their notes can't be read, a chat or page kept from their mailbox
+    # still can, once the turn is kept theirs; the notes themselves stay out.
+    notes_off = not may_read_notes
+    if notes_off:
+        notes = []
     chats = list(linked.get("chats", []))
     pages = list(found.get("pages") or [])
     if not query and not read_notes:
@@ -321,6 +326,9 @@ async def handle_recall(tool_input: dict[str, Any]) -> str:
             f"{held_back} of the speaker's own notes or private chats also match. Call {RECALL} again "
             "with notes: true to read them."
         )
+    if read_notes and notes_off:
+        lines.append("Their own notes can't be read here: keeping track of what they say is off for them, "
+                     "or this isn't their own chat.")
     if kept_out:
         lines.append("Their own notes and private chats were left out: this conversation couldn't be kept "
                      "private to them here.")
