@@ -47,9 +47,11 @@ def _session() -> SimpleNamespace:
                            replay=False, caller_person_id=1, session_id="s1")
 
 
-def _noted(name: str = "Total the weekly fuel") -> tuple[str, str]:
+def _noted(name: str = "Total the weekly fuel",
+           steps: tuple[str, ...] = ("Take the fuel sheet from the work folder", "Add up the litres column"),
+           ) -> tuple[str, str]:
     draft = ls.check_skill({"name": name, "when_to_use": "When asked for the weekly fuel total",
-                            "steps": ["Take the fuel sheet from the work folder", "Add up the litres column"]})
+                            "steps": list(steps)})
     assert draft is not None
     return (ls.KEEP_TOOL, json.dumps({"status": "noted", "skill": {
         "name": draft.name, "when_to_use": draft.when, "steps": list(draft.steps),
@@ -85,6 +87,25 @@ def test_no_job_without_one_this_turn_and_an_update_keeps_the_old_one() -> None:
         _keep([("read_file", "x"), (ls.JOB_TOOL, "{}"), _noted()])
     with set_turn(session_id="s1", turn_id="t3"):
         _keep([("read_file", "x"), ("search", "y"), _noted()])
+    assert ls.get_skill(sid, person_id=1)["job"] == CODE  # type: ignore[index]
+
+
+def test_new_steps_without_a_job_drop_the_old_job() -> None:
+    with set_turn(session_id="s1", turn_id="t1"):
+        ls.note_job(CODE)
+        [sid] = _keep([("read_file", "x"), (ls.JOB_TOOL, "{}"), _noted()])
+    with set_turn(session_id="s1", turn_id="t2"):
+        _keep([("read_file", "x"), ("search", "y"), _noted(steps=("Take the fuel sheet", "Add up the cost column instead"))])
+    assert ls.get_skill(sid, person_id=1)["job"] == ""  # type: ignore[index]
+
+
+def test_a_person_changing_the_steps_drops_the_job_and_undo_puts_it_back() -> None:
+    with set_turn(session_id="s1", turn_id="t1"):
+        ls.note_job(CODE)
+        [sid] = _keep([("read_file", "x"), (ls.JOB_TOOL, "{}"), _noted()])
+    edited = ls.edit_skill(sid, person_id=1, changes={"steps": ["Take the fuel sheet", "Add up the cost column"]})
+    assert edited is not None and edited["job"] == ""
+    ls.undo_last_change(sid, person_id=1)
     assert ls.get_skill(sid, person_id=1)["job"] == CODE  # type: ignore[index]
 
 

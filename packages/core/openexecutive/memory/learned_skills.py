@@ -364,7 +364,8 @@ def save_skill(person_id: int, draft: Draft, *, session_id: str = "", private: b
     """Keep ``draft`` for ``person_id``: a skill under the same name is
     updated (what it replaces is kept as a change), else a new one is added.
     ``job``: the code of the job that did it (``keep_job``); an update
-    without one keeps the skill's.
+    without one keeps the skill's only while the steps and check are
+    unchanged.
     Past ``MAX_PER_PERSON`` the least recently used go. Returns its id."""
     from openexecutive.memory.worked_out import same_subject
 
@@ -382,15 +383,20 @@ def save_skill(person_id: int, draft: Draft, *, session_id: str = "", private: b
                   draft.check)
         if same is not None:
             skill_id = int(same["id"])
+            # The old job stays only while the steps it did are unchanged:
+            # new steps with no job of their own may be different work.
+            new_steps = (json.loads(same["steps"]) != list(draft.steps)
+                         or str(same["check_text"]) != draft.check)
             conn.execute(
                 f"UPDATE {TABLE} SET name = ?, name_key = ?, when_to_use = ?, steps = ?, watch_out = ?, "  # noqa: S608
                 "check_text = ?, private = MAX(private, ?), from_outside = MAX(from_outside, ?), updated_at = ?, "
                 # New steps start a new count, and a set-aside skill comes back
                 # with them. Outside text never keeps a job.
                 "fine_after = 0, miss_after = 0, retired_at = NULL, "
-                "job = CASE WHEN ? OR from_outside THEN '' WHEN ? != '' THEN ? ELSE job END WHERE id = ?",
+                "job = CASE WHEN ? OR from_outside THEN '' WHEN ? != '' THEN ? WHEN ? THEN '' ELSE job END "
+                "WHERE id = ?",
                 (*values, 1 if private else 0, 1 if from_outside else 0, now, 1 if from_outside else 0,
-                 job, job, skill_id),
+                 job, job, 1 if new_steps else 0, skill_id),
             )
             _record(conn, skill_id, person_id, by=by, note=draft.note or "Updated the steps.",
                     before=_snapshot(same), session_id=session_id)
@@ -536,6 +542,9 @@ def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any], expect
             draft = _edited(row, changes)
             only_job = 1 if changes.get("drop_job") is True and not (
                 changes.keys() & {"name", "when_to_use", "steps", "watch_out", "check"}) else 0
+            # New steps or check may be different work, so the old job goes.
+            drop = 1 if changes.get("drop_job") is True or (
+                json.loads(row["steps"]) != list(draft.steps) or str(row["check_text"]) != draft.check) else 0
             if _key(draft.name) != _key(str(row["name"])):
                 try:
                     _name_free(conn, skill_id, person_id, draft.name)
@@ -549,12 +558,13 @@ def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any], expect
                 "check_text = ?, updated_at = ?, fine_after = CASE WHEN ? THEN fine_after ELSE 0 END, "
                 "miss_after = CASE WHEN ? THEN miss_after ELSE 0 END, "
                 "retired_at = CASE WHEN ? THEN retired_at ELSE NULL END, "
-                # ``drop_job``: they took the job that worked off it.
+                # ``drop_job``: they took the job that worked off it; new
+                # steps or check drop it too.
                 "job = CASE WHEN ? THEN '' ELSE job END WHERE id = ? AND person_id = ?",
                 (draft.name, _key(draft.name), draft.when, json.dumps(list(draft.steps)),
                  json.dumps(list(draft.watch_out)), draft.check, _now().isoformat(),
                  only_job, only_job, only_job,
-                 1 if changes.get("drop_job") is True else 0, int(skill_id), int(person_id)),
+                 drop, int(skill_id), int(person_id)),
             )
             _record(conn, int(skill_id), int(person_id), by=BY_PERSON, note=draft.note, before=_snapshot(row))
         except BaseException:
