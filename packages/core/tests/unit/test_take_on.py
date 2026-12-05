@@ -532,6 +532,15 @@ def _replying(monkeypatch: pytest.MonkeyPatch, reply: str | Exception, stop: str
 async def test_a_pass_that_got_no_list_runs_again_later(monkeypatch: pytest.MonkeyPatch, reply: Any) -> None:
     # Test lab 12-05: one failed pass left a teammate's list empty for hours.
     _replying(monkeypatch, reply, stop="max_tokens")
+    await _runs_again_later()
+
+
+async def test_a_whole_reply_with_a_broken_offer_runs_again_later(monkeypatch: pytest.MonkeyPatch) -> None:
+    _replying(monkeypatch, '[{"kind": "doc", "title": "I can draft the "Q3" plan", "preview": []}]')
+    await _runs_again_later()
+
+
+async def _runs_again_later() -> None:
     assert await maker.run_pass(ME, _inputs()) == 0
     assert take_on.last_pass(ME) == (None, "")
     # Not straight away: after CHECK_AGAIN.

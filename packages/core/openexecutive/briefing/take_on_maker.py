@@ -914,8 +914,10 @@ async def run_pass(email: str, inputs: Inputs) -> int:
 def _answered_none(raw: str) -> bool:
     """Whether the reply is the model saying there is nothing to offer (an
     empty array, with or without words around it), as against a reply with
-    no list in it at all: nothing came back, or it was cut off mid-list."""
-    return re.search(r"\[\s*\]", raw) is not None
+    no list in it at all: nothing came back, it was cut off mid-list, or an
+    offer in it didn't parse (an empty ``"preview": []`` inside a broken
+    offer is not an answer: a reply with any object in it never is)."""
+    return "{" not in raw and re.search(r"\[\s*\]", raw) is not None
 
 
 # Passes in a row that got no answer, per person: past ``RETRIES`` the
