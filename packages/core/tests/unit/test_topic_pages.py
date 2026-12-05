@@ -502,3 +502,20 @@ def test_the_cap_never_trims_a_line_the_person_wrote(db: Any) -> None:
          "from_outside": False} for i in range(topics.MAX_KNOWN + 5)])
     known = [x["text"] for x in topics.get_page(pid, person_id=1)["known"]]
     assert "Budget: $350" in known
+
+
+def test_deleting_a_chat_drops_what_its_look_back_kept(db: Any) -> None:
+    from openexecutive.memory import chat_review
+
+    kept = topics.save_update(1, title="You", kind="you", session_id="gone", known=[
+        {"text": "Home: 12 Oak Lane", "source": topic_pass.SAID, "at": "", "from_outside": False}])
+    other = topics.save_update(1, title="Cabin trip", kind="errand", stands="Booked", session_id="gone")
+    mine = topics.save_update(1, title="Launch", kind="project", stands="Planning", session_id="stays", known=[
+        {"text": "Date: Jan 9", "source": topic_pass.SAID, "at": "", "from_outside": False}])
+    topics.save_update(1, title="Launch", kind="project", session_id="gone", known=[
+        {"text": "Venue: Hall B", "source": topic_pass.SAID, "at": "", "from_outside": False}])
+    chat_review.forget_session("gone")
+    pages = {p["id"]: p for p in topics.list_pages(1)}
+    assert kept not in pages and other not in pages
+    assert mine is not None and [x["text"] for x in pages[mine]["known"]] == ["Date: Jan 9"]
+    assert pages[mine]["stands"] == "Planning"

@@ -94,6 +94,7 @@ def _make_tables(conn: sqlite3.Connection) -> None:
         "  stands TEXT NOT NULL DEFAULT '',"
         "  stands_private INTEGER NOT NULL DEFAULT 0,"
         "  stands_outside INTEGER NOT NULL DEFAULT 0,"
+        "  stands_session TEXT NOT NULL DEFAULT '',"
         "  title_outside INTEGER NOT NULL DEFAULT 0,"
         "  private INTEGER NOT NULL DEFAULT 0,"
         "  created_at TEXT NOT NULL,"
@@ -199,8 +200,9 @@ def save_update(
             changed = False
             if stands is not None and _clean(stands, STANDS_MAX):
                 conn.execute(
-                    f"UPDATE {PAGES} SET stands = ?, stands_private = ?, stands_outside = ? WHERE id = ?",  # noqa: S608
-                    (_clean(stands, STANDS_MAX), 1 if private else 0, 1 if outside else 0, page_id),
+                    f"UPDATE {PAGES} SET stands = ?, stands_private = ?, stands_outside = ?, stands_session = ? "  # noqa: S608
+                    "WHERE id = ?",
+                    (_clean(stands, STANDS_MAX), 1 if private else 0, 1 if outside else 0, str(session_id), page_id),
                 )
                 changed = True
             have = {(str(r["section"]), title_key(str(r["text"])))
@@ -273,6 +275,29 @@ def edit_line(line_id: int, *, person_id: int, text: str, db_path: Path | None =
         conn.close()
 
 
+def forget_session(session_id: str, *, db_path: Path | None = None) -> None:
+    """Drop what the look-back kept from one chat when it is deleted: its
+    lines (not ones the person rewrote, which are theirs), where it stands
+    when that chat set it last, and a page left with nothing on it."""
+    if not session_id:
+        return
+    try:
+        conn = _connect(db_path)
+    except sqlite3.Error:
+        return
+    try:
+        conn.execute(f"DELETE FROM {LINES} WHERE session_id = ? AND by != 'person'",  # noqa: S608
+                     (str(session_id),))
+        conn.execute(f"UPDATE {PAGES} SET stands = '', stands_outside = 0, stands_private = 0, "  # noqa: S608
+                     "stands_session = '' WHERE stands_session = ?", (str(session_id),))
+        conn.execute(f"DELETE FROM {PAGES} WHERE stands = '' AND id NOT IN (SELECT page_id FROM {LINES})")  # noqa: S608
+        conn.commit()
+    except sqlite3.OperationalError:
+        return
+    finally:
+        conn.close()
+
+
 def edit_page(page_id: int, *, person_id: int, title: str | None = None, stands: str | None = None,
               db_path: Path | None = None) -> bool:
     """Rename a page or set where it stands, in the person's own words."""
@@ -292,8 +317,10 @@ def edit_page(page_id: int, *, person_id: int, title: str | None = None, stands:
         title_outside = int(row["title_outside"]) if title is None else 0
         conn.execute(
             f"UPDATE {PAGES} SET title = ?, title_key = ?, stands = ?, stands_outside = ?, title_outside = ?, "  # noqa: S608
+            "stands_session = CASE WHEN ? THEN '' ELSE stands_session END, "
             "updated_at = ? WHERE id = ?",
-            (new_title, title_key(new_title), new_stands, outside, title_outside, _now().isoformat(), page_id),
+            (new_title, title_key(new_title), new_stands, outside, title_outside, stands is not None,
+             _now().isoformat(), page_id),
         )
         conn.commit()
         return True

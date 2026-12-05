@@ -426,7 +426,8 @@ def mail_private_turns(turns: list[sqlite3.Row], *, db_path: Path | None = None)
 
 def forget_session(session_id: str, *, db_path: Path | None = None) -> None:
     """Drop everything kept from one chat (``session_store.delete_session``
-    calls this): the turns, their grades and the misses. The weekly counts
+    calls this): the turns, their grades, the misses and the topic-page
+    lines it wrote. The weekly counts
     stay, since they carry no words. A DB without the table is a no-op."""
     from openexecutive.memory import knowledge_gaps
     from openexecutive.memory.episodic import _resolve_db_path
@@ -435,6 +436,10 @@ def forget_session(session_id: str, *, db_path: Path | None = None) -> None:
         return
     # Its questions go first, on their own tables, whatever happens to the turns.
     knowledge_gaps.forget_session(session_id, db_path=db_path)
+    # What the topic pages kept from it goes too.
+    from openexecutive.memory import topics
+
+    topics.forget_session(session_id, db_path=db_path)
     try:
         conn = _connect(db_path)
     except sqlite3.Error:
