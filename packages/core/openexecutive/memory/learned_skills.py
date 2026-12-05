@@ -480,12 +480,6 @@ def _record(conn: sqlite3.Connection, skill_id: int, person_id: int, *, by: str,
     )
 
 
-# Words nearly every skill's name or when-to-use has ("When asked to check
-# ..."), which say nothing about which job it is.
-_EVERY_JOB = frozenset({"ask", "check", "do", "find", "get", "make", "use", "run", "site", "page", "websit",
-                        "website", "look", "see", "help"})
-
-
 def _kept_in_chat(conn: sqlite3.Connection, person_id: int, chat: str) -> list[int]:
     """Ids of ``person_id``'s skills this chat added or updated (each keep
     records its chat on the change), newest first."""
@@ -514,21 +508,29 @@ def _route_host(text: Any) -> str:
     return _host(str(route["start"])) if route else ""
 
 
-def _job_words(name: str) -> set[str]:
-    from openexecutive.memory.lessons import _stems
+# Words that say nothing about which job a name is for.
+_NOT_THE_JOB = frozenset({"a", "an", "the", "on", "at", "in", "of", "for", "to", "from", "with", "my", "our",
+                          "their", "his", "her", "and", "site", "website", "page", "online"})
 
-    return {re.sub(r"[^0-9a-z]", "", w.casefold()) for w in _stems(name)} - {""} - _EVERY_JOB
+
+def _job_words(name: str) -> frozenset[str]:
+    """The words of a skill's name that say which job it is, each without a
+    plural or possessive ending."""
+    words = (w.removesuffix("'s").removesuffix("s") if len(w) > 3 else w
+             for w in re.findall(r"[0-9a-z']+", name.casefold()))
+    return frozenset(w.strip("'") for w in words) - _NOT_THE_JOB - {""}
 
 
 def _same_job(draft: Draft, row: sqlite3.Row) -> bool:
     """Whether ``draft`` and the kept ``row`` are named for the same job:
-    their names share two or more words that say which job it is, and every
-    such word of one name is in the other (the other may add its own, such
-    as a place). So a word that tells two jobs apart (invoice or statement,
-    payroll or payment) keeps them apart; a job only reworded keeps its name
-    when the Executive follows the skill offered (``build_skills_block``)."""
-    new, old = _job_words(draft.name), _job_words(str(row["name"]))
-    return len(new & old) >= 2 and (new <= old or old <= new)
+    the same words that say which job it is, in any order ("Check Epcot
+    dinner availability on Disney's site" and "Check Disney's Epcot dinner
+    availability"). Any other word, an added action included (pay, cancel),
+    may be another job, so it keeps them apart; a job only reworded keeps
+    its name when the Executive follows the skill offered
+    (``build_skills_block``)."""
+    new = _job_words(draft.name)
+    return len(new) >= 2 and new == _job_words(str(row["name"]))
 
 
 def save_skill(person_id: int, draft: Draft, *, session_id: str = "", private: bool = False,

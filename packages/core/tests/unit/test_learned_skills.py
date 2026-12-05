@@ -381,10 +381,10 @@ def _keep_in_chat(chat: str = "s1", **kw: Any) -> list[int]:
 
 def test_the_same_job_kept_again_in_the_chat_under_new_words_updates_its_skill(own_turn: None) -> None:
     [sid] = _keep_in_chat()
-    again = _keep_in_chat(name="Pay the power company bill", when_to_use="When asked to pay the power company")
+    again = _keep_in_chat(name="Pay the power bill on the site", when_to_use="When asked to pay the power company")
     assert again == [sid] and len(ls.list_skills(1)) == 1
     skill = ls.get_skill(sid, person_id=1)
-    assert skill is not None and skill["name"] == "Pay the power company bill"
+    assert skill is not None and skill["name"] == "Pay the power bill on the site"
     assert ls.changes_for(sid, person_id=1)[0]["made"] is False  # an update, which undo takes back
     # Another job in the same chat, or the same job in another chat: added.
     other = _keep_in_chat(name="Weekly broker report", when_to_use="When asked for the broker numbers")
@@ -400,7 +400,7 @@ def test_a_skill_updated_in_a_chat_counts_as_kept_there(own_turn: None) -> None:
     assert _keep_in_chat(chat="b") == [sid]  # same name: updated from chat b
     assert f"(id {sid})" in ls.build_skills_block(1, "Try this again, it failed", session=_session(session_id="b"))
     # Kept again there under new words: still that skill.
-    assert _keep_in_chat(chat="b", name="Pay the power company bill") == [sid]
+    assert _keep_in_chat(chat="b", name="Pay the power bill on the site") == [sid]
     assert len(ls.list_skills(1)) == 1
 
 
@@ -417,11 +417,14 @@ def test_another_job_in_the_chat_sharing_a_word_and_asked_is_added(own_turn: Non
     # The same job, reworded as in a real chat, still updates it.
     [sid2] = _keep_in_chat(chat="s4", name="Reserve a Hollywood Studios table on Disney's site",
                            when_to_use="When asked for a Hollywood Studios table")
-    assert _keep_in_chat(chat="s4", name="Reserve a Hollywood Studios table",
+    assert _keep_in_chat(chat="s4", name="Reserve Disney's Hollywood Studios table",
                          when_to_use="When asked to try again for six") == [sid2]
     # Words that differ but start alike are still other jobs.
     [pay] = _keep_in_chat(chat="s5", name="Download Northwind payment report", when_to_use="When asked")
     assert _keep_in_chat(chat="s5", name="Download Northwind payroll report", when_to_use="When asked") != [pay]
+    # An added action is another job too (cancel, not book).
+    [book] = _keep_in_chat(chat="s6", name="Book an Epcot dinner table", when_to_use="When asked")
+    assert _keep_in_chat(chat="s6", name="Cancel the Epcot dinner table booking", when_to_use="When asked") != [book]
 
 
 def test_a_skill_kept_in_this_chat_is_offered_whatever_the_words(own_turn: None) -> None:
