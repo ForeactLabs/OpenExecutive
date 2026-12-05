@@ -340,7 +340,7 @@ test("a button the site drew again since the look is found again when it was the
   assert.equal(OE.sameAgain({ key: "k", of: null, url: here }, 1, here), -1);
   assert.equal(OE.sameAgain(undefined, 1, here), -1);
   const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
-  const lookup = content.slice(content.indexOf("function element(ref)"), content.indexOf("const GONE"));
+  const lookup = content.slice(content.indexOf("function element(ref, use = true)"), content.indexOf("const GONE"));
   assert.ok(lookup.includes("if (el && el.isConnected) return el;"), "the element numbered, while it is on the page");
   assert.ok(lookup.includes("visible(x) && keyOf(x) === was.key"), "else one that is the same, on screen");
   assert.ok(lookup.includes("OE.sameAgain(was, same.length, location.href)"), "on the page it is on now");
@@ -349,6 +349,11 @@ test("a button the site drew again since the look is found again when it was the
     lookup.indexOf("keys.delete(Number(ref));") > -1 &&
       lookup.indexOf("keys.delete(Number(ref));") < lookup.indexOf("if (el && el.isConnected) return el;"),
     "a number is found again only on its first step after the look, so a retry never clicks a redrawn button twice",
+  );
+  assert.ok(content.includes("if (use) keys.delete(Number(ref));"), "only a step uses up the finding-again");
+  assert.ok(
+    content.includes("const target = targetOf(msg.action, msg.args || {}, false);"),
+    "naming a held step for its card leaves it for the step after the OK",
   );
   assert.ok(content.includes("if (!labelOf(el).trim()) return null;"), "an element with no name is never found again");
   assert.ok(content.includes("if (key) shown.push([n, key]);"), "the look keeps no key for one with no name");
@@ -1354,7 +1359,7 @@ test("texts: the Send-to choice must show the same number, not one containing it
 
 test("a click at a point reaches the control inside a page's components", () => {
   const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
-  const fn = content.slice(content.indexOf("function elementAt"), content.indexOf("function element(ref)"));
+  const fn = content.slice(content.indexOf("function elementAt"), content.indexOf("function element(ref, use = true)"));
   const button = { tagName: "BUTTON" };
   const inner = { tagName: "DIV", shadowRoot: { elementFromPoint: () => button } };
   const host = { tagName: "WDPR-DATE-PICKER", shadowRoot: { elementFromPoint: () => inner } };

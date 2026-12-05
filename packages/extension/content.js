@@ -501,10 +501,12 @@
 
   // What a step acts on: the focused element for a key, the element at a
   // point of the screenshot for click_at, else the one with that number.
-  function targetOf(action, args) {
+  // Naming a held step for its card (`use` false) leaves the number's one
+  // finding-again for the step itself.
+  function targetOf(action, args, use = true) {
     if (action === "key") return OE.deepActive(document);
     if (action === "click_at") return elementAt(args.cx, args.cy);
-    return element(args.ref);
+    return element(args.ref, use);
   }
 
   // The viewport's size and scroll, in CSS pixels.
@@ -542,10 +544,10 @@
   // less sure is gone, never a guess. A number is used to find one again
   // only on its first step after the look: once a step has acted on it, a
   // retry on a redrawn page (a second "Place order") is gone until a new look.
-  function element(ref) {
+  function element(ref, use = true) {
     const el = refs.get(Number(ref));
     const was = keys.get(Number(ref));
-    keys.delete(Number(ref));
+    if (use) keys.delete(Number(ref));
     if (el && el.isConnected) return el;
     if (!was) return null;
     const same = Array.from(document.querySelectorAll(INTERACTIVE)).filter((x) => visible(x) && keyOf(x) === was.key);
@@ -1236,7 +1238,7 @@
     if (msg.type === "name") {
       // Only the background asks: what a held step would act on, by name.
       if (_sender.id !== chrome.runtime.id || _sender.tab) return false;
-      const target = targetOf(msg.action, msg.args || {});
+      const target = targetOf(msg.action, msg.args || {}, false);
       // The cursor is in an embedded frame: the background names it there.
       if (TOP && msg.action === "key" && target && (target.tagName === "IFRAME" || target.tagName === "FRAME")) {
         reply({ element: null, in_frame: true, frame_src: String(target.src || "") });
