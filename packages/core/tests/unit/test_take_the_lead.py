@@ -116,16 +116,15 @@ def test_the_same_rule_twice_is_one_rule() -> None:
     # Test lab 12-05: asked again for a domain someone already had a rule on,
     # it added a copy and said "Added a rule"; the copy changed nothing.
     first = ttl.add_rule(ttl.SCOPE_COMPANY, "domain", "harborline.example", created_by="t")
-    assert ttl.same_rule_ids(ttl.SCOPE_COMPANY, "domain", "Harborline.example") == {first.id}
     again = ttl.add_rule(ttl.SCOPE_COMPANY, "domain", "Harborline.example", created_by="u")
     assert again.id == first.id
     assert first.created and not again.created
-    # Folded beyond ASCII, as same_rule_ids does.
+    # Folded beyond ASCII (SQLite's lower() isn't).
     cafe = ttl.add_rule(ttl.SCOPE_COMPANY, "words", "Café", created_by="t")
     assert ttl.add_rule(ttl.SCOPE_COMPANY, "words", "CAFÉ", created_by="t").id == cafe.id
     assert len(ttl.list_rules([ttl.SCOPE_COMPANY])) == 2
     # A Goes rule on the same thing is a different rule.
-    assert not ttl.same_rule_ids(ttl.SCOPE_COMPANY, "domain", "harborline.example", effect=ttl.EFFECT_GO)
+    assert ttl.add_rule(ttl.SCOPE_COMPANY, "domain", "harborline.example", created_by="t", effect=ttl.EFFECT_GO).created
 
 
 # ── the gate ──────────────────────────────────────────────────────────────────

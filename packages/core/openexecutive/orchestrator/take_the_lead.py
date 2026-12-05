@@ -655,20 +655,6 @@ def _same_value(stored: str, text: str) -> bool:
     return str(stored).casefold() == text.casefold()
 
 
-def same_rule_ids(
-    scope: str, kind: str, value: str, *, effect: str = EFFECT_WAIT, db_path: Path | None = None,
-) -> set[int]:
-    """The ids of ``scope``'s rules that are this rule (``add_rule`` keeps one)."""
-    try:
-        text = clean_rule(kind, value)
-    except RuleError:
-        return set()
-    return {
-        r.id for r in list_rules([scope], db_path=db_path)
-        if r.kind == kind and r.effect == effect and _same_value(r.value, text)
-    }
-
-
 def add_rule(
     scope: str, kind: str, value: str, *, created_by: str, effect: str = EFFECT_WAIT, db_path: Path | None = None,
 ) -> Rule:
