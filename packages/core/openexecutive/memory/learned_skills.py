@@ -152,7 +152,14 @@ _PICKER_VALUE = re.compile(
     re.IGNORECASE,
 )
 # A time left at the end with no " to " ("Set Time 5:00 PM"): never part of a name.
-_PICKER_TIME_END = re.compile(r"\s+\d{1,2}(?::\d{2}\s*(?:am|pm)?|\s*(?:am|pm))$", re.IGNORECASE)
+_PICKER_TIME_END = re.compile(
+    r"(?:\s+\d{1,2}(?::\d{2}\s*(?:am|pm)?|\s*(?:am|pm))"
+    # ... or a date ("Dec 9", "December 9th") or an amount ("$50") with no " to ".
+    r"|\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?"
+    r"|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?(?:\s+\d{1,2}(?:st|nd|rd|th)?)?(?:,?\s+\d{2,4})?"
+    r"|\s+[$€£¥]\s?\d[\d,.]*)$",
+    re.IGNORECASE,
+)
 _PICKER_NUMBER_END = re.compile(r"(?:\s+\d[\d:.,]*(?:\s*(?:am|pm))?)+$", re.IGNORECASE)
 _CLICK_MAX = 60
 _ADDRESS_MAX = 300
@@ -441,9 +448,16 @@ def check_route(raw: Any, visited: Mapping[str, frozenset[str] | set[str]]) -> d
             # A picker step is kept by its name; its value is each request's own.
             name = label[: -len(PICKER_MARK)]
             cut = _PICKER_VALUE.sub("", name)
-            # "Set Ages 2 to 5": a range's first number goes too, but only
-            # with a cut value ("Set Room 2" is that picker's own name).
-            name = _PICKER_NUMBER_END.sub("", cut) if cut != name else _PICKER_TIME_END.sub("", name)
+            # "Set Ages 2 to 5": a range of bare numbers loses its first one
+            # too; "Set Floor 3 to 5 PM" keeps "Floor 3", and "Set Room 2" is
+            # that picker's own name.
+            rest = name[len(cut):]
+            if cut == name:
+                name = _PICKER_TIME_END.sub("", name)
+            elif re.match(r"\s+to\s+\d[\d.,]*\s*$", rest):
+                name = _PICKER_NUMBER_END.sub("", cut)
+            else:
+                name = cut
             label = name + PICKER_MARK
         if 1 <= len(label) <= _CLICK_MAX and not _SECRET.search(_NOT_SECRET.sub(" ", label)) \
                 and not re.search(r"\d{4,}", label):
