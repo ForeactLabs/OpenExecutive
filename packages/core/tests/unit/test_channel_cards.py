@@ -720,3 +720,12 @@ def test_the_training_line_never_changes_whether_a_long_card_shows(
     assert "on my own from now on" in with_line
     monkeypatch.setattr(ttl, "room_for", lambda key: False)
     assert channel_cards.shows(get_decision_instance(card), shown)
+
+
+def test_the_training_line_always_fits_what_a_chat_app_shows() -> None:
+    # Added after the CARD_MAX cut, the line (with its blank line) still
+    # fits under Discord's limit, however long the kind's name.
+    from openexecutive.integrations import discord_bot
+
+    longest = f"{channel_cards.LEARNS} {'x' * channel_cards.LEARNS_LABEL_MAX}."
+    assert channel_cards.CARD_MAX + 2 + len(longest) <= discord_bot._MAX_CARD_TEXT

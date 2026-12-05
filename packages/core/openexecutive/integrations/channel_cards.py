@@ -415,7 +415,10 @@ def _learns_text(instance: Any, payload: dict[str, Any]) -> str | None:
         principal = find_principal_person()
         if principal is None or principal.id != instance.approver_person_id:
             return None
-        return f"{LEARNS} {str(grant.get('label') or 'this')[:200]}."
+        label = str(grant.get("label") or "this")
+        if len(label) > LEARNS_LABEL_MAX:
+            label = label[: LEARNS_LABEL_MAX - 1].rstrip() + "…"
+        return f"{LEARNS} {label}."
     except Exception:
         return None
 
@@ -430,6 +433,9 @@ def _payload_of(instance: Any) -> dict[str, Any]:
 
 # How an Executive In training card's last line opens (``_learns_line``).
 LEARNS = "Approving lets me do this on my own from now on:"
+# The line goes on after the CARD_MAX cut, so it is kept short enough that a
+# card never runs past what the chat apps show (Discord: 1900 characters).
+LEARNS_LABEL_MAX = 45
 
 
 # A button's label is cut to this (Slack's limit for a button's text).
