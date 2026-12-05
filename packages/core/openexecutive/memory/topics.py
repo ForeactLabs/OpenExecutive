@@ -200,7 +200,7 @@ def save_update(
                     f"INSERT INTO {PAGES} (person_id, title, title_key, kind, private, title_outside, "  # noqa: S608
                     "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
                     "ON CONFLICT(person_id, title_key) DO NOTHING",
-                    (person_id, title, title_key(title), kind, 1 if private else 0,
+                    (person_id, title, title_key(title), kind, 1 if private and kind != "you" else 0,
                      1 if outside and kind != "you" else 0, when, when),
                 )
                 # Another look-back for them may have made it a moment ago.
@@ -254,8 +254,6 @@ def save_update(
                 )
             if changed:
                 conn.execute(f"UPDATE {PAGES} SET updated_at = ? WHERE id = ?", (when, page_id))  # noqa: S608
-            if private:
-                conn.execute(f"UPDATE {PAGES} SET private = 1 WHERE id = ?", (page_id,))  # noqa: S608
             conn.commit()
             return page_id
         finally:
@@ -479,7 +477,11 @@ def _page_out(row: sqlite3.Row, lines: list[sqlite3.Row], now: datetime) -> dict
         "stands": str(row["stands"]), "stands_private": bool(row["stands_private"]),
         "stands_outside": bool(row["stands_outside"]),
         "title_outside": bool(row["title_outside"]),
-        "private": bool(row["private"]) or any(x["private"] for x in out),
+        # Private while something from their mailbox is on it: a line, where
+        # it stands, or its name (a page a mail chat started). Once those go,
+        # so does the mark.
+        "private": bool(row["private"]) or (bool(row["stands_private"]) and bool(str(row["stands"])))
+        or any(x["private"] for x in out),
         "created_at": str(row["created_at"]), "updated_at": str(row["updated_at"]),
         "known": [x for x in out if x["section"] == "known"],
         "done": [x for x in out if x["section"] == "done"],

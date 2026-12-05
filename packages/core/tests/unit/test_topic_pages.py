@@ -616,3 +616,13 @@ def test_a_line_is_dropped_as_the_look_back_saw_it(db: Any) -> None:
         drop_known=["- Home: 12 Oak Lane (You said it in a chat, 2026-12-01)"])
     assert pid is not None
     assert [x["text"] for x in topics.get_page(pid, person_id=1)["known"]] == ["Home: 4 Elm Street"]
+
+
+def test_a_page_stops_being_private_once_its_mail_lines_go(db: Any) -> None:
+    pid = topics.save_update(1, title="You", kind="you", session_id="mail-chat", private=True, known=[
+        {"text": "Dentist: Dr. Reyes", "source": topic_pass.SAID, "at": "", "from_outside": False}])
+    topics.save_update(1, title="You", kind="you", session_id="plain-chat", known=[
+        {"text": "Home: 12 Oak Lane", "source": topic_pass.SAID, "at": "", "from_outside": False}])
+    assert pid is not None and topics.get_page(pid, person_id=1)["private"] is True
+    topics.forget_session("mail-chat")
+    assert topics.get_page(pid, person_id=1)["private"] is False
