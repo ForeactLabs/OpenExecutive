@@ -898,3 +898,16 @@ def test_a_line_the_person_wrote_is_never_trimmed_as_a_hidden_copy(db: Any, monk
         assert conn.execute(f"SELECT count(*) FROM {topics.LINES} WHERE by = 'person'").fetchone()[0] == 1
     finally:
         conn.close()
+
+
+def test_a_hand_edit_dates_the_shared_part(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", session_id="a", known=[
+        {"text": "Home: 12 Oak Lane", "source": topic_pass.SAID, "at": "2026-11-01", "from_outside": False}])
+    topics.save_update(1, title="You", kind="you", private=True, session_id="mail", known=[
+        {"text": "Flight: BA 117", "source": topic_pass.FROM_STEP, "at": "2026-11-01", "from_outside": False}])
+    [page] = topics.list_pages(1)
+    open_line = next(x for x in page["known"] if not x["private"])
+    assert topics.edit_line(open_line["id"], person_id=1, text="Home: 14 Oak Lane")
+    [page] = topics.list_pages(1)
+    shared = topics.shared_part(page)
+    assert shared is not None and shared["updated_at"] > "2026-11-02"

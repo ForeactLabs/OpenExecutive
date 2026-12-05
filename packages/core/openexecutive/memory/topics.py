@@ -319,8 +319,9 @@ def edit_line(line_id: int, *, person_id: int, text: str, db_path: Path | None =
     try:
         _drop_mail_twins(conn, line_id, person_id)
         cur = conn.execute(
-            f"UPDATE {LINES} SET text = ?, by = 'person', from_outside = 0 WHERE id = ? AND person_id = ?",  # noqa: S608
-            (text, line_id, person_id),
+            f"UPDATE {LINES} SET text = ?, by = 'person', from_outside = 0, at = ? "  # noqa: S608
+            "WHERE id = ? AND person_id = ?",
+            (text, _now().isoformat(), line_id, person_id),
         )
         if cur.rowcount:
             conn.execute(
@@ -484,9 +485,10 @@ def edit_page(page_id: int, *, person_id: int, title: str | None = None, stands:
             "stands_private = CASE WHEN ? THEN 0 ELSE stands_private END, "
             "private = CASE WHEN ? THEN 0 ELSE private END, "
             "private_session = CASE WHEN ? THEN '' ELSE private_session END, "
+            "stands_at = CASE WHEN ? THEN ? ELSE stands_at END, "
             "updated_at = ? WHERE id = ?",
             (new_title, title_key(new_title), new_stands, outside, title_outside, stands_changed, stands_changed,
-             title_changed, title_changed, _now().isoformat(), page_id),
+             title_changed, title_changed, stands_changed, _now().isoformat(), _now().isoformat(), page_id),
         )
         conn.commit()
         return True
