@@ -241,14 +241,15 @@ TOOLS: dict[str, dict[str, Any]] = {
     "browser_hand_over": {
         "description": (
             "Hand the page over to the person for a step only they can do: typing a password, a code or "
-            "approval from their phone, a passkey, a card field, or a \"prove you're human\" check. Their "
+            "approval from their phone, a passkey, a card field, a \"prove you're human\" check, or picking "
+            "which account to sign in with on a \"Choose an account\" page (never pick one for them: people "
+            "use different accounts for different sites). Their "
             "browser brings that tab to the front with a bar saying \"Waiting on you: <need>\", and the "
             "chat asks them with Done and Stop. Password, card and code fields stay blank in what you see. It "
             "waits for them to press Done: then look again and carry on. If they press Stop, stop. If it says "
             "they haven't done it yet, tell them in a line what you need and that you'll carry on when they "
-            "press Done, and end your turn. Never use it for something you can click or pick yourself: for a "
-            "choice (which account on a \"Pick an account\" page, which size, which address, accepting "
-            "terms), ask them in your reply and do it once they answer."
+            "press Done, and end your turn. Never use it for another choice you can click or pick yourself "
+            "(which size, which address, accepting terms): ask them in your reply and do it once they answer."
         ),
         "input_schema": {
             "type": "object",

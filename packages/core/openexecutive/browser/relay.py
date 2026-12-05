@@ -61,9 +61,11 @@ ACTIONS = frozenset({
     # Bring a page handed over in a chat up in front of them, when they ask.
     "hand_over_show",
     # The chat's sign-in form for a page handed over to them: its sign-in
-    # boxes, and what the person typed in that form. Only the person's own
-    # form (``api/routes/browser.py``) sends these, never a browser tool.
-    "signin_fields", "signin_fill",
+    # boxes (or the accounts a "Choose an account" page lists), what the
+    # person typed in that form, and the account they tapped. Only the
+    # person's own form (``api/routes/browser.py``) sends these, never a
+    # browser tool.
+    "signin_fields", "signin_fill", "signin_pick",
     # A workflow run ended: the tabs it opened close (``tools.run_ended``).
     "close_run",
 })

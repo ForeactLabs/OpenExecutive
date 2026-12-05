@@ -417,6 +417,62 @@
     };
   }
 
+  // A page that asks which account to sign in with ("Choose an account"):
+  // its rows, each one account, numbered like any element, and its "Use
+  // another account" row. The chat's sign-in form shows them to tap; only
+  // the person's tap picks one (pickAccount), never the Executive.
+  const MAX_ACCOUNTS = 8;
+  const ROW = "a[href], button, [role=link], [role=button], [role=option], [role=menuitem], [role=listitem], [data-identifier], li[tabindex], div[tabindex]";
+
+  function accountChoices() {
+    const none = { accounts: [], other: null };
+    const heads = OE.deepFind(document.documentElement, (x) => /^H[1-3]$/.test(x.tagName) || x.getAttribute("role") === "heading", 30)
+      .filter(visible)
+      .map((h) => h.innerText || h.textContent || "");
+    if (!OE.accountChooserPage([document.title, ...heads])) return none;
+    const rows = [];
+    let other = null;
+    for (const el of OE.deepFind(document.documentElement, (x) => x.matches(ROW), 400)) {
+      if (!visible(el) || el.disabled || el.getAttribute("aria-disabled") === "true") continue;
+      const text = String(el.innerText || el.textContent || "");
+      if (OE.otherAccountLabel(text) || OE.otherAccountLabel(el.getAttribute("aria-label"))) {
+        if (!other || OE.composedContains(other, el)) other = el;
+        continue;
+      }
+      const row = OE.accountRow(text);
+      if (!row) continue;
+      // One row per account: the innermost element that holds it, the one
+      // a person's click lands on.
+      const same = rows.find((r) => r.email === row.email);
+      if (same && OE.composedContains(same.el, el)) Object.assign(same, row, { el });
+      else if (!same && rows.length < MAX_ACCOUNTS) rows.push({ ...row, el });
+    }
+    if (!rows.length) return none;
+    return {
+      accounts: rows.map((r) => ({ ref: refOf(r.el), name: r.name, email: r.email })),
+      other: other ? refOf(other) : null,
+    };
+  }
+
+  // The account the person tapped in the chat's sign-in form, clicked on the
+  // page: matched again by number and email (or the "Use another account"
+  // row by number), so a page that moved on gets nothing. Only the person's
+  // own form sends this, never the Executive's steps.
+  function pickAccount(args) {
+    if (!TOP || !OE.sameSite(location.href, args.site)) {
+      return { now: { ok: false, error: "The page moved to another site. Look at it again." } };
+    }
+    const now = accountChoices();
+    const ref = Number(args.ref);
+    const email = String(args.email || "").toLowerCase();
+    const hit = email
+      ? now.accounts.find((a) => a.ref === ref && a.email === email)
+      : now.other === ref ? { ref } : null;
+    const el = hit ? element(hit.ref) : null;
+    if (!el) return { now: { ok: false, error: "The accounts on the page changed. Look at it again." } };
+    return { now: { ok: true, done: true }, after: () => click(el) };
+  }
+
   // What a step acts on: the focused element for a key, the element at a
   // point of the screenshot for click_at, else the one with that number.
   function targetOf(action, args) {
@@ -579,11 +635,14 @@
         refBase = base;
       }
       const found = signInFields();
+      // No boxes to type in: maybe a list of accounts to pick from.
+      const choices = found.fields.length || !TOP ? { accounts: [], other: null } : accountChoices();
       let last = refBase;
       for (const n of refs.keys()) last = Math.max(last, n);
-      return { now: { ok: true, url: location.href, ...found, last } };
+      return { now: { ok: true, url: location.href, ...found, ...choices, last } };
     }
     if (action === "fill") return fillSignIn(args);
+    if (action === "pick") return pickAccount(args);
     if (action === "scroll") {
       if (args.ref != null) {
         const el = element(args.ref);
@@ -780,7 +839,9 @@
       if (String(el.getAttribute("type") || "").toLowerCase() === "hidden") continue;
       if (visible(el) && OE.signInField(attrs(el))) return true;
     }
-    return false;
+    // "Choose an account" is a sign-in step too: leaving it for the site
+    // means they are in.
+    return TOP && accountChoices().accounts.length > 0;
   }
 
   let handBar = null;
