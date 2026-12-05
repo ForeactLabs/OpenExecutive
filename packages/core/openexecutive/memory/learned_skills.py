@@ -144,12 +144,16 @@ PICKER_MARK = " (picker)"
 # " to <a value>" in a picker step: from the first " to " that a number, a
 # month, a weekday, today/tomorrow/tonight or a currency sign follows ("Set Time Range to 5 PM to 7 PM", not
 # "Return to Office Date"), and a number left at the end ("Set Ages 2").
+_MONTH_WORD = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+               r"|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)")
+# A word value ends the label or comes before a number, a comma, a month or
+# "at" ("to Dec 9", "to Wednesday, December 9", "to four"), so a name that
+# goes on ("Ship to Sun Valley", "Applies to One Way") is kept whole.
 _PICKER_VALUE = re.compile(
-    r"\s+to\s+(?=\d|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
-    r"|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|noon|midnight|today|tomorrow|tonight"
+    r"\s+to\s+(?=\d|[$€£¥]|(?:" + _MONTH_WORD + r"|noon|midnight|today|tomorrow|tonight"
     r"|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?"
-    r"|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b"
-    r"|[$€£¥]).*$",
+    r"|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\.?"
+    r"(?:\s*(?:$|,|\d)|\s+(?:at\b|" + _MONTH_WORD + r"\b))).*$",
     re.IGNORECASE,
 )
 # A time left at the end with no " to " ("Set Time 5:00 PM"): never part of a name.
@@ -463,6 +467,9 @@ def check_route(raw: Any, visited: Mapping[str, frozenset[str] | set[str]]) -> d
                 name = _PICKER_NUMBER_END.sub("", cut)
             else:
                 name = cut
+            if name.strip() in ("", "Set"):
+                # Nothing but its value: no field to find next time.
+                continue
             label = name + PICKER_MARK
         if 1 <= len(label) <= _CLICK_MAX and not _SECRET.search(_NOT_SECRET.sub(" ", label)) \
                 and not re.search(r"\d{4,}", label):

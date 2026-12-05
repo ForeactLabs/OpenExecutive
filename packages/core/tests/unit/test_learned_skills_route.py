@@ -145,6 +145,12 @@ def test_a_picker_step_drops_the_value_it_was_set_to_last_time() -> None:
         "Set Go to Next Step (picker)", "Set Guests to four (picker)"]}, visited)
     assert dates is not None
     assert dates["clicks"] == ["Set Date (picker)"] * 3 + ["Set Go to Next Step (picker)", "Set Guests (picker)"]
+    # A name that goes on past a word is kept whole; a step that was only its value is dropped.
+    words = ls.check_route({"start": START, "clicks": [
+        "Set Ship to Sun Valley (picker)", "Set Applies to One Way (picker)", "Set to 5 PM (picker)",
+        "Set Date to Wed Dec 9 (picker)"]}, visited)
+    assert words is not None
+    assert words["clicks"] == ["Set Ship to Sun Valley (picker)", "Set Applies to One Way (picker)", "Set Date (picker)"]
     assert again["clicks"] == ["Set Date (picker)", "Set Price (picker)", "Set Date (picker)", "Set Room 2 (picker)",
                                "Set Time (picker)", "Set Date (picker)", "Set Price (picker)", "Set Floor 3 (picker)"]
 
