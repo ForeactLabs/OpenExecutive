@@ -1,0 +1,140 @@
+/**
+ * What an answer changed when the Executive wrote it again after a second
+ * look (`second_look`), marked inside the new answer: removed words crossed
+ * out (`~~…~~`), added words as a link to ADDED_HREF that the chat draws as
+ * a highlight. Markdown in, Markdown out, so lists and bold still render.
+ *
+ * When most of it changed, word-by-word marks would be a jumble: the first
+ * answer shows crossed out once, above the new one.
+ */
+
+/** The href an added run links to; the chat draws it as a highlight. */
+export const ADDED_HREF = "#oe-added";
+
+/** Above this share of changed words the answer counts as rewritten. */
+export const REWRITTEN_SHARE = 0.6;
+
+// Word pairs compared at most (the table's size); past it, rewritten.
+const MAX_CELLS = 2_500_000;
+
+// What starts a Markdown line and must stay outside a mark: a heading, a
+// list item or a quote.
+const LINE_MARKER = /^(\s*(?:#{1,6}|[-*+]|\d+[.)]|>)\s+)/;
+
+interface Word {
+  // The blank space before the word, as it stood.
+  space: string;
+  word: string;
+}
+
+type Kind = "same" | "del" | "ins";
+
+interface Op extends Word {
+  kind: Kind;
+}
+
+function words(text: string): Word[] {
+  const out: Word[] = [];
+  const re = /(\s*)(\S+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) out.push({ space: m[1], word: m[2] });
+  return out;
+}
+
+function diff(a: Word[], b: Word[]): Op[] | null {
+  const n = a.length;
+  const m = b.length;
+  if (n * m > MAX_CELLS) return null;
+  // lcs[i][j]: longest common run of a[i:] and b[j:], one flat table.
+  const w = m + 1;
+  const lcs = new Uint32Array((n + 1) * w);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      lcs[i * w + j] = a[i].word === b[j].word
+        ? lcs[(i + 1) * w + j + 1] + 1
+        : Math.max(lcs[(i + 1) * w + j], lcs[i * w + j + 1]);
+    }
+  }
+  const ops: Op[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (a[i].word === b[j].word) {
+      ops.push({ kind: "same", ...b[j] });
+      i++;
+      j++;
+    } else if (lcs[(i + 1) * w + j] >= lcs[i * w + j + 1]) {
+      ops.push({ kind: "del", ...a[i] });
+      i++;
+    } else {
+      ops.push({ kind: "ins", ...b[j] });
+      j++;
+    }
+  }
+  while (i < n) ops.push({ kind: "del", ...a[i++] });
+  while (j < m) ops.push({ kind: "ins", ...b[j++] });
+  return ops;
+}
+
+/** A run of removed or added words, marked; a line's own marker (a list
+ * dash, a heading's #) stays outside. */
+function mark(kind: "del" | "ins", text: string, lineStart: boolean): string {
+  let lead = "";
+  let body = text;
+  if (lineStart) {
+    const marker = LINE_MARKER.exec(body);
+    if (marker) {
+      lead = marker[1];
+      body = body.slice(lead.length);
+    }
+  }
+  if (!body) return lead;
+  if (kind === "del") {
+    // Text already holding ~~ can't be crossed out again: left as it is.
+    return body.includes("~~") ? lead + body : `${lead}~~${body}~~`;
+  }
+  // A run with its own link or code can't sit inside a link: left plain.
+  return /[[\]`]/.test(body) ? lead + body : `${lead}[${body}](${ADDED_HREF})`;
+}
+
+/** The whole first answer, crossed out line by line. */
+function crossedOut(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => (line.trim() ? mark("del", line, true) : line))
+    .join("\n");
+}
+
+/** The new answer with what changed from ``before`` marked in it. */
+export function changesMarkdown(before: string, after: string): string {
+  const a = words(before);
+  const b = words(after);
+  const ops = diff(a, b);
+  const changed = ops ? ops.filter((o) => o.kind !== "same").length : a.length + b.length;
+  if (!ops || changed / Math.max(1, a.length + b.length) > REWRITTEN_SHARE) {
+    return `${crossedOut(before.trim())}\n\n${after}`;
+  }
+  let out = "";
+  let k = 0;
+  while (k < ops.length) {
+    const op = ops[k];
+    const lineStart = k === 0 || op.space.includes("\n");
+    if (op.kind === "same") {
+      out += op.space + op.word;
+      k++;
+      continue;
+    }
+    // One run: the same kind, on one line.
+    let run = op.word;
+    let end = k + 1;
+    while (end < ops.length && ops[end].kind === op.kind && !ops[end].space.includes("\n")) {
+      run += ops[end].space + ops[end].word;
+      end++;
+    }
+    out += op.space + mark(op.kind, run, lineStart);
+    k = end;
+  }
+  // Blank space after the last word, as the new answer has it.
+  const tail = /\s*$/.exec(after);
+  return out + (tail ? tail[0] : "");
+}

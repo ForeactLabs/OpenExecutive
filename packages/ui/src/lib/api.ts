@@ -112,6 +112,10 @@ export interface ChatChunk {
     // The reply is written again whole (a check found it said something
     // untrue): drop what streamed so far; the next chunks replace it.
     | "rewrite"
+    // Sent just before the `rewrite` of a reply the check sent round again:
+    // the page keeps the first reply up with a note, and puts the new one in
+    // place, its changes marked, when the turn ends.
+    | "second_look"
     | "done"
     | "error"
     | "thinking"
@@ -1610,6 +1614,9 @@ export interface LiveTurnSnapshot {
   actions: ActionTaken[];
   /** The reply is being written again: the next chunk replaces it. */
   rewriting?: boolean;
+  /** The reply shown is being looked at again: it stays as it is, and the
+   * saved one (its changes marked) comes when the turn ends. */
+  second_look?: boolean;
 }
 
 /** What GET /sessions/{id}/live sends (`api/chat_live.py`). */
@@ -1624,6 +1631,7 @@ export type LiveChatEvent =
     }
   | { type: "chunk"; turn_key: string; content: string }
   | { type: "rewrite"; turn_key: string }
+  | { type: "second_look"; turn_key: string }
   | { type: "thinking"; turn_key: string }
   | { type: "activity"; turn_key: string; label: string }
   | ({ turn_key: string } & ActionTaken)
@@ -1794,6 +1802,9 @@ export interface ChatMessage {
   // `chat_messages.stopped`, so the marker survives a reload rather than
   // letting a truncated reply read as a complete one.
   stopped?: boolean;
+  // Assistant rows only: what the reply said before a second look wrote it
+  // again (`chat_messages.edited_from`). The chat marks the changes in it.
+  edited_from?: string;
   // Assistant rows only: what the reply looked at and which part of the
   // analysis it left out — from the stream's `sources` event, and persisted
   // to `chat_messages.sources` so a reloaded chat still shows it.

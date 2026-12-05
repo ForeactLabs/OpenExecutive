@@ -228,3 +228,64 @@ def test_failure_mid_rewrite_streams_the_first_reply_back(
     done = next(e for e in events if e.get("type") == "done")
     history = session_store.load_messages(done["session_id"], db_path=temp_db)
     assert history[-1]["content"] == expected
+
+
+def test_a_second_look_saves_the_first_reply_with_the_new_one(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.orchestrator import executive as exec_mod
+
+    class _LooksAgain:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def stream_chat(self, **_kwargs: Any) -> AsyncIterator[Any]:
+            yield "Delivery is on the 14th."
+            yield {"type": "second_look"}
+            yield {"type": "rewrite"}
+            yield "Delivery is on the 18th."
+            # A tidy-up after it is not what they saw first.
+            yield {"type": "rewrite"}
+            yield "Delivery is on the 18th!"
+
+    monkeypatch.setattr(exec_mod, "Executive", _LooksAgain)
+    app = FastAPI()
+    app.include_router(chat_route.router)
+
+    events = _events(TestClient(app).post("/chat", json={"message": "When?"}).text)
+
+    assert {"type": "second_look"} in events
+    done = next(e for e in events if e.get("type") == "done")
+    reply = session_store.load_messages(done["session_id"], db_path=temp_db)[-1]
+    assert reply["content"] == "Delivery is on the 18th!"
+    assert reply["edited_from"] == "Delivery is on the 14th."
+
+
+def test_a_second_look_that_changes_nothing_is_not_edited(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.orchestrator import executive as exec_mod
+
+    class _Same:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def stream_chat(self, **_kwargs: Any) -> AsyncIterator[Any]:
+            yield "Same answer."
+            yield {"type": "second_look"}
+            yield {"type": "rewrite"}
+            yield "Same answer."
+
+    monkeypatch.setattr(exec_mod, "Executive", _Same)
+    app = FastAPI()
+    app.include_router(chat_route.router)
+
+    events = _events(TestClient(app).post("/chat", json={"message": "hi"}).text)
+
+    done = next(e for e in events if e.get("type") == "done")
+    reply = session_store.load_messages(done["session_id"], db_path=temp_db)[-1]
+    assert "edited_from" not in reply

@@ -202,6 +202,8 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     useStoppableTurn();
   const [sessionId, setSessionId] = useState<string | undefined>(initialSessionId);
   const [streamingContent, setStreamingContent] = useState("");
+  // The streaming reply is being looked at again (`second_look`).
+  const [secondLook, setSecondLook] = useState(false);
   // Inline action chips that arrived for the in-flight assistant message.
   // Reset on every turn; frozen onto the message at `done` event time.
   const [streamingActions, setStreamingActions] = useState<ActionTaken[]>([]);
@@ -505,6 +507,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     followBottomRef.current = true;
     setSessionId(initialSessionId);
     setStreamingContent("");
+    setSecondLook(false);
     setFind(initialFind?.trim() || null);
     setFindPos(null);
     clearFollowup();
@@ -810,6 +813,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     // catches what this turn keeps.
     const turnSince = new Date(Date.now() - 30_000).toISOString();
     setStreamingContent("");
+    setSecondLook(false);
     setStreamingActions([]);
     setRepeatOffer(null);
     setIsConsulting(false);
@@ -844,6 +848,12 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     // The reply is being written again whole (`rewrite`): what shows stays
     // on screen until the new words start, then they replace it.
     let rewriting = false;
+    // The check sent the reply round again (`second_look`): what shows stays
+    // as it is (`lookedFrom`), the new reply builds out of sight, and it
+    // takes the first one's place, its changes marked, when the turn ends.
+    let lookedFrom: string | null = null;
+    const editedFrom = () =>
+      lookedFrom !== null && accumulated.trim() !== lookedFrom.trim() ? lookedFrom : undefined;
     // Whether this round's show_progress already set the live line.
     let progressThisRound = false;
     // Local mirror of streamingActions so the closure builds the final
@@ -908,7 +918,13 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
           setActivityLabel(null);
           // Words of the reply: the step it asked about is over.
           setHandOverAsk(null);
-          setStreamingContent(accumulated);
+          if (lookedFrom === null) setStreamingContent(accumulated);
+        } else if (item.type === "second_look") {
+          // Only the first: a later look still changes what they saw first.
+          if (lookedFrom === null && accumulated.trim()) {
+            lookedFrom = accumulated;
+            setSecondLook(true);
+          }
         } else if (item.type === "rewrite") {
           // Written again whole: the next chunks replace what came so far.
           // Until they come the answer stays on screen, rather than vanishing
@@ -1025,6 +1041,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
           {
             role: "assistant",
             content: accumulated,
+            edited_from: editedFrom(),
             actions: turnActions.length > 0 ? turnActions : undefined,
             stopped: wasStopped || undefined,
             sources: turnSources,
@@ -1047,6 +1064,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
         }
       }
       setStreamingContent("");
+      setSecondLook(false);
       setStreamingActions([]);
     } catch (err) {
       if (isAbortError(err)) {
@@ -1060,6 +1078,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
             {
               role: "assistant",
               content: accumulated,
+              edited_from: editedFrom(),
               actions: turnActions.length > 0 ? turnActions : undefined,
               stopped: true,
               sources: turnSources,
@@ -1088,6 +1107,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
         ]);
       }
       setStreamingContent("");
+      setSecondLook(false);
       setStreamingActions([]);
     } finally {
       endTurn();
@@ -1720,6 +1740,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                         : msg.actions
                   }
                   stopped={msg.role === "assistant" ? msg.stopped : undefined}
+                  editedFrom={msg.role === "assistant" ? msg.edited_from : undefined}
                   sources={msg.role === "assistant" ? msg.sources : undefined}
                   steps={msg.role === "assistant" ? timelineFrom(msg.steps) : undefined}
                   onOpenSteps={() => setStepsOpen(i)}
@@ -1831,6 +1852,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                   role="assistant"
                   content={streamingContent}
                   isStreaming
+                  secondLook={secondLook}
                   paused={status.show}
                   actions={streamingActions.length > 0 ? streamingActions : undefined}
                   status={liveSlot ?? undefined}
@@ -1876,6 +1898,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                       role="assistant"
                       content={othersTurn.reply}
                       isStreaming={Boolean(live.turn)}
+                      secondLook={othersTurn.secondLook}
                       actions={othersTurn.actions.length > 0 ? othersTurn.actions : undefined}
                     />
                   ) : (

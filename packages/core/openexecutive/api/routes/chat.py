@@ -423,7 +423,7 @@ class _StreamStep(NamedTuple):
 _SSE_KEEPALIVE = ": keepalive\n\n"
 # The steps of a reply the other pages of a shared chat follow live
 # (``chat_live.turn_event``), besides its text and the thinking pings.
-_LIVE_STEPS = frozenset({"activity", "action_taken", "phase", "rewrite"})
+_LIVE_STEPS = frozenset({"activity", "action_taken", "phase", "rewrite", "second_look"})
 # How long a cancelled step gets to unwind before the turn ends without it.
 STEP_UNWIND_S = 10.0
 
@@ -1829,6 +1829,10 @@ async def _run_chat_turn(
         # The reply as it stood before the Executive wrote it again: it
         # stands when the turn ends before the new one has a word.
         first_reply = ""
+        # The reply as it stood when the reply check first sent it round
+        # again (``second_look``), all every page showed until the end: saved
+        # with the new reply (``edited_from``) when the two differ.
+        looked_from = ""
         # Messages folded into this turn (POST /chat/add), filled once the
         # turn's inbox closes and persisted with it.
         added_texts: list[str] = []
@@ -2046,6 +2050,9 @@ async def _run_chat_turn(
                     stopped=stopped,
                     sources=json.dumps(answer_sources) if answer_sources else None,
                     steps=json.dumps(saved_steps) if saved_steps else None,
+                    edited_from=looked_from
+                    if looked_from.strip() and full_response.strip() != looked_from.strip()
+                    else None,
                 )
                 # Saved: from here a stop (say, during the title below) has
                 # nothing left to cut off (``turns_in_flight``).
@@ -2201,6 +2208,9 @@ async def _run_chat_turn(
                                 # A draft written again in this reply replaces
                                 # the earlier one's chip and card.
                                 action_chips[:] = drop_replaced([*action_chips, item])
+                            elif isinstance(item, dict) and item.get("type") == "second_look":
+                                if not looked_from:
+                                    looked_from = full_response
                             elif isinstance(item, dict) and item.get("type") == "rewrite":
                                 # The reply is written again whole: what
                                 # streamed so far is dropped here (the saved

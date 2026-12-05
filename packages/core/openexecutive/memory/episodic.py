@@ -367,6 +367,10 @@ def initialize_db(db_path: Path | None = None) -> None:
             # such a line stays read-only on every surface
             # (session_store.host_wrote).
             ("sender_surface", "TEXT"),
+            # An assistant reply the Executive wrote again after a second
+            # look (``second_look``): what the first one said, so the chat
+            # can mark it "Edited" and show what changed. NULL otherwise.
+            ("edited_from", "TEXT"),
         ):
             if col not in _cm_existing:
                 try:

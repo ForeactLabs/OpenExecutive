@@ -32,6 +32,8 @@ interface PanelMessage {
   patches?: PatchCardData[];
   /** The user stopped this reply mid-stream. */
   stopped?: boolean;
+  /** What it said before a second look wrote it again. */
+  editedFrom?: string;
   /** What the reply looked at, and any part of the analysis it left out. */
   sources?: AnswerSources;
   /** Persisted row id (from `done`), needed to rate the reply. */
@@ -97,6 +99,8 @@ export default function AskOEPanel() {
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [streamingContent, setStreamingContent] = useState("");
+  // The streaming reply is being looked at again (`second_look`).
+  const [secondLook, setSecondLook] = useState(false);
   const [activityLabel, setActivityLabel] = useState<string | null>(null);
   const turnClock = useTurnClock(streaming);
   const [sessionId, setSessionId] = useState<string | undefined>(undefined);
@@ -160,6 +164,9 @@ export default function AskOEPanel() {
       let content = "";
       // Written again whole (`rewrite`): what shows stays until new words come.
       let rewriting = false;
+      // Taking a second look: the first reply stays shown, the new one comes
+      // in whole at the end with its changes marked.
+      let lookedFrom: string | null = null;
       let wasStopped = false;
       let messageId: number | undefined;
       const actions: ActionTaken[] = [];
@@ -184,7 +191,12 @@ export default function AskOEPanel() {
             }
             content += item.content;
             setActivityLabel(null);
-            setStreamingContent(content);
+            if (lookedFrom === null) setStreamingContent(content);
+          } else if (item.type === "second_look") {
+            if (lookedFrom === null && content.trim()) {
+              lookedFrom = content;
+              setSecondLook(true);
+            }
           } else if (item.type === "rewrite") {
             // Written again whole: the next chunks replace what came so far,
             // and until they come the answer stays on screen.
@@ -237,6 +249,8 @@ export default function AskOEPanel() {
               actions: actions.length ? actions : undefined,
               patches: patches.length ? patches : undefined,
               stopped: wasStopped || undefined,
+              editedFrom:
+                lookedFrom !== null && content.trim() !== lookedFrom.trim() ? lookedFrom : undefined,
               sources,
               messageId,
             },
@@ -244,6 +258,7 @@ export default function AskOEPanel() {
         }
         endTurn();
         setStreamingContent("");
+        setSecondLook(false);
         setActivityLabel(null);
         setStreaming(false);
         sendingRef.current = false;
@@ -395,6 +410,7 @@ export default function AskOEPanel() {
                 content={m.content}
                 actions={m.actions}
                 stopped={m.stopped}
+                editedFrom={m.role === "assistant" ? m.editedFrom : undefined}
                 sources={m.role === "assistant" ? m.sources : undefined}
                 feedback={m.feedback}
                 onFeedback={
@@ -414,6 +430,7 @@ export default function AskOEPanel() {
               role="assistant"
               content={streamingContent || status.label || activityLabel || "…"}
               isStreaming
+              secondLook={secondLook}
               status={
                 streamingContent && status.show ? (
                   <TurnStatusRow status={status} committeePhase={null} />

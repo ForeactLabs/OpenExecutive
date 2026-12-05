@@ -109,6 +109,7 @@ def save_message(
     sources: str | None = None,
     sender_surface: str | None = None,
     steps: str | None = None,
+    edited_from: str | None = None,
 ) -> int:
     """Persist one chat message and return its row id. ``action_chips`` is a
     JSON-encoded list of the assistant turn's action-chip dicts (or None), so
@@ -122,17 +123,19 @@ def save_message(
     what it looked at and which areas it had to leave out — or None.
     ``sender_surface`` is ``"host"`` for a user message a host origin's page
     sent (``host_wrote``). ``steps`` is the JSON timeline of what an
-    assistant reply did (``orchestrator.turn_timeline``), or None."""
+    assistant reply did (``orchestrator.turn_timeline``), or None.
+    ``edited_from`` is what an assistant reply said before the Executive
+    wrote it again after a second look, or None."""
     text = content if isinstance(content, str) else str(content)
     now = datetime.now(UTC).isoformat()
     with _get_conn(db_path) as conn:
         cur = conn.execute(
             "INSERT INTO chat_messages "
             "(session_id, role, content, created_at, action_chips, stopped, sender_person_id, "
-            "sources, sender_surface, steps) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "sources, sender_surface, steps, edited_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 session_id, role, text, now, action_chips, 1 if stopped else 0,
-                sender_person_id, sources, sender_surface, steps,
+                sender_person_id, sources, sender_surface, steps, edited_from or None,
             ),
         )
         if role == "user" and sender_surface == "host":
@@ -225,8 +228,8 @@ def load_messages(
         return []
     with _get_conn(db_path) as conn:
         rows = conn.execute(
-            "SELECT id, role, content, action_chips, stopped, feedback, sources, sender_person_id, steps "
-            "FROM chat_messages "
+            "SELECT id, role, content, action_chips, stopped, feedback, sources, sender_person_id, steps, "
+            "edited_from FROM chat_messages "
             "WHERE session_id = ? ORDER BY id",
             (session_id,),
         ).fetchall()
@@ -259,6 +262,10 @@ def load_messages(
         # Anthropic payload.
         if row["stopped"]:
             msg["stopped"] = True
+        # Written again after a second look: the chat says "Edited" under it
+        # and can show what changed from this first reply.
+        if row["role"] == "assistant" and row["edited_from"]:
+            msg["edited_from"] = row["edited_from"]
         # What the reply looked at, for the web chat to show under it. Same
         # attach-only-when-present rule as `actions`.
         if row["role"] == "assistant" and row["sources"]:

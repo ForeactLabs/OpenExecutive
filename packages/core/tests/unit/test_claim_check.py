@@ -286,6 +286,9 @@ def test_unbacked_claim_gets_one_more_round_with_the_nudge() -> None:
     # The retry replaces the first reply wherever it is read, web and phone
     # included: they drop what streamed on ``rewrite``.
     assert {"type": "rewrite"} in items
+    # Said first that it is the check's retry: a chat page keeps the first
+    # reply up and marks what the new one changed.
+    assert items.index({"type": "second_look"}) == items.index({"type": "rewrite"}) - 1
     # The break between the two replies comes from the next round's text
     # (test_reply_rounds.py); the retry itself streams nothing of its own.
     assert "\n\n" not in items

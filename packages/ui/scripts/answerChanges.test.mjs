@@ -1,0 +1,45 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { ADDED_HREF, changesMarkdown } from "../src/lib/answerChanges.ts";
+
+const added = (t) => `[${t}](${ADDED_HREF})`;
+
+test("changed words are crossed out next to the new ones", () => {
+  assert.equal(
+    changesMarkdown(
+      "Delivery is set for the 14th. The total is $13,800 with the discount.",
+      "Delivery is set for the 18th. The total is $14,200 with the discount.",
+    ),
+    `Delivery is set for the ~~14th.~~ ${added("18th.")} The total is ~~$13,800~~ ${added("$14,200")} with the discount.`,
+  );
+});
+
+test("an unchanged answer comes back as it is", () => {
+  assert.equal(changesMarkdown("Same words here.", "Same words here."), "Same words here.");
+});
+
+test("a list item keeps its dash outside the marks", () => {
+  const out = changesMarkdown(
+    "Plan:\n- call Dana\n- send the quote\n- book the van",
+    "Plan:\n- call Dana\n- email the contract\n- book the van",
+  );
+  assert.match(out, /\n- ~~send~~ \[email\]\(#oe-added\) the ~~quote~~ \[contract\]\(#oe-added\)\n/);
+  assert.match(out, /\n- call Dana\n/);
+});
+
+test("a mostly new answer shows the first one crossed out above it", () => {
+  const out = changesMarkdown(
+    "Dana hasn't replied yet.\n\n- I'll check again later",
+    "She accepts the Lakeview quote at $14,200 if delivery moves to the 18th.",
+  );
+  assert.equal(
+    out,
+    "~~Dana hasn't replied yet.~~\n\n- ~~I'll check again later~~\n\nShe accepts the Lakeview quote at $14,200 if delivery moves to the 18th.",
+  );
+});
+
+test("added text with its own link is left unmarked, never a link in a link", () => {
+  const out = changesMarkdown("See the old page now please.", "See the [new page](https://x.example) now please.");
+  assert.ok(!out.includes(`](https://x.example)](${ADDED_HREF})`));
+  assert.match(out, /~~old page~~/);
+});
