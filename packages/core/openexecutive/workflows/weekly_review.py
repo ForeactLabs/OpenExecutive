@@ -372,15 +372,22 @@ def quiet_projects(now: datetime, *, days: int = QUIET_PROJECT_DAYS) -> list[dic
     """The principal's own unfinished projects (their project topic pages,
     ``memory.topics.own_projects``, with no 30-day cutoff) with no change for at least ``days``,
     stalest first: ``{id, title, days}``. Topic pages are their person's
-    alone, so only a review that goes to the principal alone reads them
-    (``brief_reader``). Empty on a read failure."""
+    alone, so only a review that is theirs alone reads them: a delivery to
+    them, or their own private chat on a verified surface (the morning
+    brief's ``_private_ok``). Empty on a read failure."""
     from openexecutive.alerts.lifecycle import parse_aware
     from openexecutive.memory import topics
-    from openexecutive.memory.facts import brief_reader
+    from openexecutive.workflows.morning_brief import _private_ok
 
     try:
+        reader: int | None = None
+        if _private_ok():
+            from openexecutive.people.registry import get_principal
+
+            principal = get_principal()
+            reader = principal.id if principal else None
         # However long it has been quiet: only marking it finished takes it off.
-        projects = topics.own_projects(brief_reader(), now=now, quiet_too=True)
+        projects = topics.own_projects(reader, now=now, quiet_too=True)
     except Exception:
         logger.warning("weekly_review: project pages unreadable", exc_info=True)
         return []

@@ -688,3 +688,21 @@ def test_every_review_grades_goals_without_a_number_and_closes_finished_ones() -
         '{"verdicts": [{"goal_id": 2, "status": "done", "rationale": "Stripe is finished."}], "narrative": ""}'
     )
     assert verdicts == [{"goal_id": 2, "status": "done", "rationale": "Stripe is finished."}]
+
+
+def test_quiet_projects_read_the_principals_pages_only_when_the_review_is_theirs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from openexecutive.people import registry as people_registry
+    from openexecutive.workflows import morning_brief, weekly_review
+
+    readers: list[object] = []
+    monkeypatch.setattr("openexecutive.memory.topics.own_projects",
+                        lambda reader, **kw: readers.append(reader) or [])
+    monkeypatch.setattr(people_registry, "get_principal", lambda: SimpleNamespace(id=7))
+    for theirs in (True, False):
+        monkeypatch.setattr(morning_brief, "_private_ok", lambda theirs=theirs: theirs)
+        weekly_review.quiet_projects(datetime.now(UTC))
+    assert readers == [7, None]
