@@ -13447,14 +13447,20 @@ browser:
   own_follow_ups: |
     A follow-up someone on the team set for themselves (the scheduler's
     unattended run with Session.set_by_person_id equal to its
-    run_for_person_id or message_for_person_id: extensions.own_run_for) is
+    message_for_person_id, so its message goes back to them:
+    extensions.own_run_for) is
     offered the browser tools registered unattended_own (all but show_page,
     point and hand_over: nobody is at the page), as a scheduled workflow's
     steps are. Its steps go to that person's browser in the extension's own
     window (like AWAY). Clicks, typing and opening pages go through the
     run's gate (extensions.acts_unattended -> take_the_lead.gated_handlers),
     so Approvals decides each one as for any unattended step, and they are
-    not logged one Done for you row per click. Why - Rufus 12-05: a
+    not logged one Done for you row per click. A step held there (by the
+    gate, or the browser on a site that sends) is the setter's card
+    (extensions.own_run_step in take_the_lead.card_of and levels._approver,
+    asked by them), and keeps the browser's held_marks (_own, the run's
+    _chat, and _at, the page the run was on), so their tap does it in their
+    browser's own window on that page. Why - Rufus 12-05: a
     "check the dining times every 3 hours" follow-up set from a chat that
     had used the browser could not open it when it ran.
   approvals: |

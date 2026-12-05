@@ -572,6 +572,44 @@ def _own_run() -> int | None:
     return extensions.own_run_for(current_session.get())
 
 
+# The page each own follow-up run (by its session id) last worked on, for a
+# step its gate holds: the card's tap does that step only on the same page
+# (``_held_marks``). Kept for the latest runs only.
+_RUN_PAGES: dict[str, str] = {}
+_RUN_PAGES_MAX = 200
+
+
+def _run_id() -> str:
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    value = getattr(current_session.get(), "session_id", None)
+    return value[:100] if isinstance(value, str) else ""
+
+
+def _note_run_page(url: Any) -> None:
+    run = _run_id()
+    if not run or not _url_ok(url):
+        return
+    _RUN_PAGES.pop(run, None)
+    _RUN_PAGES[run] = str(url)
+    while len(_RUN_PAGES) > _RUN_PAGES_MAX:
+        _RUN_PAGES.pop(next(iter(_RUN_PAGES)))
+
+
+def _held_marks() -> dict[str, Any]:
+    """What a step the own follow-up run's gate holds keeps on its card
+    (``extensions.held_marks``): its tap runs it in their browser's own
+    window (``_own``), in this run's tabs (``_chat``), and only on the page
+    the run was on (``_at``), as a step held while they were away does."""
+    run = _run_id()
+    page = _RUN_PAGES.get(run) if run else None
+    return {
+        "_own": True,
+        **({"_chat": run} if run else {}),
+        **({"_at": page} if page else {}),
+    }
+
+
 # Steps that click or type: on an email or chat site they can send a message,
 # so they go only when Approvals lets them (``send_ok``).
 ACTS = frozenset({"browser_click", "browser_click_at", "browser_type", "browser_select", "browser_key"})
@@ -1247,6 +1285,8 @@ def _handler(name: str) -> Any:
         out = _fit({k: v for k, v in result.items() if k not in ("ok", "screenshot")})
         out.setdefault("done", True)
         _ran_on(name, result.get("url"))
+        if own_run is not None:
+            _note_run_page(result.get("url"))
         shot = result.get("screenshot")
         save_as = _save_as(given) if name == "browser_look" else None
         if save_as:
@@ -1327,4 +1367,5 @@ def register() -> None:
             # A follow-up someone set for themselves can use their browser
             # when it runs; its clicks and typing go through the run's gate.
             unattended_own=name in OWN_RUN,
+            held_marks=_held_marks if name in OWN_RUN else None,
         ))

@@ -3563,3 +3563,69 @@ def test_a_replaced_text_says_it_did_not_go_and_names_the_card() -> None:
     for failed in ("not json", json.dumps({"error": "send_text was not done"})):
         result = json.loads(ttl.replaced_text_result(failed))
         assert result["status"] == "replaced" and "on the card" not in result["note"]
+
+
+async def test_a_click_held_on_a_teammates_own_follow_up_is_theirs_and_runs_in_their_browser(
+    owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A follow-up Sam set for himself ("check the dining times every 3
+    hours") clicks in his browser when it runs. A click its gate holds, or
+    the browser holds on a site that sends, is Sam's card, and his tap does
+    it in his browser's own window, only on the page the run was on."""
+    from types import SimpleNamespace
+
+    from openexecutive.browser import relay as browser_relay
+    from openexecutive.browser import tools as browser_tools
+    from openexecutive.orchestrator import extensions, levels
+
+    from .test_browser_tools import _extension
+
+    sam = people_store.upsert_person(full_name="Sam Team", email=SAM)
+    people_registry.invalidate()
+    seen: list[Any] = []
+    original = extensions.register_tool
+    extensions.register_tool = seen.append  # type: ignore[assignment]
+    try:
+        browser_tools.register()
+    finally:
+        extensions.register_tool = original  # type: ignore[assignment]
+    monkeypatch.setattr(extensions, "_tools", {**extensions._tools, **{t.name: t for t in seen}})
+    browser_relay._reset_for_tests()
+    run = SimpleNamespace(
+        unattended=True, set_by_person_id=sam, message_for_person_id=sam, run_for_person_id=sam,
+        caller_person_id=None, session_id="run-1", from_web_chat=False, from_host=False, from_mcp_client=False,
+    )
+    page = "https://disneyworld.disney.go.com/dine-res"
+    token = schedule_tools.current_session.set(run)
+    try:
+        await browser_relay.next_step(sam, wait=0)
+        look = asyncio.create_task(browser_tools._handler("browser_look")({}))
+        await _extension(sam, {"ok": True, "url": page, "text": "Dining times"})
+        await look
+        # Held by the run's gate (Careful): the model's own "_" keys are dropped.
+        gated = ttl.hold(
+            "browser_click", {"ref": 4, "_at": "https://elsewhere.example/"},
+            ttl.Hit("level", "Approvals is on Careful"), source="scheduled", mcp=False,
+        )
+        # Held by the browser on a site that sends.
+        sent = json.loads(levels.hold(
+            "browser_click", {"ref": 5, "_own": True, "_at": page, "_chat": "run-1"},
+            mcp=False, reason=levels.SEND_SITE,
+        ))["decision_instance_id"]
+    finally:
+        schedule_tools.current_session.reset(token)
+    for decision_id, ref in ((gated, 4), (sent, 5)):
+        row = ledger.get_decision_instance(decision_id)
+        assert row is not None and row.approver_person_id == sam
+        payload = json.loads(row.proposed_payload_json)
+        assert payload["requested_by_person_id"] == sam
+        assert payload["input"] == {"ref": ref, "_own": True, "_chat": "run-1", "_at": page}
+        # Sam's tap on his own card does it in his browser, on that page.
+        await browser_relay.next_step(sam, wait=0)
+        await browser_relay.next_step(owner.id, wait=0)
+        go = asyncio.create_task(ttl.carry_out({**payload, "tapped_by": sam}, by_principal=False, own_card=True))
+        step = await _extension(sam, {"ok": True})
+        assert json.loads(await go) == {"done": True}
+        assert step["args"]["window"] == browser_tools.OWN_WINDOW
+        assert step["args"]["at"] == page and step["args"]["chat"] == "run-1"
+    browser_relay._reset_for_tests()

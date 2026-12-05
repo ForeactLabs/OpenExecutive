@@ -1157,7 +1157,7 @@ async def test_a_follow_up_someone_set_for_themselves_works_in_their_browser(
     from openexecutive.orchestrator import extensions, take_the_lead
 
     own = SimpleNamespace(
-        unattended=True, set_by_person_id=7, message_for_person_id=7, run_for_person_id=None,
+        unattended=True, set_by_person_id=7, message_for_person_id=7, run_for_person_id=7,
         caller_person_id=None, from_web_chat=False, from_host=False, from_mcp_client=False,
     )
     assert extensions.own_run_for(own) == 7
@@ -1165,9 +1165,11 @@ async def test_a_follow_up_someone_set_for_themselves_works_in_their_browser(
     assert {"browser_look", "browser_click", "browser_navigate", "browser_type"} <= offered
     # Nothing that shows them a tab or waits on them: nobody is at the page.
     assert not offered & {"browser_show_page", "browser_point", "browser_hand_over"}
-    # Someone else's run, a run nobody set and a turn someone is in are not theirs.
+    # One that messages someone else, a run nobody set and a turn someone is
+    # in are not their own.
     for other in (
         SimpleNamespace(**{**vars(own), "message_for_person_id": 8}),
+        SimpleNamespace(**{**vars(own), "message_for_person_id": None}),
         SimpleNamespace(**{**vars(own), "set_by_person_id": None}),
         SimpleNamespace(**{**vars(own), "unattended": False}),
     ):

@@ -3012,6 +3012,19 @@ def _teammate_asking() -> Any:
         return None
 
 
+def _person(person_id: int | None) -> Any:
+    """The person ``person_id`` names, with a name, or None. Never raises."""
+    if person_id is None:
+        return None
+    try:
+        from openexecutive.people.store import get_person
+
+        person = get_person(int(person_id))
+    except Exception:
+        return None
+    return person if person is not None and person.full_name else None
+
+
 def _principal_id() -> int | None:
     from openexecutive.people.registry import get_principal
 
@@ -3222,6 +3235,15 @@ def hold(
 
     tool_input = as_held(tool, tool_input)
     more = [as_held(tool, step) for step in more] if more else []
+    from openexecutive.orchestrator import extensions
+
+    # A step in someone's own browser on a follow-up they set for themselves:
+    # the card keeps where it was (``held_marks``), so their tap does it
+    # there, in their browser.
+    setter = None if mcp else extensions.own_run_step(tool)
+    if setter is not None:
+        tool_input = extensions.as_held_on_own_run(tool, tool_input)
+        more = [extensions.as_held_on_own_run(tool, step) for step in more]
     if more and tool in _OWN_DEVICE_TOOLS:
         # A text from someone's phone names who it reaches from its own
         # conversation (``own_device_for``): each has its own card.
@@ -3268,7 +3290,9 @@ def hold(
         approver = _principal_id()
     # A teammate's own ask: the card says they asked (web and phone show
     # "<name> asked"), not that the Executive wants to.
-    asker = _teammate_asking() if source == "chat" else None
+    # A follow-up someone set for themselves asked for its steps: their tap
+    # runs it as theirs (``carry_out``), in their own browser.
+    asker = _teammate_asking() if source == "chat" else _person(setter)
     # The card is the asker's own: it doesn't repeat their name to them.
     own = asker is not None and asker.id == approver
     private = _is_principal(approver)
@@ -3401,6 +3425,13 @@ def card_of(tool: str, tool_input: dict[str, Any], hit: Hit, *, source: str) -> 
     acting = own_device_for(tool, tool_input).get("acting_for")
     if isinstance(acting, int) and not isinstance(acting, bool):
         return acting
+    # So is a step in their own browser on a follow-up they set for
+    # themselves: it does only what they could do there themselves.
+    from openexecutive.orchestrator import extensions
+
+    setter = extensions.own_run_step(tool)
+    if setter is not None:
+        return setter
     if hit.kind == TRAINING or (hit.kind == "level" and source == "chat"):
         # Teaching it is the principal's: only they can allow anything. So is
         # a step Careful held on a turn someone is in, the owner's own ask
