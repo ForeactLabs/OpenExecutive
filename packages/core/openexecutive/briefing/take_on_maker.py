@@ -886,7 +886,7 @@ async def run_pass(email: str, inputs: Inputs) -> int:
         # A reply that ran out of room holds no whole answer, even an empty
         # list somewhere inside it.
         if not items and (cut_off or not _answered_none(raw)):
-            await asyncio.to_thread(_retry_later, person)
+            await asyncio.to_thread(_retry_later, person, inputs.hash)
             logger.warning(
                 "take_on_maker: the pass got no list to read%s; it runs again later",
                 " (the reply was cut off)" if getattr(response, "stop_reason", "") == "max_tokens" else "",
@@ -905,7 +905,7 @@ async def run_pass(email: str, inputs: Inputs) -> int:
         return kept
     except Exception:
         logger.warning("take_on_maker: the pass failed; it runs again later", exc_info=True)
-        await asyncio.to_thread(_retry_later, person)
+        await asyncio.to_thread(_retry_later, person, inputs.hash)
         return 0
     finally:
         _in_flight.discard(person)
@@ -917,9 +917,7 @@ def _answered_none(raw: str) -> bool:
     here calls for a step"), as against nothing back or an offer that didn't
     parse (an empty ``"preview": []`` inside a broken offer is not an answer:
     a reply with any object in it never is)."""
-    if not raw.strip() or "{" in raw:
-        return False
-    return "[" not in raw or re.search(r"\[\s*\]", raw) is not None
+    return bool(raw.strip()) and "{" not in raw
 
 
 # Passes in a row that got no answer, per person: past ``RETRIES`` the pass
@@ -928,10 +926,14 @@ def _answered_none(raw: str) -> bool:
 # never recorded as done over those inputs, so a long outage doesn't leave
 # the list empty until what it reads changes.
 RETRIES = 2
+# Past this many in a row the failure is taken to be the same every time
+# (offers that never parse): the pass counts as done over its inputs, as it
+# did before, and waits until what it reads changes.
+GIVE_UP = 5
 _misses: dict[str, int] = {}
 
 
-def _retry_later(person: str) -> None:
+def _retry_later(person: str, input_hash: str) -> None:
     """A pass that got no answer runs again on a read after ``CHECK_AGAIN``,
     not after a day, up to ``RETRIES`` times in a row; then at the usual
     spacing, over the same inputs too. Never raises."""
@@ -941,9 +943,10 @@ def _retry_later(person: str) -> None:
         # The count stays until a pass gets a list, so a failure that keeps
         # happening runs once each usual spacing, not RETRIES more times.
         try:
-            # When it ran, but over nothing: ``due`` waits the usual spacing,
-            # then runs it whatever the inputs.
-            take_on.record_pass(person, "")
+            # Under GIVE_UP: when it ran, but over nothing, so ``due`` waits
+            # the usual spacing, then runs it whatever the inputs. At it:
+            # over its inputs, as a pass that got an answer.
+            take_on.record_pass(person, input_hash if misses >= GIVE_UP else "")
         except Exception:  # noqa: BLE001 - the pass row stays as it was
             logger.warning("take_on_maker: couldn't mark the failed pass", exc_info=True)
         return

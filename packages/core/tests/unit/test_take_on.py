@@ -565,10 +565,13 @@ async def test_a_pass_that_never_gets_a_list_stops_retrying(monkeypatch: pytest.
     later = datetime.now(UTC) + maker.TOP_UP_EVERY + timedelta(seconds=1)
     assert maker.due(ME, _inputs(), now=later, short=True)
     assert not maker.due(ME, _inputs())
-    # Still failing an hour on: once, and back to the hour's spacing.
-    take_on.record_pass(ME, "")
+    # Still failing an hour on: once, and back to the hour's spacing, until
+    # GIVE_UP in a row: then it waits for what it reads to change.
+    for _ in range(maker.GIVE_UP - maker.RETRIES - 2):
+        assert await maker.run_pass(ME, _inputs()) == 0
+        assert take_on.last_pass(ME)[1] == ""
     assert await maker.run_pass(ME, _inputs()) == 0
-    assert take_on.last_pass(ME)[1] == ""
+    assert take_on.last_pass(ME)[1] == _inputs().hash
 
 
 async def test_a_pass_that_fails_after_its_reply_stops_retrying_too(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -591,7 +594,10 @@ async def test_a_pass_that_fails_after_its_reply_stops_retrying_too(monkeypatch:
     assert maker.due(ME, _inputs(), now=later, short=True)
 
 
-@pytest.mark.parametrize("reply", ["Nothing calls for a step today.\n[]", "Nothing here calls for a step today."])
+@pytest.mark.parametrize("reply", [
+    "Nothing calls for a step today.\n[]", "Nothing here calls for a step today.",
+    "Nothing here calls for a step [yet].",
+])
 async def test_a_pass_that_found_nothing_to_offer_counts(monkeypatch: pytest.MonkeyPatch, reply: str) -> None:
     # In words or as an empty list: an answer, so the same inputs aren't asked again.
     _replying(monkeypatch, reply)
