@@ -696,7 +696,9 @@
         // box by itself (only a person's does), so step it as the key would.
         // On a right-to-left page Right lowers a slider, as a person's key does.
         const rtl = (args.key === "ArrowLeft" || args.key === "ArrowRight") && getComputedStyle(el).direction === "rtl";
-        stepNative(el, rtl ? -arrow : arrow);
+        if (!stepNative(el, rtl ? -arrow : arrow)) {
+          return { now: { ok: false, error: `It didn't move; it reads ${JSON.stringify(readingOf(el))}. Set it to a value instead (browser_select).` } };
+        }
         return { now: { ok: true, done: true, reads: readingOf(el) } };
       }
       const opts = { key: args.key, code: args.key, bubbles: true, cancelable: true, composed: true };
@@ -772,15 +774,20 @@
     return el.tagName === "INPUT" && ["range", "number"].includes((el.getAttribute("type") || "").toLowerCase());
   }
 
+  // Steps a plain slider or number box once; false when it didn't move
+  // (step="any" has no step to take, or it's at its end).
   function stepNative(el, by) {
+    const was = el.value;
     try {
       if (by > 0) el.stepUp();
       else el.stepDown();
     } catch {
-      return;
+      return false;
     }
+    if (el.value === was) return false;
     el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
   }
 
   // What a slider, a number box or a date field reads now ("17", "5:00 PM"), or "".

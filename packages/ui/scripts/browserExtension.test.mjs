@@ -1819,7 +1819,9 @@ test("the page sets sliders, dates and times through the shared helpers", () => 
   // A plain slider or number box is stepped as the key would; a number box on Up/Down only.
   assert.ok(content.includes('el.getAttribute("type").toLowerCase() === "range" || args.key === "ArrowUp" || args.key === "ArrowDown"'));
   // Right lowers a slider on a right-to-left page.
-  assert.ok(content.includes("stepNative(el, rtl ? -arrow : arrow)"));
+  assert.ok(content.includes("if (!stepNative(el, rtl ? -arrow : arrow)) {"));
+  // A step that didn't move (step="any", or at its end) isn't answered as done.
+  assert.ok(content.includes("if (el.value === was) return false;"));
   assert.ok(content.includes('getComputedStyle(el).direction === "rtl"'));
   // Plain fields: min/max and the snap check; custom sliders: the press loop.
   assert.ok(content.includes("OE.nativeSetValue(type, wanted,"));
