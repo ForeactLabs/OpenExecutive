@@ -537,8 +537,12 @@
     if (type === "date" || type === "month") {
       const p = dateParts(w, year);
       if (!p) {
-        const mm = type === "month" && w.match(/^(\d{4})-(\d{1,2})$/);
-        return mm ? `${mm[1]}-${pad(mm[2])}` : null;
+        if (type !== "month") return null;
+        const mm = w.match(/^(\d{4})-(\d{1,2})$/);
+        if (mm) return `${mm[1]}-${pad(mm[2])}`;
+        // "December 2026", "Dec 2026"
+        const named = dateParts(`${w.replace(/(\d{4})/, "1 $1")}`, year);
+        return named ? `${named[0]}-${pad(named[1])}` : null;
       }
       return type === "date" ? `${p[0]}-${pad(p[1])}-${pad(p[2])}` : `${p[0]}-${pad(p[1])}`;
     }
@@ -657,6 +661,7 @@
     const key = (r) => `${r.number}|${r.text || ""}`;
     const asked = JSON.stringify(squeeze(wanted, 40));
     let last = null;
+    let before = "";
     let sideways = false;
     for (let i = 0; i <= maxPresses; i += 1) {
       const now = read();
@@ -667,8 +672,8 @@
         return { ok: false, error: `It reads ${JSON.stringify(reads)}, which can't be compared with ${asked}. Give a value like the one it reads.` };
       }
       if (last != null && way !== last) {
-        // Stepped past it: the nearest it goes.
-        return { ok: true, done: true, reads, presses: i, note: "It doesn't stop exactly there; this is the nearest step." };
+        // Stepped past it: say so, and what the step before read.
+        return { ok: true, done: true, reads, presses: i, note: `It doesn't stop exactly there; this is one step past it (the step before read ${JSON.stringify(before)}).` };
       }
       if (i === maxPresses) break;
       if (clock() > until) {
@@ -697,6 +702,7 @@
         return { ok: false, error: `It moves the other way with keys; it reads ${JSON.stringify(shows(after))}. Drag or click on it instead (browser_click_at).` };
       }
       last = way;
+      before = reads;
     }
     return { ok: false, error: `It reads ${JSON.stringify(shows(read()))} after ${maxPresses} steps. Look again.` };
   }

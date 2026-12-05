@@ -1746,7 +1746,9 @@ test("a time, a date or a number is turned into what a plain field takes", () =>
   assert.equal(OE.fieldValue("date", "Dec 9th", { year: 2026 }), "2026-12-09");
   assert.equal(OE.fieldValue("date", "12/9/2026"), "2026-12-09");
   assert.equal(OE.fieldValue("date", "2026-12-09"), "2026-12-09");
-  assert.equal(OE.fieldValue("month", "December 2026"), null);
+  assert.equal(OE.fieldValue("month", "December 2026"), "2026-12");
+  assert.equal(OE.fieldValue("month", "Dec 2026"), "2026-12");
+  assert.equal(OE.fieldValue("month", "soon"), null);
   assert.equal(OE.fieldValue("month", "2026-12"), "2026-12");
   assert.equal(OE.fieldValue("datetime-local", "December 9, 2026 at 5:30 PM"), "2026-12-09T17:30");
   assert.equal(OE.fieldValue("date", "next week"), null);
@@ -1824,7 +1826,7 @@ test("a slider that steps past the value stops at the nearest step", async () =>
   const r = await OE.pressToward({ read: s.read, press: s.press, settle: noWait, wanted: "12" });
   assert.equal(r.ok, true);
   assert.equal(r.reads, "15");
-  assert.match(r.note, /nearest step/);
+  assert.match(r.note, /one step past it \(the step before read "10"\)/);
 });
 
 test("a slider that takes only Right and Left gets them from its first press", async () => {

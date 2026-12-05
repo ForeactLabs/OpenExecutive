@@ -141,6 +141,12 @@ MAX_CLICKS = 8
 # Minimum (picker)"): never a button's own words, so a "Set as default"
 # button is still clicked.
 PICKER_MARK = " (picker)"
+# " to <a value>" at the end of a picker step: a number, a month or a time
+# word after the last " to " (not "Return to Office Date").
+_PICKER_VALUE = re.compile(
+    r"\s+to\s+(?!.*\sto\s)(?=.*(?:\d|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\b(?:noon|midnight|am|pm)\b)).*$",
+    re.IGNORECASE,
+)
 _CLICK_MAX = 60
 _ADDRESS_MAX = 300
 # Path words of a sign-in, invite or reset link: such an address isn't kept.
@@ -426,7 +432,7 @@ def check_route(raw: Any, visited: Mapping[str, frozenset[str] | set[str]]) -> d
         label = " ".join(str(item or "").split())
         if label.endswith(PICKER_MARK):
             # A picker step is kept by its name; its value is each request's own.
-            label = re.sub(r"\s+to\s+.*$", "", label[: -len(PICKER_MARK)], flags=re.IGNORECASE) + PICKER_MARK
+            label = _PICKER_VALUE.sub("", label[: -len(PICKER_MARK)]) + PICKER_MARK
         if 1 <= len(label) <= _CLICK_MAX and not _SECRET.search(_NOT_SECRET.sub(" ", label)) \
                 and not re.search(r"\d{4,}", label):
             clicks.append(label)

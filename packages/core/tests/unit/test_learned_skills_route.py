@@ -121,10 +121,14 @@ def test_a_picker_set_in_one_step_is_kept_by_name_and_set_again_next_time() -> N
 
 def test_a_picker_step_drops_the_value_it_was_set_to_last_time() -> None:
     visited = {"portal.northwind.example": {ls.ACTED}}
-    website = {"start": START, "clicks": ["Set Time to 5:00 PM (picker)", "Set Date to Dec 9 (picker)", "Search"]}
+    website = {"start": START, "clicks": [
+        "Set Time to 5:00 PM (picker)", "Set Date to Dec 9 (picker)",
+        "Set Return to Office Date (picker)", "Set Return to Office Date to May 4 (picker)", "Search"]}
     route = ls.check_route(website, visited)
     assert route is not None
-    assert route["clicks"] == ["Set Time (picker)", "Set Date (picker)", "Search"]
+    assert route["clicks"] == [
+        "Set Time (picker)", "Set Date (picker)",
+        "Set Return to Office Date (picker)", "Set Return to Office Date (picker)", "Search"]
 
 
 def test_a_site_the_browser_was_not_on_keeps_no_way_there() -> None:
