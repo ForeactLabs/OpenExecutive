@@ -3285,14 +3285,19 @@ memory:
       own notes (where recall_person allows), their figures
       (worked_out.figures_for) and what links_tools._gather finds for a name
       in it. Offered where search_past_chats is; an own-recall tool (redacted,
-      checked like a mail read, _keep_private before a note). Its description,
+      checked like a mail read). Notes and mail-private chats are counted
+      only, unless notes: true or due, then _keep_private first. Facts keep
+      their ranking; linked chats' cited documents are listed. Months,
+      weekdays and opening question words are never names. Its description,
       search_past_chats' and the recent_chats block say memory first, earlier
       chats when memory has nothing.
     - Matching by meaning (memory/meaning.py): facts ranking, figures_for and
       recall's notes also count a row whose cosine with the message is at
       least 0.42, scored with the knowledge base's own embedding model
-      (cached per process by text). No model, or MEMORY_MEANING_MATCH=false,
-      falls back to words; it never blocks a turn.
+      (cached per process by text; one embedder at a time; over 64 unseen
+      rows are warmed in the background while that turn uses words). No
+      model, a model that fails when run, or MEMORY_MEANING_MATCH=false,
+      falls back to words. Figures by meaning: subject only, 0.55.
     - recall_history (no longer offered in chat; recall reads notes the same
       way) is offered only when history_tools.recall_person finds
       the speaker verified (history_chat.verified_speaker), able to keep

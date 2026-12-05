@@ -431,6 +431,11 @@ _HEADER = (
 )
 
 
+# How close in meaning a figure's subject must be to the message when the
+# words alone don't bring it back.
+FIGURE_CLOSE_AT = 0.55
+
+
 def figures_for(person_id: int | None, message: str, *, db_path: Path | None = None) -> list[dict[str, Any]]:
     """Up to ``MAX_SHOWN`` of their figures that share a word with
     ``message`` or are close to it in meaning, best match first, then newest."""
@@ -448,14 +453,16 @@ def figures_for(person_id: int | None, message: str, *, db_path: Path | None = N
 
     figs = list_figures(person_id, limit=MAX_PER_PERSON, db_path=db_path)
     # Close in meaning to the subject counts too ("what we pay for the
-    # house" finds "Christmas rental total"); None keeps words alone.
-    close = meaning.close_to(message, [f"{fig['subject']}: {fig['figure']}" for fig in figs])
+    # house" finds "Christmas rental total"); None keeps words alone. The
+    # subject alone is scored, and closer than for facts, so two questions
+    # about prices don't match each other's figures by being about prices.
+    close = meaning.close_to(message, [fig["subject"] for fig in figs])
     scored: list[tuple[float, str, dict[str, Any]]] = []
     for i, fig in enumerate(figs):
         subject = _stems(fig["subject"])
         hits = len((subject | _stems(fig["source"])) & asked)
         sim = close[i] if close is not None else 0.0
-        if (hits >= need and subject & asked) or sim >= meaning.CLOSE_AT:
+        if (hits >= need and subject & asked) or sim >= FIGURE_CLOSE_AT:
             scored.append((hits + max(sim, 0.0), fig["created_at"], fig))
     scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
     return [fig for _, _, fig in scored[:MAX_SHOWN]]

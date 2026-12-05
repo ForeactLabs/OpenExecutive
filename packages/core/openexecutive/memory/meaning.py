@@ -9,9 +9,11 @@ paid for. A row counts as close at ``CLOSE_AT`` or above.
 
 Each text's vector is kept in a small in-process cache keyed by its words,
 so a turn embeds the message and only the rows it hasn't seen before. When
-the model can't load or ``MEMORY_MEANING_MATCH`` is off, ``close_to`` returns
-None and the callers keep matching by words alone: it never raises and never
-holds a turn up.
+the model can't load or run, or ``MEMORY_MEANING_MATCH`` is off, ``close_to``
+returns None and the callers keep matching by words alone: it never raises.
+A turn waits only for its own few new rows: when the process hasn't seen
+many of them yet (after a restart), they are embedded in the background and
+that turn matches by words alone.
 """
 from __future__ import annotations
 
@@ -35,7 +37,17 @@ CLOSE_AT = 0.42
 _CACHE_MAX = 4000
 _TEXT_MAX = 600
 
+# More rows unseen than this and they are embedded in the background
+# (``_warm``) while the turn matches by words; a turn's own few new rows are
+# embedded right away.
+_COLD_MAX = 64
+_WARM_BATCH = 64
+
 _lock = threading.Lock()
+# One embedding at a time, so callers that arrive together don't each embed
+# the same rows.
+_embed_lock = threading.Lock()
+_warming = False
 _cache: OrderedDict[str, list[float]] = OrderedDict()
 # The embedder (texts -> vectors), set on first use; tests may replace it.
 _embedder: Callable[[list[str]], Sequence[Sequence[float]]] | None = None
@@ -67,29 +79,75 @@ def _key(text: str) -> str:
     return hashlib.sha1(text.encode("utf-8"), usedforsecurity=False).hexdigest()
 
 
-def _vectors(texts: list[str]) -> list[list[float]] | None:
-    fn = _embed_fn()
-    if fn is None:
-        return None
-    keys = [_key(t) for t in texts]
-    with _lock:
-        missing = [t for t, k in dict(zip(texts, keys, strict=True)).items() if k not in _cache]
-    if missing:
-        fresh = [[float(x) for x in v] for v in fn(missing)]
+def _embed(fn: Callable[[list[str]], Sequence[Sequence[float]]], texts: list[str]) -> list[list[float]] | None:
+    """Embed ``texts`` and keep them. One caller embeds at a time
+    (``_embed_lock``), and texts another caller already embedded meanwhile
+    are not embedded again. A failure (a model that can't be fetched on a
+    host with no network) switches the process to words alone."""
+    global _failed
+    with _embed_lock:
         with _lock:
-            for text, vec in zip(missing, fresh, strict=True):
-                _cache[_key(text)] = vec
-            while len(_cache) > _CACHE_MAX:
-                _cache.popitem(last=False)
+            fresh = {t: _cache[_key(t)] for t in texts if _key(t) in _cache}
+        todo = [t for t in texts if t not in fresh]
+        if todo:
+            try:
+                made = [[float(x) for x in v] for v in fn(todo)]
+            except Exception:  # noqa: BLE001 - words alone still match
+                _failed = True
+                logger.warning("meaning: the embedding model failed; matching by words only", exc_info=True)
+                return None
+            fresh.update(zip(todo, made, strict=True))
+            with _lock:
+                for text, vec in zip(todo, made, strict=True):
+                    _cache[_key(text)] = vec
+                while len(_cache) > _CACHE_MAX:
+                    _cache.popitem(last=False)
+    return [fresh[t] for t in texts]
+
+
+def _warm(fn: Callable[[list[str]], Sequence[Sequence[float]]], texts: list[str]) -> None:
+    global _warming
+    try:
+        for i in range(0, len(texts), _WARM_BATCH):
+            if _embed(fn, texts[i:i + _WARM_BATCH]) is None:
+                return
+    finally:
+        with _lock:
+            _warming = False
+
+
+def _vectors(texts: list[str]) -> list[list[float]] | None:
+    global _warming
+    fn = _embed_fn()
+    if fn is None or _failed:
+        return None
     with _lock:
-        out = []
-        for k, t in zip(keys, texts, strict=True):
-            cached = _cache.get(k)
-            if cached is None:  # pushed out by a burst of new rows: embed it again
-                cached = [float(x) for x in fn([t])[0]]
-            else:
+        missing = list(dict.fromkeys(t for t in texts if _key(t) not in _cache))
+        # Many rows the process hasn't seen (its first turns after a
+        # restart): they are embedded in the background, and this turn
+        # matches by words alone rather than waiting for them.
+        cold = len(missing) > _COLD_MAX
+        start = cold and not _warming
+        if start:
+            _warming = True
+    if cold:
+        if start:
+            threading.Thread(target=_warm, args=(fn, missing), daemon=True, name="meaning-warm").start()
+        return None
+    fresh = _embed(fn, missing) if missing else []
+    if fresh is None:
+        return None
+    made = dict(zip(missing, fresh, strict=True))
+    out = []
+    with _lock:
+        for t in texts:
+            k = _key(t)
+            vec = made.get(t) or _cache.get(k)
+            if vec is None:  # pushed out by another caller's rows since: words alone this time
+                return None
+            if k in _cache:
                 _cache.move_to_end(k)
-            out.append(cached)
+            out.append(vec)
     return out
 
 
@@ -121,8 +179,9 @@ def close_to(query: str, texts: Sequence[str]) -> list[float] | None:
 
 def reset_for_tests(embedder: Any = None) -> None:
     """Forget cached vectors and use ``embedder`` (None: load the model)."""
-    global _embedder, _failed
+    global _embedder, _failed, _warming
     with _lock:
         _cache.clear()
+        _warming = False
     _embedder = embedder
     _failed = False

@@ -62,7 +62,7 @@ def _recall(session: Session | None, **tool_input: Any) -> dict[str, Any]:
 
 def test_one_recall_reads_facts_notes_figures_and_links(roster: SimpleNamespace) -> None:
     _dana_everywhere(roster)
-    out = _recall(_web(roster.principal), query="Dana Lee")
+    out = _recall(_web(roster.principal), query="Dana Lee", notes=True)
     result = out["result"]
     assert result.startswith("<memory>\nDana Lee (a contact): Head of Buying, Northwind\n")
     assert "signs off on every Northwind order" in result
@@ -114,7 +114,7 @@ def test_notes_come_only_where_the_speaker_keeps_notes(roster: SimpleNamespace) 
 
 def test_empty_query_lists_the_newest_notes(roster: SimpleNamespace) -> None:
     _note(roster.principal, "Agreed the venue.", "the venue is fine", "Kim")
-    out = _recall(_web(roster.principal))
+    out = _recall(_web(roster.principal), notes=True)
     assert "the venue is fine" in out["result"] and out["notes"] == 1
 
 
@@ -134,7 +134,7 @@ def test_reading_a_note_keeps_the_conversation_the_speakers(roster: SimpleNamesp
 
     _dana_everywhere(roster)
     _chat("live", roster.principal, "Chat")
-    _recall(_web(roster.principal, session_id="live"), query="Dana Lee")
+    _recall(_web(roster.principal, session_id="live"), query="Dana Lee", notes=True)
     assert session_store.session_mail_private("live") is True
 
 
@@ -228,7 +228,7 @@ def test_a_figure_is_found_by_meaning(roster: SimpleNamespace, meaning_on: None)
 def test_a_note_is_found_by_meaning_when_words_find_few(roster: SimpleNamespace, meaning_on: None) -> None:
     _note(roster.principal, "Said their starting point is 12 Oak Lane.", "We are starting from where I live",
           "Executive")
-    result = _recall(_web(roster.principal), query="home")["result"]
+    result = _recall(_web(roster.principal), query="home", notes=True)["result"]
     assert "starting from where I live" in result
 
 
@@ -258,3 +258,84 @@ def test_each_text_is_embedded_once(meaning_on: None) -> None:
     assert scores is not None and scores[0] >= meaning.CLOSE_AT > scores[1]
     meaning.close_to("house", ["home", "launch"])
     assert sorted(seen) == ["home", "house", "launch"]
+
+
+def test_notes_are_counted_and_read_only_when_asked_for(roster: SimpleNamespace) -> None:
+    from openexecutive.delegation.settings import turn_delegation
+    from openexecutive.memory import session_store
+
+    _note(roster.principal, "Said the launch pricing is $49 a month.", "launch pricing is $49", "Kim")
+    _chat("research", roster.principal, "Chat")
+    session = _web(roster.principal, session_id="research")
+    out = _recall(session, query="launch pricing")
+    # A research turn that only touches a note by its words stays as it was.
+    assert "$49" not in out["result"] and "notes: true" in out["result"]
+    pinned = turn_delegation(session)
+    assert pinned is not None and not pinned.read_mail and not pinned.touched_mail
+    assert session_store.session_mail_private("research") is False
+    out = _recall(session, query="launch pricing", notes=True)
+    assert "launch pricing is $49" in out["result"]
+    assert session_store.session_mail_private("research") is True
+
+
+def test_a_month_or_an_opening_word_is_not_taken_for_a_name(roster: SimpleNamespace) -> None:
+    from openexecutive.people import registry as people_registry
+    from openexecutive.people import store as people_store
+
+    people_store.upsert_person(full_name="Will Ortiz", email="will@ortiz.example", kind="contact")
+    people_store.upsert_person(full_name="May Chen", email="may@chen.example", kind="contact")
+    people_registry.invalidate()
+    session = _web(roster.principal)
+    assert "Will Ortiz" not in _recall(session, query="Will the deal close")["result"]
+    assert "May Chen" not in _recall(session, query="launch in May")["result"]
+    assert "Will Ortiz" in _recall(session, query="Will's order")["result"]
+
+
+def test_facts_keep_the_order_they_bear_on_the_query(roster: SimpleNamespace, meaning_on: None) -> None:
+    facts.record_fact(subject="Office", statement="The office launch party is in the lobby.", source_quote="lobby")
+    facts.record_fact(subject="Launch date", statement="The launch goes live on January 6.", source_quote="Jan 6")
+    result = _recall(_web(roster.principal), query="launch date release")["result"]
+    assert result.index("January 6") < result.index("lobby")
+
+
+def test_a_cold_cache_is_warmed_in_the_background_and_the_turn_uses_words(
+        monkeypatch: pytest.MonkeyPatch, meaning_on: None) -> None:
+    import threading
+
+    calls: list[int] = []
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow(texts: list[str]) -> list[list[float]]:
+        calls.append(len(texts))
+        started.set()
+        release.wait(5)
+        return _fake_embed(texts)
+
+    meaning.reset_for_tests(slow)
+    rows = [f"row {i} about the house" for i in range(meaning._COLD_MAX + 10)]
+    assert meaning.close_to("house", rows) is None
+    assert started.wait(5)
+    # Another turn while it warms doesn't start a second warm-up.
+    assert meaning.close_to("house", rows) is None
+    release.set()
+    for _ in range(100):
+        if not meaning._warming:
+            break
+        threading.Event().wait(0.05)
+    scores = meaning.close_to("house", rows)
+    assert scores is not None and len(scores) == len(rows)
+    assert sum(calls) == len(rows) + 1
+
+
+def test_a_model_that_fails_when_run_switches_to_words_for_good(meaning_on: None) -> None:
+    tries: list[int] = []
+
+    def broken(texts: list[str]) -> list[list[float]]:
+        tries.append(1)
+        raise OSError("no network to fetch the model")
+
+    meaning.reset_for_tests(broken)
+    assert meaning.close_to("house", ["home"]) is None
+    assert meaning.close_to("house", ["home"]) is None
+    assert len(tries) == 1

@@ -33,6 +33,7 @@ RECALL = "recall"
 MAX_FACTS = 15
 MAX_NOTES = 20
 MAX_FIGURES = 8
+MAX_DOCUMENTS = 10
 # How many of the speaker's newest notes are scored by meaning when the
 # words alone find few.
 _NOTES_POOL = 200
@@ -47,14 +48,17 @@ RECALL_TOOL: dict[str, Any] = {
     "name": RECALL,
     "description": (
         "Check what you already know, first. One step reads all of your memory for the "
-        "speaker: standing facts and decisions, their own notes of what they said, promised, "
-        "agreed or were told, figures you worked out for them, and everything linked to a "
-        "person or company named in the query. Call it before search_past_chats, email, "
+        "speaker: standing facts and decisions, figures you worked out for them, and everything "
+        "linked to a person or company named in the query, and it says how many of their own "
+        "notes (what they said, promised, agreed or were told) match. Call it before "
+        "search_past_chats, email, "
         "files or the browser whenever the message may touch something you were told or "
         "worked on before: a person, company, project, booking, trip, price, date, figure, "
         "\"again\", \"earlier\", \"last time\", \"what did I say\", \"where are we with\". "
-        "Pass a few words or a name; leave it empty for the newest notes. Set due to list "
-        "only what has a due date, overdue first. Each piece has its date and where it is "
+        "Pass a few words or a name. Set notes to read those notes too: when the question is "
+        "about what they said or agreed, or the rest has nothing (reading them keeps this chat "
+        "private to the speaker); with notes and no query, the newest. Set due to list only "
+        "the notes with a due date, overdue first. Each piece has its date and where it is "
         "from: cite it, and recheck the source when it matters or the date is old. When "
         "nothing it returns answers the question, search_past_chats next."
     ),
@@ -64,6 +68,10 @@ RECALL_TOOL: dict[str, Any] = {
             "query": {
                 "type": "string",
                 "description": "A few words or a name: a person, company, project or topic.",
+            },
+            "notes": {
+                "type": "boolean",
+                "description": "True to read the speaker's own notes that match too, not only count them.",
             },
             "due": {
                 "type": "boolean",
@@ -114,6 +122,17 @@ def _note_matches(person_id: int, query: str) -> list[Any]:
     return [*found, *(n for _, n in ranked)][:MAX_NOTES]
 
 
+_CALENDAR_WORDS = frozenset({
+    "january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+    "november", "december", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+})
+_OPENING_WORDS = frozenset({
+    "will", "can", "could", "would", "should", "shall", "may", "might", "must", "did", "does", "has", "have",
+    "had", "was", "were", "are", "the", "and", "but", "any", "what", "when", "where", "who", "why", "how",
+    "which", "find", "check", "send", "get", "tell", "show", "where's", "what's",
+})
+
+
 def _linked(session: Any, reader: int, query: str) -> dict[str, Any] | None:
     """What ``links_tools._gather`` finds for the whole query, or else for
     a capitalised word in it that is someone's first or whole name, or a
@@ -127,10 +146,17 @@ def _linked(session: Any, reader: int, query: str) -> dict[str, Any] | None:
         return None
     tries = [query]
     words: list[str] = []
-    for word in query.split():
+    for i, word in enumerate(query.split()):
         bare = word.strip(".,;:!?()\"'").removesuffix("'s").removesuffix("’s")
-        if len(bare) > 2 and bare[:1].isupper() and bare not in words:
-            words.append(bare)
+        if len(bare) <= 2 or not bare[:1].isupper() or bare in words:
+            continue
+        # A month or weekday is never taken for a name, nor a question or
+        # helper word that starts the query ("May launch date", "Will the
+        # deal close"), unless it is written as theirs ("Will's order").
+        low = bare.casefold()
+        if low in _CALENDAR_WORDS or (i == 0 and low in _OPENING_WORDS and bare == word.strip(".,;:!?()\"'")):
+            continue
+        words.append(bare)
     if words:
         try:
             links.ensure_fresh()
@@ -151,10 +177,11 @@ def _linked(session: Any, reader: int, query: str) -> dict[str, Any] | None:
 
 def _gather(session: Any, reader: int, query: str, due: bool, may_read_notes: bool) -> dict[str, Any]:
     """Every store's part, as blocking reads (the handler runs it off the
-    event loop)."""
-    from openexecutive.memory import facts, worked_out
+    event loop). Notes are matched here; whether their text is read is the
+    handler's to say."""
+    from openexecutive.memory import facts, links, worked_out
     from openexecutive.orchestrator.history_tools import _due_notes
-    from openexecutive.orchestrator.links_tools import _fact_lines
+    from openexecutive.orchestrator.links_tools import fact_lines_in_order
 
     out: dict[str, Any] = {"facts": [], "figures": [], "notes": [], "linked": None}
     if due:
@@ -162,7 +189,8 @@ def _gather(session: Any, reader: int, query: str, due: bool, may_read_notes: bo
         return out
     if query:
         found = facts.facts_bearing_on(query, reader=reader, limit=MAX_FACTS)
-        out["facts"] = _fact_lines([str(f.id) for f in found], reader)
+        # In the order they bear on the query, best first.
+        out["facts"] = fact_lines_in_order(found)
         if worked_out._enabled() and worked_out._their_own_turn(session, reader):
             out["figures"] = [
                 worked_out._line(f)
@@ -172,6 +200,8 @@ def _gather(session: Any, reader: int, query: str, due: bool, may_read_notes: bo
         out["linked"] = _linked(session, reader, query)
     if may_read_notes:
         out["notes"] = _note_matches(reader, query)
+    chats = (out["linked"] or {}).get("chats", [])
+    out["documents"] = links.documents_cited([c["session_id"] for c in chats])[:MAX_DOCUMENTS] if chats else []
     return out
 
 
@@ -188,6 +218,10 @@ async def handle_recall(tool_input: dict[str, Any]) -> str:
     raw = tool_input.get("query") if isinstance(tool_input, dict) else None
     query = " ".join(str(raw).split())[:200] if isinstance(raw, str) else ""
     due = isinstance(tool_input, dict) and tool_input.get("due") is True
+    # Reading notes, or a chat that read their mailbox, keeps the turn the
+    # speaker's (their mail-read rules for the rest of it), so their text
+    # comes in only when asked for; otherwise they are counted.
+    read_notes = due or (isinstance(tool_input, dict) and tool_input.get("notes") is True)
     reader = int(speaker.id)
     note_reader = recall_person(session)
     may_read_notes = note_reader is not None and int(note_reader.id) == reader
@@ -203,11 +237,19 @@ async def handle_recall(tool_input: dict[str, Any]) -> str:
     seen = {n.id for n in notes}
     notes += [n for n in linked.get("notes", []) if n.id not in seen]
     chats = list(linked.get("chats", []))
-    # A note, or a chat that read the speaker's mailbox, enters the turn only
-    # once the turn is kept theirs. Where it can't be, those rows stay out.
-    if (notes or any(c["mail_private"] for c in chats)) and not _keep_private(session, speaker):
+    if not query and not read_notes:
+        notes = []
+    held_back = 0
+    if not read_notes:
+        held_back = len(notes) + sum(1 for c in chats if c["mail_private"])
         notes = []
         chats = [c for c in chats if not c["mail_private"]]
+    # A note, or a chat that read the speaker's mailbox, enters the turn only
+    # once the turn is kept theirs. Where it can't be, those rows stay out.
+    elif (notes or any(c["mail_private"] for c in chats)) and not _keep_private(session, speaker):
+        notes = []
+        chats = [c for c in chats if not c["mail_private"]]
+    documents = list(found.get("documents") or []) if chats else []
 
     fact_lines = list(dict.fromkeys([*linked.get("fact_lines", []), *found["facts"]]))
     figure_lines = list(dict.fromkeys([*linked.get("figure_lines", []), *(_clean(f, 400) for f in found["figures"])]))
@@ -224,6 +266,13 @@ async def handle_recall(tool_input: dict[str, Any]) -> str:
             "The speaker's earlier chats about them (search_past_chats reads what was said):",
             *(f'  [{c["updated_at"][:10]}] chat "{_clean(c["title"], 80)}"' for c in chats),
         ]
+    if documents:
+        lines += ["Documents those chats cited:", *(f"  {_clean(d, 200)}" for d in documents)]
+    if held_back:
+        lines.append(
+            f"{held_back} of the speaker's own notes or private chats also match. Call {RECALL} again "
+            "with notes: true to read them."
+        )
     hits = len(fact_lines) + len(figure_lines) + len(notes) + len(chats)
     if not hits and not lines:
         if due:
