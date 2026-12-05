@@ -812,8 +812,62 @@ def test_a_step_the_app_turns_down_says_why_in_plain_words(
     response = client.post(f"/decisions/{decision_id}/approve", json={})
     assert response.status_code == 502
     detail = response.json()["detail"]
-    assert detail == "It couldn't do that. Google Docs turned that step down, so nothing changed."
+    assert detail == (
+        "It couldn't do that. Google Docs turned that step down, so nothing changed. "
+        "It's still here, so you can try again, change it or skip it."
+    )
     assert "start_index" not in detail
+
+
+def test_a_step_that_went_nowhere_stays_on_its_card(
+    client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Approved, but the app turned it down before anything went: the card
+    stays waiting with the reason on it, so it can be tried again, instead
+    of vanishing with nothing done."""
+    from openexecutive.alerts import card_talk
+
+    tries: list[str] = []
+
+    async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bool = False, own_ask: bool = False) -> str:
+        tries.append(payload["input"]["summary"])
+        return "Error: calendar said no" if len(tries) == 1 else json.dumps({"id": "ev1"})
+
+    monkeypatch.setattr(ttl, "carry_out", carry_out)
+    decision_id = ttl.hold("google_workspace__create_event", {"summary": "Prep", "start_time": "2026-12-05T10:00:00Z"},
+                           ttl.Hit("level", "Approvals is on Careful"), source="reflection", mcp=True)
+    assert client.post(f"/decisions/{decision_id}/approve", json={}).status_code == 502
+    assert ledger.get_decision_instance(decision_id).status == ledger.STATUS_PROPOSED
+    [alert] = alerts_store.list_alerts(limit=10, status="unread")
+    assert alert.external_id == f"decision:{decision_id}"
+    [turn] = card_talk.read([alert])[alert.id].turns
+    assert turn.who == "me" and "didn't go through" in turn.text and "try again" in turn.text
+    # Tried again, it goes, once.
+    response = client.post(f"/decisions/{decision_id}/approve", json={})
+    assert response.status_code == 200, response.text
+    assert ledger.get_decision_instance(decision_id).status == ledger.STATUS_APPROVED_UNCHANGED
+    assert tries == ["Prep", "Prep"]
+
+
+@pytest.mark.parametrize("result", [
+    "Error: the request timed out",
+    json.dumps({"error": "1 of 2 went through, then step 2 didn't: no", "done": 1, "of": 2}),
+    "Error: It did run, but its result was withheld.",
+])
+def test_a_step_that_may_have_gone_closes_as_failed(
+    client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch, result: str
+) -> None:
+    """A step that may have gone through, even partly, is never offered
+    again: a retry could do it twice."""
+    async def carry_out(payload: dict[str, Any], *, by_principal: bool, own_card: bool = False, own_ask: bool = False) -> str:
+        return result
+
+    monkeypatch.setattr(ttl, "carry_out", carry_out)
+    decision_id = ttl.hold("google_workspace__create_event", {"summary": "Prep", "start_time": "2026-12-05T10:00:00Z"},
+                           ttl.Hit("level", "Approvals is on Careful"), source="reflection", mcp=True)
+    response = client.post(f"/decisions/{decision_id}/approve", json={})
+    assert response.status_code == 502
+    assert "still here" not in response.json()["detail"]
     assert ledger.get_decision_instance(decision_id).status == ledger.STATUS_FAILED
 
 

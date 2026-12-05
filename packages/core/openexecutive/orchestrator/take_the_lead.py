@@ -3653,6 +3653,27 @@ _FAILED_WHY: tuple[tuple[re.Pattern[str], str], ...] = tuple(
 )
 
 
+# A failed result that may still have gone through (it timed out): never
+# "try again", or a retry could do it twice.
+_MAYBE_WENT_RE = re.compile(r"time.?out|timed out", re.IGNORECASE)
+
+
+def nothing_went(result: str) -> bool:
+    """Whether a failed step's result (``result_failed``) says none of it
+    went through: no step of a card for several did, and the app neither
+    ran it while keeping its result back (``_DID_RUN_RE``) nor timed out.
+    Then the card can simply be tried again. Never raises."""
+    text = result if isinstance(result, str) else str(result)
+    if _DID_RUN_RE.search(text) or _MAYBE_WENT_RE.search(text):
+        return False
+    with contextlib.suppress(TypeError, ValueError):
+        parsed = json.loads(text)
+        done = parsed.get("done") if isinstance(parsed, dict) else None
+        if isinstance(done, int) and done > 0:
+            return False
+    return True
+
+
 def failure_words(tool: str, result: str) -> str:
     """What a card says when its step ran and the app turned it down
     (``result_failed``): one plain sentence naming the app. Never the app's
