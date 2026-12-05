@@ -2673,21 +2673,29 @@ async def _wait_for_background_slot(owner: str) -> None:
 
 
 def _release_background_slot(owner: str) -> None:
-    """Give a slot back: to the turn waiting longest, or free it."""
+    """Give a slot back: to the turn waiting longest, or free it. Past the
+    cap (a tap took one at once), it is freed, so the turns running come back
+    down to the cap."""
     waiters = _background_waiters.get(owner)
-    while waiters:
+    while waiters and _background_counts.get(owner, 0) <= _BACKGROUND_TURNS_PER_CALLER:
         fut = waiters.popleft()
         if not fut.done():
             if not waiters:
                 _background_waiters.pop(owner, None)
             fut.set_result(None)
             return
-    _background_waiters.pop(owner, None)
+    if not waiters:
+        _background_waiters.pop(owner, None)
     left = _background_counts.get(owner, 0) - 1
     if left > 0:
         _background_counts[owner] = left
     else:
         _background_counts.pop(owner, None)
+
+
+# No limit on how many may wait: nothing asked for is turned away (the
+# owner's rule; the queue replaced the old "try again" refusal on purpose).
+# The same ask sent again while it waits joins the turn already waiting.
 
 
 def queued_turns(person_id: int | None) -> list[tuple[str, str]]:
