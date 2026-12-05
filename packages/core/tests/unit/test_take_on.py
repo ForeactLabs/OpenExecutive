@@ -598,6 +598,30 @@ async def test_misses_over_earlier_inputs_dont_count_against_new_ones(monkeypatc
     assert maker.soon(ME, now=datetime.now(UTC) + maker.CHECK_AGAIN + timedelta(seconds=1))
 
 
+async def test_a_pass_that_gets_a_list_starts_the_retries_over(monkeypatch: pytest.MonkeyPatch) -> None:
+    good = json.dumps([{"kind": "doc", "title": "I can write the plan", "preview": [{"label": "Doc", "value": "Plan"}]}])
+    replies: list[str | Exception] = [RuntimeError("overloaded"), RuntimeError("overloaded"), good,
+                                      RuntimeError("overloaded")]
+    _replying(monkeypatch, "")
+    from openexecutive import providers
+
+    class Provider:
+        async def messages_create(self, **_kw: Any) -> Any:
+            reply = replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text=reply)], stop_reason="end_turn")
+
+    monkeypatch.setattr(providers, "get_provider", lambda _m: Provider())
+    assert await maker.run_pass(ME, _inputs()) == 0
+    assert await maker.run_pass(ME, _inputs()) == 0
+    assert await maker.run_pass(ME, _inputs()) == 1
+    # A failure after a pass that got a list gets the quick retry again.
+    assert await maker.run_pass(ME, _inputs()) == 0
+    assert take_on.last_pass(ME) == (None, "")
+    assert maker.soon(ME, now=datetime.now(UTC) + maker.CHECK_AGAIN + timedelta(seconds=1))
+
+
 async def test_an_outage_never_settles_the_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     # A failed call may go another way next time, so past GIVE_UP it still
     # runs again at the usual spacing over the same inputs.
