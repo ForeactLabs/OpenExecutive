@@ -127,3 +127,19 @@ test("a thousands comma or :00 before pm is not a change", () => {
   assert.equal(changesMarkdown("Meet at 3:00 pm.", "Meet at 3 pm."), "Meet at 3 pm.");
   assert.equal(changesMarkdown("The fee is $1,000 total.", "The fee is $1000 total."), "The fee is $1000 total.");
 });
+
+test("a rewritten answer or a reworded clause is not marked", () => {
+  const after = "We ship 20 boxes on the 2nd and invoice 12 days later.";
+  assert.equal(changesMarkdown("Dana will pay $500 on the 14th and Sam sends 3 units.", after), after);
+  assert.equal(
+    changesMarkdown("The meeting is at 3pm with the whole team today.", "The meeting moved to 4pm with the whole team today."),
+    "The meeting moved to 4pm with the whole team today.",
+  );
+});
+
+test("a long code block is fast", () => {
+  const block = "```\n" + "a\n".repeat(29_000) + "```";
+  const started = Date.now();
+  changesMarkdown(block, `${block}\nmore`);
+  assert.ok(Date.now() - started < 500);
+});

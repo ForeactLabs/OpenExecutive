@@ -11,6 +11,8 @@
 const MAX_CELLS = 2_500_000;
 // Longer than this, either answer is shown clean without comparing.
 const MAX_CHARS = 60_000;
+// Past this share of words changed, the answer counts as rewritten.
+const REWRITTEN_SHARE = 0.5;
 // A swap longer than this, either side, is rewording, not a fact fixed.
 const MAX_SWAP_WORDS = 4;
 
@@ -93,7 +95,9 @@ function codeAndLinks(text: string): Array<[number, number]> {
 function words(text: string): Word[] {
   // Each word, with the space since the last one: one pass, no backtracking.
   const out: Word[] = [];
-  const kept = codeAndLinks(text);
+  // Each character in code or a link, marked once: one pass, however many.
+  const kept = new Uint8Array(text.length);
+  for (const [a, b] of codeAndLinks(text)) kept.fill(1, a, b);
   const re = /\S+/g;
   let last = 0;
   let m: RegExpExecArray | null;
@@ -105,7 +109,7 @@ function words(text: string): Word[] {
     // Code, a link, or a web or email address (which the chat turns into a
     // link): crossing one out would leave a live link to the wrong place,
     // or marks shown as their own characters.
-    const whole = kept.some(([a, b]) => from < b && last > a) || /:\/\/|^<?www\.|^<?mailto:|@/i.test(word);
+    const whole = kept.subarray(from, last).includes(1) || /:\/\/|^<?www\.|^<?mailto:|@/i.test(word);
     // A list item's number at the start of a line is not a fact.
     const listNumber = /^\d+[.)]$/.test(word) && (out.length === 0 || space.includes("\n"));
     const key = whole ? word : listNumber ? `#${word}` : keyOf(word);
@@ -167,6 +171,10 @@ function factSwap(old: Word[], now: Word[]): boolean {
       .replace(/(\d),(?=\d{3}(?!\d))/g, "$1")
       .replace(/(\d):00(?!\d)/g, "$1");
   if (plain(old) === plain(now)) return false;
+  // Only the fact changed: the words around it agree ("at 3pm" and "at
+  // 4pm", not "is at 3pm" and "moved to 4pm").
+  const rest = (ws: Word[]) => ws.filter((x) => !x.fact).map((x) => x.key).join(" ");
+  if (rest(old) !== rest(now)) return false;
   return old.some((x) => x.fact) && now.some((x) => x.fact);
 }
 
@@ -186,6 +194,9 @@ export function changesMarkdown(before: string, after: string): string {
   if (before.length > MAX_CHARS || after.length > MAX_CHARS) return after;
   const ops = diff(words(before), words(after));
   if (!ops) return after;
+  // Mostly written again: its runs pair up by chance, so nothing is marked.
+  const changed = ops.filter((o) => o.kind !== "same").length;
+  if (changed / Math.max(1, ops.length) > REWRITTEN_SHARE) return after;
   let out = "";
   let k = 0;
   while (k < ops.length) {
