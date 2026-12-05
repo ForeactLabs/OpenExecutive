@@ -759,6 +759,17 @@ async def _carry_out_lead(
     )
 
 
+def _card_learns(instance: DecisionInstance) -> bool:
+    """Whether the card says its Approve allows the kind from now on
+    (``channel_cards._learns_line``). Never raises."""
+    try:
+        from openexecutive.integrations import channel_cards
+
+        return channel_cards._learns_line(instance, channel_cards._payload_of(instance)) is not None
+    except Exception:
+        return False
+
+
 def _room_for(grant: dict[str, Any] | None) -> bool:
     """Whether the allowed list has room for ``grant``'s kind. Never raises."""
     from openexecutive.orchestrator import take_the_lead
@@ -1426,7 +1437,11 @@ async def say_on_step(instance_id: int, body: StepSayBody, request: Request) -> 
     resolver = _resolver(instance, request)
 
     async def approve(fresh: DecisionInstance, edits: dict[str, str]) -> DecisionInstance:
-        return await _spec_for(fresh).approve(fresh, ApproveBody(edits={"input": edits}), request, resolver)
+        # A go said on a card that says its Approve teaches the kind keeps
+        # that promise, as its button does.
+        learns = _card_learns(fresh) and _approver_is_principal(request) and _provably_principal(request)
+        body = {"input": edits, **({"allow": True} if learns else {})}
+        return await _spec_for(fresh).approve(fresh, ApproveBody(edits=body), request, resolver)
 
     return await say_on_held(
         instance, body.text, resolver=resolver, may_change=_may_change(instance, request, resolver),
@@ -1828,8 +1843,10 @@ async def say_in_chat(instance_id: int, person: Any, text: str, *, shown: str) -
     )
 
     async def approve(fresh: DecisionInstance, edits: dict[str, str]) -> DecisionInstance:
-        # The fields the go was judged on, not a newer read of the card.
-        return await resolve_in_chat(fresh.id, person, approve=True, edits=edits)
+        # The fields the go was judged on, not a newer read of the card; a
+        # card that says its Approve teaches the kind keeps that promise.
+        learns = person.id == fresh.approver_person_id and _card_learns(fresh)
+        return await resolve_in_chat(fresh.id, person, approve=True, edits=edits, allow=learns)
 
     return await say_on_held(
         instance, text, resolver=person.id, may_change=may_change,

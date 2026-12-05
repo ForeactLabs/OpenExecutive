@@ -1545,6 +1545,28 @@ def test_an_approve_from_a_card_that_says_so_allows_its_kind(
     assert ttl.find_allowed(key) is not None
 
 
+def test_a_go_said_on_a_card_that_says_so_allows_its_kind(
+    client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # "Change it to 3pm and go", said on the card, keeps the card's promise
+    # as its Approve does.
+    from fastapi import HTTPException
+
+    _carry_out_into([], monkeypatch)
+    sam = _teammate()
+    _training()
+    says = ttl.hold("message_person", {"person_id": sam, "text": "Note"},
+                    ttl.Hit(ttl.TRAINING, "it's in training"), source="reflection", mcp=False)
+
+    async def go(instance: Any, text: str, *, approve: Any, **_: Any) -> Any:
+        await approve(instance, {})
+        raise HTTPException(status_code=418, detail="done")
+
+    monkeypatch.setattr(decisions_route, "say_on_held", go)
+    assert client.post(f"/decisions/{says}/say", json={"text": "go"}).status_code == 418
+    assert [a["label"] for a in client.get("/take-the-lead").json()["learned"]] == ["Send messages and emails"]
+
+
 def test_suggests_after_unchanged_approvals_and_allows_from_settings(
     client: TestClient, owner: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
