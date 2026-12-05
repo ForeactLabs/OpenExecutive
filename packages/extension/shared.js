@@ -100,15 +100,16 @@
 
   /** Why a click or type on `url` can't go now, or null when it can: an
    * email or chat site needs the step's `send_ok`, and a step approved on a
-   * card for one page (`at`) runs only while that page is still open. */
+   * card for one page (`at`), on any site, runs only while that page is
+   * still open. */
   function sendingStop(url, args) {
-    if (!sendingSite(url)) return null;
     const a = args && typeof args === "object" ? args : {};
-    if (a.send_ok !== true) {
-      return { ok: false, sending_site: true, url: String(url || "").slice(0, 2048), error: SENDING_WAITS };
-    }
     if (typeof a.at === "string" && a.at && a.at !== String(url || "")) {
       return { ok: false, error: "The page changed since this was approved. Look again." };
+    }
+    if (!sendingSite(url)) return null;
+    if (a.send_ok !== true) {
+      return { ok: false, sending_site: true, url: String(url || "").slice(0, 2048), error: SENDING_WAITS };
     }
     return null;
   }

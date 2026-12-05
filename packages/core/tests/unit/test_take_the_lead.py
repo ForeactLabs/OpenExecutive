@@ -3659,6 +3659,9 @@ async def test_a_click_held_on_a_teammates_own_follow_up_is_theirs_and_runs_in_t
         await browser_relay.next_step(sam, wait=0)
         await browser_relay.next_step(owner.id, wait=0)
         go = asyncio.create_task(ttl.carry_out({**payload, "tapped_by": sam}, by_principal=False, own_card=True))
+        # First asked which page is open (named only), then done there.
+        asked = await _extension(sam, {"ok": False, "held": True, "url": page})
+        assert asked["args"]["hold"] is True
         step = await _extension(sam, {"ok": True})
         assert json.loads(await go) == {"done": True}
         assert step["args"]["window"] == browser_tools.OWN_WINDOW
