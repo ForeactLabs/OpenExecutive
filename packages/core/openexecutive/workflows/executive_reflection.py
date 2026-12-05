@@ -186,7 +186,12 @@ _FLAG_RULE = (
     "input shows the same problem, so a goal back on track or a question "
     "since answered drops out. Call the YOUR PRINCIPAL person 'the "
     "principal', never by name, and leave person_id and alert_id numbers "
-    "out of the summary: the brief is written to the principal from it.\n\n"
+    "out of the summary: the brief is written to the principal from it. "
+    "Call a flag new only when its line in today's input says it came in "
+    "since your last look: an item your last look already flagged is "
+    "still open, never new (not 'new today', not 'new detail'). Put new "
+    "flags first; give a still-open one one short line with only what "
+    "changed, if anything.\n\n"
 )
 
 
@@ -382,6 +387,36 @@ def _one_line(value: Any) -> str:
     return " ".join(str(value or "").split())
 
 
+def _local_when(iso: Any) -> str:
+    """``iso`` in the principal's time zone ("Fri Dec 4, 3:10 PM"), or ""."""
+    if not iso:
+        return ""
+    try:
+        from openexecutive.alerts.lifecycle import parse_aware
+        from openexecutive.memory.workspace_settings import get_user_timezone
+
+        at = parse_aware(str(iso))
+        if at is None:
+            return ""
+        local = at.astimezone(get_user_timezone())
+        return local.strftime("%a %b ") + str(local.day) + local.strftime(", ") + local.strftime("%I:%M %p").lstrip("0")
+    except Exception:
+        logger.debug("reflection: local time unavailable", exc_info=True)
+        return ""
+
+
+def _is_since(iso: Any, last_look_at: str | None) -> bool | None:
+    """Whether ``iso`` is after the last look, or None when either is unknown."""
+    if not iso or not last_look_at:
+        return None
+    from openexecutive.alerts.lifecycle import parse_aware
+
+    at, last = parse_aware(str(iso)), parse_aware(last_look_at)
+    if at is None or last is None:
+        return None
+    return at > last
+
+
 def _render_reflection_context(
     *,
     period_label: str,
@@ -393,12 +428,16 @@ def _render_reflection_context(
     open_loops: list[str] | None = None,
     outreach: list[str] | None = None,
     mode: str = "team",
+    last_look_at: str | None = None,
 ) -> str:
     """Pack /today + activity + open alerts + external signals into a
     single user-turn block for the LLM to reason over.
 
     ``previous_reflection`` is yesterday's standup artifact (capped) so the
     model can see what it already handled and not repeat it.
+    ``last_look_at`` is when that run happened (ISO): its block says so, and
+    each open alert says whether it came in before or since, so a card the
+    last look already flagged is never called new.
 
     Research output is NOT a separate block — the executive_research
     workflow routes findings via DMs / alerts / watchlist additions
@@ -483,6 +522,12 @@ def _render_reflection_context(
                 f"{a.get('headline', '')[:140]} "
                 f"tags={','.join(a.get('topic_tags') or [])}"
             )
+            raised = _local_when(a.get("created_at"))
+            if raised:
+                line += f" raised={raised}"
+            since = _is_since(a.get("created_at"), last_look_at)
+            if since is not None:
+                line += " (new since your last look)" if since else " (open at your last look)"
             verdict = a.get("review_verdict")
             if verdict:
                 line += f" review={verdict}"
@@ -510,7 +555,12 @@ def _render_reflection_context(
         parts.append("")
 
     if previous_reflection:
-        parts.append("YESTERDAY'S STANDUP (already handled — do not repeat):")
+        when = _local_when(last_look_at)
+        parts.append(
+            "YESTERDAY'S STANDUP (already handled — do not repeat"
+            + (f"; this is your last look, at {when}, which may be from today" if when else "")
+            + "):"
+        )
         parts.append(previous_reflection.strip()[:_PREVIOUS_REFLECTION_CHARS])
         parts.append("")
 
@@ -718,6 +768,7 @@ class ExecutiveReflectionWorkflow(Workflow):
                     "review_verdict": a.review_verdict,
                     "review_note": a.review_note,
                     "recommended_move": a.recommended_move,
+                    "created_at": a.created_at,
                 }
                 for a in recent_alerts_objs
             ]
@@ -808,6 +859,7 @@ class ExecutiveReflectionWorkflow(Workflow):
         mode = effective_workspace_mode(outer_session)
         solo = mode == "solo"
 
+        last_look = _last_look_at()
         user_content = _render_reflection_context(
             period_label=period,
             today_data=today_data,
@@ -815,6 +867,7 @@ class ExecutiveReflectionWorkflow(Workflow):
             recent_alerts=recent_alerts,
             external_signals=external_signals,
             previous_reflection=_previous_reflection_artifact(),
+            last_look_at=last_look,
             open_loops=_open_loop_lines(),
             outreach=_outreach_lines(),
             mode=mode,
@@ -900,15 +953,10 @@ class ExecutiveReflectionWorkflow(Workflow):
                 # A wake: what made it look. Only the kind of event (a
                 # channel, "a meeting ended"), never text someone else wrote.
                 user_content += f"\n\nWhy you are looking now: {look.prompted_by}."
-                # What came in since: the cards it left. YESTERDAY'S STANDUP is
-                # then the last look, which may be from today.
-                last = _last_look_at()
-                fresh, fresh_private = _new_cards_since(last) if last else ([], False)
+                # What came in since: the cards it left. YESTERDAY'S STANDUP
+                # says it is the last look, and when (it may be from today).
+                fresh, fresh_private = _new_cards_since(last_look) if last_look else ([], False)
                 private_context = private_context or fresh_private
-                user_content += (
-                    "\nYESTERDAY'S STANDUP above is your last look, which may be from today."
-                    if last else ""
-                )
                 if fresh:
                     user_content += (
                         "\nNew since your last look (cards about what came in, written from mail and "

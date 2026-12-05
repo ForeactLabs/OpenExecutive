@@ -139,3 +139,61 @@ def test_reflection_prompt_has_memory_rule_and_never_instructs_ack_alert() -> No
     assert "YESTERDAY'S STANDUP" in prompt
     assert "Do NOT re-act" in prompt
     assert "ack_alert" not in prompt
+
+
+# --------------------------------------------------------------------------- #
+# New vs still open: a card the last look already flagged is never "new"
+# --------------------------------------------------------------------------- #
+
+
+def test_open_alerts_say_whether_they_came_in_since_the_last_look(monkeypatch) -> None:
+    from zoneinfo import ZoneInfo
+
+    from openexecutive.memory import workspace_settings
+
+    monkeypatch.setattr(workspace_settings, "get_user_timezone", lambda: ZoneInfo("America/New_York"))
+    rendered = _render_reflection_context(
+        period_label="2026-12-05",
+        today_data=_empty_today(),
+        activity=[],
+        recent_alerts=[
+            {"alert_id": 33, "severity": "urgent", "headline": "Payroll details asked for",
+             "topic_tags": [], "created_at": "2026-12-05T08:10:00+00:00"},
+            {"alert_id": 34, "severity": "high", "headline": "Bank change asked for",
+             "topic_tags": [], "created_at": "2026-12-05T10:05:00+00:00"},
+        ],
+        external_signals=[],
+        previous_reflection="**Flagged for the brief:** - Payroll details asked for",
+        last_look_at="2026-12-05T09:30:00+00:00",
+    )
+    old = rendered.split("alert_id=33")[1].split("\n")[0]
+    new = rendered.split("alert_id=34")[1].split("\n")[0]
+    assert "raised=Sat Dec 5, 3:10 AM" in old
+    assert "(open at your last look)" in old
+    assert "(new since your last look)" in new
+    assert "your last look, at Sat Dec 5, 4:30 AM, which may be from today" in rendered
+
+
+def test_open_alerts_carry_no_mark_without_a_last_look() -> None:
+    rendered = _render_reflection_context(
+        period_label="2026-12-05",
+        today_data=_empty_today(),
+        activity=[],
+        recent_alerts=[
+            {"alert_id": 33, "severity": "urgent", "headline": "Payroll details asked for",
+             "topic_tags": [], "created_at": "2026-12-05T08:10:00+00:00"},
+        ],
+        external_signals=[],
+    )
+    assert "last look" not in rendered
+
+
+def test_flag_rule_never_calls_a_still_open_item_new() -> None:
+    from openexecutive.workflows.executive_reflection import (
+        _build_reflection_system,
+        _build_reflection_system_solo,
+    )
+
+    for prompt in (_build_reflection_system({"discord"}, True), _build_reflection_system_solo()):
+        assert "still open, never new" in prompt
+        assert "since your last look" in prompt
