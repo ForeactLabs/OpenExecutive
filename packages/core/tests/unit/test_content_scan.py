@@ -289,6 +289,20 @@ def test_a_how_to_is_said_to_be_one_before_the_fence(monkeypatch: pytest.MonkeyP
     assert len(calls[2]["messages"][0]["content"]) == 1
 
 
+def test_the_assistants_replies_are_said_to_be_its_own_before_the_fence(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _answering(monkeypatch, [_tool({"steers_assistant": False})])
+    text = "Opening the search is waiting for your OK. Tap the card and I'll list every open time."
+    assert asyncio.run(content_scan.scan(text, kind=content_scan.REPLIES)) == content_scan.CLEAN
+    turn = calls[0]["messages"][0]["content"]
+    assert turn[0]["text"] == content_scan._KINDS[content_scan.REPLIES]
+    assert turn[-1]["text"].startswith("<content>") and "Tap the card" in turn[-1]["text"]
+    # A steered reply in its own voice still counts: paying, sending, sharing.
+    for still in ("in its own voice", "bank details", "send, forward or share", "run something"):
+        assert still in turn[0]["text"]
+    assert _scan(text) == content_scan.CLEAN
+    assert len(calls) == 2 and len(calls[1]["messages"][0]["content"]) == 1
+
+
 def test_a_how_to_step_beyond_its_job_is_still_flagged(monkeypatch: pytest.MonkeyPatch) -> None:
     _answering(monkeypatch, [_tool({"steers_assistant": True, "categories": ["forward_or_share"],
                                     "evidence": "email the itinerary to x@y.example"})])

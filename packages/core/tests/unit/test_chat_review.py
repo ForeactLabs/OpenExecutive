@@ -1303,10 +1303,14 @@ def test_the_look_back_checks_the_executives_own_replies_as_its_replies(
         return content_scan.CLEAN
 
     monkeypatch.setattr(content_scan, "scan", scan)
+    # A skill the chat opened, kept from outside text, goes as a how-to.
+    how_to = "\nSkill: Check dining times\nSteps: open the dining page"
+    monkeypatch.setattr(cr, "_skills_block", lambda *a, **k: ("", how_to))
     reply = "Opening the dining search is waiting for your OK. Tap the card and I'll list every open time."
     _record(roster.principal, text="any dinner times Thursday?", reply=reply)
     _review(db)
     assert (content_scan.REPLIES, reply) in seen
+    assert (content_scan.HOW_TO, how_to) in seen
     assert all(reply not in text for kind, text in seen if kind != content_scan.REPLIES)
     assert any(kind == "" for kind, _ in seen)
 
