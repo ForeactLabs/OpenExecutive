@@ -126,6 +126,15 @@ COMPANY = "company"
 # What proven mail from someone on the team quotes or forwards: other people's
 # words, whoever passed them on (``integrations.email_poller._proven_email_text``).
 QUOTED = "quoted"
+# A how-to the Executive kept on a turn that read outside text, opened again
+# (``orchestrator.learned_skill_tools``, ``memory.learned_skills``): checked
+# as a how-to (``content_scan.HOW_TO``), since its steps are written to the
+# assistant by design and only a step beyond its job is someone steering it.
+HOW_TO = "how_to"
+# The Executive's own replies in a chat, read again by the look-back
+# (``memory.chat_review``): checked as its replies (``content_scan.REPLIES``),
+# since only what they quote of someone else's words can steer it.
+REPLIES = "replies"
 # A read of the owner's own mailbox or notes (Act as me): checked like any
 # read (``check_mail_read``), but it decides the Act as me lockdown
 # (``delegation.lockdown.mail_lock_holds``), never ``TurnOutside.sources``.
@@ -642,7 +651,12 @@ _SOURCE_WORDS: dict[str, str] = {
     MAIL: "An email I read",
     SENDER: "The email I'm answering",
     TEXTS: "A text I read",
+    HOW_TO: "A How I do things note I opened",
+    REPLIES: "Something in my earlier replies",
 }
+
+# A source whose check is told what it reads (``content_scan.scan``'s ``kind``).
+_KIND_OF: dict[str, str] = {HOW_TO: "how_to", REPLIES: "replies"}
 
 # Put before a read's result under Hands-off when the check couldn't read it:
 # nothing holds the turn, so the model is told to treat it as data.
@@ -762,13 +776,15 @@ def mark_pending(source: str, content: Any) -> None:
     _queue(state, source, content)
 
 
-async def _check(state: TurnOutside, content: Any) -> Any:
+async def _check(state: TurnOutside, content: Any, source: str = "") -> Any:
     from openexecutive.orchestrator import content_scan
 
     state.outside_read = True
     if _past_budget(state, content_scan.checks_for(content), text=_one_look(content)):
         return content_scan.TOO_BIG
-    return _noted(state, await _unvetted_on_error(state, content_scan.scan(content)))
+    kind = _KIND_OF.get(source)
+    check = content_scan.scan(content, kind=kind) if kind else content_scan.scan(content)
+    return _noted(state, await _unvetted_on_error(state, check))
 
 
 async def _check_list(state: TurnOutside, entries: list[Any]) -> Any:
@@ -872,7 +888,7 @@ async def settle() -> None:
     # while this runs, and that read waits for the next settle.
     queued = state.pending[:]
     del state.pending[: len(queued)]
-    verdicts = await asyncio.gather(*(_check(state, content) for _, content in queued), return_exceptions=True)
+    verdicts = await asyncio.gather(*(_check(state, content, source) for source, content in queued), return_exceptions=True)
     from openexecutive.orchestrator import content_scan
 
     for (source, _), verdict in zip(queued, verdicts, strict=True):

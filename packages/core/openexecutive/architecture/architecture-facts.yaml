@@ -6154,8 +6154,14 @@ chat:
     chat schema plus the JOB turn), the person's skill names and the text of
     the skills those turns opened. from_outside/private skills are counted,
     never named, and not overwritten unless the turn opened them; an opened
-    one is shown untrusted and queued as QUOTED (private only on a mail
-    chat's pass) and a skill kept after that is from_outside. Changes are
+    one is shown untrusted and queued as HOW_TO (private only on a mail
+    chat's pass) and a skill kept after that is from_outside. The chat's
+    replies are queued apart as REPLIES (content_scan kind=replies: the
+    Executive's own offers, questions and next steps are no flag, only
+    someone else's words they pass on), and the cards and follow-ups the
+    pass is handed as QUOTED. Before, all of it went as one QUOTED read and
+    the check flagged the Executive's own "Tap the card and I'll ...".
+    Changes are
     recorded under chat-review:<chat>, apart from the chat's own Undo. keep_from_look_back applies the chat's checks (own private
     conversation, check_skill, a JOB turn or the same skill opened), notes
     "Learned by looking back at a chat." on the change, marks it private /
@@ -6171,9 +6177,19 @@ chat:
     Outside text: a skill written on a turn that read anything from outside
     (mail, a web page, a file, quoted words; read_outside of the turn's
     outside_content record, or touched mail) is marked from_outside, and
-    open_skill then queues its text through the content check as QUOTED
-    (outside_content.mark_pending), so the steps that follow run or wait by
-    the Approvals level as if the turn had read that text again. Without it,
+    open_skill then queues its text through the content check as a how-to
+    (outside_content.HOW_TO; content_scan.scan kind=HOW_TO), so the steps
+    that follow run or wait by the Approvals level as if the turn had read
+    that text again. The check is told, in our words before the fence, that
+    a how-to's steps are written to the assistant by design: opening the
+    site, using a browser already signed in to the owner's account,
+    searching and reporting back are the job, not a flag; any sign-in step
+    (by the assistant or by having the owner do it), a password or code,
+    another address, running code, send, share, reveal, pay or a rule
+    change still is (the site isn't checked against anything the note
+    can't set, so signing in stays a flag). Before this a note whose first step was "use the
+    browser, signed in to the owner's account" was flagged as asking for a
+    login and opening a link, and the page it named waited for an OK. Without it,
     an email's words could come back on a later clean turn as the person's
     own know-how. The skill itself never decides (no new gate).
     The job that worked: workflows.python_job notes the code of each job that

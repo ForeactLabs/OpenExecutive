@@ -123,7 +123,7 @@ def _content_scan_unchecked(monkeypatch: pytest.MonkeyPatch):
     and the level tests give it verdicts of their own."""
     from openexecutive.orchestrator import content_scan
 
-    async def unchecked(content: object, *, model: str | None = None) -> content_scan.Verdict:
+    async def unchecked(content: object, *, model: str | None = None, kind: str = "") -> content_scan.Verdict:
         return content_scan.UNCHECKED
 
     async def list_unchecked(entries: list[object], *, model: str | None = None) -> content_scan.Verdict:
