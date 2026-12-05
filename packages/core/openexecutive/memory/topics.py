@@ -408,13 +408,17 @@ def edit_page(page_id: int, *, person_id: int, title: str | None = None, stands:
         if title_key(new_title) != str(row["title_key"]) and _page_row(conn, person_id, new_title) is not None:
             return False
         new_stands = _clean(stands, STANDS_MAX) if stands is not None else str(row["stands"])
-        outside = int(row["stands_outside"]) if stands is None else 0
-        title_outside = int(row["title_outside"]) if title is None else 0
+        # Only a value they changed becomes theirs; one sent back as it was
+        # keeps its mark (from outside) and its chat.
+        stands_changed = new_stands != str(row["stands"])
+        title_changed = new_title != str(row["title"])
+        outside = 0 if stands_changed else int(row["stands_outside"])
+        title_outside = 0 if title_changed else int(row["title_outside"])
         conn.execute(
             f"UPDATE {PAGES} SET title = ?, title_key = ?, stands = ?, stands_outside = ?, title_outside = ?, "  # noqa: S608
             "stands_session = CASE WHEN ? THEN '' ELSE stands_session END, "
             "updated_at = ? WHERE id = ?",
-            (new_title, title_key(new_title), new_stands, outside, title_outside, stands is not None,
+            (new_title, title_key(new_title), new_stands, outside, title_outside, stands_changed,
              _now().isoformat(), page_id),
         )
         conn.commit()

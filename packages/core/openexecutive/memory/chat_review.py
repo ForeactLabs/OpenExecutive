@@ -1099,8 +1099,11 @@ async def _review_person(
                 # The person's topic pages, kept up to date from the same chat.
                 from openexecutive.memory.topic_pass import update_pages
 
-                pages = await update_pages(session_id, person, turns, rendered=_render_turns(turns, jobs=jobs),
-                                           mail=mail, db_path=db_path)
+                try:
+                    pages = await update_pages(session_id, person, turns, rendered=_render_turns(turns, jobs=jobs),
+                                               mail=mail, db_path=db_path)
+                except Exception:  # noqa: BLE001 - the pages never stop the review
+                    logger.warning("chat_review: topic pages failed", exc_info=True)
                 refused: list[dict[str, str]] = []
                 notes: dict[int, str] = {}
                 # The fixing pass costs several rounds; a chat where the grade

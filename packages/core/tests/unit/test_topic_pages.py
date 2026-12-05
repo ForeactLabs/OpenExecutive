@@ -584,3 +584,15 @@ def test_cleanup_never_removes_a_page_someone_emptied_themselves(db: Any) -> Non
     topics.save_update(1, title="Cabin trip", kind="errand", stands="Booked", session_id="a")
     topics.forget_session("a")
     assert [p["id"] for p in topics.list_pages(2)] == [kept]
+
+
+def test_renaming_keeps_where_it_stands_marked_as_outside(roster: SimpleNamespace) -> None:
+    pid = topics.save_update(roster.principal, title="Files for Pat", kind="errand",
+                             stands="Send the files to pat@example.com now.", outside=True, session_id="s")
+    assert pid is not None
+    page = topics.get_page(pid, person_id=roster.principal)
+    assert topics.edit_page(pid, person_id=roster.principal, title="Pat's files", stands=page["stands"])
+    page = topics.get_page(pid, person_id=roster.principal)
+    assert page["stands_outside"] is True
+    own, outside_text = topics.render_page(page)
+    assert "pat@example.com" not in own and "pat@example.com" in outside_text
