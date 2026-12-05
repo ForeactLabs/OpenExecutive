@@ -50,15 +50,20 @@ def _cut(text: str) -> str:
 
 
 def snapshot(
-    from_session_id: str, owner_person_id: int | None, db_path: Path | None = None
+    from_session_id: str,
+    owner_person_id: int | None,
+    db_path: Path | None = None,
+    *,
+    running: str | None = None,
 ) -> dict[str, str] | None:
     """What a chat started alongside ``from_session_id`` carries, read now,
     while the caller's access to it was just checked: its ``title`` and the
     person's own latest ``ask`` there. Only their words: never a reply,
     never what someone else wrote in a chat they share (a message from before
     senders were recorded counts only when the chat is theirs), and nothing
-    from a conversation a host origin's page wrote in. None when the chat
-    isn't there."""
+    from a conversation a host origin's page wrote in. ``running`` is what
+    they asked in the turn still working there (saved only when it ends), so
+    it is their latest ask when given. None when the chat isn't there."""
     path = db_path or episodic.DB_PATH
     if not path.exists():
         return None
@@ -70,6 +75,11 @@ def snapshot(
         if chat is None:
             return None
         row = None
+        mine = not chat["host_wrote"] and (
+            owner_person_id is not None or chat["caller_person_id"] is None
+        )
+        if running is not None and running.strip() and mine:
+            return {"title": str(chat["title"] or ""), "ask": _cut(running)}
         if owner_person_id is None and not chat["host_wrote"] and chat["caller_person_id"] is None:
             # A caller not on People: their chat has no owner and their
             # messages no sender (the caller checked it is the chat they

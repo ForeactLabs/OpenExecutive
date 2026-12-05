@@ -614,6 +614,10 @@ _session_turn_users: dict[str, int] = {}
 # step ("Searching your email"), for the Working now list
 # (``GET /sessions/working``). Dropped with the chat's turn lock.
 _turn_doing: dict[str, str] = {}
+# What the person asked for in the turn running in each chat, and who asked:
+# saved to the chat only when the turn ends, so a chat started alongside a
+# busy one reads it from here (``running_ask``). Dropped with the turn lock.
+_turn_asks: dict[str, tuple[int | None, str]] = {}
 
 
 def turn_doing(session_id: str) -> str | None:
@@ -624,9 +628,20 @@ def turn_doing(session_id: str) -> str | None:
     return _turn_doing.get(session_id) or None
 
 
+def running_ask(session_id: str, person_id: int | None) -> str | None:
+    """The words of the turn running in this chat now, when ``person_id``
+    sent them; None when nothing runs there or someone else asked."""
+    if not turn_running(session_id):
+        return None
+    entry = _turn_asks.get(session_id)
+    if entry is None or entry[0] != person_id:
+        return None
+    return entry[1]
+
+
 def running_chats() -> list[str]:
     """The chats with a turn holding or waiting on them now, in this process."""
-    return [sid for sid, n in _session_turn_users.items() if n > 0]
+    return [sid for sid, n in list(_session_turn_users.items()) if n > 0]
 
 
 def turn_running(session_id: str) -> bool:
@@ -680,6 +695,7 @@ def _leave_session_turn(session_id: str) -> None:
     _session_turn_users.pop(session_id, None)
     _session_turn_locks.pop(session_id, None)
     _turn_doing.pop(session_id, None)
+    _turn_asks.pop(session_id, None)
 
 
 def _release_session_turn(session_id: str, lock: asyncio.Lock | None) -> None:
@@ -1559,6 +1575,9 @@ async def _run_chat_turn(
             session.from_host = True
     line_surface = "host" if host_call else None
     is_first_turn = len(session.conversation_history) == 0
+    if not session.from_host:
+        # Read by a chat started alongside this one while it works.
+        _turn_asks[session.session_id] = (caller_person_id, message)
 
     # A chat its owner shared (``chat_people``): everyone in it reads every
     # turn, so it is no private conversation (``Session.shared_chat``), the
@@ -2662,7 +2681,7 @@ def _release_background_slot(owner: str) -> None:
 def queued_turns(person_id: int | None) -> list[tuple[str, str]]:
     """This person's background turns waiting for one of theirs to end:
     (session id, the chat's name until it runs), oldest first."""
-    return [(sid, title) for who, sid, title in _queued_turns.values() if who == person_id]
+    return [(sid, title) for who, sid, title in list(_queued_turns.values()) if who == person_id]
 
 
 class _StaysConnected(Request):
@@ -2787,7 +2806,10 @@ async def start_background_turn(
         ):
             from openexecutive.memory import chat_alongside
 
-            taken = await asyncio.to_thread(chat_alongside.snapshot, source, caller_person_id)
+            taken = await asyncio.to_thread(
+                chat_alongside.snapshot, source, caller_person_id,
+                running=running_ask(source, caller_person_id),
+            )
             if taken is not None:
                 alongside = (source, taken)
 

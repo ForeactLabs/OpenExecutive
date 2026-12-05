@@ -239,6 +239,36 @@ def test_a_chat_started_alongside_carries_the_persons_ask(
     assert summary["title"] == "Book a hotel there too"
 
 
+def test_a_chat_started_alongside_a_busy_one_carries_the_ask_it_is_working_on(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The busy chat saves the person's message only when its turn ends, so
+    Start alongside reads the ask still running there, not an older one."""
+    app = FastAPI()
+    app.include_router(chat_route.router)
+    with TestClient(app) as client:
+        release = client.portal.call(asyncio.Event)
+        seen = _executive(monkeypatch, release)
+        first = client.post("/chat/background", json={"message": "Find flights to Denver on the 12th"})
+        assert first.status_code == 202
+        busy = first.json()["session_id"]
+        deadline = time.monotonic() + 5
+        while chat_route.running_ask(busy, None) is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not [m for m in session_store.load_messages(busy, db_path=temp_db) if m["role"] == "user"]
+        resp = client.post(
+            "/chat/background", json={"message": "Book a hotel there too", "alongside_of": busy}
+        )
+        assert resp.status_code == 202
+        new_id = resp.json()["session_id"]
+        assert chat_route.running_ask(busy, 7) is None  # someone else's ask is not theirs
+        client.portal.call(release.set)
+        _wait_for_answer(new_id, temp_db)
+        _wait_for_answer(busy, temp_db)
+    assert "Find flights to Denver on the 12th" in seen["background"]
+    assert chat_route.running_ask(busy, None) is None
+
+
 def test_a_refused_turn_gives_its_slot_back(
     temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
