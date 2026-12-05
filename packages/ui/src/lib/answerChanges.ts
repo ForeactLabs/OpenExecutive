@@ -32,8 +32,10 @@ interface Op {
   word: Word;
 }
 
-const MONTHS = "jan|january|feb|february|mar|march|apr|april|may|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december";
-const DAYS = "mon|monday|tue|tues|tuesday|wed|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday|sun|sunday|today|tomorrow|yesterday|tonight|noon|midnight";
+// Short forms that are also everyday words (may, sat, sun, wed, mar) are
+// left out: next to a date's number, the number is the fact.
+const MONTHS = "jan|january|feb|february|march|apr|april|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december";
+const DAYS = "mon|monday|tue|tues|tuesday|wednesday|thu|thur|thurs|thursday|fri|friday|saturday|sunday|today|tomorrow|yesterday|tonight|noon|midnight";
 const FACT_WORD = new RegExp(`^(?:${MONTHS}|${DAYS})$`);
 
 function keyOf(word: string): string {
@@ -61,7 +63,7 @@ function words(text: string): Word[] {
     const word = m[0];
     // Code, a link, or a web or email address (which the chat turns into a
     // link): crossing one out would leave a live link to the wrong place.
-    const whole = /^[`~[!]/.test(word) || /:\/\/|^<?www\.|^<?mailto:|@/i.test(word);
+    const whole = Boolean(m[1]) || /^(`|!?\[)/.test(word) || /:\/\/|^<?www\.|^<?mailto:|@/i.test(word);
     // A list item's number at the start of a line is not a fact.
     const listNumber = /^\d+[.)]$/.test(word) && (out.length === 0 || space.includes("\n"));
     out.push({ space, word, key: whole ? word : listNumber ? `#${word}` : keyOf(word), whole: whole || listNumber });

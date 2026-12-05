@@ -81,3 +81,12 @@ test("a web or email address is never crossed out", () => {
   );
   assert.equal(changesMarkdown("Mail ops1@x.example now.", "Mail ops2@x.example now."), "Mail ops2@x.example now.");
 });
+
+test("everyday words that look like dates are not facts", () => {
+  assert.equal(changesMarkdown("She sat down with us.", "She left on Monday with us."), "She left on Monday with us.");
+  assert.equal(changesMarkdown("It ends May 6.", "It ends May 9."), "It ends May ~~6~~ 9.");
+});
+
+test("an approximate amount is crossed out too", () => {
+  assert.equal(changesMarkdown("Costs ~$13,800 now.", "Costs ~$14,200 now."), "Costs ~~$13,800~~ ~$14,200 now.");
+});
