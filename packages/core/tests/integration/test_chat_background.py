@@ -211,49 +211,16 @@ def test_a_burst_runs_the_cap_at_once_and_the_rest_after(
             _wait_for_answer(session_id, temp_db)
 
 
-def test_a_chat_started_alongside_carries_the_persons_ask(
-    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Start alongside: the new chat reads the person's latest ask in the
-    chat it was started from, and says which chat that was."""
-    from openexecutive.api.routes import sessions as sessions_route
-
-    session_store.create_session("flights", "Flights to Denver", "2026-12-05T10:00:00+00:00", db_path=temp_db)
-    session_store.save_message("flights", "user", "Find flights to Denver on the 12th", db_path=temp_db)
-    # The person's own chat, started in this process (an unresolved caller's).
-    real_access = chat_route._turn_access
-    monkeypatch.setattr(
-        chat_route,
-        "_turn_access",
-        lambda request, sid, caller: ("allowed", False) if sid == "flights" else real_access(request, sid, caller),
-    )
-    seen = _executive(monkeypatch)
-    app = FastAPI()
-    app.include_router(chat_route.router)
-    app.include_router(sessions_route.router)
-    with TestClient(app) as client:
-        resp = client.post(
-            "/chat/background", json={"message": "Book a hotel there too", "alongside_of": "flights"}
-        )
-        assert resp.status_code == 202
-        new_id = resp.json()["session_id"]
-        assert new_id != "flights"
-        _wait_for_answer(new_id, temp_db)
-        summary = client.get(f"/sessions/{new_id}").json()
-    assert "Find flights to Denver on the 12th" in seen["background"]
-    assert "Flights to Denver" in seen["background"]
-    assert seen["source"] == "the chat this one was started alongside"
-    assert summary["alongside_of"] == {"session_id": "flights", "title": "Flights to Denver"}
-    assert summary["title"] == "Book a hotel there too"
-
-
 def test_a_chat_started_alongside_a_busy_one_carries_the_ask_it_is_working_on(
     temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The busy chat saves the person's message only when its turn ends, so
     Start alongside reads the ask still running there, not an older one."""
+    from openexecutive.api.routes import sessions as sessions_route
+
     app = FastAPI()
     app.include_router(chat_route.router)
+    app.include_router(sessions_route.router)
     with TestClient(app) as client:
         release = client.portal.call(asyncio.Event)
         seen = _executive(monkeypatch, release)
@@ -273,7 +240,10 @@ def test_a_chat_started_alongside_a_busy_one_carries_the_ask_it_is_working_on(
         client.portal.call(release.set)
         _wait_for_answer(new_id, temp_db)
         _wait_for_answer(busy, temp_db)
+        summary = client.get(f"/sessions/{new_id}").json()
     assert "Find flights to Denver on the 12th" in seen["background"]
+    assert seen["source"] == "the chat this one was started alongside"
+    assert summary["alongside_of"]["session_id"] == busy
     assert chat_route.running_ask(busy, None) is None
 
 

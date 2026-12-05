@@ -606,7 +606,12 @@ def get_session(session_id: str, request: Request) -> SessionSummary:
     moved = [m for m in chat_branch.moves_out(session_id) if _can_open(m.get("session_id"))]
     if moved:
         summary.moved_out = [MovedOut(**m) for m in moved]
-    beside = chat_alongside.started_from(session_id)
+    try:
+        beside = chat_alongside.started_from(session_id)
+    except Exception:
+        # Only the "Started alongside" line: the chat opens without it.
+        logger.warning("sessions: couldn't read where %s was started", session_id, exc_info=True)
+        beside = None
     if beside is not None:
         opens = beside["session_id"] is not None and _can_open(beside["session_id"])
         summary.alongside_of = AlongsideOf(

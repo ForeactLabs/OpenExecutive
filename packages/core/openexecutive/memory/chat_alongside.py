@@ -8,9 +8,10 @@ ask there, which the Executive reads with the start of the new chat's
 history (``api.routes.chat._carried_background``), so "book a hotel there
 too" still knows where "there" is.
 
-Only the person's own words go across, taken when they ask: in a chat shared
-with others, what someone else wrote stays in that chat, and nothing comes
-from a conversation a host origin's page wrote in.
+Only the person's own words go across, taken when they ask: the ask of the
+turn still running there, when they sent it (never a button's text, never
+someone else's in a chat they share), and nothing from a conversation a host
+origin's page wrote in.
 """
 from __future__ import annotations
 
@@ -58,46 +59,24 @@ def snapshot(
 ) -> dict[str, str] | None:
     """What a chat started alongside ``from_session_id`` carries, read now,
     while the caller's access to it was just checked: its ``title`` and the
-    person's own latest ``ask`` there. Only their words: never a reply,
-    never what someone else wrote in a chat they share (a message from before
-    senders were recorded counts only when the chat is theirs), and nothing
-    from a conversation a host origin's page wrote in. ``running`` is what
-    they asked in the turn still working there (saved only when it ends), so
-    it is their latest ask when given. None when the chat isn't there."""
+    person's own ``ask`` there. Start alongside is offered while that chat
+    works, so the ask is ``running``: what they asked in the turn still
+    working there (``api.routes.chat.running_ask``: their own words, never a
+    button's or a card's text, and saved only when the turn ends). Nothing
+    from a conversation a host origin's page wrote in, and nothing from its
+    saved history, whose lines don't say whether the person or a button
+    wrote them. None when the chat isn't there."""
     path = db_path or episodic.DB_PATH
     if not path.exists():
         return None
     with _get_conn(path) as conn:
         chat = conn.execute(
-            "SELECT title, host_wrote, caller_person_id FROM sessions WHERE session_id = ?",
+            "SELECT title, host_wrote FROM sessions WHERE session_id = ?",
             (from_session_id,),
         ).fetchone()
-        if chat is None:
-            return None
-        row = None
-        mine = not chat["host_wrote"] and (
-            owner_person_id is not None or chat["caller_person_id"] is None
-        )
-        if running is not None and running.strip() and mine:
-            return {"title": str(chat["title"] or ""), "ask": _cut(running)}
-        if owner_person_id is None and not chat["host_wrote"] and chat["caller_person_id"] is None:
-            # A caller not on People: their chat has no owner and their
-            # messages no sender (the caller checked it is the chat they
-            # started).
-            row = conn.execute(
-                "SELECT content FROM chat_messages WHERE session_id = ? AND role = 'user' "
-                "AND sender_surface IS NULL AND sender_person_id IS NULL ORDER BY id DESC LIMIT 1",
-                (from_session_id,),
-            ).fetchone()
-        elif owner_person_id is not None and not chat["host_wrote"]:
-            row = conn.execute(
-                "SELECT m.content FROM chat_messages m JOIN sessions s ON s.session_id = m.session_id "
-                "WHERE m.session_id = ? AND m.role = 'user' AND m.sender_surface IS NULL "
-                "AND (m.sender_person_id = ? OR (m.sender_person_id IS NULL AND s.caller_person_id = ?)) "
-                "ORDER BY m.id DESC LIMIT 1",
-                (from_session_id, owner_person_id, owner_person_id),
-            ).fetchone()
-    ask = _cut(str(row["content"] or "")) if row is not None else ""
+    if chat is None:
+        return None
+    ask = _cut(running) if running is not None and running.strip() and not chat["host_wrote"] else ""
     return {"title": str(chat["title"] or ""), "ask": ask}
 
 

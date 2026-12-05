@@ -121,8 +121,7 @@ def save_message(
     ``sources`` is the JSON ``TurnSources.payload()`` of an assistant reply —
     what it looked at and which areas it had to leave out — or None.
     ``sender_surface`` is ``"host"`` for a user message a host origin's page
-    sent (``host_wrote``), ``"app"`` for one the app wrote on the person's
-    behalf (a card's Approve, a briefing hand-off), whose text may quote mail. ``steps`` is the JSON timeline of what an
+    sent (``host_wrote``). ``steps`` is the JSON timeline of what an
     assistant reply did (``orchestrator.turn_timeline``), or None."""
     text = content if isinstance(content, str) else str(content)
     now = datetime.now(UTC).isoformat()

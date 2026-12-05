@@ -1573,11 +1573,7 @@ async def _run_chat_turn(
         except Exception:
             logger.exception("chat.host_lines_unreadable session_id=%s", session.session_id)
             session.from_host = True
-    # Who wrote the person's line: a host origin's page ("host"), the app on
-    # their behalf, a button or a card hand-off whose text may quote mail
-    # ("app": a turn given ``notes_text``), or the person (None). Only None
-    # rows read as their own words (style, notes, a chat started alongside).
-    line_surface = "host" if host_call else "app" if notes_text is not None else None
+    line_surface = "host" if host_call else None
     is_first_turn = len(session.conversation_history) == 0
     # A new turn starts with no step of its own yet, not the last turn's.
     _turn_doing.pop(session.session_id, None)
@@ -2875,7 +2871,15 @@ async def start_background_turn(
                 return waiting_sid
     queue_key = str(uuid.uuid4())
     if queued:
-        _queued_turns[queue_key] = (caller_person_id, turn_id, title or placeholder_title(message))
+        name = title
+        if name is None and carries_on:
+            # Carrying on in a chat they have: its own name, not the
+            # button's words.
+            from openexecutive.memory.session_store import get_session_metadata
+
+            with contextlib.suppress(Exception):
+                name = (get_session_metadata(turn_id) or {}).get("title") or None
+        _queued_turns[queue_key] = (caller_person_id, turn_id, name or placeholder_title(message))
         _queued_asks[queue_key] = (ask_key, turn_id)
 
     async def later() -> None:
