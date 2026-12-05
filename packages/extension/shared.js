@@ -424,5 +424,43 @@
     }
   }
 
-  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, composedParent, composedContains, shadowOf, deepFind, deepActive, sameSite, matchSignInFields, signInStep, signInAnchor, pickSignInFields, pastSignIn, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, PROTOCOL };
+  // ---- A page that asks which account to sign in with ----
+  // ("Choose an account", "Pick an account"): its rows, each one account
+  // (a name and one email), shown in the chat's sign-in form to tap.
+
+  const EMAIL_IN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+  const CHOOSER = /\b(choose|pick|select)\s+(an|your|the)?\s*account\b|\bwhich account\b/i;
+  // Lines in a row that say how the account is, not whose it is.
+  const ROW_NOTE = /^(signed (in|out)|default|connected|disconnected|personal|work( or school)?( account)?|school|signed-out|logged (in|out)|currently signed in)\.?$/i;
+  const OTHER_ACCOUNT = /^(use|add|choose|sign in with|log in with|sign in to|switch to)\s+(an?other|a different|a new|new)\s+account$|^(add|another|other) account$/i;
+
+  /** Whether the page asks which account to use: its title or a heading
+   * says so ("Choose an account", "Pick an account"). */
+  function accountChooserPage(texts) {
+    return (texts || []).some((t) => CHOOSER.test(String(t || "").slice(0, 200)));
+  }
+
+  /** One row of an account list: the one email in its text, and the line
+   * that names whose it is (not the email, not "Signed out"). Null for text
+   * with no email, more than one, or too much text to be one row. */
+  function accountRow(text) {
+    const all = String(text || "");
+    if (!all.trim() || all.length > 240) return null;
+    const emails = [...new Set((all.match(EMAIL_IN) || []).map((e) => e.toLowerCase()))];
+    if (emails.length !== 1) return null;
+    const email = emails[0];
+    const name = all
+      .split(/\n+/)
+      .map((l) => l.replace(/\s+/g, " ").trim())
+      .find((l) => l && !l.toLowerCase().includes(email) && !ROW_NOTE.test(l));
+    return { email, name: name ? squeeze(name, 60) : "" };
+  }
+
+  /** The row that signs in with an account not on the list ("Use another account"). */
+  function otherAccountLabel(text) {
+    const t = String(text || "").replace(/\s+/g, " ").trim().replace(/[.…]+$/, "");
+    return t.length <= 40 && OTHER_ACCOUNT.test(t);
+  }
+
+  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, composedParent, composedContains, shadowOf, deepFind, deepActive, sameSite, matchSignInFields, signInStep, signInAnchor, pickSignInFields, pastSignIn, accountChooserPage, accountRow, otherAccountLabel, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, PROTOCOL };
 })(globalThis);
