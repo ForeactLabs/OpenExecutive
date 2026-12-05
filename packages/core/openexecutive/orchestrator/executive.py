@@ -181,6 +181,7 @@ from openexecutive.orchestrator.reading import (
     FULL_NOTE,
     MAX_EMPTY_CUT_ROUNDS,
     MAX_STEPS,
+    PRESS_REPEAT_LIMIT,
     REPEAT_LIMIT,
     REPEATING_NOTE,
     STEPS_NOTE,
@@ -4628,7 +4629,10 @@ class Executive:
             for tu in tool_uses:
                 reading_budget.came_back(tu["name"], tu["input"], results_by_id.get(tu["id"], ""))
             if not handing_over and reading_budget.repeating:
-                logger.warning("round %d: a call came back the same %d times; writing up", iteration, REPEAT_LIMIT)
+                logger.warning(
+                    "round %d: a call came back the same %d times (%d for a browser press); writing up",
+                    iteration, REPEAT_LIMIT, PRESS_REPEAT_LIMIT,
+                )
                 tool_results.append({"type": "text", "text": REPEATING_NOTE})
                 repeating = True
             elif not handing_over and not repeating and reading_budget.full:

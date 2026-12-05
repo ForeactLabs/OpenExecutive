@@ -265,18 +265,27 @@ def call_key(name: str, tool_input: Any, result: Any) -> str:
 # answers the same short "done": at REPEAT_LIMIT the fourth press ended the
 # turn part way (Rufus, 12-05, an Epcot dinner search). They get their own,
 # higher limit: a press answers "done" whether or not anything moved (a
-# disabled button), so a blind loop of them still ends. Enough for a picker
-# stepped across a whole day (6 am to 6 pm in 15 minutes is 48 presses).
+# disabled button), so a blind loop of them still ends, well before a turn's
+# MAX_STEPS or a pass's rounds. Enough for a calendar's next month a few
+# times over; a slider or picker is set in one step (browser_select).
 # Scrolling and typing the same thing again is rarely right, so those keep
 # REPEAT_LIMIT, as does a step that failed or waited and a look that shows
 # nothing changed.
 PAGE_PRESSES = frozenset({"browser_click", "browser_click_at", "browser_key", "browser_select"})
-PRESS_REPEAT_LIMIT = 48
+PRESS_REPEAT_LIMIT = 12
+
+
+def repeat_limit(name: str, result: Any) -> int:
+    """How many times this call may come back the same before it counts as
+    stuck: PRESS_REPEAT_LIMIT for a browser press that went through,
+    REPEAT_LIMIT for anything else."""
+    return PRESS_REPEAT_LIMIT if moved_the_page(name, result) else REPEAT_LIMIT
 
 
 def moved_the_page(name: str, result: Any) -> bool:
-    """Whether this was a browser press on the page that went through."""
-    if name not in PAGE_PRESSES:
+    """Whether this was a browser press on the page that went through (a
+    workflow step's ``oe__`` tool name too)."""
+    if name.removeprefix("oe__") not in PAGE_PRESSES:
         return False
     try:
         out = json.loads(str(result))
