@@ -1004,6 +1004,12 @@ def test_a_finished_project_is_no_longer_in_play(roster: SimpleNamespace) -> Non
     assert [p["id"] for p in topics.own_projects(me, now=now)] == [page]
 
 
+def test_finishing_names_only_a_project_page(roster: SimpleNamespace) -> None:
+    page = topics.save_update(roster.principal, title="Pricing", kind="errand", stands="Comparing.")
+    topics.save_update(roster.principal, title="Pricing", kind="project", finished=True)
+    assert topics.get_page(page, person_id=roster.principal)["finished"] is False
+
+
 def test_finishing_a_project_with_no_page_makes_no_page(roster: SimpleNamespace) -> None:
     assert topics.save_update(roster.principal, title="Offsite", kind="project", finished=True) is None
     assert topics.list_pages(roster.principal) == []

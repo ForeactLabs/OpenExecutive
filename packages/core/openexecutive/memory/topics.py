@@ -258,7 +258,10 @@ def save_update(
                      page_id),
                 )
                 changed = True
-            if finished is not None and kind == "project":
+            # The page's own kind decides, not the kind the pass sent: a
+            # title can match a page of another kind.
+            is_project = str(row["kind"]) == "project" if row is not None else kind == "project"
+            if finished is not None and is_project:
                 was = bool(str(row["finished_at"] or "")) if row is not None else False
                 if was != finished:
                     conn.execute(f"UPDATE {PAGES} SET finished_at = ? WHERE id = ?",  # noqa: S608
