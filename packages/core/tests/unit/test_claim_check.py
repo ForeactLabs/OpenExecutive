@@ -162,20 +162,20 @@ def test_a_retry_that_keeps_the_claim_gets_one_last_round() -> None:
     assert "Look it up now" in provider.calls[2]["messages"][-1]["content"][0]["text"]
 
 
-def test_a_retry_on_earlier_work_with_no_lookup_is_not_flagged_again() -> None:
-    # A true send from an earlier turn: the retry keeps it from that turn's
-    # result, which the check can't see, so it isn't flagged a second time.
+def test_a_retry_that_keeps_an_earlier_claim_without_a_lookup_gets_the_last_round() -> None:
+    # Only earlier work a lookup can check is flagged, so a retry that looked
+    # nothing up and repeats it has checked nothing: it gets the last round.
     provider = ScriptedProvider([
-        FinalMsg([TextBlock("I already sent Sam the deck yesterday.")], "end_turn"),
-        FinalMsg([TextBlock("I already sent Sam the deck yesterday; no reply yet.")], "end_turn"),
+        FinalMsg([TextBlock("It's already set up, every Friday.")], "end_turn"),
+        FinalMsg([TextBlock("It's already set up: every Friday.")], "end_turn"),
+        FinalMsg([TextBlock("I can't see a Friday recap set up. Want me to set one up?")], "end_turn"),
     ])
-    verdict = {"unbacked": True, "claim": "I already sent Sam the deck yesterday", "when": claim_check.WHEN_BEFORE}
+    verdict = {"unbacked": True, "claim": "It's already set up", "when": claim_check.WHEN_BEFORE}
     fake, calls = _verdict(verdict)
     with patch.object(claim_check, "_call_model", fake):
-        _run(provider, "Did Sam reply?")
-    # Checked again, but its earlier-work claim is dropped: no third round.
-    assert len(provider.calls) == 2
-    assert len(calls) == 2
+        _run(provider, "Is the recap set up?")
+    assert len(provider.calls) == 3
+    assert len(calls) == claim_check.MAX_CHECKS
 
 
 def test_a_retry_on_earlier_work_that_claims_a_new_change_is_checked() -> None:
@@ -218,8 +218,6 @@ def test_a_new_earlier_claim_in_a_no_call_retry_still_counts() -> None:
     with patch.object(claim_check, "_call_model", fake):
         _run(provider, "Is the recap set up?")
     assert len(provider.calls) == 3
-    assert claim_check.same_claim("It's already set up", "it’s already set up, every Friday")
-    assert not claim_check.same_claim("When I called Pat", "It's already set up")
 
 
 def test_claim_must_be_in_the_reply_word_for_word() -> None:

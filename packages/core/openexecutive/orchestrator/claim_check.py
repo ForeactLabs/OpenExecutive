@@ -283,13 +283,6 @@ def _normalize(text: str) -> str:
     return " ".join(text.replace("’", "'").split()).lower()
 
 
-def same_claim(a: str, b: str) -> bool:
-    """Whether two claims are the same one, reworded little: one holds the
-    other (whitespace, case and curly quotes aside)."""
-    x, y = _normalize(a), _normalize(b)
-    return bool(x and y) and (x in y or y in x)
-
-
 @dataclass(frozen=True)
 class Claim:
     """A claim the turn's calls don't back: its words, copied from the
