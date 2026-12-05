@@ -1274,6 +1274,12 @@ async def _run_and_reply(
     # After keeping, so the new files count toward the total.
     await asyncio.to_thread(_prune, jobs_dir())
     ok = "error" not in reply and "files_error" not in reply
+    if ok and saved is None and not read_outside:
+        # The code that worked, for a skill this turn keeps
+        # (``learned_skills.keep_turn_skills``).
+        from openexecutive.memory import learned_skills
+
+        learned_skills.note_job(code)
     duration_ms = int((time.monotonic() - started) * 1000)
     reply["seconds"] = round(duration_ms / 1000, 1)
 

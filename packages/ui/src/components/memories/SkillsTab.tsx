@@ -160,6 +160,12 @@ function SkillRow({
       }
     }, "Couldn't undo it.");
 
+  const dropJob = () =>
+    run(
+      async () => changed(await editLearnedSkill(skill.id, { drop_job: true }, shown.changes?.[0]?.id)),
+      "Couldn't take it off.",
+    );
+
   const bringBack = () =>
     run(async () => changed(await bringBackLearnedSkill(skill.id)), "Couldn't bring it back.");
 
@@ -228,6 +234,28 @@ function SkillRow({
             <div>
               <h4 className="text-sm font-semibold text-fg-muted">How I check it worked</h4>
               <p className="mt-1 text-[15px] text-fg break-words">{shown.check}</p>
+            </div>
+          )}
+          {shown.job && (
+            <div>
+              <h4 className="text-sm font-semibold text-fg-muted">The job that worked</h4>
+              <p className="mt-1 text-sm text-fg-muted">
+                Next time I start from the same work instead of writing it again.
+              </p>
+              <details className="mt-1">
+                <summary className="text-sm text-fg-muted underline underline-offset-2 min-h-10 cursor-pointer">Show it</summary>
+                <pre className="mt-1 max-h-64 overflow-auto rounded-lg bg-surface-overlay p-3 text-xs text-fg whitespace-pre-wrap break-words">
+                  {shown.job}
+                </pre>
+              </details>
+              <button
+                type="button"
+                className="text-sm text-fg-muted underline underline-offset-2 min-h-10 disabled:opacity-50"
+                disabled={busy || !full}
+                onClick={() => void dropJob()}
+              >
+                Take it off
+              </button>
             </div>
           )}
           {changes.length > 0 && (

@@ -1,0 +1,141 @@
+"""The workbench job that did a job is kept with its skill
+(``learned_skills.note_job``, ``keep_turn_skills``), given back on open,
+shown and dropped on the screen, and never kept from outside text."""
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from openexecutive.audit.context import set_turn
+from openexecutive.memory import episodic
+from openexecutive.memory import learned_skills as ls
+from openexecutive.memory import worked_out as wo
+from openexecutive.orchestrator import learned_skill_tools as tools
+from openexecutive.orchestrator.schedule_tools import current_session
+from openexecutive.people import registry as people_registry
+from openexecutive.people import store as people_store
+from openexecutive.workflows import python_job, saved_tools
+
+CODE = "import csv\nrows = list(csv.reader(open('fuel.csv')))\nresult = sum(float(r[2]) for r in rows[1:])\n"
+
+
+@pytest.fixture(autouse=True)
+def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    path = tmp_path / "episodic.db"
+    monkeypatch.setattr(episodic, "DB_PATH", path)
+    monkeypatch.setattr(people_store, "DB_PATH", path)
+    episodic.initialize_db(path)
+    people_store.initialize_db(path)
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **kw: None)
+    monkeypatch.setattr(wo, "_their_own_turn", lambda session, person_id: True)
+    monkeypatch.setattr(saved_tools, "DB_PATH", tmp_path / "tools.db")
+    ls._JOBS.clear()
+    people_registry.invalidate()
+    yield path
+    people_registry.invalidate()
+    ls._JOBS.clear()
+
+
+def _session() -> SimpleNamespace:
+    return SimpleNamespace(shared_chat=False, unattended=False, from_mcp_client=False, from_host=False,
+                           replay=False, caller_person_id=1, session_id="s1")
+
+
+def _noted(name: str = "Total the weekly fuel") -> tuple[str, str]:
+    draft = ls.check_skill({"name": name, "when_to_use": "When asked for the weekly fuel total",
+                            "steps": ["Take the fuel sheet from the work folder", "Add up the litres column"]})
+    assert draft is not None
+    return (ls.KEEP_TOOL, json.dumps({"status": "noted", "skill": {
+        "name": draft.name, "when_to_use": draft.when, "steps": list(draft.steps),
+        "watch_out": [], "check": "", "change": ""}}))
+
+
+def _keep(calls: list[tuple[str, str]], **kw: Any) -> list[int]:
+    return ls.keep_turn_skills(calls, session=_session(), person_id=1, private=kw.pop("private", False), **kw)
+
+
+def test_the_job_that_worked_is_kept_with_the_skill_and_given_back_on_open() -> None:
+    with set_turn(session_id="s1", turn_id="t1"):
+        ls.note_job("print('first try')")
+        ls.note_job(CODE)  # the last one that worked
+        [sid] = _keep([("read_file", "x"), (ls.JOB_TOOL, "{}"), _noted()])
+    skill = ls.get_skill(sid, person_id=1)
+    assert skill is not None and skill["job"] == CODE
+    assert "## The job that worked" in ls.to_skill_md(skill) and CODE.strip() in ls.to_skill_md(skill)
+
+    token = current_session.set(_session())
+    try:
+        out = json.loads(asyncio.run(tools.handle_open_skill({"id": sid})))
+    finally:
+        current_session.reset(token)
+    assert out["job"] == CODE and "workbench job" in out["skill"]
+
+
+def test_no_job_without_one_this_turn_and_an_update_keeps_the_old_one() -> None:
+    with set_turn(session_id="s1", turn_id="t1"):
+        [sid] = _keep([("read_file", "x"), ("search", "y"), _noted()])
+    assert ls.get_skill(sid, person_id=1)["job"] == ""  # type: ignore[index]
+    with set_turn(session_id="s1", turn_id="t2"):
+        ls.note_job(CODE)
+        _keep([("read_file", "x"), (ls.JOB_TOOL, "{}"), _noted()])
+    with set_turn(session_id="s1", turn_id="t3"):
+        _keep([("read_file", "x"), ("search", "y"), _noted()])
+    assert ls.get_skill(sid, person_id=1)["job"] == CODE  # type: ignore[index]
+
+
+def test_another_turns_job_or_two_skills_keep_none() -> None:
+    with set_turn(session_id="s1", turn_id="other"):
+        ls.note_job(CODE)
+    with set_turn(session_id="s1", turn_id="t1"):
+        [sid] = _keep([("read_file", "x"), (ls.JOB_TOOL, "{}"), _noted()])
+    assert ls.get_skill(sid, person_id=1)["job"] == ""  # type: ignore[index]
+    with set_turn(session_id="s1", turn_id="t2"):
+        ls.note_job(CODE)
+        ids = _keep([("read_file", "x"), (ls.JOB_TOOL, "{}"), _noted("Total the fuel"), _noted("Book the tanker")])
+    assert all(ls.get_skill(i, person_id=1)["job"] == "" for i in ids)  # type: ignore[index]
+
+
+def test_outside_text_or_a_secret_keeps_no_job() -> None:
+    with set_turn(session_id="s1", turn_id="t1"):
+        ls.note_job(CODE)
+        [sid] = _keep([("read_file", "x"), (ls.JOB_TOOL, "{}"), _noted()], outside=True)
+    skill = ls.get_skill(sid, person_id=1)
+    assert skill is not None and skill["from_outside"] and skill["job"] == ""
+    with set_turn(session_id="s1", turn_id="t2"):
+        ls.note_job("password = 'Hunter42!'\nresult = 1")
+        assert ls._job_this_turn() == ""
+        ls.note_job("x" * (ls.MAX_JOB_CHARS + 1))
+        assert ls._job_this_turn() == ""
+
+
+def test_a_person_can_take_the_job_off_and_undo_puts_it_back() -> None:
+    with set_turn(session_id="s1", turn_id="t1"):
+        ls.note_job(CODE)
+        [sid] = _keep([("read_file", "x"), (ls.JOB_TOOL, "{}"), _noted()])
+    edited = ls.edit_skill(sid, person_id=1, changes={"drop_job": True})
+    assert edited is not None and edited["job"] == ""
+    assert ls.changes_for(sid, person_id=1)[0]["note"] == "You took the job that worked off it."
+    ls.undo_last_change(sid, person_id=1)
+    assert ls.get_skill(sid, person_id=1)["job"] == CODE  # type: ignore[index]
+
+
+def test_a_job_that_worked_is_noted_for_its_turn(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(python_job, "available", lambda: True)
+    monkeypatch.setenv("COMPANY_PROFILE_PATH", str(tmp_path / "profile.yaml"))
+    results = iter([{"error": "ZeroDivisionError"}, {"result": "42"}])
+
+    async def fake(code: str, files: dict[str, bytes], **_: Any) -> dict[str, Any]:
+        return next(results)
+
+    monkeypatch.setattr(python_job, "run_job", fake)
+    with set_turn(session_id="s1", turn_id="t1"):
+        asyncio.run(python_job.handle_run_python_job({"code": "1/0"}))
+        assert ls._JOBS.get("t1") is None  # a failed job is not kept
+        asyncio.run(python_job.handle_run_python_job({"code": CODE}))
+        assert ls._job_this_turn() == CODE

@@ -52,6 +52,15 @@ opened, listed apart on the screen, where the person can bring it back. New
 steps for it (an edit, an undo, a keep) start the count again, and a keep
 under its name brings it back. The counts are not shown.
 
+**The job that worked.** When the turn that kept a skill ran a workbench
+job (``workflows.python_job``) that worked, written for that turn rather
+than a kept Custom tool, its code is kept with the skill (``job``), so the
+next time the Executive can run the same code instead of writing it again.
+Only when the turn kept that one skill, never for a skill from outside text,
+and never code that carries a secret. Opening the skill gives the code
+back; running it is a workbench job like any other, under the same
+Approvals level. The screen shows it, and a person's edit can drop it.
+
 **Format.** ``to_skill_md`` writes a skill in the open Agent Skills format (a
 ``SKILL.md``: front matter with ``name`` and ``description``, then the body),
 so skills can later move in and out of this app.
@@ -65,6 +74,7 @@ import json
 import logging
 import re
 import sqlite3
+import threading
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -85,6 +95,8 @@ MAX_STEPS = 12
 MAX_WATCH = 6
 # Other tools a turn must have run for what it did to be a job worth a skill.
 MIN_STEPS = 2
+# A kept job's code, at most (``workflows.python_job.MAX_CODE_CHARS`` too).
+MAX_JOB_CHARS = 20_000
 MAX_CHANGES_KEPT = 20
 # Graded turns that followed a skill before it can stop being offered, as for
 # lessons (``lessons.RETIRE_AFTER_SHOWN``): with more misses than fine turns
@@ -174,7 +186,8 @@ def _connect(db_path: Path | None) -> sqlite3.Connection:
     # Each key marks a step of the tables done; a DB missing one (made before
     # that step) is brought up to date once.
     if made is None or conn.execute(  # noqa: S608
-            f"SELECT COUNT(*) FROM {META} WHERE key IN ('outside_marked_since', 'outcome_columns')").fetchone()[0] < 2:
+            f"SELECT COUNT(*) FROM {META} WHERE key IN ('outside_marked_since', 'outcome_columns', 'job_column')"
+            ).fetchone()[0] < 3:
         _make_tables(conn)
     return conn
 
@@ -202,7 +215,7 @@ def _make_tables(conn: sqlite3.Connection) -> None:
     conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{TABLE}_person ON {TABLE}(person_id, updated_at DESC)")
     have = {str(r[1]) for r in conn.execute(f"PRAGMA table_info({TABLE})")}
     for column, kind in (("fine_after", "INTEGER NOT NULL DEFAULT 0"), ("miss_after", "INTEGER NOT NULL DEFAULT 0"),
-                         ("retired_at", "TEXT")):
+                         ("retired_at", "TEXT"), ("job", "TEXT NOT NULL DEFAULT ''")):
         if column not in have:
             try:
                 conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN {column} {kind}")
@@ -230,6 +243,7 @@ def _make_tables(conn: sqlite3.Connection) -> None:
     # then can't be told, so it counts as having read outside text.
     conn.execute(f"CREATE TABLE IF NOT EXISTS {META} (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     conn.execute(f"INSERT OR IGNORE INTO {META} (key, value) VALUES ('outcome_columns', '1')")  # noqa: S608
+    conn.execute(f"INSERT OR IGNORE INTO {META} (key, value) VALUES ('job_column', '1')")  # noqa: S608
     conn.execute(f"INSERT OR IGNORE INTO {META} (key, value) VALUES ('outside_marked_since', ?)",  # noqa: S608
                  (_now().isoformat(),))
     conn.commit()
@@ -305,13 +319,14 @@ def _out(row: sqlite3.Row) -> dict[str, Any]:
         "private": bool(row["private"]), "from_outside": bool(row["from_outside"]),
         "created_at": row["created_at"], "updated_at": row["updated_at"],
         "uses": int(row["uses"]), "last_used_at": row["last_used_at"],
-        "retired_at": row["retired_at"],
+        "retired_at": row["retired_at"], "job": row["job"] or "",
     }
 
 
 def _snapshot(row: sqlite3.Row) -> str:
     return json.dumps({"name": row["name"], "when_to_use": row["when_to_use"], "steps": json.loads(row["steps"]),
-                       "watch_out": json.loads(row["watch_out"]), "check": row["check_text"]})
+                       "watch_out": json.loads(row["watch_out"]), "check": row["check_text"],
+                       "job": row["job"] or ""})
 
 
 def _record(conn: sqlite3.Connection, skill_id: int, person_id: int, *, by: str, note: str,
@@ -329,9 +344,12 @@ def _record(conn: sqlite3.Connection, skill_id: int, person_id: int, *, by: str,
 
 
 def save_skill(person_id: int, draft: Draft, *, session_id: str = "", private: bool = False,
-               from_outside: bool = False, by: str = BY_EXECUTIVE, db_path: Path | None = None) -> int:
+               from_outside: bool = False, by: str = BY_EXECUTIVE, job: str = "",
+               db_path: Path | None = None) -> int:
     """Keep ``draft`` for ``person_id``: a skill under the same name is
     updated (what it replaces is kept as a change), else a new one is added.
+    ``job``: the code of the job that did it (``keep_job``); an update
+    without one keeps the skill's.
     Past ``MAX_PER_PERSON`` the least recently used go. Returns its id."""
     from openexecutive.memory.worked_out import same_subject
 
@@ -353,17 +371,21 @@ def save_skill(person_id: int, draft: Draft, *, session_id: str = "", private: b
                 f"UPDATE {TABLE} SET name = ?, name_key = ?, when_to_use = ?, steps = ?, watch_out = ?, "  # noqa: S608
                 "check_text = ?, private = MAX(private, ?), from_outside = MAX(from_outside, ?), updated_at = ?, "
                 # New steps start a new count, and a set-aside skill comes back
-                # with them.
-                "fine_after = 0, miss_after = 0, retired_at = NULL WHERE id = ?",
-                (*values, 1 if private else 0, 1 if from_outside else 0, now, skill_id),
+                # with them. Outside text never keeps a job.
+                "fine_after = 0, miss_after = 0, retired_at = NULL, "
+                "job = CASE WHEN ? THEN '' WHEN ? != '' THEN ? ELSE job END WHERE id = ?",
+                (*values, 1 if private else 0, 1 if from_outside else 0, now, 1 if from_outside else 0,
+                 job, job, skill_id),
             )
             _record(conn, skill_id, person_id, by=by, note=draft.note or "Updated the steps.",
                     before=_snapshot(same), session_id=session_id)
         else:
             cur = conn.execute(
                 f"INSERT INTO {TABLE} (person_id, name, name_key, when_to_use, steps, watch_out, check_text, "  # noqa: S608
-                "private, from_outside, session_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (person_id, *values, 1 if private else 0, 1 if from_outside else 0, session_id, now, now),
+                "private, from_outside, session_id, created_at, updated_at, job) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (person_id, *values, 1 if private else 0, 1 if from_outside else 0, session_id, now, now,
+                 "" if from_outside else job),
             )
             skill_id = int(cur.lastrowid or 0)
             _record(conn, skill_id, person_id, by=by, note=draft.note or "Learned how to do this.", before=None,
@@ -451,7 +473,9 @@ def _edited(row: sqlite3.Row, changes: dict[str, Any]) -> Draft:
                               "steps": json.loads(row["steps"]), "watch_out": json.loads(row["watch_out"]),
                               "check": row["check_text"]}
     merged.update({k: v for k, v in changes.items() if k in merged and v is not None})
-    merged["change"] = "You edited it."
+    merged["change"] = ("You took the job that worked off it."
+                        if changes.get("drop_job") is True and not (changes.keys() & {*merged} - {"change"})
+                        else "You edited it.")
     for key, limit, what in (("steps", MAX_STEPS, "steps"), ("watch_out", MAX_WATCH, "things to watch out for")):
         if isinstance(merged[key], list) and len(merged[key]) > limit:
             # The model's notes are cut to the limit; a person's edit is never
@@ -503,10 +527,12 @@ def edit_skill(skill_id: int, *, person_id: int, changes: dict[str, Any], expect
                                      "or remove that one first.") from None
             conn.execute(
                 f"UPDATE {TABLE} SET name = ?, name_key = ?, when_to_use = ?, steps = ?, watch_out = ?, "  # noqa: S608
-                "check_text = ?, updated_at = ?, fine_after = 0, miss_after = 0, retired_at = NULL WHERE id = ? AND person_id = ?",
+                "check_text = ?, updated_at = ?, fine_after = 0, miss_after = 0, retired_at = NULL, "
+                # ``drop_job``: they took the job that worked off it.
+                "job = CASE WHEN ? THEN '' ELSE job END WHERE id = ? AND person_id = ?",
                 (draft.name, _key(draft.name), draft.when, json.dumps(list(draft.steps)),
-                 json.dumps(list(draft.watch_out)), draft.check, _now().isoformat(), int(skill_id),
-                 int(person_id)),
+                 json.dumps(list(draft.watch_out)), draft.check, _now().isoformat(),
+                 1 if changes.get("drop_job") is True else 0, int(skill_id), int(person_id)),
             )
             _record(conn, int(skill_id), int(person_id), by=BY_PERSON, note=draft.note, before=_snapshot(row))
         except BaseException:
@@ -559,9 +585,11 @@ def _undo_one(conn: sqlite3.Connection, skill_id: int, person_id: int, expected:
     _name_free(conn, skill_id, person_id, str(before["name"]))
     conn.execute(
         f"UPDATE {TABLE} SET name = ?, name_key = ?, when_to_use = ?, steps = ?, watch_out = ?, "  # noqa: S608
-        "check_text = ?, updated_at = ?, fine_after = 0, miss_after = 0, retired_at = NULL WHERE id = ? AND person_id = ?",
+        "check_text = ?, updated_at = ?, fine_after = 0, miss_after = 0, retired_at = NULL, job = COALESCE(?, job) "
+        "WHERE id = ? AND person_id = ?",
         (before["name"], _key(before["name"]), before["when_to_use"], json.dumps(before["steps"]),
-         json.dumps(before["watch_out"]), before["check"], _now().isoformat(), int(skill_id), int(person_id)),
+         json.dumps(before["watch_out"]), before["check"], _now().isoformat(), before.get("job"), int(skill_id),
+         int(person_id)),
     )
     conn.execute(f"DELETE FROM {CHANGES} WHERE id = ?", (int(last["id"]),))  # noqa: S608
     return False
@@ -822,6 +850,9 @@ def render_skill(skill: dict[str, Any]) -> str:
         parts += [f"- {w}" for w in skill["watch_out"]]
     if skill["check"]:
         parts.append(f"How to check it worked: {skill['check']}")
+    if skill.get("job"):
+        parts.append("A workbench job did this last time; its code comes with this skill. Check it still "
+                     "fits the request, then run it the same way instead of writing it again.")
     return no_tags("\n".join(parts))
 
 
@@ -840,6 +871,9 @@ def to_skill_md(skill: dict[str, Any]) -> str:
         lines += ["", "## Watch out for", ""] + [f"- {w}" for w in skill["watch_out"]]
     if skill["check"]:
         lines += ["", "## How to check it worked", "", skill["check"]]
+    if skill.get("job"):
+        fence = "````" if "```" in skill["job"] else "```"
+        lines += ["", "## The job that worked", "", f"{fence}python", skill["job"].rstrip("\n"), fence]
     return "\n".join(lines) + "\n"
 
 
@@ -966,6 +1000,46 @@ def chat_read_outside(session_id: str | None, *, db_path: Path | None = None) ->
         return True
 
 
+# The code of the last workbench job that worked, per turn (audit turn id),
+# for the skill that turn keeps. Bounded, oldest out first.
+_JOBS: dict[str, str] = {}
+_JOBS_REMEMBERED = 256
+_JOBS_LOCK = threading.Lock()
+JOB_TOOL = "run_python_job"
+
+
+def note_job(code: str) -> None:
+    """Note ``code`` as the job that worked on this turn
+    (``workflows.python_job``, a job written for this turn, not a kept
+    Custom tool). Code that is too long or carries a secret is not noted.
+    Never raises."""
+    try:
+        from openexecutive.audit.context import get_active_turn_id
+
+        turn = get_active_turn_id()
+        if not turn or not isinstance(code, str) or not code.strip() or len(code) > MAX_JOB_CHARS:
+            return
+        if _SECRET.search(_NOT_SECRET.sub(" ", code)):
+            return
+        with _JOBS_LOCK:
+            _JOBS.pop(turn, None)
+            while len(_JOBS) >= _JOBS_REMEMBERED:
+                _JOBS.pop(next(iter(_JOBS)))
+            _JOBS[turn] = code
+    except Exception:
+        logger.debug("learned_skills: job not noted", exc_info=True)
+
+
+def _job_this_turn() -> str:
+    from openexecutive.audit.context import get_active_turn_id
+
+    turn = get_active_turn_id()
+    if not turn:
+        return ""
+    with _JOBS_LOCK:
+        return _JOBS.pop(turn, "")
+
+
 def keep_turn_skills(calls: list[tuple[str, str]] | None, *, session: Any, person_id: int | None,
                      private: bool, outside: bool = False, db_path: Path | None = None) -> list[int]:
     """Keep the skills the Executive chose this turn (its ``keep_skill``
@@ -989,12 +1063,16 @@ def keep_turn_skills(calls: list[tuple[str, str]] | None, *, session: Any, perso
         # Outside text read earlier in this chat is still in its history.
         outside = outside or chat_read_outside(sid, db_path=db_path)
         ids = []
-        for raw in noted[:MAX_PER_TURN]:
+        kept = noted[:MAX_PER_TURN]
+        # The job that worked goes with the skill only when there is one
+        # skill it can be for.
+        job = _job_this_turn() if len(kept) == 1 and any(n == JOB_TOOL for n, _ in calls) else ""
+        for raw in kept:
             draft = check_skill(raw)
             if draft is not None:
                 came_in = private or outside or raw.get("outside") is True
                 ids.append(save_skill(person_id, draft, session_id=sid, private=private,
-                                      from_outside=came_in, db_path=db_path))
+                                      from_outside=came_in, job=job, db_path=db_path))
     except Exception:
         logger.warning("learned_skills: keeping skills failed", exc_info=True)
         return []
