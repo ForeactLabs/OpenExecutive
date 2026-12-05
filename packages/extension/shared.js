@@ -462,5 +462,313 @@
     return t.length <= 40 && OTHER_ACCOUNT.test(t);
   }
 
-  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, composedParent, composedContains, shadowOf, deepFind, deepActive, sameSite, matchSignInFields, signInStep, signInAnchor, pickSignInFields, pastSignIn, accountChooserPage, accountRow, otherAccountLabel, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, PROTOCOL };
+  // ---- Setting a slider, a date, a time or a number in one step ----
+  //
+  // A picker that moves 15 minutes per press took one step per press, and
+  // the Executive guessed how many (Rufus, 12-05, a booking site's dinner
+  // time slider). These turn the value it wants ("5:00 PM", "Dec 9") into
+  // what the field itself takes.
+
+  const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+  const MONTH_NAMES = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+  const pad = (n) => String(n).padStart(2, "0");
+
+  /** A time of day as minutes past midnight ("5 pm", "5:30 PM", "17:00", "noon"), or null. */
+  function minutesOfDay(text) {
+    const t = String(text || "").trim().toLowerCase().replace(/\./g, "");
+    if (t === "noon" || t === "midday") return 12 * 60;
+    if (t === "midnight") return 0;
+    const m = t.match(/^(\d{1,2})(?::(\d{2}))?(?::\d{2})?\s*(am|pm|a|p)?$/);
+    if (!m) return null;
+    let h = Number(m[1]);
+    const min = m[2] ? Number(m[2]) : 0;
+    if (min > 59) return null;
+    if (m[3]) {
+      if (h < 1 || h > 12) return null;
+      h = (h % 12) + (m[3].startsWith("p") ? 12 : 0);
+    } else if (!m[2] || h > 24) {
+      return null;
+    }
+    return h === 24 && min === 0 ? 24 * 60 : h < 24 ? h * 60 + min : null;
+  }
+
+  /** A date as [year, month 1-12, day] ("2026-12-09", "12/9/2026", "Wednesday, December 9, 2026", "Dec 9"), or null. */
+  function dateParts(text, thisYear) {
+    const t = String(text || "").trim().toLowerCase().replace(/,/g, " ").replace(/(\d)(st|nd|rd|th)\b/g, "$1");
+    let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    let y, mo, d;
+    if (m) [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    else if ((m = t.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?$/))) {
+      [mo, d, y] = [Number(m[1]), Number(m[2]), m[3] ? Number(m[3]) : thisYear];
+      if (y < 100) y += 2000;
+    } else {
+      const words = t.split(/\s+/).filter(Boolean);
+      // A whole month name or its short form ("dec", "sept", "december"),
+      // never a word that only starts like one ("Novice", "Decaf").
+      const monthOf = (w) => {
+        const x = w.replace(/\.$/, "");
+        const i = MONTHS.indexOf(x.slice(0, 3));
+        return i >= 0 && (x.length === 3 || x === "sept" || MONTH_NAMES[i] === x) ? i + 1 : 0;
+      };
+      const mi = words.findIndex((w) => monthOf(w) > 0);
+      if (mi < 0) return null;
+      mo = monthOf(words[mi]);
+      const nums = words.filter((w) => /^\d+$/.test(w)).map(Number);
+      d = nums.find((n) => n >= 1 && n <= 31);
+      y = nums.find((n) => n >= 1000) || thisYear;
+      if (!d) return null;
+    }
+    if (!((y >= 1000 || y === thisYear) && mo >= 1 && mo <= 12 && d >= 1 && d <= 31)) return null;
+    return [y, mo, d];
+  }
+
+  /**
+   * The value to put in a plain field of this type for `wanted`, or null.
+   * `range` and `number` take a number; a time of day is turned into hours
+   * when the field runs over a day's hours (a time slider from 6 to 24).
+   */
+  function fieldValue(type, wanted, { min = null, max = null, year = null, today = new Date() } = {}) {
+    year = year ?? today.getFullYear();
+    const w = String(wanted || "").trim();
+    if (!w) return null;
+    if (type === "range" || type === "number") {
+      if (/^-?\d+(\.\d+)?$/.test(w)) return w;
+      const mins = minutesOfDay(w);
+      const lo = min == null || min === "" ? null : Number(min);
+      const hi = max == null || max === "" ? null : Number(max);
+      // Only a slider of the day's hours (6 to 24, 0 to 23): at least half a day wide.
+      if (mins != null && lo != null && hi != null && lo >= 0 && hi <= 24 && hi - lo >= 12) {
+        // Midnight on a slider that runs to 24 is its top end, not its start.
+        return String(mins === 0 && hi === 24 ? 24 : mins / 60);
+      }
+      return null;
+    }
+    if (type === "time") {
+      const mins = minutesOfDay(w);
+      return mins == null || mins >= 24 * 60 ? null : `${pad(Math.floor(mins / 60))}:${pad(mins % 60)}`;
+    }
+    if (type === "date" || type === "month") {
+      let p = dateParts(w, year);
+      // A month field given just a month ("December"): that month.
+      if (!p && type === "month" && /^[a-z]+\.?$/i.test(w)) p = dateParts(`1 ${w}`, year);
+      // No year given and more than a month gone: the next one ("Jan 5" in
+      // December); for a month field, any month already past.
+      if (p && !/\b\d{4}\b|\d\/\d{1,2}\/\d{2,4}$/.test(w)) {
+        const asked = Date.UTC(p[0], p[1] - 1, p[2]);
+        const now = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+        const gone = type === "date" ? now - asked > 31 * 86400000 : p[0] * 12 + p[1] < today.getFullYear() * 12 + today.getMonth() + 1;
+        if (gone) p = [p[0] + 1, p[1], p[2]];
+      }
+      if (!p) {
+        if (type !== "month") return null;
+        const mm = w.match(/^(\d{4})-(\d{1,2})$/);
+        if (mm) return `${mm[1]}-${pad(mm[2])}`;
+        // "December 2026", "Dec 2026"
+        const named = dateParts(`${w.replace(/(\d{4})/, "1 $1")}`, year);
+        return named ? `${named[0]}-${pad(named[1])}` : null;
+      }
+      return type === "date" ? `${p[0]}-${pad(p[1])}-${pad(p[2])}` : `${p[0]}-${pad(p[1])}`;
+    }
+    if (type === "datetime-local") {
+      const at = w.match(/^(.*?)(?:\s+at\s+|\s+|T)(\d{1,2}(?::\d{2})?\s*(?:am|pm|a|p)?)$/i);
+      if (!at) return null;
+      const day = fieldValue("date", at[1], { year, today });
+      const time = fieldValue("time", at[2]);
+      return day && time ? `${day}T${time}` : null;
+    }
+    return null;
+  }
+
+  /**
+   * Which way a slider must move to read `wanted`, from what it reads now:
+   * 1 (up), -1 (down), 0 (there), or null when they can't be compared.
+   * `now` is its number and its text ("17", "5:00 PM").
+   */
+  function stepToward(now, wanted) {
+    const w = String(wanted || "").trim();
+    const text = String(now.text || "").trim();
+    if (text && text.toLowerCase().replace(/\s+/g, " ") === w.toLowerCase().replace(/\s+/g, " ")) return 0;
+    const bare = /^-?\d+(\.\d+)?$/.test(w) ? Number(w) : null;
+    // What it shows comes first: its number may be in another unit (minutes
+    // behind a "5:00 PM").
+    let tm = minutesOfDay(text);
+    if (tm != null) {
+      let wm = minutesOfDay(w) ?? (bare != null && bare >= 0 && bare <= 24 ? Math.round(bare * 60) : null);
+      if (wm == null) return null;
+      // Midnight past an evening is the day's end: a slider reading "12:00 AM"
+      // with a number above its start, or midnight asked of one in the evening.
+      // At its top: its number is its max (when the page gives one), else
+      // above zero.
+      const num = (v) => (v == null || v === "" ? null : Number(v));
+      const nn0 = num(now.number);
+      const top = num(now.max) != null ? nn0 != null && nn0 === num(now.max) && nn0 !== num(now.min) : nn0 != null && nn0 > 0;
+      if (tm === 0 && top) tm = 24 * 60;
+      // ...or of one that starts after midnight (a 6-to-24 slider).
+      if (wm === 0 && (tm >= 12 * 60 || (num(now.min) ?? 0) > 0)) wm = 24 * 60;
+      return Math.sign(wm - tm);
+    }
+    // A date with a time of day ("Wed, Dec 9, 5:00 PM"): the time apart.
+    const TIME_IN = /\b(\d{1,2}(?::\d{2})\s*(?:am|pm|a\.m\.|p\.m\.)?|\d{1,2}\s*(?:am|pm|a\.m\.|p\.m\.))(?=\W*$|\s)/i;
+    const split = (t) => {
+      const m = t.match(TIME_IN);
+      const mins = m ? minutesOfDay(m[1]) : null;
+      return mins == null ? [t, null] : [t.replace(m[0], " "), mins];
+    };
+    const [textDay, textTime] = split(text);
+    const [wantedDay, wantedTime] = split(w);
+    // Dates only when both are dates: "3/10" next to "5" is three out of ten.
+    const td = dateParts(textDay, 0);
+    const wd = td ? dateParts(wantedDay, 0) : null;
+    if (td && wd) {
+      if (textTime != null || wantedTime != null) {
+        const byDay = stepToward({ number: null, text: textDay.trim() }, wantedDay.trim());
+        if (byDay !== 0) return byDay;
+        // Same day: the times decide; a date asked without a time is already there.
+        if (wantedTime == null) return 0;
+        return textTime == null ? null : Math.sign(wantedTime - textTime);
+      }
+      const hasYear = (t) => /\b\d{4}\b/.test(t);
+      const day = (p, y) => Date.UTC(y, p[1] - 1, p[2]);
+      // A year on one side only: the year that puts the two closest
+      // ("December 30" next to "Jan 2, 2027" is the December just before).
+      const nearest = (p, other) => {
+        const at = day(other, other[0]);
+        return [other[0] - 1, other[0], other[0] + 1].map((y) => day(p, y)).sort((x, z) => Math.abs(x - at) - Math.abs(z - at))[0];
+      };
+      if (hasYear(w) && hasYear(text)) return Math.sign(day(wd, wd[0]) - day(td, td[0]));
+      if (hasYear(text)) return Math.sign(nearest(wd, td) - day(td, td[0]));
+      if (hasYear(w)) return Math.sign(day(wd, wd[0]) - nearest(td, wd));
+      // No year either side: the nearest ("Jan 2" next to "Sat, Dec 26" is the January after).
+      return Math.sign(nearest(wd, [2000, td[1], td[2]]) - day(td, 2000));
+    }
+    const nn = now.number == null || now.number === "" ? null : Number(now.number);
+    // A number it shows as words ("Medium") can't be compared; one it shows
+    // with a unit ("$50", "50 km") or out of a whole ("3 of 10") can, when its
+    // first number is the slider's own.
+    const shown = text.replace(/(\d),(\d{3})/g, "$1$2").match(/-?\d+(\.\d+)?/g);
+    const sameNumber = !text || /^-?\d+(\.\d+)?$/.test(text) || (shown && Number(shown[0]) === nn);
+    // "$60" next to "$50": the same words around one number.
+    // "1 guest" and "2 guests" are one unit: a trailing plural "s" doesn't count.
+    const unit = (t) => t.replace(/(\d),(\d{3})/g, "$1$2").replace(/-?\d+(\.\d+)?/, "#").replace(/\s+/g, "").toLowerCase().replace(/(?<=[a-z])s$/, "");
+    const wn = w.replace(/(\d),(\d{3})/g, "$1$2").match(/-?\d+(\.\d+)?/g);
+    const wantedNumber = bare ?? (wn && wn.length === 1 && text && unit(w) === unit(text) ? Number(wn[0]) : null);
+    if (wantedNumber != null && nn != null && Number.isFinite(nn) && sameNumber) {
+      return Math.sign(Number(wantedNumber) - nn);
+    }
+    return null;
+  }
+
+  /**
+   * What to put in a plain slider, number, date or time field for `wanted`:
+   * `{ value }`, or `{ error }` when it can't take it or it's outside the
+   * field's min and max.
+   */
+  function nativeSetValue(type, wanted, { min = null, max = null, step = null, year = null, today = new Date() } = {}) {
+    let value = fieldValue(type, wanted, { min, max, year, today });
+    let note = "";
+    // A number box with no step of its own isn't snapped here (the browser's default
+    // step of 1 is the page's to check, and setControl puts back what it refuses); a slider always snaps.
+    const stepped = type === "range" || (type === "number" && step != null && step !== "");
+    if (value != null && stepped && step !== "any") {
+      // The nearest value its step allows (5:10 PM on an hours box in
+      // quarter hours is 17.25), never a long decimal it would refuse.
+      const by = Number(step) > 0 ? Number(step) : 1;
+      const base = min != null && min !== "" && Number.isFinite(Number(min)) ? Number(min) : 0;
+      const snapped = String(Number((base + Math.round((Number(value) - base) / by) * by).toFixed(6)));
+      if (Number(snapped) !== Number(value)) note = `It goes in steps of ${by}; this is the nearest to ${JSON.stringify(squeeze(wanted, 40))}.`;
+      value = snapped;
+    }
+    const asked = JSON.stringify(squeeze(wanted, 40));
+    if (value == null) {
+      const range = min && max ? ` from ${min} to ${max}` : "";
+      return { error: `That ${type} field can't take ${asked}. Give it a value it shows${range}.` };
+    }
+    const has = (v) => v !== null && v !== undefined && v !== "";
+    // Numbers compare as numbers; dates and times as their written form,
+    // which sorts the same way once a time has its seconds ("09:00" is "09:00:00").
+    const full = (v) => String(v).replace(/(^|T)(\d{2}:\d{2})$/, "$1$2:00");
+    const below = (a, b) => (type === "range" || type === "number" ? Number(a) < Number(b) : full(a) < full(b));
+    // A time field whose max is before its min runs past midnight (22:00 to 02:00).
+    const wraps = type === "time" && has(min) && has(max) && below(max, min);
+    const outside = wraps
+      ? below(value, min) && below(max, value)
+      : (has(min) && below(value, min)) || (has(max) && below(max, value));
+    if (outside) {
+      return { error: `It goes from ${has(min) ? min : "any"} to ${has(max) ? max : "any"}; ${asked} is outside that.` };
+    }
+    return note ? { value, note } : { value };
+  }
+
+  /** Whether a slider set to `asked` landed on it, give or take one of its steps ("any": exactly). */
+  function landedOn(asked, reads, step) {
+    const s = step == null || step === "" ? 1 : Number(step);
+    const within = Number.isFinite(s) && s > 0 ? s : 1e-9;
+    return Math.abs(Number(reads) - Number(asked)) <= within;
+  }
+
+  /**
+   * Presses a custom slider toward `wanted` until it reads it. `read()` gives
+   * `{ number, text }`; `press(way, sideways)` presses once up (1) or down
+   * (-1), with Up/Down keys or, `sideways`, Right/Left; `settle()` waits for
+   * the page. Answers what the step answers: `{ ok, done, reads, presses }`,
+   * or `{ ok: false, error }`.
+   */
+  async function pressToward({ read, press, settle, wanted, maxPresses = 300, until = Infinity, clock = Date.now }) {
+    const shows = (r) => squeeze(r.text || (r.number == null ? "" : String(r.number)), 60);
+    const key = (r) => `${r.number}|${r.text || ""}`;
+    const asked = JSON.stringify(squeeze(wanted, 40));
+    let last = null;
+    let before = "";
+    let sideways = false;
+    for (let i = 0; i <= maxPresses; i += 1) {
+      const now = read();
+      const way = stepToward(now, wanted);
+      const reads = shows(now);
+      if (way === 0) return { ok: true, done: true, reads, presses: i };
+      if (way == null) {
+        return { ok: false, error: `It reads ${JSON.stringify(reads)}, which can't be compared with ${asked}. Give a value like the one it reads.` };
+      }
+      if (last != null && way !== last) {
+        // Stepped past it: say so, and what the step before read.
+        return { ok: true, done: true, reads, presses: i, note: `It doesn't stop exactly there; this is one step past it (the step before read ${JSON.stringify(before)}).` };
+      }
+      if (i === maxPresses) break;
+      if (clock() > until) {
+        return { ok: false, error: `It reads ${JSON.stringify(reads)} after ${i} steps and stopped there for time. Set it again to go on.` };
+      }
+      // Up and Down raise and lower a slider whichever way the page's text
+      // runs (Right lowers one on a right-to-left page); a slider that takes
+      // only Right and Left gets those from its first press on.
+      const late = () => clock() > until;
+      press(way, sideways);
+      await settle();
+      // A hidden page's timers can run a minute late: never press on past the time.
+      if (late()) {
+        return { ok: false, error: `It reads ${JSON.stringify(shows(read()))} after ${i + 1} steps and stopped there for time. Set it again to go on.` };
+      }
+      if (key(read()) === key(now) && i === 0 && !sideways) {
+        sideways = true;
+        press(way, true);
+        await settle();
+      }
+      const after = read();
+      const atEnd = (way > 0 ? now.max : now.min) != null && Number(now.number) === Number(way > 0 ? now.max : now.min);
+      if (key(after) === key(now) && (i > 0 || atEnd)) {
+        // It moved before and now won't: it's at its end.
+        return { ok: false, error: `It stops at ${JSON.stringify(reads)}, its end; it doesn't go to ${asked}.` };
+      }
+      if (key(after) === key(now)) {
+        return { ok: false, error: `It doesn't move with keys; it still reads ${JSON.stringify(reads)}. Drag or click on it instead (browser_click_at).` };
+      }
+      const moved = Number(after.number) - Number(now.number);
+      if (now.number != null && now.number !== "" && Number.isFinite(moved) && Math.sign(moved) === -way) {
+        return { ok: false, error: `It moves the other way with keys; it reads ${JSON.stringify(shows(after))}. Drag or click on it instead (browser_click_at).` };
+      }
+      last = way;
+      before = reads;
+    }
+    return { ok: false, error: `It reads ${JSON.stringify(shows(read()))} after ${maxPresses} steps. Look again.` };
+  }
+
+  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, composedParent, composedContains, shadowOf, deepFind, deepActive, sameSite, matchSignInFields, signInStep, signInAnchor, pickSignInFields, pastSignIn, accountChooserPage, accountRow, otherAccountLabel, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, minutesOfDay, dateParts, fieldValue, stepToward, nativeSetValue, landedOn, pressToward, PROTOCOL };
 })(globalThis);

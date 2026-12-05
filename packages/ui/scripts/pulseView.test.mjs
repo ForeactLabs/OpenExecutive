@@ -23,6 +23,7 @@ test("pulseViewFor keeps the old tab links working", () => {
   assert.equal(pulseViewFor("corrections"), "corrections");
   assert.equal(pulseViewFor("history"), "history");
   assert.equal(pulseViewFor("reflection"), "reflection");
+  assert.equal(pulseViewFor("everything"), "everything");
   assert.equal(pulseViewFor("skills"), "skills");
   assert.equal(pulseViewFor("topics"), "topics");
 });

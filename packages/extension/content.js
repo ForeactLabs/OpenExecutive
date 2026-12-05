@@ -299,6 +299,18 @@
       const list = Array.from(el.options).slice(0, 12).map((o) => o.text.trim());
       parts.push(`options=${JSON.stringify(list)}${el.options.length > 12 ? "…" : ""}`);
     }
+    if (tag === "input" && (type === "range" || type === "number")) {
+      // Its range, so the value to set it to is clear (a time slider from 6 to 24 is in hours).
+      for (const k of ["min", "max", "step"]) if (el.getAttribute(k)) parts.push(`${k}=${JSON.stringify(OE.squeeze(el.getAttribute(k), 20))}`);
+    }
+    if (role === "slider" || role === "spinbutton") {
+      const reads = readingOf(el);
+      if (reads) parts.push(`reads=${JSON.stringify(OE.squeeze(reads, 40))}`);
+      for (const k of ["min", "max"]) {
+        const v = el.getAttribute(`aria-value${k}`);
+        if (v) parts.push(`${k}=${JSON.stringify(OE.squeeze(v, 20))}`);
+      }
+    }
     if (type === "checkbox" || type === "radio" || role === "checkbox" || role === "switch") {
       parts.push(el.checked || el.getAttribute("aria-checked") === "true" ? "checked" : "not checked");
     }
@@ -310,7 +322,8 @@
   const INTERACTIVE = [
     "a[href]", "button", "input:not([type=hidden])", "select", "textarea", "summary",
     "[role=button]", "[role=link]", "[role=checkbox]", "[role=radio]", "[role=tab]", "[role=menuitem]",
-    "[role=option]", "[role=combobox]", "[role=switch]", "[role=textbox]", "[contenteditable='']",
+    "[role=option]", "[role=combobox]", "[role=switch]", "[role=textbox]", "[role=slider]", "[role=spinbutton]",
+    "[contenteditable='']",
     "[contenteditable='true']",
   ].join(",");
   const MAX_ELEMENTS = 300;
@@ -673,10 +686,45 @@
         all[(i + 1) % Math.max(1, all.length)]?.focus();
         return { now: { ok: true, done: true } };
       }
+      const arrow = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[args.key];
+      // A number box steps on Up and Down only; Left and Right move its caret.
+      const stepsHere = nativeStepper(el) && (el.getAttribute("type").toLowerCase() === "range" || args.key === "ArrowUp" || args.key === "ArrowDown");
+      if (arrow && stepsHere) {
+        if (OE.sensitiveField(attrs(el))) return { now: { ok: false, error: "That's a sensitive field. Ask them to do it." } };
+        if (el.disabled || el.readOnly || el.getAttribute("aria-disabled") === "true" || el.getAttribute("aria-readonly") === "true") {
+          return { now: { ok: false, error: "That field is turned off on the page right now. Look again." } };
+        }
+        // The page hears the key first, as with a person's; if it handles the
+        // key itself (cancels it), its own step stands. Otherwise step the
+        // field as the browser would: a key a page script sends never moves a
+        // plain slider or number box by itself. On a right-to-left page Right
+        // lowers a slider, as a person's key does.
+        const opts = { key: args.key, code: args.key, bubbles: true, cancelable: true, composed: true };
+        const before = el.value;
+        const own = !el.dispatchEvent(new KeyboardEvent("keydown", opts));
+        const rtl = (args.key === "ArrowLeft" || args.key === "ArrowRight") && getComputedStyle(el).direction === "rtl";
+        const moved = own ? el.value !== before : stepNative(el, rtl ? -arrow : arrow);
+        el.dispatchEvent(new KeyboardEvent("keyup", opts));
+        if (!moved && !own) {
+          return { now: { ok: false, error: `It didn't move; it reads ${JSON.stringify(readingOf(el))}. Set it to a value instead (browser_select).` } };
+        }
+        // The page's own step may redraw a frame later.
+        if (own) return settle().then(() => ({ now: { ok: true, done: true, reads: readingOf(el) } }));
+        return { now: { ok: true, done: true, reads: readingOf(el) } };
+      }
       const opts = { key: args.key, code: args.key, bubbles: true, cancelable: true, composed: true };
       el.dispatchEvent(new KeyboardEvent("keydown", opts));
       el.dispatchEvent(new KeyboardEvent("keyup", opts));
-      return { now: { ok: true, done: true } };
+      // Only an arrow on a custom slider waits for the redraw to read its new
+      // value (it updates a frame later). Any other key answers at once: Enter
+      // can leave the page, and a reply lost to that would press it again.
+      const role = (el.getAttribute("role") || "").toLowerCase();
+      const slider = arrow && (role === "slider" || role === "spinbutton" || el.hasAttribute("aria-valuenow"));
+      if (!slider) return { now: { ok: true, done: true } };
+      return settle().then(() => {
+        const reads = readingOf(el);
+        return { now: reads ? { ok: true, done: true, reads } : { ok: true, done: true } };
+      });
     }
     if (action === "click_at") {
       const at = elementAt(args.cx, args.cy);
@@ -719,9 +767,7 @@
       return { now: { ok: true, done: true } };
     }
     if (action === "select") {
-      if (el.tagName !== "SELECT") {
-        return { now: { ok: false, error: "That isn't a plain dropdown. Click it, look, then click the option." } };
-      }
+      if (el.tagName !== "SELECT") return setControl(el, String(args.option || ""));
       const i = OE.pickOption(Array.from(el.options).map((o) => o.text), args.option);
       if (i < 0) return { now: { ok: false, error: "No option with that text. Look at its options again." } };
       el.selectedIndex = i;
@@ -730,6 +776,140 @@
       return { now: { ok: true, done: true, picked: el.options[i].text.trim() } };
     }
     return { now: { ok: false, error: "Unknown step." } };
+  }
+
+  // ---- Setting a slider, a date, a time or a number in one step ----
+
+  const NATIVE_SET = ["range", "number", "date", "time", "datetime-local", "month"];
+  // The most presses a custom slider gets to reach its value: a whole day in
+  // 5-minute steps.
+  const MAX_PRESSES = 300;
+  // And the longest it presses, well inside the background's step time
+  // (STEP_MS, 40 s): a hidden page's timers run slowly, and a step answered
+  // "didn't finish" must not go on moving the slider under later steps.
+  const PRESS_MS = 25000;
+
+  function nativeStepper(el) {
+    return el.tagName === "INPUT" && ["range", "number"].includes((el.getAttribute("type") || "").toLowerCase());
+  }
+
+  // Steps a plain slider or number box once; false when it didn't move
+  // (step="any" has no step to take, or it's at its end).
+  function stepNative(el, by) {
+    const was = el.value;
+    try {
+      if (by > 0) el.stepUp();
+      else el.stepDown();
+    } catch {
+      return false;
+    }
+    if (el.value === was) return false;
+    el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  }
+
+  // What a slider, a number box or a date field reads now ("17", "5:00 PM"), or "".
+  function readingOf(el) {
+    // A card number, a code or the like is never read out.
+    if (!el || el === document.body || OE.sensitiveField(attrs(el))) return "";
+    const text = el.getAttribute("aria-valuetext");
+    if (text) return OE.squeeze(text, 60);
+    if (el.tagName === "INPUT" && NATIVE_SET.includes((el.getAttribute("type") || "").toLowerCase())) return OE.squeeze(el.value, 60);
+    const now = el.getAttribute("aria-valuenow");
+    return now ? OE.squeeze(now, 60) : "";
+  }
+
+  // A frame for the page to redraw, or a short wait where Chrome draws no
+  // frames (a minimized window, a tab in the background), as a look does.
+  const settle = () =>
+    new Promise((done) => {
+      const t = setTimeout(done, 120);
+      requestAnimationFrame(() => {
+        clearTimeout(t);
+        setTimeout(done, 40);
+      });
+    });
+
+  // Puts a slider, a number box or a date or time field at `wanted` in one
+  // step: a plain field takes the value; a custom slider is pressed toward
+  // it until it reads it. Says what it reads after.
+  async function setControl(el, wanted) {
+    const tag = el.tagName;
+    const type = (el.getAttribute("type") || "").toLowerCase();
+    const role = el.getAttribute("role");
+    if (OE.sensitiveField(attrs(el))) {
+      return { now: { ok: false, error: "That's a password, card or similar field. Ask them to fill it in themselves." } };
+    }
+    if (el.disabled || el.getAttribute("aria-disabled") === "true") {
+      return { now: { ok: false, error: "That field is turned off on the page right now. Look again." } };
+    }
+    if (el.readOnly || el.getAttribute("aria-readonly") === "true") {
+      return { now: { ok: false, error: "That field can't be changed on the page; it only shows a value. Look for the control that sets it." } };
+    }
+    if (tag === "INPUT" && NATIVE_SET.includes(type)) {
+      const plan = OE.nativeSetValue(type, wanted, { min: el.getAttribute("min"), max: el.getAttribute("max"), step: el.getAttribute("step") });
+      if (plan.error) return { now: { ok: false, error: plan.error } };
+      const value = plan.value;
+      el.scrollIntoView({ block: "center" });
+      el.focus();
+      const before = el.value;
+      // A value the page won't keep is put back, so a refused step leaves the page as it was.
+      const refused = async (error) => {
+        if (el.value !== before) {
+          setValue(el, before);
+          await settle();
+        }
+        return { now: { ok: false, error } };
+      };
+      setValue(el, value);
+      await settle();
+      // A slider snaps to its nearest step; say where it landed.
+      if (type === "range" && !OE.landedOn(value, el.value, el.getAttribute("step"))) {
+        return refused(`It read ${JSON.stringify(el.value)}, not ${JSON.stringify(value)}, so it's back at ${JSON.stringify(before)}. Look again.`);
+      }
+      // The page's own check: a value off its step (49.99 in a whole-number
+      // box, 5:10 PM in quarter hours) would be refused when the form goes.
+      if (el.validity && (el.validity.stepMismatch || el.validity.rangeUnderflow || el.validity.rangeOverflow)) {
+        return refused(`The page won't take ${JSON.stringify(el.value)} (${OE.squeeze(el.validationMessage || "it's off the steps it allows", 120)}), so it's back at ${JSON.stringify(before)}.`);
+      }
+      if (el.value !== value && type !== "range") {
+        return refused(`It didn't take ${JSON.stringify(value)}; it read ${JSON.stringify(el.value)}, so it's back at ${JSON.stringify(before)}. Look again.`);
+      }
+      const done = { ok: true, done: true, reads: readingOf(el) || el.value };
+      return { now: plan.note ? { ...done, note: plan.note } : done };
+    }
+    if (role === "slider" || role === "spinbutton" || el.hasAttribute("aria-valuenow")) {
+      el.scrollIntoView({ block: "center" });
+      el.focus();
+      const min = el.getAttribute("aria-valuemin");
+      const max = el.getAttribute("aria-valuemax");
+      // A slider with only a number (6 to 24) given a time: its hours.
+      const shown = el.getAttribute("aria-valuetext");
+      const asNumber = shown && !/^-?\d+(\.\d+)?$/.test(shown.trim()) ? null : OE.fieldValue("range", wanted, { min, max });
+      const keyDown = (key) => {
+        const opts = { key, code: key, bubbles: true, cancelable: true, composed: true };
+        el.dispatchEvent(new KeyboardEvent("keydown", opts));
+        el.dispatchEvent(new KeyboardEvent("keyup", opts));
+      };
+      const now = await OE.pressToward({
+        read: () => ({
+          number: el.getAttribute("aria-valuenow"),
+          text: el.getAttribute("aria-valuetext") || "",
+          min: el.getAttribute("aria-valuemin"),
+          max: el.getAttribute("aria-valuemax"),
+        }),
+        press: (way, sideways) => keyDown(sideways ? (way > 0 ? "ArrowRight" : "ArrowLeft") : way > 0 ? "ArrowUp" : "ArrowDown"),
+        settle,
+        wanted: asNumber ?? wanted,
+        maxPresses: MAX_PRESSES,
+        until: Date.now() + PRESS_MS,
+      });
+      return { now };
+    }
+    return {
+      now: { ok: false, error: "That isn't a dropdown, slider, number, date or time field. Click it, look, then click the option." },
+    };
   }
 
   // ---- Pointing something out ----
@@ -1059,7 +1239,7 @@
         }
       }
       try {
-        return act(msg);
+        return await act(msg);
       } catch (e) {
         return { now: { ok: false, error: `That didn't work on this page (${String(e && e.message ? e.message : e).slice(0, 120)}).` } };
       }

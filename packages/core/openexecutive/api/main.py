@@ -922,7 +922,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="Open Executive API",
         description="AI-powered virtual executive team",
-        version="0.8.2",  # x-release-please-version
+        version="0.8.3",  # x-release-please-version
         lifespan=lifespan,
     )
 

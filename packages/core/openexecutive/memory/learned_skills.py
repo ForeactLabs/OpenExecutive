@@ -137,6 +137,43 @@ RETIRE_AFTER = 5
 _NAME_MAX = 80
 # The way round a website a skill keeps (``check_route``).
 MAX_CLICKS = 8
+# How a route marks a slider, date or time it set in one step ("Set Time
+# Minimum (picker)"): never a button's own words, so a "Set as default"
+# button is still clicked.
+PICKER_MARK = " (picker)"
+# " to <a value>" in a picker step: from the first " to " that a number, a
+# month, a weekday, today/tomorrow/tonight or a currency sign follows ("Set Time Range to 5 PM to 7 PM", not
+# "Return to Office Date"), and a number left at the end ("Set Ages 2").
+_MONTH_WORD = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+               r"|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)")
+# A word value ends the label or comes before a number, a comma, a month or
+# "at" ("to Dec 9", "to Wednesday, December 9", "to four"), so a name that
+# goes on ("Ship to Sun Valley", "Applies to One Way") is kept whole.
+_PICKER_VALUE = re.compile(
+    r"\s+to\s+(?=\d|[$€£¥]"
+    # Said in words: "next Friday", "this Saturday", "the 9th", "half past 5".
+    r"|(?:next|this)\s+(?:week(?:end)?|month|year|mon|tue|wed|thu|fri|sat|sun|" + _MONTH_WORD + r")"
+    r"|the\s+\d|(?:half|quarter)\s+(?:past|to)\s|"
+    r"(?:" + _MONTH_WORD + r"|noon|midnight|today|tomorrow|tonight"
+    r"|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?"
+    r"|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\.?"
+    r"(?:\s*(?:$|,|\d)|\s+(?:at\b|" + _MONTH_WORD + r"\b))).*$",
+    re.IGNORECASE,
+)
+# A time left at the end with no " to " ("Set Time 5:00 PM"): never part of a name.
+_PICKER_TIME_END = re.compile(
+    r"(?:\s+\d{1,2}(?::\d{2}\s*(?:am|pm)?|\s*(?:am|pm))"
+    # ... or a date ("Dec 9", "December 9th") or an amount ("$50") with no " to ".
+    r"|\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?"
+    r"|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?(?:\s+\d{1,2}(?:st|nd|rd|th)?)?(?:,?\s+\d{2,4})?"
+    r"|\s+[$€£¥]\s?\d[\d,.]*"
+    # ... or a date in numbers ("12/09", "2026-12-09") or day first ("9 December").
+    r"|\s+\d{1,2}/\d{1,2}(?:/\d{2,4})?|\s+\d{4}-\d{1,2}-\d{1,2}"
+    r"|\s+\d{1,2}(?:st|nd|rd|th)?\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+    r"|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?(?:,?\s+\d{2,4})?)$",
+    re.IGNORECASE,
+)
+_PICKER_NUMBER_END = re.compile(r"(?:\s+\d[\d:.,]*(?:\s*(?:am|pm))?)+$", re.IGNORECASE)
 _CLICK_MAX = 60
 _ADDRESS_MAX = 300
 # Path words of a sign-in, invite or reset link: such an address isn't kept.
@@ -420,6 +457,25 @@ def check_route(raw: Any, visited: Mapping[str, frozenset[str] | set[str]]) -> d
     given = raw.get("clicks")
     for item in (given if isinstance(given, list) else [])[:MAX_CLICKS]:
         label = " ".join(str(item or "").split())
+        if label.endswith(PICKER_MARK):
+            # A picker step is kept by its name; its value is each request's own.
+            name = label[: -len(PICKER_MARK)]
+            cut = _PICKER_VALUE.sub("", name)
+            # "Set Ages 2 to 5": a range of bare numbers loses its first one
+            # too; "Set Floor 3 to 5 PM" keeps "Floor 3", and "Set Room 2" is
+            # that picker's own name.
+            rest = name[len(cut):]
+            if cut == name:
+                name = _PICKER_TIME_END.sub("", name)
+            elif re.match(r"\s+to\s+\d[\d.,]*\s*$", rest):
+                name = _PICKER_NUMBER_END.sub("", cut)
+            else:
+                # "Set Time 5 PM to 7 PM": the range's first value goes too.
+                name = _PICKER_TIME_END.sub("", cut)
+            if name.strip() in ("", "Set"):
+                # Nothing but its value: no field to find next time.
+                continue
+            label = name + PICKER_MARK
         if 1 <= len(label) <= _CLICK_MAX and not _SECRET.search(_NOT_SECRET.sub(" ", label)) \
                 and not re.search(r"\d{4,}", label):
             clicks.append(label)
@@ -1114,7 +1170,9 @@ def render_skill(skill: dict[str, Any]) -> str:
     if isinstance(route, dict) and route.get("start"):
         clicks = " → ".join(str(c) for c in route.get("clicks") or [])
         parts.append(f"On the website, from last time: start at {route['start']}"
-                     + (f", then click {clicks}" if clicks else "") + ".")
+                     + (f", then click {clicks}" if clicks else "") + "."
+                     + (" A step marked (picker) is a slider, date or time field: set it to this request's "
+                        "value in one step (browser_select)." if any(str(c).endswith(PICKER_MARK) for c in route.get("clicks") or []) else ""))
         if route.get("sign_in"):
             parts.append("The site asks them to sign in: hand that over to them (browser_hand_over).")
         parts.append("Go straight to that address and check the page has what this expects. If it doesn't, "
@@ -1147,6 +1205,9 @@ def to_skill_md(skill: dict[str, Any]) -> str:
         lines += ["", "## On the website", "", f"- Start at <{route['start']}>"]
         if route.get("clicks"):
             lines.append("- Then click: " + " → ".join(str(c) for c in route["clicks"]))
+            if any(str(c).endswith(PICKER_MARK) for c in route["clicks"]):
+                lines.append("- A step marked (picker) is a slider, date or time field: set it to this "
+                             "request's value in one step, don't click it")
         if route.get("sign_in"):
             lines.append("- The site asks you to sign in")
     return "\n".join(lines) + "\n"

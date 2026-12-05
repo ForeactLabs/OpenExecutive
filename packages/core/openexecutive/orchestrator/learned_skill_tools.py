@@ -88,6 +88,9 @@ KEEP_SKILL_TOOL: dict[str, Any] = {
                         "items": {"type": "string"},
                         "description": (
                             "The buttons and links to click from there, in order, by the words on them. "
+                            "A slider, date or time you set in one step goes in as \"Set <its name> "
+                            "(picker)\" (\"Set Time Minimum (picker)\"): its name is the field's own label "
+                            "as the look shows it, never the value you set, which is this request's. "
                             "Never anything you typed."
                         ),
                     },
