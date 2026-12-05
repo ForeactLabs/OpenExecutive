@@ -684,3 +684,30 @@ def test_the_executives_training_card_says_its_yes_allows_the_kind(
     monkeypatch.setattr(ttl, "room_for", lambda key: False)
     assert "on my own from now on" not in (channel_cards.card_text(card) or "")
     assert channel_cards.shows(get_decision_instance(card), shown)
+
+
+def test_the_training_line_never_changes_whether_a_long_card_shows(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The line goes on after the length checks: a card that fits without it
+    # still shows with it, and keeps its version when the list fills up.
+    from openexecutive.orchestrator import take_the_lead as ttl
+
+    ttl.set_(ttl.SCOPE_EXECUTIVE, enabled=True, training=True, updated_by="t")
+    monkeypatch.setattr(ttl, "room_for", lambda key: False)
+    card = ttl.hold("message_person", {"person_id": roster.teammate, "text": "Note"},
+                    ttl.Hit(ttl.TRAINING, "it's in training"), source="reflection", mcp=False)
+    assert card is not None
+    bare = channel_cards.card_text(card)
+    assert bare is not None
+    # A limit the card only just fits under, without the line.
+    monkeypatch.setattr(channel_cards, "CARD_MAX", len(bare) + 5)
+    full = channel_cards.card_text(card)
+    assert full == bare
+    shown = channel_cards.version(card, full)
+    monkeypatch.setattr(ttl, "room_for", lambda key: True)
+    with_line = channel_cards.card_text(card)
+    assert with_line is not None and with_line.startswith(full)
+    assert "on my own from now on" in with_line
+    monkeypatch.setattr(ttl, "room_for", lambda key: False)
+    assert channel_cards.shows(get_decision_instance(card), shown)

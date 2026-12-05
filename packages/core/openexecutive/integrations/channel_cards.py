@@ -281,6 +281,7 @@ def card_text(decision_id: int, instance: Any = None) -> str | None:
     # Where each quote block is (start, count, whether it is Since then):
     # cut first when the card is long.
     quoted: list[tuple[int, int, bool]] = []
+    learns: str | None = None
     if instance.decision_class == "meeting_scheduling":
         title = str(payload.get("title") or "Meeting").strip()[:200]
         lines.append(title)
@@ -354,9 +355,9 @@ def card_text(decision_id: int, instance: Any = None) -> str | None:
             if detail.get("href"):
                 value = f"{value} ({detail['href']})"
             lines.append(f"{detail['field']}: {value}")
+        # Added after the length checks below: it follows the allowed list's
+        # room, so it never changes what is cut or whether the card shows.
         learns = _learns_line(instance, payload)
-        if learns:
-            lines += ["", learns]
     elif instance.decision_class == "app_action":
         # Written by the server from the change itself (workflow_change.card_text).
         # Never cut: workflow_change stages only a card that fits.
@@ -387,7 +388,7 @@ def card_text(decision_id: int, instance: Any = None) -> str | None:
     if instance.decision_class in _WHOLE_CLASSES and len(text) > CARD_MAX:
         # Too long to show whole: it waits in the app instead.
         return None
-    return text
+    return f"{text}\n\n{learns}" if learns else text
 
 
 def _learns_line(instance: Any, payload: dict[str, Any]) -> str | None:
