@@ -1640,7 +1640,7 @@ def _other_plans(action: ScheduledAction, person: Person) -> str:
     try:
         from openexecutive.orchestrator import booked
 
-        lines += [f"- {b.doing()}, {b.at}: {booked.plain(b.says)}" for b in booked.mine(int(person.id))]
+        lines += [f"- {booked.plain(b.doing())}, {b.at}: {booked.plain(b.says)}" for b in booked.mine(int(person.id))]
     except Exception:
         logger.warning("scheduler: couldn't list what %s booked", person.id, exc_info=True)
     return "\n".join(lines)
