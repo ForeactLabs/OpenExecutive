@@ -331,7 +331,11 @@ def test_a_line_typed_on_a_card_waits_its_turn_past_the_running_ones(
         assert not card_talk._stale(long_ago, said)
         # Once it starts after that long a wait, it is running, not stopped.
         monkeypatch.setitem(chat_route._session_turn_users, "running-late", 1)
+        monkeypatch.setitem(chat_route._turn_started, "running-late", time.time() - 60)
         assert not card_talk._stale(long_ago, "running-late")
+        # One stuck running past the limit since it started reads as stopped.
+        monkeypatch.setitem(chat_route._turn_started, "running-late", time.time() - card_talk.TALK_STALE_S - 5)
+        assert card_talk._stale(long_ago, "running-late")
         assert card_talk._stale(long_ago, "nothing-runs-here")
         client.portal.call(release.set)
         for session_id in [*ids, said]:

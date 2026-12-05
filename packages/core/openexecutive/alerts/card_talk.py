@@ -348,15 +348,19 @@ def _stale(at: str, session_id: str | None = None) -> bool:
         return True
     age = (datetime.now(UTC) - started).total_seconds()
     if session_id and age > TALK_ORPHAN_S:
-        from openexecutive.api.routes.chat import turn_running, turn_waiting
+        from openexecutive.api.routes.chat import turn_running, turn_started_at, turn_waiting
 
         # Waiting its turn behind the caller's others is no lost run, however
         # long it waits.
         if turn_waiting(session_id):
             return False
-        # Running: it ends on its own time limit and answers or fails then,
-        # however long it waited to start.
-        return not turn_running(session_id)
+        if not turn_running(session_id):
+            return True
+        # Running: timed from when it started, however long it waited for
+        # its turn, so one stuck past the limit still reads as stopped.
+        began = turn_started_at(session_id)
+        if began is not None:
+            return time.time() - began > TALK_STALE_S
     return age > TALK_STALE_S
 
 

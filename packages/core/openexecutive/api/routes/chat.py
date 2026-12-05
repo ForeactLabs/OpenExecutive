@@ -614,6 +614,9 @@ _session_turn_users: dict[str, int] = {}
 # step ("Searching your email"), for the Working now list
 # (``GET /sessions/working``). Dropped with the chat's turn lock.
 _turn_doing: dict[str, str] = {}
+# When the turn running in each chat started (wall clock), after any wait
+# for its turn. Dropped with the chat's turn lock.
+_turn_started: dict[str, float] = {}
 # What the person asked for in the turn running in each chat, and who asked:
 # saved to the chat only when the turn ends, so a chat started alongside a
 # busy one reads it from here (``running_ask``). Dropped with the turn lock.
@@ -638,6 +641,14 @@ def turn_doing(session_id: str) -> str | None:
     if not turn_running(session_id):
         return None
     return _turn_doing.get(session_id) or None
+
+
+def turn_started_at(session_id: str) -> float | None:
+    """When the turn running in this chat started (a timestamp), after any
+    wait for its turn; None when nothing has started there."""
+    if not turn_running(session_id):
+        return None
+    return _turn_started.get(session_id)
 
 
 def running_ask(session_id: str, person_id: int | None) -> str | None:
@@ -707,6 +718,7 @@ def _leave_session_turn(session_id: str) -> None:
     _session_turn_users.pop(session_id, None)
     _session_turn_locks.pop(session_id, None)
     _turn_doing.pop(session_id, None)
+    _turn_started.pop(session_id, None)
     _turn_asks.pop(session_id, None)
 
 
@@ -1591,6 +1603,7 @@ async def _run_chat_turn(
     is_first_turn = len(session.conversation_history) == 0
     # A new turn starts with no step of its own yet, not the last turn's.
     _turn_doing.pop(session.session_id, None)
+    _turn_started[session.session_id] = time.time()
     # Read by a chat started alongside this one while it works: only the
     # person's own words, never a button's or a card's text.
     own_words = notes_text if notes_text is not None else message
