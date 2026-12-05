@@ -119,9 +119,12 @@ def hold(
     base = "department_action:" + hashlib.sha256(
         # Someone on no People entry is told apart by their chat.
         json.dumps(
-            [person.id if person.id is not None else f"session:{session_id}", tool, tool_input, mcp]
+            [
+                person.id if person.id is not None else f"session:{session_id}", tool,
+                take_the_lead.same_step(tool, tool_input, mcp=mcp), mcp,
+            ]
             + (["held"] if held else [])
-            + ([more] if more else [])
+            + ([[take_the_lead.same_step(tool, step, mcp=mcp) for step in more]] if more else [])
             # A card the asker's tap carries out approved is never merged
             # with one held on a turn that wasn't sure they asked.
             + (["own_ask"] if own_ask else []),

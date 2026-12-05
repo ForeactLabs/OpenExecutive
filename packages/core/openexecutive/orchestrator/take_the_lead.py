@@ -3105,6 +3105,18 @@ def _google_chat_space_named(tool: str, tool_input: dict[str, Any]) -> str:
         return ""
 
 
+def same_step(tool: str, tool_input: dict[str, Any], *, mcp: bool = False) -> dict[str, Any]:
+    """``tool_input`` as a held card's key reads it: on a follow-up someone
+    set for themselves, without the run's own chat (``_chat``), which is new
+    on every run, so the same step held again every 3 hours is the card
+    still waiting, not a new one. Any other step is unchanged."""
+    from openexecutive.orchestrator import extensions
+
+    if mcp or extensions.own_run_step(tool) is None:
+        return tool_input
+    return {k: v for k, v in tool_input.items() if k != "_chat"}
+
+
 def own_device_for(tool: str, tool_input: dict[str, Any], *, card_of: int | None = None) -> dict[str, Any]:
     """For a step that only runs on the person's own device (``_OWN_DEVICE_TOOLS``):
     whose device it is (``acting_for``, read on the turn that holds it, when
@@ -3265,7 +3277,10 @@ def hold(
     device = own_device_for(tool, tool_input)
     base = "take_the_lead:" + hashlib.sha256(
         json.dumps(
-            [tool, tool_input, mcp, *([device.get("acting_for")] if device else []), *([more] if more else [])],
+            [
+                tool, same_step(tool, tool_input, mcp=mcp), mcp, *([device.get("acting_for")] if device else []),
+                *([[same_step(tool, step, mcp=mcp) for step in more]] if more else []),
+            ],
             sort_keys=True, default=str,
         ).encode()
     ).hexdigest()[:32]

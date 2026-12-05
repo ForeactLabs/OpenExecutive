@@ -3610,6 +3610,17 @@ async def test_a_click_held_on_a_teammates_own_follow_up_is_theirs_and_runs_in_t
             "browser_click", {"ref": 4, "_at": "https://elsewhere.example/"},
             ttl.Hit("level", "Approvals is on Careful"), source="scheduled", mcp=False,
         )
+        # The next run (every 3 hours) holding the same click on the same
+        # page is the card still waiting, not a new one.
+        later = schedule_tools.current_session.set(SimpleNamespace(**{**vars(run), "session_id": "run-2"}))
+        try:
+            browser_tools._RUN_PAGES["run-2"] = page
+            browser_tools._RUN_ELEMENTS["run-2"] = dict(browser_tools._RUN_ELEMENTS["run-1"])
+            assert ttl.hold(
+                "browser_click", {"ref": 4}, ttl.Hit("level", "Approvals is on Careful"), source="scheduled", mcp=False,
+            ) == gated
+        finally:
+            schedule_tools.current_session.reset(later)
         # Held by a round's check before it reached the page (an outside
         # read on Careful): the model's input, marked as the gate's is.
         checked = json.loads(levels.hold(
