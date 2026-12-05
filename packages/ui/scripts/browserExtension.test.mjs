@@ -322,6 +322,45 @@ test("the Waiting on you bar shows what it waits on as text, never markup", () =
   assert.ok(!bar.includes("innerHTML"));
 });
 
+test("a button the site drew again since the look is found again when it was the only one like it", () => {
+  const here = "https://shop.example.com/deal?step=2";
+  // Papa John's redrew its "Add deal to cart" between the look and the click.
+  assert.equal(OE.sameAgain({ key: "k", of: 1, url: here }, 1, here), 0);
+  // Look-alikes are never told apart by place: a re-sorted list keeps the
+  // count and changes which "Add to cart" is which.
+  assert.equal(OE.sameAgain({ key: "k", of: 3, url: here }, 3, here), -1);
+  assert.equal(OE.sameAgain({ key: "k", of: 2, url: here }, 1, here), -1);
+  assert.equal(OE.sameAgain({ key: "k", of: 1, url: here }, 2, here), -1);
+  assert.equal(OE.sameAgain({ key: "k", of: 1, url: here }, 0, here), -1);
+  // An app that moved to another view (/orders/123 to /orders/456) may show
+  // the same "Cancel order" for another order: never found again there.
+  assert.equal(OE.sameAgain({ key: "k", of: 1, url: "https://shop.example.com/orders/123" }, 1, "https://shop.example.com/orders/456"), -1);
+  assert.equal(OE.sameAgain({ key: "k", of: 1 }, 1, here), -1);
+  // The look didn't count them all: not known to be the only one.
+  assert.equal(OE.sameAgain({ key: "k", of: null, url: here }, 1, here), -1);
+  assert.equal(OE.sameAgain(undefined, 1, here), -1);
+  const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
+  const lookup = content.slice(content.indexOf("function element(ref, use = true)"), content.indexOf("const GONE"));
+  assert.ok(lookup.includes("if (el && el.isConnected) return el;"), "the element numbered, while it is on the page");
+  assert.ok(lookup.includes("visible(x) && keyOf(x) === was.key"), "else one that is the same, on screen");
+  assert.ok(lookup.includes("OE.sameAgain(was, same.length, location.href)"), "on the page it is on now");
+  assert.ok(content.includes("url: location.href });"), "the look keeps the page it numbered on");
+  assert.ok(
+    lookup.indexOf("keys.delete(Number(ref));") > -1 &&
+      lookup.indexOf("keys.delete(Number(ref));") < lookup.indexOf("if (el && el.isConnected) return el;"),
+    "a number is found again only on its first step after the look, so a retry never clicks a redrawn button twice",
+  );
+  assert.ok(content.includes("if (use) keys.delete(Number(ref));"), "only a step uses up the finding-again");
+  assert.ok(content.includes("const el = element(args.ref, false);"), "a scroll to an element doesn't use it up");
+  assert.ok(content.includes('const el = element(args.ref, action !== "point");'), "nor does pointing at one");
+  assert.ok(
+    content.includes("const target = targetOf(msg.action, msg.args || {}, false);"),
+    "naming a held step for its card leaves it for the step after the OK",
+  );
+  assert.ok(content.includes("if (!labelOf(el).trim()) return null;"), "an element with no name is never found again");
+  assert.ok(content.includes("if (key) shown.push([n, key]);"), "the look keeps no key for one with no name");
+});
+
 test("knows email and chat sites", () => {
   assert.equal(OE.sendingSite("https://mail.google.com/mail/u/0/#inbox"), true);
   assert.equal(OE.sendingSite("https://app.slack.com/client/T1/C1"), true);
@@ -1322,7 +1361,7 @@ test("texts: the Send-to choice must show the same number, not one containing it
 
 test("a click at a point reaches the control inside a page's components", () => {
   const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
-  const fn = content.slice(content.indexOf("function elementAt"), content.indexOf("function element(ref)"));
+  const fn = content.slice(content.indexOf("function elementAt"), content.indexOf("function element(ref, use = true)"));
   const button = { tagName: "BUTTON" };
   const inner = { tagName: "DIV", shadowRoot: { elementFromPoint: () => button } };
   const host = { tagName: "WDPR-DATE-PICKER", shadowRoot: { elementFromPoint: () => inner } };

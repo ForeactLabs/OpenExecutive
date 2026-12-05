@@ -363,6 +363,19 @@
     return Boolean(want) && host === want;
   }
 
+  // Whether an element the site drew anew since a look can be found again
+  // by what it is (same name, role and link): only when it was the only one
+  // like it at the look (`was.of`, null when the look didn't count them all)
+  // and is the only one now. Look-alikes ("Add to cart" on each product) are
+  // never told apart by place: a re-sorted list keeps the count and changes
+  // which is which. Only on the page the look was taken on (`was.url`): an
+  // app that moved to another view (a click that changed the route) may show
+  // the same button for something else. 0 for the one found, -1 when it
+  // can't be sure.
+  function sameAgain(was, count, url) {
+    return was && was.of === 1 && count === 1 && typeof was.url === "string" && was.url === url ? 0 : -1;
+  }
+
   // The person's answers matched to the page's sign-in boxes now: each by
   // kind and label (its number first if that still fits), each box at most
   // once. All or none: if any answer no longer has its box (the page
@@ -770,5 +783,5 @@
     return { ok: false, error: `It reads ${JSON.stringify(shows(read()))} after ${maxPresses} steps. Look again.` };
   }
 
-  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, composedParent, composedContains, shadowOf, deepFind, deepActive, sameSite, matchSignInFields, signInStep, signInAnchor, pickSignInFields, pastSignIn, accountChooserPage, accountRow, otherAccountLabel, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, minutesOfDay, dateParts, fieldValue, stepToward, nativeSetValue, landedOn, pressToward, PROTOCOL };
+  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, composedParent, composedContains, shadowOf, deepFind, deepActive, sameSite, sameAgain, matchSignInFields, signInStep, signInAnchor, pickSignInFields, pastSignIn, accountChooserPage, accountRow, otherAccountLabel, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, minutesOfDay, dateParts, fieldValue, stepToward, nativeSetValue, landedOn, pressToward, PROTOCOL };
 })(globalThis);

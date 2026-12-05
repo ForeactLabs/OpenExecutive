@@ -216,6 +216,10 @@
   // ---- Doing steps on this page ----
 
   let refs = new Map();
+  // Each number's element by what it is (`keyOf`) and how many on the page
+  // were the same at the look (`of`), so one the site drew again since the
+  // look is found again when it was the only one like it (`element`).
+  let keys = new Map();
   // A frame numbers its elements after the page's own and earlier frames'
   // (`base`), so one number names one element across the whole page.
   let refBase = 0;
@@ -330,20 +334,29 @@
 
   function look(base = 0) {
     refs = new Map();
+    keys = new Map();
     refBase = TOP ? 0 : Math.max(0, Number(base) || 0);
     const lines = [];
     let n = refBase;
     let more = false;
+    const seen = new Map();
+    const shown = [];
     for (const el of document.querySelectorAll(INTERACTIVE)) {
       if (!visible(el)) continue;
       if (n - refBase >= MAX_ELEMENTS) {
         more = true;
         break;
       }
+      const key = keyOf(el);
+      if (key) seen.set(key, (seen.get(key) || 0) + 1);
       n += 1;
       refs.set(n, el);
+      if (key) shown.push([n, key]);
       lines.push(`[${n}] ${describe(el)}`);
     }
+    // Past the numbered ones the page wasn't counted: whether one was the
+    // only one like it isn't known then, so none is found again.
+    for (const [ref, key] of shown) keys.set(ref, { key, of: more ? null : seen.get(key), url: location.href });
     return {
       ok: true,
       url: location.href,
@@ -488,10 +501,12 @@
 
   // What a step acts on: the focused element for a key, the element at a
   // point of the screenshot for click_at, else the one with that number.
-  function targetOf(action, args) {
+  // Naming a held step for its card (`use` false) leaves the number's one
+  // finding-again for the step itself.
+  function targetOf(action, args, use = true) {
     if (action === "key") return OE.deepActive(document);
     if (action === "click_at") return elementAt(args.cx, args.cy);
-    return element(args.ref);
+    return element(args.ref, use);
   }
 
   // The viewport's size and scroll, in CSS pixels.
@@ -514,10 +529,33 @@
     return el;
   }
 
-  function element(ref) {
+  // What an element is, to find it again once the site drew it anew (a
+  // button a page re-renders is a new element with the same name and role).
+  // One with no name has nothing to know it by, so it has no key.
+  function keyOf(el) {
+    if (!labelOf(el).trim()) return null;
+    return el.tagName === "A" && el.href ? `${nameOf(el)} -> ${el.href}` : nameOf(el);
+  }
+
+  // The element a number names. One the site drew again since the look (no
+  // longer on the page) is found again: the element that is the same (name,
+  // role, link), when it was the only one like it at the look and is the
+  // only one now, on the page the look was taken on (OE.sameAgain). Anything
+  // less sure is gone, never a guess. A number is used to find one again
+  // only on its first step after the look: once a step has acted on it, a
+  // retry on a redrawn page (a second "Place order") is gone until a new look.
+  function element(ref, use = true) {
     const el = refs.get(Number(ref));
-    if (!el || !el.isConnected) return null;
-    return el;
+    const was = keys.get(Number(ref));
+    if (use) keys.delete(Number(ref));
+    if (el && el.isConnected) return el;
+    if (!was) return null;
+    const same = Array.from(document.querySelectorAll(INTERACTIVE)).filter((x) => visible(x) && keyOf(x) === was.key);
+    const at = OE.sameAgain(was, same.length, location.href);
+    if (at < 0) return null;
+    const found = same[at];
+    refs.set(Number(ref), found);
+    return found;
   }
 
   const GONE = { ok: false, error: "That element isn't on the page any more. Look again." };
@@ -645,6 +683,7 @@
       const base = Math.max(0, Number(args.base) || 0);
       if (!TOP && refBase !== base) {
         refs = new Map();
+        keys = new Map();
         refBase = base;
       }
       const found = signInFields();
@@ -658,7 +697,7 @@
     if (action === "pick") return pickAccount(args);
     if (action === "scroll") {
       if (args.ref != null) {
-        const el = element(args.ref);
+        const el = element(args.ref, false);
         if (!el) return { now: GONE };
         el.scrollIntoView({ block: "center" });
       } else {
@@ -739,7 +778,7 @@
         after: () => clickAt(at, args.cx, args.cy),
       };
     }
-    const el = element(args.ref);
+    const el = element(args.ref, action !== "point");
     if (!el) return { now: GONE };
     if (action === "point") {
       point(el);
@@ -1199,7 +1238,7 @@
     if (msg.type === "name") {
       // Only the background asks: what a held step would act on, by name.
       if (_sender.id !== chrome.runtime.id || _sender.tab) return false;
-      const target = targetOf(msg.action, msg.args || {});
+      const target = targetOf(msg.action, msg.args || {}, false);
       // The cursor is in an embedded frame: the background names it there.
       if (TOP && msg.action === "key" && target && (target.tagName === "IFRAME" || target.tagName === "FRAME")) {
         reply({ element: null, in_frame: true, frame_src: String(target.src || "") });
