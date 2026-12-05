@@ -1814,9 +1814,36 @@ def outside_withholds(tool_name: str, tool_input: Any, *, pending: Any = ()) -> 
         from openexecutive.orchestrator import levels
 
         return answers_off_team_mail() or not levels.app_read_runs(tool_input)
+    if tool_name == "schedule_followup" and _own_followup_runs(tool_input):
+        return False
     from openexecutive.delegation.lockdown import mail_touched_withholds
 
     return mail_touched_withholds(tool_name, tool_input)
+
+
+def _own_followup_runs(tool_input: Any) -> bool:
+    """Whether a follow-up that only comes back to the person who asked
+    (``schedule_tools.followup_for_asker``) carries on after this turn's
+    outside reads, as a look does: its run reports only to them and every
+    other step it takes goes through the gate when it runs. Not on Careful,
+    which waits after any outside read; not when a read was flagged or is
+    still waiting for its check, since a flagged read could write the
+    follow-up's instructions; and not on a turn answering mail from someone
+    not in People, whose sender is the one asking. Never raises; fails
+    closed."""
+    from openexecutive.orchestrator import outside_mode
+
+    try:
+        state = current()
+        if state is None or state.mode == outside_mode.ASK or state.flags or state.pending:
+            return False
+        if answers_off_team_mail():
+            return False
+        from openexecutive.orchestrator.schedule_tools import followup_for_asker
+
+        return followup_for_asker(tool_input)
+    except Exception:
+        return False
 
 
 # How to word a hold the person can lift by asking again: a yes with the

@@ -880,10 +880,43 @@ def _is_principal_recipient(
     return own_ref == channel_ref.strip()
 
 
+def followup_for_asker(tool_input: Any, session: Any = None) -> bool:
+    """Whether a ``schedule_followup`` call only comes back to the person
+    whose turn this is: ``channel_ref`` is their own ref on ``channel``, with
+    no one else assigned and no department or scope to route it. Its run
+    reports only to them (``setter_message``), and anything else it would
+    do goes through the gate when it runs. Fails closed."""
+    try:
+        if not isinstance(tool_input, dict):
+            return False
+        if session is None:
+            session = current_session.get()
+        speaker = _turn_speaker_id(session)
+        if speaker is None or tool_input.get("department") or tool_input.get("required_scope"):
+            return False
+        assigned = tool_input.get("assigned_to_person_id")
+        if assigned is not None and int(assigned) != speaker:
+            return False
+        from openexecutive.people.store import get_person
+
+        person = get_person(speaker)
+        channel = str(tool_input.get("channel") or "")
+        field = _FOLLOWUP_CHANNEL_FIELD.get(channel)
+        own_ref = str(getattr(person, field, "") or "").strip() if (person is not None and field) else ""
+        ref = str(tool_input.get("channel_ref") or "").strip()
+        if not own_ref or not ref:
+            return False
+        if channel == "email":
+            return own_ref.lower() == ref.split("|", 1)[0].strip().lower()
+        return own_ref == ref
+    except Exception:
+        return False
+
+
 async def handle_schedule_followup(tool_input: dict[str, Any]) -> str:
     from openexecutive.delegation.lockdown import outside_reach_refusal
 
-    if (refused := outside_reach_refusal('schedule_followup')) is not None:
+    if (refused := outside_reach_refusal("schedule_followup", tool_input=tool_input)) is not None:
         return refused
 
     from openexecutive.config import get_settings

@@ -1174,3 +1174,36 @@ def test_who_a_goes_rule_lets_go_is_not_someone_new_on_balanced(monkeypatch: pyt
         assert send("pat.lane@vendor.example") is not None
 
     asyncio.run(go())
+
+
+def test_a_follow_up_that_comes_back_to_the_asker_follows_the_level() -> None:
+    # "Check the inbox every hour and tell me": the follow-up comes back only
+    # to whoever asked, so after an outside read the check passed it goes by
+    # the level, as a look does. Careful still waits, and so does a turn
+    # whose read was flagged, which could have written its instructions.
+    from openexecutive.orchestrator import outside_mode
+
+    finley = people_store.upsert_person(full_name="Finley Tan", email="finley@co.example", kind="team")
+    own = {"run_at": "2026-12-05T15:00", "channel": "email", "channel_ref": "finley@co.example",
+           "intent": "Say what came in from Sam this hour.", "repeat": "every@1h"}
+    session = Session()
+    session.caller_person_id = finley
+    token = current_session.set(session)
+    state = oc.begin_turn(session)
+    try:
+        state.mode = outside_mode.OUTSIDERS
+        oc.mark(oc.WEB)
+        assert not oc.outside_withholds("schedule_followup", own)
+        assert not oc.outside_withholds("schedule_followup", {**own, "channel_ref": "Finley@Co.example|t1"})
+        # To someone else, or routed through a department: as before.
+        assert oc.outside_withholds("schedule_followup", {**own, "channel_ref": "sam@co.example"})
+        assert oc.outside_withholds("schedule_followup", {**own, "department": "finance"})
+        assert oc.outside_withholds("schedule_followup", {**own, "assigned_to_person_id": finley + 1})
+        state.mode = outside_mode.ASK
+        assert oc.outside_withholds("schedule_followup", own)
+        state.mode = outside_mode.OUTSIDERS
+        state.flags.append((oc.GATEWAY, ("instructions",), ""))
+        assert oc.outside_withholds("schedule_followup", own)
+    finally:
+        oc.end_turn(state)
+        current_session.reset(token)
