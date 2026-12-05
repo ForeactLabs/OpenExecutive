@@ -763,6 +763,9 @@ def _note_page(person_id: int, chat: Any, name: str, result: dict[str, Any]) -> 
         elements = listed if isinstance(listed, str) else ""
     if reported:
         url = reported
+    elif isinstance(result.get("url"), str) and result.get("url"):
+        # A page we can't pin (blob:, file:, about:): its numbers name no page.
+        url = ""
     now = time.monotonic()
     _PAGES.pop(key, None)
     _PAGES[key] = (url, elements, now)
