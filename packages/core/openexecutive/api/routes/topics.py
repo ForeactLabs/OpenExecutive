@@ -49,6 +49,8 @@ class TopicPageOut(BaseModel):
     # Where it stands, or the title, came from something it read.
     stands_outside: bool
     title_outside: bool
+    # A project page marked finished, dropped or shelved: out of the brief.
+    finished: bool
     created_at: str
     updated_at: str
     known: list[TopicLineOut]
@@ -63,6 +65,8 @@ class TopicPagesOut(BaseModel):
 class TopicPageEdit(BaseModel):
     title: str | None = None
     stands: str | None = None
+    # A project page only: True marks it finished, False puts it back in play.
+    finished: bool | None = None
 
 
 class TopicLineEdit(BaseModel):
@@ -110,7 +114,8 @@ async def edit_topic_page(request: Request, page_id: int, body: TopicPageEdit) -
     _own_page(page_id, person.id)
     if body.title is not None and not topics.title_key(body.title):
         raise _refuse(422, "not_allowed", "Give the page a name.")
-    if not topics.edit_page(page_id, person_id=person.id, title=body.title, stands=body.stands):
+    if not topics.edit_page(page_id, person_id=person.id, title=body.title, stands=body.stands,
+                            finished=body.finished):
         raise _refuse(409, "name_taken", "You already have a page with that name.")
     _audit("topic_page_edited", f"Person {person.id} edited one of their topic pages",
            {"person_id": person.id, "page_id": page_id})

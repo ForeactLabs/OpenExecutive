@@ -677,8 +677,7 @@ async def _execute_action(
         # review costs no specialist calls and leaves no empty run in the
         # activity rail. A skipped occurrence still chains the next one, and
         # is recorded `cancelled` (reason in last_error), not `done`: a done
-        # cadence row reads as "the check-in ran", which the nudge engine
-        # takes as covering the department's idle initiatives.
+        # cadence row reads as "the check-in ran".
         # Run again from a failure card runs once, skip rule or not: someone
         # asked for it.
         from openexecutive.workflows.failure_alerts import is_rerun
@@ -956,7 +955,7 @@ async def _execute_action(
     # ------------------------------------------------------------------
     # Watchlist research cron — periodic re-run of the 7-specialist
     # research workflow. The handler itself short-circuits when the
-    # company-profile / initiatives / watchlist haven't changed since
+    # company-profile / watchlist / departments haven't changed since
     # the last successful run (skip-if-unchanged), so the heartbeat
     # interval can be aggressive (2h default) without burning tokens.
     # ------------------------------------------------------------------
@@ -1292,7 +1291,6 @@ async def _execute_action(
     since = _since_scheduled_block(action, owner) if own and not past_end else ""
     try:
         from openexecutive.knowledge.retriever import retrieve
-        from openexecutive.memory.episodic import format_for_prompt
         from openexecutive.onboarding.profile_builder import load_or_create_profile
         from openexecutive.orchestrator.executive import Executive
         from openexecutive.orchestrator.session import Session
@@ -1313,7 +1311,6 @@ async def _execute_action(
         )
 
         retrieved_context = retrieve(query=action.intent_text)
-        episodic_context = format_for_prompt()
 
         # Back into the app chat it was asked in (the principal's own): the
         # run writes the message as its reply and the runner posts it there,
@@ -1368,7 +1365,6 @@ async def _execute_action(
                 user_message=synthetic_message,
                 session=session,
                 retrieved_context=retrieved_context,
-                episodic_context=episodic_context,
             )
         if in_chat and owner is not None:
             text = str(reply or "").strip()
@@ -1910,7 +1906,6 @@ async def _run_teammate_followup(
 
     from openexecutive.attunement.outcomes import tag_proactive
     from openexecutive.knowledge.retriever import retrieve
-    from openexecutive.memory.episodic import format_for_prompt
     from openexecutive.onboarding.profile_builder import load_or_create_profile
     from openexecutive.orchestrator.executive import Executive
     from openexecutive.orchestrator.session import Session
@@ -1936,8 +1931,6 @@ async def _run_teammate_followup(
             # message, sent below once (orchestrator.setter_message).
             message_for_person_id=creator.id if to_self else None,
         )
-        origin = action.originating_session_id or ""
-        episodic_context = format_for_prompt(session_id=origin) if origin else ""
         name = creator.full_name or "the teammate"
         since = _since_scheduled_block(action, creator) if to_self and decided != PAST_END else ""
         synthetic_message = (
@@ -1975,7 +1968,6 @@ async def _run_teammate_followup(
                 user_message=synthetic_message,
                 session=session,
                 retrieved_context=retrieve(query=action.intent_text),
-                episodic_context=episodic_context,
             )).strip()
             if to_self:
                 # What it tried to send them is the message; its reply then
@@ -2099,8 +2091,7 @@ def _file_dept_check_in_failure(slug: str, run_id: str) -> None:
 def _mark_check_in_skipped(action_id: int, reason: str) -> None:
     """Record a skipped check-in as `cancelled`, with the reason in last_error.
 
-    Not `done`: `nudge_engine._dept_cadence_recent` counts a done cadence row
-    as a check-in that covered the department's initiatives.
+    Not `done`: a done cadence row reads as a check-in that ran.
     """
     from openexecutive.memory.episodic import mark_action_cancelled
 
@@ -3317,11 +3308,16 @@ async def _run_principal_brief(action: ScheduledAction, now: datetime) -> None:
                 event = ensure_workflow_event(event, site="scheduler.principal_brief")
                 if event.type == "artifact" and event.content:
                     artifact = event.content
-                elif event.type == "result" and event.data and event.data.get("brief_fingerprint"):
+                elif event.type == "result" and event.data:
+                    # Any of these workflows may say its text drew on what is
+                    # the principal's alone (the weekly review's project pages
+                    # carry no brief fingerprint).
+                    private_to_principal = private_to_principal or bool(event.data.get("private_to_principal"))
+                    if not event.data.get("brief_fingerprint"):
+                        continue
                     fingerprint = str(event.data["brief_fingerprint"])
                     suppressed = bool(event.data.get("suppressed"))
                     quiet = bool(event.data.get("quiet"))
-                    private_to_principal = bool(event.data.get("private_to_principal"))
                     raw_items = event.data.get("brief_items")
                     if isinstance(raw_items, dict):
                         told_items = {str(k): str(v) for k, v in raw_items.items()}

@@ -38,18 +38,6 @@ def test_private_initiative_is_read_only_by_its_person(db: Path) -> None:
     assert episodic.get_initiative(falcon.id, db_path=db, reader=7) is not None
 
 
-def test_prompt_block_keeps_private_ones_to_their_person(db: Path) -> None:
-    episodic.store_initiative("Team launch", "active", "the launch", db_path=db)
-    episodic.store_initiative("Project Falcon", "active", "quiet talks", db_path=db, private_to_person_id=7)
-
-    assert "Falcon" not in episodic.format_for_prompt(db_path=db)
-    assert "Team launch" in episodic.format_for_prompt(db_path=db)
-    assert "Falcon" in episodic.format_own_for_prompt(7, db_path=db)
-    assert "Team launch" not in episodic.format_own_for_prompt(7, db_path=db)
-    assert episodic.format_own_for_prompt(8, db_path=db) == ""
-    assert episodic.format_own_for_prompt(None, db_path=db) == ""
-
-
 def test_same_title_in_two_private_chats_stays_apart(db: Path) -> None:
     episodic.store_initiative("Reorg", "active", "mine", db_path=db, private_to_person_id=7)
     episodic.store_initiative("Reorg", "paused", "theirs", db_path=db, private_to_person_id=8)
@@ -126,44 +114,9 @@ def test_sharing_leaves_a_completed_team_row_alone(db: Path) -> None:
     assert episodic.share_initiative(mine.id, shared=False, person_id=7, db_path=db) is not None
 
 
-def test_own_projects_reach_the_prompt_only_in_their_own_conversation(
-    db: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from openexecutive.orchestrator import executive, fact_tools
-
-    monkeypatch.setattr(episodic, "DB_PATH", db)
-    episodic.store_initiative("Project Falcon", "active", "quiet talks", db_path=db, private_to_person_id=7)
-
-    monkeypatch.setattr(fact_tools, "own_chat_person", lambda session: 7)
-    assert "Project Falcon" in executive._with_own_projects("Active initiatives:\n- Team launch", object())
-    # A shared chat, a channel, an email: nobody's own conversation.
-    monkeypatch.setattr(fact_tools, "own_chat_person", lambda session: None)
-    assert executive._with_own_projects("team", object()) == "team"
-
-
 def test_a_team_initiative_from_before_cannot_be_taken_private(db: Path) -> None:
     episodic.store_initiative("Team launch", "active", "the launch", db_path=db)
     row = episodic.list_initiatives(db_path=db)[0]
     assert row.id is not None
     assert episodic.share_initiative(row.id, shared=False, person_id=7, db_path=db) is None
 
-
-@pytest.mark.asyncio
-async def test_extraction_keeps_what_it_finds_to_the_chats_person(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[int | None] = []
-
-    async def fake(user_message: str, assistant_response: str, db_path: Path, session_id: str) -> None:
-        seen.append(episodic._extraction_owner.get())
-        episodic._store_item(
-            episodic._INITIATIVES, {"title": "Project Falcon", "summary": "quiet talks"},
-            session_id=session_id, db_path=db_path,
-        )
-
-    monkeypatch.setattr(episodic, "_extract_and_store", fake)
-    monkeypatch.setattr(episodic, "_principal_person_id", lambda: 7)
-    await episodic.extract_and_store("u", "a", db_path=db, private_to_person_id=7)
-
-    assert seen == [7]
-    assert episodic._extraction_owner.get() is None
-    assert episodic.get_active_initiatives(db_path=db) == []
-    assert _titles(episodic.get_active_initiatives(db_path=db, reader=7)) == {"Project Falcon"}

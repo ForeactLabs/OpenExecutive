@@ -211,9 +211,7 @@ def _fire(action_id: int, chat: Any, *, deliver: AsyncMock | None = None) -> Asy
     with patch("openexecutive.orchestrator.executive.Executive.chat", new=chat), patch(
         "openexecutive.onboarding.profile_builder.load_or_create_profile",
         return_value=MagicMock(is_empty=lambda: True),
-    ), patch("openexecutive.knowledge.retriever.retrieve", return_value=""), patch(
-        "openexecutive.memory.episodic.format_for_prompt", return_value="",
-    ), patch.object(runner, "_setter_decision", new_callable=AsyncMock, return_value=("", None)), patch.object(
+    ), patch("openexecutive.knowledge.retriever.retrieve", return_value=""), patch.object(runner, "_setter_decision", new_callable=AsyncMock, return_value=("", None)), patch.object(
         runner, "deliver_to_person", new=deliver,
     ), patch.object(runner, "_send_on_plan", new_callable=AsyncMock) as plan:
         asyncio.run(runner._execute_action(action, gateway=None))
@@ -373,7 +371,6 @@ def test_a_move_past_the_end_still_runs_and_they_hear_it_wasnt_moved(db: Path, r
             patch("openexecutive.onboarding.profile_builder.load_or_create_profile",
                   return_value=MagicMock(is_empty=lambda: True)), \
             patch("openexecutive.knowledge.retriever.retrieve", return_value=""), \
-            patch("openexecutive.memory.episodic.format_for_prompt", return_value=""), \
             patch.object(runner, "_setter_decision", new_callable=AsyncMock, return_value=(runner.PAST_END, None)):
         asyncio.run(runner._execute_action(action, gateway=None))
     said = [m["content"] for m in load_messages("web-chat-7", db_path=db)]
@@ -436,7 +433,6 @@ def test_a_move_it_couldnt_make_is_not_shown_to_the_run(db: Path, roster: Simple
             patch("openexecutive.onboarding.profile_builder.load_or_create_profile",
                   return_value=MagicMock(is_empty=lambda: True)), \
             patch("openexecutive.knowledge.retriever.retrieve", return_value=""), \
-            patch("openexecutive.memory.episodic.format_for_prompt", return_value=""), \
             patch.object(runner, "_setter_decision", new_callable=AsyncMock, return_value=(runner.PAST_END, None)):
         asyncio.run(runner._execute_action(action, gateway=None))
     assert prompts and "Saturday" not in prompts[0]

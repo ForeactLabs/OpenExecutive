@@ -3,14 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   deleteAdvice,
-  deleteInitiative,
   listAdvice,
-  listInitiatives,
-  shareInitiative,
   updateAdvice,
-  updateInitiative,
   type Advice,
-  type Initiative,
 } from "@/lib/api";
 import Button from "@/components/ui/Button";
 import OverflowMenu from "@/components/ui/OverflowMenu";
@@ -21,7 +16,7 @@ import SkillsTab from "./SkillsTab";
 import TopicsTab from "./TopicsTab";
 import WorkedOutTab from "./WorkedOutTab";
 import type { MemoryView } from "@/lib/pulseView";
-import { DOMAINS, STATUSES, EmptyState, formatDate } from "./shared";
+import { DOMAINS, EmptyState, formatDate } from "./shared";
 import { PageSpinner } from "@/components/ui/Spinner";
 
 const MEMORY_EMPTY = "No memories yet — they're extracted automatically after chats.";
@@ -47,7 +42,6 @@ export default function MemoryList({ view }: { view: MemoryView }) {
       {view === "worked_out" && <WorkedOutTab />}
       {view === "topics" && <TopicsTab />}
       {view === "skills" && <SkillsTab />}
-      {view === "initiatives" && <InitiativesTab onCount={ignoreCount} />}
       {view === "advice" && <AdviceTab onCount={ignoreCount} />}
       {view === "corrections" && <CorrectionsTab onCount={ignoreCount} />}
       {view === "history" &&
@@ -56,171 +50,6 @@ export default function MemoryList({ view }: { view: MemoryView }) {
         ) : (
           <EmptyState message="There are no notes for you here. They're kept for people on the People list, once they're signed in." />
         ))}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Initiatives
-// ---------------------------------------------------------------------------
-
-function InitiativesTab({ onCount }: { onCount: (n: number) => void }) {
-  const [items, setItems] = useState<Initiative[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [editingId, setEditingId] = useState<number | null>(null);
-
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    try {
-      const rows = await listInitiatives();
-      setItems(rows);
-      onCount(rows.length);
-    } finally {
-      setLoading(false);
-    }
-  }, [onCount]);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  const handleDelete = useCallback(async (id: number) => {
-    if (!window.confirm("Delete this memory? This cannot be undone.")) return;
-    try {
-      await deleteInitiative(id);
-    } catch {
-      window.alert("Failed to delete.");
-      return;
-    }
-    void refresh();
-  }, [refresh]);
-
-  if (loading) return <PageSpinner />;
-  if (items.length === 0) return <EmptyState message={MEMORY_EMPTY} />;
-
-  return (
-    <div className="divide-y divide-line">
-      {items.map((it) => (
-        <InitiativeRow
-          key={it.id}
-          initiative={it}
-          editing={editingId === it.id}
-          onEdit={() => setEditingId(it.id)}
-          onCancel={() => setEditingId(null)}
-          onSave={async (patch) => {
-            try {
-              await updateInitiative(it.id, patch);
-            } catch {
-              window.alert("Failed to save.");
-              return;
-            }
-            setEditingId(null);
-            void refresh();
-          }}
-          onDelete={() => handleDelete(it.id)}
-          onShare={async (shared) => {
-            try {
-              await shareInitiative(it.id, shared);
-            } catch {
-              window.alert("Couldn't change who sees it");
-              return;
-            }
-            void refresh();
-          }}
-        />
-      ))}
-    </div>
-  );
-}
-
-function InitiativeRow({
-  initiative,
-  editing,
-  onEdit,
-  onCancel,
-  onSave,
-  onDelete,
-  onShare,
-}: {
-  initiative: Initiative;
-  editing: boolean;
-  onEdit: () => void;
-  onCancel: () => void;
-  onSave: (patch: Partial<Initiative>) => void;
-  onDelete: () => void;
-  onShare: (shared: boolean) => void;
-}) {
-  const [title, setTitle] = useState(initiative.title);
-  const [status, setStatus] = useState(initiative.status);
-  const [summary, setSummary] = useState(initiative.summary);
-
-  useEffect(() => {
-    if (editing) {
-      setTitle(initiative.title);
-      setStatus(initiative.status);
-      setSummary(initiative.summary);
-    }
-  }, [editing, initiative]);
-
-  return (
-    <div className="py-3.5">
-      <div className="flex items-center justify-between gap-3 mb-1">
-        <div className="flex items-center gap-2 text-sm text-fg-muted">
-          <span className="px-2 py-0.5 rounded-lg bg-surface-overlay text-fg font-medium capitalize">{editing ? status : initiative.status}</span>
-          <span>updated {formatDate(initiative.updated_at)}</span>
-          {initiative.private && (
-            <span className="px-2 py-0.5 rounded border border-line font-medium text-fg">Only you</span>
-          )}
-        </div>
-        {!editing && (
-          <OverflowMenu
-            size="sm"
-            label="Memory actions"
-            items={[
-              ...(initiative.can_share ? [{ label: "Share with team", onSelect: () => onShare(true) }] : []),
-              ...(initiative.can_make_private ? [{ label: "Make private", onSelect: () => onShare(false) }] : []),
-              { label: "Edit", onSelect: onEdit },
-              { label: "Delete", danger: true, onSelect: onDelete },
-            ]}
-          />
-        )}
-      </div>
-      {editing ? (
-        <div className="space-y-2">
-          <input
-            type="text"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Title"
-            className="w-full bg-surface border border-line rounded-xl px-3 py-2.5 text-[15px] text-fg focus:outline-none focus:ring-2 focus:ring-accent/40"
-          />
-          <select
-            value={status}
-            onChange={(e) => setStatus(e.target.value)}
-            className="w-full bg-surface border border-line rounded-xl px-3 py-2.5 text-[15px] text-fg focus:outline-none focus:ring-2 focus:ring-accent/40"
-          >
-            {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
-          </select>
-          <textarea
-            value={summary}
-            onChange={(e) => setSummary(e.target.value)}
-            placeholder="Summary"
-            rows={2}
-            className="w-full bg-surface border border-line rounded-xl px-3 py-2.5 text-[15px] text-fg focus:outline-none focus:ring-2 focus:ring-accent/40"
-          />
-          <div className="flex gap-2 justify-end">
-            <Button variant="ghost" size="sm" className="!h-10" onClick={onCancel}>Cancel</Button>
-            <Button variant="primary" size="sm" className="!h-10" onClick={() => onSave({ title, status, summary })}>
-              Save
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-1">
-          <div className="text-[15px] text-fg font-semibold line-clamp-2" title={initiative.title}>{initiative.title}</div>
-          {initiative.summary && <div className="text-sm text-fg-muted line-clamp-2" title={initiative.summary}>{initiative.summary}</div>}
-        </div>
-      )}
     </div>
   );
 }

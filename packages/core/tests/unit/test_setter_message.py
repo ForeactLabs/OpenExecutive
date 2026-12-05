@@ -149,8 +149,6 @@ def _fire(action_id: int, chat: Any) -> AsyncMock:
         "openexecutive.onboarding.profile_builder.load_or_create_profile",
         return_value=MagicMock(is_empty=lambda: True),
     ), patch("openexecutive.knowledge.retriever.retrieve", return_value=""), patch(
-        "openexecutive.memory.episodic.format_for_prompt", return_value="",
-    ), patch(
         "openexecutive.orchestrator.mcp_gateway.ensure_active_gateway", new_callable=AsyncMock, return_value=object(),
     ), patch.object(runner, "_setter_decision", new_callable=AsyncMock, return_value=("", None)), patch.object(
         runner, "_send_on_plan", new_callable=AsyncMock,

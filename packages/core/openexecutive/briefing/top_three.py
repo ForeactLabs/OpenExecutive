@@ -6,7 +6,8 @@ is stable and testable, from what the principal owns:
 1. their commitments that are overdue, then due today,
 2. goals that are off track, then at risk,
 3. commitments due later this week,
-4. active projects (initiatives), the longest-untouched first.
+4. their own projects still in play (project topic pages, ``memory.topics``),
+   the longest-untouched first.
 
 When the Executive can read a calendar (the MCP gateway is up and the Google
 Workspace server is one it runs), one ``get_events`` call lists today's events
@@ -163,9 +164,16 @@ def pick_top_three(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return picked
 
 
-def gather_goals_and_projects() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Goals at risk (by area) and active projects from the stores. A read
-    failure is logged and reads as empty."""
+_BRIEF_READER: Any = object()
+
+
+def gather_goals_and_projects(
+    reader: Any = _BRIEF_READER,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Goals at risk (by area) and ``reader``'s own projects in play (their
+    project topic pages). ``reader`` is the person id whose pages to read;
+    left out, it is the brief's reader (the principal on a delivery to them
+    alone, else nobody). A read failure is logged and reads as empty."""
     goals: list[dict[str, Any]] = []
     projects: list[dict[str, Any]] = []
     try:
@@ -181,14 +189,14 @@ def gather_goals_and_projects() -> tuple[list[dict[str, Any]], list[dict[str, An
     except Exception:
         logger.warning("top_three: goals unreadable", exc_info=True)
     try:
-        from openexecutive.memory.episodic import _resolve_db_path, get_active_initiatives
+        from openexecutive.memory import topics
         from openexecutive.memory.facts import brief_reader
 
-        # The principal's own private projects too, in a brief that goes to
-        # them alone (as their private decisions are read there).
-        for i in get_active_initiatives(db_path=_resolve_db_path(None), reader=brief_reader()):
-            if i.status == "active":
-                projects.append({"id": i.id, "title": i.title, "updated_at": i.updated_at})
+        # Topic pages are their person's alone: a brief reads them only when
+        # it goes to the principal alone (brief_reader is None otherwise); the
+        # Briefing card passes the signed-in principal's own id.
+        person = brief_reader() if reader is _BRIEF_READER else reader
+        projects = topics.own_projects(person)
     except Exception:
         logger.warning("top_three: projects unreadable", exc_info=True)
     return goals, projects
@@ -573,7 +581,11 @@ def render_events(events: list[CalendarEvent], tz: tzinfo) -> list[dict[str, str
 
 
 async def build_top_three(
-    due_soon: list[dict[str, Any]], *, now: datetime | None = None, include_own: bool = True
+    due_soon: list[dict[str, Any]],
+    *,
+    now: datetime | None = None,
+    include_own: bool = True,
+    reader: Any = _BRIEF_READER,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """``(items, calendar)`` for the solo morning brief. Never raises.
 
@@ -582,14 +594,15 @@ async def build_top_three(
     ``{"events": [...], "hash": str}`` when one was read (at the weekend
     too), else None. The calendar is read only when there is something to
     place. ``include_own`` adds the principal's own calendar (Read my
-    calendar) to the read: only on a delivery to them alone.
+    calendar) to the read: only on a delivery to them alone. ``reader`` is
+    whose project pages to read (see ``gather_goals_and_projects``).
     """
     try:
         from openexecutive.memory.workspace_settings import get_user_timezone
 
         now = now or datetime.now(UTC)
         tz = get_user_timezone()
-        goals, projects = gather_goals_and_projects()
+        goals, projects = gather_goals_and_projects(reader)
         items = pick_top_three(
             focus_candidates(due_soon=due_soon, goals=goals, projects=projects, now=now)
         )

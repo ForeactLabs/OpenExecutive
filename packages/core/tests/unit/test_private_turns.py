@@ -474,7 +474,6 @@ def _handle_through_the_turn(raw: str) -> list[Any]:
         patch.object(poller, "get_settings", return_value=settings),
         patch.object(poller, "_mark_read", new=_mark_read),
         patch("openexecutive.knowledge.retriever.retrieve", side_effect=_audited_retrieve),
-        patch("openexecutive.memory.episodic.format_for_prompt", return_value=""),
         patch(
             "openexecutive.onboarding.profile_builder.load_or_create_profile",
             return_value=CompanyProfile(),
@@ -565,7 +564,6 @@ def _chat_adapter_stubs() -> Iterator[None]:
     with (
         patch("openexecutive.orchestrator.executive.Executive", executive),
         patch("openexecutive.knowledge.retriever.retrieve", side_effect=_audited_retrieve),
-        patch("openexecutive.memory.episodic.format_for_prompt", return_value=""),
         patch("openexecutive.memory.session_store.load_messages", return_value=[]),
         patch("openexecutive.memory.session_store.create_session"),
         patch("openexecutive.memory.session_store.save_message"),

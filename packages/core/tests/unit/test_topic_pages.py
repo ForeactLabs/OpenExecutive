@@ -377,6 +377,59 @@ def test_each_person_reads_edits_and_removes_only_their_own(
     assert [p["title"] for p in client.get("/memories/topics", headers=me).json()["pages"]] == ["Launch"]
 
 
+def test_the_person_marks_a_project_finished_and_puts_it_back_in_play(
+        client: TestClient, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **kw: None)
+    me = {"x-caller-email": OWNER}
+    project = topics.save_update(roster.principal, title="Website refresh", kind="project", stands="Drafting.")
+    errand = topics.save_update(roster.principal, title="Cabin trip", kind="errand", stands="Looking.")
+    assert client.get(f"/memories/topics/{project}", headers=me).json()["finished"] is False
+
+    done = client.patch(f"/memories/topics/{project}", json={"finished": True}, headers=me).json()
+    assert done["finished"] is True and done["stands"] == "Drafting."
+    assert topics.own_projects(roster.principal) == []
+    back = client.patch(f"/memories/topics/{project}", json={"finished": False}, headers=me).json()
+    assert back["finished"] is False
+    assert [p["title"] for p in topics.own_projects(roster.principal)] == ["Website refresh"]
+    # Only a project page can be finished.
+    assert client.patch(f"/memories/topics/{errand}", json={"finished": True}, headers=me).json()["finished"] is False
+    # Someone else can't reach it.
+    them = {"x-caller-email": TEAM}
+    assert client.patch(f"/memories/topics/{project}", json={"finished": True}, headers=them).status_code == 404
+
+
+def test_putting_a_long_quiet_project_back_in_play_brings_it_back_to_the_brief(
+        client: TestClient, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import timedelta
+
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **kw: None)
+    me = {"x-caller-email": OWNER}
+    page = topics.save_update(roster.principal, title="Pricing page", kind="project", stands="Drafting.",
+                              finished=None, now=datetime.now(UTC) - timedelta(days=45))
+    topics.save_update(roster.principal, title="Pricing page", kind="project", finished=True,
+                       now=datetime.now(UTC) - timedelta(days=40))
+    assert topics.own_projects(roster.principal) == []
+    back = client.patch(f"/memories/topics/{page}", json={"finished": False}, headers=me).json()
+    assert back["finished"] is False
+    assert [p["id"] for p in topics.own_projects(roster.principal)] == [page]
+
+def test_edit_page_finishes_only_a_project_and_puts_it_back(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    project = topics.save_update(me, title="Launch", kind="project", stands="Planning.")
+    errand = topics.save_update(me, title="Cabin trip", kind="errand", stands="Looking.")
+    assert project is not None and errand is not None
+    assert topics.edit_page(project, person_id=me, finished=True)
+    assert topics.get_page(project, person_id=me)["finished"] is True
+    assert topics.own_projects(me) == []
+    assert topics.edit_page(project, person_id=me, finished=False)
+    assert topics.get_page(project, person_id=me)["finished"] is False
+    assert [p["id"] for p in topics.own_projects(me)] == [project]
+    assert topics.edit_page(errand, person_id=me, finished=True)
+    assert topics.get_page(errand, person_id=me)["finished"] is False
+    assert topics.edit_page(project, person_id=roster.teammate, finished=True) is False
+    assert topics.get_page(project, person_id=me)["finished"] is False
+
+
 def test_a_line_from_another_page_is_not_reached_through_this_one(
         client: TestClient, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **kw: None)
@@ -929,3 +982,223 @@ def test_a_line_the_person_rewrote_from_mail_is_never_stood_in_for(db: Any) -> N
     assert topics.remove_line(page["known"][0]["id"], person_id=1)
     pages = topics.list_pages(1)
     assert all(x["text"] != "Flight: BA 119" for p in pages for x in p["known"])
+
+
+# --------------------------------------------------------------------------- #
+# Projects in play: what the morning brief and weekly review read
+# --------------------------------------------------------------------------- #
+
+
+def test_own_projects_are_the_persons_project_pages_still_in_play(roster: SimpleNamespace) -> None:
+    from datetime import timedelta
+
+    now = datetime(2026, 12, 5, 15, 0, tzinfo=UTC)
+    me, them = roster.principal, roster.teammate
+    stale = topics.save_update(me, title="Template kit launch", kind="project",
+                               stands="Waiting on the last two templates.", now=now - timedelta(days=12))
+    fresh = topics.save_update(me, title="Website refresh", kind="project",
+                               stands="Copy is in review.", now=now - timedelta(days=1))
+    topics.save_update(me, title="Old rebrand", kind="project", stands="Shelved.", now=now - timedelta(days=45))
+    topics.save_update(me, title="Cabin trip", kind="errand", stands="Booked.", now=now)
+    topics.save_update(me, title="Read about Pine Lake", kind="project", stands="x", outside=True, now=now)
+    topics.save_update(them, title="Their launch", kind="project", stands="Going well.", now=now)
+
+    got = topics.own_projects(me, now=now)
+    assert [p["id"] for p in got] == [stale, fresh]  # least recently changed first
+    assert got[0]["title"] == "Template kit launch" and set(got[0]) == {"id", "title", "updated_at"}
+    assert [p["title"] for p in topics.own_projects(them, now=now)] == ["Their launch"]
+    assert topics.own_projects(None, now=now) == []
+
+
+def test_own_projects_leave_mail_only_pages_out(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    topics.save_update(me, title="Vendor renewal", kind="project", stands="From a mail thread.", private=True)
+    assert topics.own_projects(me) == []
+
+
+def test_own_projects_are_empty_with_pages_off(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    me = roster.principal
+    topics.save_update(me, title="Website refresh", kind="project", stands="Copy is in review.")
+    monkeypatch.setattr(topics, "enabled", lambda: False)
+    assert topics.own_projects(me) == []
+
+
+def test_the_brief_reads_project_pages_only_when_it_goes_to_the_principal_alone(
+    roster: SimpleNamespace,
+) -> None:
+    from openexecutive.briefing import top_three
+    from openexecutive.workflows.morning_brief import PRINCIPAL_DELIVERY
+
+    topics.save_update(roster.principal, title="Website refresh", kind="project", stands="Copy is in review.")
+    assert top_three.gather_goals_and_projects()[1] == []
+    token = PRINCIPAL_DELIVERY.set(True)
+    try:
+        _, projects = top_three.gather_goals_and_projects()
+    finally:
+        PRINCIPAL_DELIVERY.reset(token)
+    assert [p["title"] for p in projects] == ["Website refresh"]
+
+
+def test_a_finished_project_is_no_longer_in_play(roster: SimpleNamespace) -> None:
+    from datetime import timedelta
+
+    now = datetime(2026, 12, 5, 15, 0, tzinfo=UTC)
+    me = roster.principal
+    page = topics.save_update(me, title="Website refresh", kind="project", stands="Copy is in review.",
+                              now=now - timedelta(days=3))
+    assert [p["id"] for p in topics.own_projects(me, now=now)] == [page]
+    # Shipped yesterday: the page changes (and is newer) but is over.
+    topics.save_update(me, title="Website refresh", kind="project", stands="Shipped.",
+                       finished=True, now=now - timedelta(days=1))
+    assert topics.own_projects(me, now=now) == []
+    assert topics.get_page(page, person_id=me)["finished"] is True
+    # Started again: back in play.
+    topics.save_update(me, title="Website refresh", kind="project", finished=False, now=now)
+    assert [p["id"] for p in topics.own_projects(me, now=now)] == [page]
+
+
+def test_finishing_names_only_a_project_page(roster: SimpleNamespace) -> None:
+    page = topics.save_update(roster.principal, title="Pricing", kind="errand", stands="Comparing.")
+    topics.save_update(roster.principal, title="Pricing", kind="project", finished=True)
+    assert topics.get_page(page, person_id=roster.principal)["finished"] is False
+
+
+def test_finishing_a_project_with_no_page_makes_no_page(roster: SimpleNamespace) -> None:
+    assert topics.save_update(roster.principal, title="Offsite", kind="project", finished=True) is None
+    assert topics.list_pages(roster.principal) == []
+
+
+def test_a_long_quiet_project_stays_on_the_weekly_review_until_finished(roster: SimpleNamespace) -> None:
+    from datetime import timedelta
+
+    now = datetime(2026, 12, 5, 15, 0, tzinfo=UTC)
+    me = roster.principal
+    page = topics.save_update(me, title="Pricing page", kind="project", stands="Drafting.",
+                              now=now - timedelta(days=45))
+    # Out of the brief after 30 days, but the review still sees it.
+    assert topics.own_projects(me, now=now) == []
+    assert [p["id"] for p in topics.own_projects(me, now=now, quiet_too=True)] == [page]
+    topics.save_update(me, title="Pricing page", kind="project", finished=True, now=now - timedelta(days=40))
+    assert topics.own_projects(me, now=now, quiet_too=True) == []
+
+
+def test_only_the_persons_own_chat_finishes_a_project() -> None:
+    turns = [_turn("we shipped the website refresh yesterday", "Congrats!")]
+    payload = {"pages": [{"title": "Website refresh", "kind": "project", "finished": True},
+                         {"title": "Cabin trip", "kind": "errand", "finished": True}]}
+    assert [(p["title"], p["finished"]) for p in topic_pass.accept_update(payload, turns, outside=False)] == [
+        ("Website refresh", True)]
+    assert topic_pass.accept_update(payload, turns, outside=True) == []
+
+
+def test_pages_made_before_finished_existed_get_the_column(db: Any, roster: SimpleNamespace) -> None:
+    import sqlite3
+
+    from openexecutive.memory.episodic import _resolve_db_path
+
+    me = roster.principal
+    topics.save_update(me, title="Old project", kind="project", stands="Going.")
+    with sqlite3.connect(str(_resolve_db_path(None))) as conn:
+        conn.execute(f"ALTER TABLE {topics.PAGES} DROP COLUMN finished_at")
+        conn.execute(f"ALTER TABLE {topics.PAGES} DROP COLUMN finished_session")
+    assert [p["title"] for p in topics.own_projects(me)] == ["Old project"]
+
+
+def test_two_connections_adding_the_column_at_once_both_go_on(db: Any, roster: SimpleNamespace) -> None:
+    import sqlite3
+
+    from openexecutive.memory.episodic import _resolve_db_path
+
+    topics.save_update(roster.principal, title="Old project", kind="project", stands="Going.")
+    path = str(_resolve_db_path(None))
+    with sqlite3.connect(path) as conn:
+        conn.execute(f"ALTER TABLE {topics.PAGES} DROP COLUMN finished_at")
+        conn.execute(f"ALTER TABLE {topics.PAGES} DROP COLUMN finished_session")
+    # This connection looks first, then another adds the column before it does.
+    slow = sqlite3.connect(path)
+    looks = 0
+
+    class _Racing:
+        def execute(self, sql: str, *a: Any) -> Any:
+            nonlocal looks
+            if sql.startswith("PRAGMA"):
+                looks += 1
+                if looks == 1:
+                    rows = slow.execute(sql, *a).fetchall()
+                    with sqlite3.connect(path) as other:
+                        other.execute(f"ALTER TABLE {topics.PAGES} ADD COLUMN finished_at TEXT NOT NULL DEFAULT ''")
+                    return rows
+            return slow.execute(sql, *a)
+
+        def commit(self) -> None:
+            slow.commit()
+
+        def rollback(self) -> None:
+            slow.rollback()
+
+    topics._add_finished_column(_Racing())  # type: ignore[arg-type]
+    slow.close()
+    assert looks == 2
+    assert [p["title"] for p in topics.own_projects(roster.principal)] == ["Old project"]
+
+
+def test_forgetting_the_chat_that_finished_a_project_puts_it_back(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    page = topics.save_update(me, title="Pricing page", kind="project", stands="Drafting.", session_id="s1")
+    topics.save_update(me, title="Pricing page", kind="project", finished=True, session_id="s2")
+    assert topics.own_projects(me) == []
+    topics.forget_session("s2", person_id=me)
+    assert topics.get_page(page, person_id=me)["finished"] is False
+    assert [p["id"] for p in topics.own_projects(me)] == [page]
+    # Marked finished by the person on the page: no chat takes that back.
+    assert page is not None and topics.edit_page(page, person_id=me, finished=True)
+    topics.forget_session("s2", person_id=me)
+    assert topics.get_page(page, person_id=me)["finished"] is True
+
+
+def test_a_chat_cant_reopen_a_project_the_person_finished_on_the_page(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    page = topics.save_update(me, title="Website refresh", kind="project", stands="Live.", session_id="s1")
+    assert page is not None and topics.edit_page(page, person_id=me, finished=True)
+    topics.save_update(me, title="Website refresh", kind="project", finished=False, session_id="s2")
+    got = topics.get_page(page, person_id=me)
+    assert got["finished"] is True
+    # The look-back sees it is finished.
+    assert "(finished project, " in topics.render_page(got)[0]
+    # Their own "Put back in play" still works.
+    assert topics.edit_page(page, person_id=me, finished=False)
+    assert topics.get_page(page, person_id=me)["finished"] is False
+
+
+def test_a_project_finished_in_two_chats_reopens_only_when_both_are_forgotten(
+        roster: SimpleNamespace) -> None:
+    me = roster.principal
+    page = topics.save_update(me, title="Website refresh", kind="project", stands="Live.", session_id="s0")
+    topics.save_update(me, title="Website refresh", kind="project", finished=True, session_id="a")
+    topics.save_update(me, title="Website refresh", kind="project", finished=True, session_id="b")
+    topics.forget_session("a", person_id=me)
+    assert topics.get_page(page, person_id=me)["finished"] is True
+    topics.forget_session("b", person_id=me)
+    assert topics.get_page(page, person_id=me)["finished"] is False
+    # The other order: forgetting the later chat leaves the first one's mark.
+    topics.save_update(me, title="Website refresh", kind="project", finished=True, session_id="c")
+    topics.save_update(me, title="Website refresh", kind="project", finished=True, session_id="d")
+    topics.forget_session("d", person_id=me)
+    assert topics.get_page(page, person_id=me)["finished"] is True
+    topics.forget_session("c", person_id=me)
+    assert topics.get_page(page, person_id=me)["finished"] is False
+
+
+def test_a_chat_that_read_their_mail_cant_finish_a_project(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
+    person = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team")
+    page = topics.save_update(roster.principal, title="Northwind deal", kind="project", stands="Talking.")
+    turns = [_turn("the Northwind deal is off", "Noted.")]
+    _run_pass(monkeypatch, person, turns, {"pages": [
+        {"title": "Northwind deal", "kind": "project", "finished": True},
+    ]}, mail=True)
+    assert topics.get_page(page, person_id=roster.principal)["finished"] is False
+    _run_pass(monkeypatch, person, turns, {"pages": [
+        {"title": "Northwind deal", "kind": "project", "finished": True},
+    ]})
+    assert topics.get_page(page, person_id=roster.principal)["finished"] is True

@@ -25,11 +25,7 @@ on mail Gmail did not authenticate, the MCP server (its caller names themselves)
 watching (the scheduler, alert review, workflows).
 
 **What may become memory.** The principal's own words, on such a turn only.
-Episodic extraction (decisions, initiatives, advice) is gated on
-``principal_speaking`` (``memory.episodic.should_extract``), and reads only the
-words outside every ``<untrusted_content>`` block (``strip_untrusted``), so an
-attached document's sentences can never be quoted back as the principal's
-commitment. Standing facts, decision outcomes and goals already hold the same
+Standing facts, decision outcomes and goals hold that
 line in their own handlers. An attachment's text is also indexed, but into
 its own collection that retrieval never reads (``integrations.attachments``).
 Peer memory, open loops and a verified teammate's standing fact are

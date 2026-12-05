@@ -36,6 +36,7 @@ as it is.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 import sqlite3
@@ -62,9 +63,32 @@ LINE_MAX = 240
 SOURCE_MAX = 120
 # A line this new shows as new on the Memory page.
 NEW_FOR = timedelta(days=1)
+# A project page that changed within this long is still in play: the morning
+# brief and the weekly review read those, and leave older ones be.
+PROJECT_IN_PLAY = timedelta(days=30)
 YOU_TITLE = "You"
 # How close by meaning alone a private page must be to be found.
 PRIVATE_CLOSE_AT = 0.55
+
+
+# ``finished_session`` of a project the person marked finished on the page.
+FINISHED_BY_PERSON = "person"
+
+
+def _finishers(value: str) -> list[str]:
+    """The chats that said a project is finished, from ``finished_session``
+    (a JSON list; '' for none; the person's own mark is not a chat)."""
+    if not value or value == FINISHED_BY_PERSON:
+        return []
+    try:
+        got = json.loads(value)
+    except ValueError:
+        return [value]
+    return [str(x) for x in got] if isinstance(got, list) else [value]
+
+
+def _finishers_value(sessions: list[str]) -> str:
+    return json.dumps(sessions) if sessions else ""
 
 
 def _now() -> datetime:
@@ -88,7 +112,26 @@ def _connect(db_path: Path | None) -> sqlite3.Connection:
     made = conn.execute(f"SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '{LINES}'").fetchone()
     if made is None:
         _make_tables(conn)
+    else:
+        _add_finished_column(conn)
     return conn
+
+
+def _add_finished_column(conn: sqlite3.Connection) -> None:
+    """Pages made before a project could be marked finished get the columns."""
+    def missing() -> list[str]:
+        cols = {str(r[1]) for r in conn.execute(f"PRAGMA table_info({PAGES})")}
+        return [c for c in ("finished_at", "finished_session") if c not in cols]
+
+    for col in missing():
+        try:
+            conn.execute(f"ALTER TABLE {PAGES} ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+            conn.commit()
+        except sqlite3.OperationalError:
+            # Another connection added it between the look and the change.
+            conn.rollback()
+            if col in missing():
+                raise
 
 
 def _make_tables(conn: sqlite3.Connection) -> None:
@@ -107,6 +150,11 @@ def _make_tables(conn: sqlite3.Connection) -> None:
         "  title_outside INTEGER NOT NULL DEFAULT 0,"
         "  private INTEGER NOT NULL DEFAULT 0,"
         "  private_session TEXT NOT NULL DEFAULT '',"
+        # When a project was finished, dropped or shelved; '' while in play.
+        "  finished_at TEXT NOT NULL DEFAULT '',"
+        # The chats that marked it finished, a JSON list (FINISHED_BY_PERSON when the
+        # person did, on the page).
+        "  finished_session TEXT NOT NULL DEFAULT '',"
         "  created_at TEXT NOT NULL,"
         "  updated_at TEXT NOT NULL"
         ")"
@@ -175,6 +223,7 @@ def save_update(
     private: bool = False,
     outside: bool = False,
     session_id: str = "",
+    finished: bool | None = None,
     now: datetime | None = None,
     db_path: Path | None = None,
 ) -> int | None:
@@ -184,7 +233,9 @@ def save_update(
     already has it, and each of ``drop_known`` (a line's text) is taken
     off. ``private``: the chat read their mailbox. ``outside``: the chat
     read outside text, so where it stands, and the title of a page it
-    starts, are read back as untrusted. Returns the page id, or
+    starts, are read back as untrusted. ``finished`` (a project only): True
+    marks it finished, dropped or shelved, False puts it back in play, None
+    leaves it. Returns the page id, or
     None when nothing could be saved. Never raises."""
     title = _clean(title, TITLE_MAX)
     if not title_key(title):
@@ -231,6 +282,26 @@ def save_update(
                      page_id),
                 )
                 changed = True
+            # The page's own kind decides, not the kind the pass sent: a
+            # title can match a page of another kind.
+            is_project = str(row["kind"]) == "project" if row is not None else kind == "project"
+            if finished is not None and is_project:
+                was = bool(str(row["finished_at"] or "")) if row is not None else False
+                # A project the person marked finished on the page stays
+                # finished until they put it back; a chat can't reopen it.
+                by_hand = row is not None and str(row["finished_session"] or "") == FINISHED_BY_PERSON
+                if was != finished and not (by_hand and not finished):
+                    conn.execute(f"UPDATE {PAGES} SET finished_at = ?, finished_session = ? WHERE id = ?",  # noqa: S608
+                                 (when if finished else "",
+                                  _finishers_value([str(session_id)]) if finished else "", page_id))
+                    changed = True
+                elif finished and was and not by_hand and session_id:
+                    # Said again in another chat: each chat that said so is
+                    # kept, and forgetting one reopens it only when none is left.
+                    held = _finishers(str(row["finished_session"] or "")) if row is not None else []
+                    if str(session_id) not in held:
+                        conn.execute(f"UPDATE {PAGES} SET finished_session = ? WHERE id = ?",  # noqa: S608
+                                     (_finishers_value([*held, str(session_id)]), page_id))
             # Each line already there, and whether it came from their mailbox.
             # A line the person wrote is never stood in for by a copy.
             have = {(str(r["section"]), title_key(str(r["text"]))):
@@ -428,7 +499,7 @@ def sweep_expired(*, now: datetime | None = None, db_path: Path | None = None) -
 def forget_session(session_id: str, *, person_id: int | None = None, db_path: Path | None = None) -> None:
     """Drop what the look-back kept from one chat: its lines (not ones the
     person rewrote, which are theirs), where it stands when that chat set it
-    last, and a page left with nothing on it. Deleting a chat drops it for
+    last, a finished mark that chat made, and a page left with nothing on it. Deleting a chat drops it for
     everyone in it; ``person_id`` keeps it to one person ("Don't remember
     this" is their own choice)."""
     if not session_id:
@@ -450,6 +521,18 @@ def forget_session(session_id: str, *, person_id: int | None = None, db_path: Pa
                      (sid, *one))
         conn.execute(f"UPDATE {PAGES} SET stands = '', stands_outside = 0, stands_private = 0, "  # noqa: S608
                      f"stands_session = '' WHERE stands_session = ?{whose}", (sid, *one))
+        # A project that chat marked finished is back in play once no other
+        # chat that said so is left.
+        for page in conn.execute(f"SELECT id, finished_session FROM {PAGES} "  # noqa: S608
+                                 f"WHERE finished_session != '' AND finished_session != ?{whose}",
+                                 (FINISHED_BY_PERSON, *one)).fetchall():
+            held = _finishers(str(page["finished_session"]))
+            if sid not in held:
+                continue
+            left = [x for x in held if x != sid]
+            conn.execute(f"UPDATE {PAGES} SET finished_session = ?, "  # noqa: S608
+                         "finished_at = CASE WHEN ? THEN finished_at ELSE '' END WHERE id = ?",
+                         (_finishers_value(left), bool(left), int(page["id"])))
         # A page that chat named keeps that name private until they rename it
         # (and goes if nothing else is on it).
         _drop_emptied(conn, touched)
@@ -461,8 +544,10 @@ def forget_session(session_id: str, *, person_id: int | None = None, db_path: Pa
 
 
 def edit_page(page_id: int, *, person_id: int, title: str | None = None, stands: str | None = None,
-              db_path: Path | None = None) -> bool:
-    """Rename a page or set where it stands, in the person's own words."""
+              finished: bool | None = None, db_path: Path | None = None) -> bool:
+    """Rename a page or set where it stands, in the person's own words.
+    ``finished`` (a project page only) marks it finished or puts it back in
+    play; None leaves it as it is."""
     conn = _connect(db_path)
     try:
         row = conn.execute(f"SELECT * FROM {PAGES} WHERE id = ? AND person_id = ?",  # noqa: S608
@@ -492,6 +577,12 @@ def edit_page(page_id: int, *, person_id: int, title: str | None = None, stands:
             (new_title, title_key(new_title), new_stands, outside, title_outside, stands_changed, stands_changed,
              title_changed, title_changed, stands_changed, _now().isoformat(), _now().isoformat(), page_id),
         )
+        if finished is not None and str(row["kind"]) == "project":
+            was = bool(str(row["finished_at"] or ""))
+            if was != finished:
+                conn.execute(f"UPDATE {PAGES} SET finished_at = ?, finished_session = ? WHERE id = ?",  # noqa: S608
+                             (_now().isoformat() if finished else "", FINISHED_BY_PERSON if finished else "",
+                              page_id))
         conn.commit()
         return True
     finally:
@@ -559,6 +650,7 @@ def _page_out(row: sqlite3.Row, lines: list[sqlite3.Row], now: datetime) -> dict
         or any(x["private"] for x in out),
         # Its name came from their mailbox: the whole page is theirs alone.
         "name_private": bool(row["private"]),
+        "finished": bool(str(row["finished_at"] or "")),
         "created_at": str(row["created_at"]), "updated_at": str(row["updated_at"]),
         "known": [x for x in out if x["section"] == "known"],
         "done": [x for x in out if x["section"] == "done"],
@@ -682,6 +774,31 @@ def shared_pages(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(kept, key=lambda p: (p["kind"] == "you", str(p["updated_at"])), reverse=True)
 
 
+def own_projects(person_id: int | None, *, now: datetime | None = None,
+                 quiet_too: bool = False, db_path: Path | None = None) -> list[dict[str, Any]]:
+    """The person's project pages still in play (changed within
+    ``PROJECT_IN_PLAY``, not marked finished), for a read that goes to them alone (their morning
+    brief, their weekly review): ``{id, title, updated_at}``, the least
+    recently changed first. Only what isn't from their mailbox counts
+    (``shared_part``), and a page named from outside text is left out. []
+    with pages off, no person, or nothing in play. ``quiet_too`` keeps
+    every unfinished project, however long it has been quiet (the weekly
+    review's quiet projects). Never raises."""
+    if person_id is None or not enabled():
+        return []
+    try:
+        current = now or _now()
+        cutoff = "" if quiet_too else (current - PROJECT_IN_PLAY).isoformat()
+        pages = [p for p in shared_pages(list_pages(person_id, db_path=db_path, now=current))
+                 if p["kind"] == "project" and not p["finished"] and not p["title_outside"]
+                 and str(p["updated_at"]) >= cutoff]
+    except Exception:  # noqa: BLE001 - the brief goes on without them
+        logger.warning("topics: couldn't read project pages", exc_info=True)
+        return []
+    pages.sort(key=lambda p: (str(p["updated_at"]), p["id"]))
+    return [{"id": p["id"], "title": p["title"], "updated_at": p["updated_at"]} for p in pages]
+
+
 def render_page(page: dict[str, Any], *, outside_ok: bool = True) -> tuple[str, str]:
     """(the page as plain lines, the lines from outside text as plain
     lines). Lines from outside go in the second part, for the caller to wrap
@@ -690,7 +807,8 @@ def render_page(page: dict[str, Any], *, outside_ok: bool = True) -> tuple[str, 
 
     # A title the look-back took from outside text is read with that text.
     named = "(named from something read, below)" if page["title_outside"] else page["title"]
-    own: list[str] = [f"Topic: {named} (updated {page['updated_at'][:10]})"]
+    state = "finished project, " if page.get("finished") else ""
+    own: list[str] = [f"Topic: {named} ({state}updated {page['updated_at'][:10]})"]
     outside: list[str] = []
     if page["stands"]:
         (outside if page["stands_outside"] else own).append(f"Where it stands: {page['stands']}")

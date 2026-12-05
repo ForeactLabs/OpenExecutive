@@ -255,7 +255,17 @@ class MorningBriefWorkflow(Workflow):
             # active projects, each with a free slot when a calendar can be
             # read (one short call). Never raises; without a calendar there
             # are no slots and no calendar block.
-            top_three, calendar = await build_top_three(today_data["due_soon"], include_own=private_ok)
+            # Their own project pages come in only when the brief is theirs
+            # alone (a delivery to them, or their own private chat).
+            pages_of: int | None = None
+            if private_ok:
+                from openexecutive.people.registry import get_principal
+
+                principal = get_principal()
+                pages_of = principal.id if principal else None
+            top_three, calendar = await build_top_three(
+                today_data["due_soon"], include_own=private_ok, reader=pages_of
+            )
             if top_three:
                 today_data["top_three"] = top_three
             if calendar is not None:
@@ -327,6 +337,9 @@ class MorningBriefWorkflow(Workflow):
         private_used = private_ok and (
             bool(owner_notes.text)
             or first_week.private
+            # A project in the top three is a title from the principal's own
+            # topic pages, which are theirs alone.
+            or any(i.get("kind") == "project" for i in today_data.get("top_three") or [])
             or live.calendar is not None
             or any(
                 str(t).lower() == PRIVATE_ALERT_TAG

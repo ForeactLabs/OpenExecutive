@@ -8572,6 +8572,8 @@ export interface TopicPage {
   /** Where it stands, or the title, came from something it read. */
   stands_outside: boolean;
   title_outside: boolean;
+  /** A project page marked finished, dropped or shelved: left out of the brief. */
+  finished: boolean;
   created_at: string;
   updated_at: string;
   known: TopicLine[];
@@ -8588,8 +8590,12 @@ export async function listTopicPages(): Promise<TopicPage[] | null> {
   return ((await res.json()) as { pages: TopicPage[] }).pages;
 }
 
-/** Rename a page or say where it stands, in their own words. */
-export async function editTopicPage(id: number, patch: { title?: string; stands?: string }): Promise<TopicPage> {
+/** Rename a page or say where it stands, in their own words; on a project
+ *  page, `finished` marks it finished or puts it back in play. */
+export async function editTopicPage(
+  id: number,
+  patch: { title?: string; stands?: string; finished?: boolean },
+): Promise<TopicPage> {
   const res = await fetch(`${API_BASE}/memories/topics/${id}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },

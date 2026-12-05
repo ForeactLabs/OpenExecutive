@@ -63,7 +63,8 @@ from ._agent_loop_fakes import FinalMsg, ScriptedProvider, TextBlock, ToolUseBlo
 # And again: Format keeps to everyday words, never the system's (no sandbox, API, tool names).
 # And again: playbooks were retired; How work is done points at the knowledge
 # library, the workflows and learned skills.
-TEAM_PERSONA_SHA256 = "937a267f573c235e3bfacdca4f1ad0ea770251498905d3be7097c4d924bbab0e"
+# And again: the background it is shown names topics, not past projects.
+TEAM_PERSONA_SHA256 = "1289732828c22c35c79bffde664048928ddd75cb63b636e79bc5aaac2f6e7fdd"
 
 SOLO_HEADINGS = (
     "## You Work for One Person",

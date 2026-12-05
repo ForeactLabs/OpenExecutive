@@ -1,7 +1,7 @@
-"""Unit tests for the specialist router — covers episodic_context plumbing.
+"""Unit tests for the specialist router.
 
-Verifies route_to_specialist and route_parallel forward `episodic_context`
-to BaseAgent.analyze. The agents in SPECIALIST_REGISTRY are patched so no
+Verifies route_to_specialist and route_parallel forward what each specialist
+reads to BaseAgent.analyze. The agents in SPECIALIST_REGISTRY are patched so no
 real API call is made.
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ from openexecutive.orchestrator.router import (  # noqa: E402
 )
 
 
-def test_route_to_specialist_passes_episodic_to_analyze(monkeypatch) -> None:
+def test_route_to_specialist_passes_its_context_to_analyze(monkeypatch) -> None:
     monkeypatch.setattr(
         "openexecutive.orchestrator.router.load_company_stage", lambda: ""
     )
@@ -39,7 +39,6 @@ def test_route_to_specialist_passes_episodic_to_analyze(monkeypatch) -> None:
                 query="strategic question",
                 context="ctx",
                 retrieved_knowledge="rag",
-                episodic_context="EPISODIC",
             )
         )
     assert result == "analysis result"
@@ -47,7 +46,6 @@ def test_route_to_specialist_passes_episodic_to_analyze(monkeypatch) -> None:
         query="strategic question",
         context="ctx",
         retrieved_knowledge="rag",
-        episodic_context="EPISODIC",
         failure_cases="",
         department_memory="",
         company_stage="",
@@ -69,15 +67,15 @@ def test_route_parallel_tags_chat_consults_with_the_specialist_actor() -> None:
     assert cso_mock.await_args.kwargs["actor"] == "specialist"
 
 
-def test_route_to_specialist_defaults_episodic_to_empty_string() -> None:
+def test_specialists_get_no_past_decisions_block() -> None:
     analyze_mock = AsyncMock(return_value="x")
     with patch.object(SPECIALIST_REGISTRY["cfo"], "analyze", analyze_mock):
         asyncio.run(route_to_specialist(specialist_name="cfo", query="q"))
-    assert analyze_mock.await_args.kwargs["episodic_context"] == ""
+    assert "episodic_context" not in analyze_mock.await_args.kwargs
 
 
-def test_route_parallel_distributes_episodic_to_each_specialist() -> None:
-    """One per-turn value should reach every specialist in the batch.
+def test_route_parallel_runs_each_specialist_with_its_own_call() -> None:
+    """Every specialist in the batch runs with its own query and context.
 
     Passing an empty retrieved_knowledge_map={} short-circuits the per-call
     auto-RAG (which would otherwise call into ChromaDB).
@@ -95,18 +93,15 @@ def test_route_parallel_distributes_episodic_to_each_specialist() -> None:
                     {"specialist": "cfo", "query": "finance q", "context": "c2"},
                 ],
                 retrieved_knowledge_map={},
-                episodic_context="SHARED_PAST_DECISIONS",
             )
         )
     assert results == ["cso-out", "cfo-out"]
-    assert cso_mock.await_args.kwargs["episodic_context"] == "SHARED_PAST_DECISIONS"
-    assert cfo_mock.await_args.kwargs["episodic_context"] == "SHARED_PAST_DECISIONS"
+    assert cso_mock.await_args.kwargs["context"] == "c1"
+    assert cfo_mock.await_args.kwargs["context"] == "c2"
 
 
 def test_route_parallel_preserves_per_specialist_retrieved_knowledge() -> None:
-    """retrieved_knowledge_map is per-specialist; episodic_context is per-turn.
-    They must compose independently.
-    """
+    """retrieved_knowledge_map is per-specialist."""
     cso_mock = AsyncMock(return_value="x")
     cfo_mock = AsyncMock(return_value="y")
     with (
@@ -120,13 +115,10 @@ def test_route_parallel_preserves_per_specialist_retrieved_knowledge() -> None:
                     {"specialist": "cfo", "query": "q2"},
                 ],
                 retrieved_knowledge_map={"cso": "STRAT_RAG", "cfo": "FIN_RAG"},
-                episodic_context="EPISODIC",
             )
         )
     assert cso_mock.await_args.kwargs["retrieved_knowledge"] == "STRAT_RAG"
     assert cfo_mock.await_args.kwargs["retrieved_knowledge"] == "FIN_RAG"
-    assert cso_mock.await_args.kwargs["episodic_context"] == "EPISODIC"
-    assert cfo_mock.await_args.kwargs["episodic_context"] == "EPISODIC"
 
 
 def test_route_to_specialist_unknown_returns_error_string() -> None:

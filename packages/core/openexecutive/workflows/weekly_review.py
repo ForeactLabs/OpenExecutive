@@ -15,7 +15,7 @@ Steps
                     listed ungraded.
 2. ``commitments``  The principal's commitments overdue or due in the next
                     seven days (``open_loops.principal_due_soon``).
-3. ``projects``     Active projects (initiatives) untouched for 7+ days.
+3. ``projects``     Their own projects (topic pages) untouched for 7+ days.
 4. ``decisions``    The decisions logged this week.
 5. ``revisit``      Up to three decisions older than 30 days with no outcome
                     recorded — "how did this turn out?". The principal's
@@ -252,6 +252,10 @@ class WeeklyReviewWorkflow(Workflow):
                 "areas_ungraded": [a.title for a in areas if a.outcome != "graded"],
                 "due": len(due),
                 "quiet_projects": [p["id"] for p in quiet],
+                # Quiet projects are the principal's own topic pages, theirs
+                # alone: the review's text then stays out of the shared run
+                # history (it still reaches them where it is delivered).
+                "private_to_principal": bool(quiet),
                 "week_decisions": [d.id for d in week],
                 "revisit_decision_ids": [d.id for d in revisit],
             },
@@ -365,32 +369,34 @@ async def _review_area(
 
 
 def quiet_projects(now: datetime, *, days: int = QUIET_PROJECT_DAYS) -> list[dict[str, Any]]:
-    """Active initiatives whose last update is at least ``days`` old,
-    stalest first: ``{id, title, days, department}``. Empty on a read
-    failure."""
+    """The principal's own unfinished projects (their project topic pages,
+    ``memory.topics.own_projects``, with no 30-day cutoff) with no change for at least ``days``,
+    stalest first: ``{id, title, days}``. Topic pages are their person's
+    alone, so only a review that is theirs alone reads them: a delivery to
+    them, or their own private chat on a verified surface (the morning
+    brief's ``_private_ok``). Empty on a read failure."""
     from openexecutive.alerts.lifecycle import parse_aware
-    from openexecutive.memory.episodic import _resolve_db_path, get_active_initiatives
-    from openexecutive.memory.facts import brief_reader
+    from openexecutive.memory import topics
+    from openexecutive.workflows.morning_brief import _private_ok
 
     try:
-        # The principal's own private ones too, when the review goes to them alone.
-        initiatives = get_active_initiatives(db_path=_resolve_db_path(None), reader=brief_reader())
+        reader: int | None = None
+        if _private_ok():
+            from openexecutive.people.registry import get_principal
+
+            principal = get_principal()
+            reader = principal.id if principal else None
+        # However long it has been quiet: only marking it finished takes it off.
+        projects = topics.own_projects(reader, now=now, quiet_too=True)
     except Exception:
-        logger.warning("weekly_review: initiatives unreadable", exc_info=True)
+        logger.warning("weekly_review: project pages unreadable", exc_info=True)
         return []
     out: list[dict[str, Any]] = []
-    for i in initiatives:
-        # get_active_initiatives is `status != 'completed'`: paused and
-        # planned ones are not expected to move.
-        if i.status != "active":
-            continue
-        updated = parse_aware(i.updated_at)
+    for p in projects:
+        updated = parse_aware(p["updated_at"])
         if updated is None or now - updated < timedelta(days=days):
             continue
-        out.append({
-            "id": i.id, "title": i.title, "days": (now - updated).days,
-            "department": i.department,
-        })
+        out.append({"id": p["id"], "title": p["title"], "days": (now - updated).days})
     out.sort(key=lambda p: -int(p["days"]))
     return out[:_MAX_LISTED]
 

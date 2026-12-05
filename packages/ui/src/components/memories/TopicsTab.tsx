@@ -257,6 +257,27 @@ function TopicPageView({
         Updated {topicDate(page.updated_at)} · only you see this
         {page.title_outside ? " · name from something I read" : ""}
       </p>
+      {page.kind === "project" ? (
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <span className="text-sm text-fg-muted">
+            {page.finished ? "This project is finished." : "This project is still going."}
+          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="!h-9"
+            disabled={busy}
+            onClick={() =>
+              void run(
+                async () => onChanged(await editTopicPage(page.id, { finished: !page.finished })),
+                "Couldn't save that change.",
+              )
+            }
+          >
+            {page.finished ? "Put back in play" : "Mark finished"}
+          </Button>
+        </div>
+      ) : null}
 
       <SectionTitle>Where it stands</SectionTitle>
       {editing ? (
