@@ -59,7 +59,9 @@ function words(text: string): Word[] {
     const space = text.slice(last, m.index);
     last = m.index + m[0].length;
     const word = m[0];
-    const whole = /^[`~[!]/.test(word);
+    // Code, a link, or a web or email address (which the chat turns into a
+    // link): crossing one out would leave a live link to the wrong place.
+    const whole = /^[`~[!]/.test(word) || /:\/\/|^<?www\.|^<?mailto:|@/i.test(word);
     // A list item's number at the start of a line is not a fact.
     const listNumber = /^\d+[.)]$/.test(word) && (out.length === 0 || space.includes("\n"));
     out.push({ space, word, key: whole ? word : listNumber ? `#${word}` : keyOf(word), whole: whole || listNumber });

@@ -73,3 +73,11 @@ test("a very long answer comes back as it is", () => {
   const long = "word ".repeat(20_000);
   assert.equal(changesMarkdown(long, `${long}more`), `${long}more`);
 });
+
+test("a web or email address is never crossed out", () => {
+  assert.equal(
+    changesMarkdown("Track it at https://x.example/o/1413 today.", "Track it at https://x.example/o/1418 today."),
+    "Track it at https://x.example/o/1418 today.",
+  );
+  assert.equal(changesMarkdown("Mail ops1@x.example now.", "Mail ops2@x.example now."), "Mail ops2@x.example now.");
+});
