@@ -686,19 +686,20 @@ def test_the_executives_training_card_says_its_yes_allows_the_kind(
     assert text is not None
     assert text.endswith("Approving lets me do this on my own from now on: Send messages and emails.")
     shown = channel_cards.version(card, text)
-    # With the allowed list full, a yes does it once and says nothing more,
-    # and the posted card keeps its version: another card's tap filling the
-    # list doesn't make this one "changed meanwhile".
+    # With the allowed list full, a yes does it once and says nothing more.
+    # The card posted with the line no longer shows what it says now: a tap
+    # on it is turned away and the card shown again, so nothing teaches, or
+    # fails to, without the card saying so.
     monkeypatch.setattr(ttl, "room_for", lambda key: False)
     assert "on my own from now on" not in (channel_cards.card_text(card) or "")
-    assert channel_cards.shows(get_decision_instance(card), shown)
+    assert not channel_cards.shows(get_decision_instance(card), shown)
 
 
 def test_the_training_line_never_changes_whether_a_long_card_shows(
     roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # The line goes on after the length checks: a card that fits without it
-    # still shows with it, and keeps its version when the list fills up.
+    # still shows with it, and shows as before once the list fills again.
     from openexecutive.orchestrator import take_the_lead as ttl
 
     ttl.set_(ttl.SCOPE_EXECUTIVE, enabled=True, training=True, updated_by="t")

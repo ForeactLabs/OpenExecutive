@@ -179,7 +179,10 @@ def version(decision_id: int, text: str, instance: Any = None) -> str:
     except ValueError:
         payload = {}
     whole = {k: payload.get(k) for k in _SHOWN_IN_PART} if isinstance(payload, dict) else {}
-    step = _without_learns(_without_quote(text), _learns_text(instance, payload) if instance is not None else None)
+    # The "Approving lets me…" line is part of it: a tap or a go teaches
+    # only from a card that said so, so a card that gains or loses the line
+    # (the allowed list filled or freed up) is a changed card.
+    step = _without_quote(text)
     return hashlib.sha256(json.dumps([step, whole], sort_keys=True, default=str).encode()).hexdigest()[:8]
 
 
@@ -200,15 +203,6 @@ def _without_quote(text: str) -> str:
                 end += 1
             return "\n".join(lines[: i + 1] + lines[end:])
     return text
-
-
-def _without_learns(text: str, line: str | None) -> str:
-    """A card without its "Approving lets me…" line (``_learns_line``): it
-    follows the allowed list's room, which other cards' taps change, so it
-    isn't part of what the step is and a posted card keeps its version.
-    Only that exact line (``line``, ``_learns_text``) goes, never a step's
-    own last line that happens to read like it."""
-    return text.removesuffix(f"\n\n{line}") if line else text
 
 
 def shows(instance: Any, shown: str) -> bool:
