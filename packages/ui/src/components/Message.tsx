@@ -9,7 +9,7 @@ import AnswerSourcesFooter from "@/components/AnswerSourcesFooter";
 import BrandMark from "@/components/BrandMark";
 import OverflowMenu from "@/components/ui/OverflowMenu";
 import type { AnswerSources } from "@/lib/answerSources";
-import { ADDED_HREF, changesMarkdown } from "@/lib/answerChanges";
+import { changesMarkdown } from "@/lib/answerChanges";
 import { htmlLinks, opensInNewTab } from "@/lib/htmlLinks";
 import type { ActionTaken } from "@/lib/api";
 import { dropReplaced, groupActions, heldCardIds, opensDetails, type ChipGroup } from "@/lib/actionChips";
@@ -108,9 +108,9 @@ interface MessageProps {
   // The Executive is taking a second look at this reply (`second_look`):
   // it stays as it is, with a line saying it may change.
   secondLook?: boolean;
-  // What this reply said before the second look wrote it again: the changes
-  // show in it (removed words crossed out, added ones highlighted), with
-  // "Edited" under it.
+  // What this reply said before the second look wrote it again: the new
+  // reply shows clean, a fact it got wrong crossed out next to the right one,
+  // with an "Edited" pill under it.
   editedFrom?: string;
 }
 
@@ -357,8 +357,8 @@ export default function Message({
   // A chip marked failed only ties a line to its step (a text that didn't
   // go): never shown.
   const shownChips = useMemo(() => dropReplaced(actions ?? []).filter((a) => !a.failed), [actions]);
-  // Links and card numbers are made first, so the marks go around them
-  // (never a link inside a link) and a link taken out is only its words.
+  // Links and card numbers are made first, so a crossed-out fact never
+  // lands inside a link.
   const shown = useMemo(() => {
     const now = linkCardMentions(htmlLinks(content));
     return editedFrom && !isStreaming ? changesMarkdown(linkCardMentions(htmlLinks(editedFrom)), now) : now;
@@ -446,11 +446,8 @@ export default function Message({
             components={{
               // A link to another site opens in a new tab, so the chat stays
               // open; an in-app link (/people, #…) opens in place.
-              // Words a second look added (answerChanges).
               a: ({ node: _node, href, children, ...rest }) =>
-                href === ADDED_HREF ? (
-                  <ins className="no-underline rounded-sm bg-emerald-500/15 px-0.5 text-fg">{children}</ins>
-                ) : opensInNewTab(href) ? (
+                opensInNewTab(href) ? (
                   <a {...rest} href={href} target="_blank" rel="noopener noreferrer nofollow">
                     {children}
                   </a>
@@ -459,6 +456,8 @@ export default function Message({
                     {children}
                   </a>
                 ),
+              // A fact a second look corrected: the wrong one, crossed out.
+              del: ({ children }) => <del className="text-fg-muted">{children}</del>,
               // An image from another site never loads by itself: its URL
               // could carry what the reply quotes (see loadsInline).
               img: ({ src, alt }) =>
@@ -470,8 +469,6 @@ export default function Message({
                     {alt || "Image"} ({hostOf(src)})
                   </a>
                 ) : null,
-              // Words a second look took out.
-              del: ({ children }) => <del className="text-fg-muted">{children}</del>,
             }}
           >
             {shown}
@@ -497,7 +494,11 @@ export default function Message({
           <p className="mt-2 text-xs text-fg-muted">Stopped by you</p>
         )}
 
-        {editedFrom && !isStreaming && <p className="mt-2 text-xs text-fg-muted">Edited</p>}
+        {editedFrom && !isStreaming && (
+          <span className="mt-2 inline-flex items-center rounded-full border border-line px-2 py-0.5 text-[11px] text-fg-muted">
+            Edited
+          </span>
+        )}
 
         {!isStreaming && (content.trim() || onRetry || onFeedback) && (
           <div className="mt-2 flex flex-wrap items-center gap-1">

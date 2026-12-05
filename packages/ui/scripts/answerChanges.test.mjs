@@ -1,125 +1,75 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ADDED_HREF, changesMarkdown } from "../src/lib/answerChanges.ts";
+import { changesMarkdown } from "../src/lib/answerChanges.ts";
 
-const added = (t) => `[${t}](${ADDED_HREF})`;
-
-test("changed words are crossed out next to the new ones", () => {
+test("a wrong date or amount is crossed out next to the right one", () => {
   assert.equal(
     changesMarkdown(
       "Delivery is set for the 14th. The total is $13,800 with the discount.",
       "Delivery is set for the 18th. The total is $14,200 with the discount.",
     ),
-    `Delivery is set for the ~~14th.~~ ${added("18th.")} The total is ~~$13,800~~ ${added("$14,200")} with the discount.`,
+    "Delivery is set for the ~~14th~~ 18th. The total is ~~$13,800~~ $14,200 with the discount.",
+  );
+});
+
+test("a wrong time or day is crossed out", () => {
+  assert.equal(
+    changesMarkdown("It starts at 3 pm on Tuesday.", "It starts at 1 pm on Wednesday."),
+    "It starts at ~~3~~ 1 pm on ~~Tuesday~~ Wednesday.",
+  );
+});
+
+test("rewording, case and punctuation show nothing", () => {
+  assert.equal(
+    changesMarkdown(
+      "Yes, both checks are still running, and each runs every 3 hours at 3:00 pm,",
+      "Yes. Both checks are still set up, and each runs every 3 hours at 3:00 pm.",
+    ),
+    "Yes. Both checks are still set up, and each runs every 3 hours at 3:00 pm.",
   );
 });
 
 test("an unchanged answer comes back as it is", () => {
-  assert.equal(changesMarkdown("Same words here.", "Same words here."), "Same words here.");
+  assert.equal(changesMarkdown("Same words here.\n", "Same words here.\n"), "Same words here.\n");
 });
 
-test("a list item keeps its dash outside the marks", () => {
-  const out = changesMarkdown(
-    "Plan:\n- call Dana\n- send the quote\n- book the van",
-    "Plan:\n- call Dana\n- email the contract\n- book the van",
-  );
-  assert.match(out, /\n- ~~send~~ \[email\]\(#oe-added\) the ~~quote~~ \[contract\]\(#oe-added\)\n/);
-  assert.match(out, /\n- call Dana\n/);
+test("a long rewrite with dates in it is not marked", () => {
+  const before =
+    "It covers Tuesday, Dec 8 through Saturday, Dec 12, and runs in my own browser. Nothing has been booked yet.";
+  const after = "It checks all day, using my own browser signed in to your MyDisney account.";
+  assert.equal(changesMarkdown(before, after), after);
 });
 
-test("a mostly new answer shows the first one crossed out above it", () => {
-  const out = changesMarkdown(
-    "Dana hasn't replied yet.\n\n- I'll check again later",
-    "She accepts the Lakeview quote at $14,200 if delivery moves to the 18th.",
+test("a sentence taken out or added shows nothing", () => {
+  assert.equal(
+    changesMarkdown("Runs until Sunday. Each run emails you on Dec 6.", "Runs until Sunday."),
+    "Runs until Sunday.",
   );
   assert.equal(
-    out,
-    "~~Dana hasn't replied yet.~~\n\n- ~~I'll check again later~~\n\nShe accepts the Lakeview quote at $14,200 if delivery moves to the 18th.",
+    changesMarkdown("Runs until Sunday.", "Runs until Sunday. It covers Dec 6 too."),
+    "Runs until Sunday. It covers Dec 6 too.",
   );
 });
 
-test("added text with its own link is left unmarked, never a link in a link", () => {
-  const out = changesMarkdown("See the old page now please.", "See the [new page](https://x.example) now please.");
-  assert.ok(!out.includes(`](https://x.example)](${ADDED_HREF})`));
-  assert.match(out, /~~old page~~/);
-});
-
-test("a long run of blank space is fast", () => {
-  const start = Date.now();
-  changesMarkdown("First." + " ".repeat(100_000), "Second." + "\n".repeat(100_000) + "x");
-  assert.ok(Date.now() - start < 1000);
-});
-
-test("a change inside bold is marked inside it, the bold left whole", () => {
+test("a fact inside bold is crossed out outside the bold marks", () => {
   assert.equal(
-    changesMarkdown(
-      "The **total is $13,800** with the discount and more words here.",
-      "The **total is $14,200** with the discount and more words here.",
-    ),
-    `The **total is ~~$13,800~~ ${added("$14,200")}** with the discount and more words here.`,
+    changesMarkdown("The total is **$13,800** today.", "The total is **$14,200** today."),
+    "The total is ~~$13,800~~ **$14,200** today.",
   );
 });
 
-test("a changed code word is crossed out and added whole", () => {
-  const out = changesMarkdown("Run `old` now, then wait a bit more.", "Run `new` now, then wait a bit more.");
-  assert.equal(out, `Run ~~\`old\`~~ ${added("`new`")} now, then wait a bit more.`);
+test("a list renumbered is not a fact", () => {
+  assert.equal(changesMarkdown("1. Call Pat\n2. Email Sam", "1. Email Sam\n2. Call Pat"), "1. Email Sam\n2. Call Pat");
 });
 
-test("a word only made bold is shown bold, with no marks", () => {
-  const out = changesMarkdown("Pay the total of the invoice by Friday please.", "Pay the **total** of the invoice by Friday please.");
-  assert.equal(out, "Pay the **total** of the invoice by Friday please.");
-});
-
-test("nothing is marked inside a code block: the new block shows as it is", () => {
-  const before = "Install it with this one command:\n```\nnpm install foo --save\n```\nThen restart the server.";
-  const after = "Install it with this one command:\n```\nnpm install bar --save\n```\nThen restart the server.";
-  const out = changesMarkdown(before, after);
-  assert.ok(out.includes("```\nnpm install bar --save\n```"));
-  assert.ok(!out.includes("~~"));
-  assert.ok(!out.includes("foo"));
-});
-
-test("a code span is crossed out and added whole, never split", () => {
-  const out = changesMarkdown("Then run `make test now` and wait for it.", "Then run `make check now` and wait for it.");
-  assert.equal(out, `Then run ~~\`make test now\`~~ ${added("`make check now`")} and wait for it.`);
-});
-
-test("a mostly new answer leaves the old code block out of the crossed-out part", () => {
-  const out = changesMarkdown("Old way:\n```\nrm -rf build\n```", "Use the cleaner script from the repo instead, it is safer and faster today.");
-  assert.equal(out, "~~Old way:~~\n\nUse the cleaner script from the repo instead, it is safer and faster today.");
-});
-
-test("a link taken out is crossed-out words, never still a link", () => {
+test("nothing is crossed out in code or links", () => {
   assert.equal(
-    changesMarkdown("See [the docs](https://a.example) now for the details.", "See [the docs](https://b.example) now for the details."),
-    "See ~~the docs~~ [the docs](https://b.example) now for the details.",
-  );
-  assert.equal(
-    changesMarkdown("See [old page](https://x) now please, it has more.", "See [new page](https://x) now please, it has more."),
-    "See ~~old page~~ [new page](https://x) now please, it has more.",
+    changesMarkdown("Run `job 14` now, see [page 3](https://x).", "Run `job 18` now, see [page 4](https://x)."),
+    "Run `job 18` now, see [page 4](https://x).",
   );
 });
 
-test("bold or italic taken away leaves no stray marks", () => {
-  assert.equal(
-    changesMarkdown(
-      "Pay the **total of the invoice** by Friday please, thanks again.",
-      "Pay the total of the invoice by Friday please, thanks again.",
-    ),
-    "Pay the total of the invoice by Friday please, thanks again.",
-  );
-  assert.equal(
-    changesMarkdown(
-      "Ship it *soon* to the Lakeview site and call Dana after lunch today.",
-      "Ship it soon to the Lakeview site and call Dana after lunch today.",
-    ),
-    "Ship it soon to the Lakeview site and call Dana after lunch today.",
-  );
-  assert.equal(
-    changesMarkdown(
-      "The **total is $13,800** with the discount and more words here.",
-      "The total is $14,200 with the discount and more words here.",
-    ),
-    `The total is ~~$13,800~~ ${added("$14,200")} with the discount and more words here.`,
-  );
+test("a very long answer comes back as it is", () => {
+  const long = "word ".repeat(20_000);
+  assert.equal(changesMarkdown(long, `${long}more`), `${long}more`);
 });
