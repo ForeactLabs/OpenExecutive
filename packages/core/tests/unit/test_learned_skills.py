@@ -395,6 +395,15 @@ def test_the_same_job_kept_again_in_the_chat_under_new_words_updates_its_skill(o
     assert third not in ([sid], other) and len(ls.list_skills(1)) == 4
 
 
+def test_a_skill_updated_in_a_chat_counts_as_kept_there(own_turn: None) -> None:
+    [sid] = _keep_in_chat(chat="a")
+    assert _keep_in_chat(chat="b") == [sid]  # same name: updated from chat b
+    assert f"(id {sid})" in ls.build_skills_block(1, "Try this again, it failed", session=_session(session_id="b"))
+    # Kept again there under new words: still that skill.
+    assert _keep_in_chat(chat="b", name="Pay the power company bill") == [sid]
+    assert len(ls.list_skills(1)) == 1
+
+
 def test_another_job_in_the_chat_sharing_a_word_and_asked_is_added(own_turn: None) -> None:
     [sid] = _keep_in_chat(chat="s3", name="Check Epcot dinner availability",
                           when_to_use="When asked for Epcot dinner options")

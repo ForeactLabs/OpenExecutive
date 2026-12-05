@@ -457,7 +457,6 @@ def _out(row: sqlite3.Row) -> dict[str, Any]:
         # Outside text never keeps a job (``save_skill``); read the same way.
         "retired_at": row["retired_at"], "job": "" if row["from_outside"] else (row["job"] or ""),
         "route": _route_of(row["route"]),
-        "session_id": row["session_id"] or "",
     }
 
 
@@ -485,6 +484,29 @@ def _record(conn: sqlite3.Connection, skill_id: int, person_id: int, *, by: str,
 # ..."), which say nothing about which job it is.
 _EVERY_JOB = frozenset({"ask", "check", "do", "find", "get", "make", "use", "run", "site", "page", "websit",
                         "website", "look", "see", "help"})
+
+
+def _kept_in_chat(conn: sqlite3.Connection, person_id: int, chat: str) -> list[int]:
+    """Ids of ``person_id``'s skills this chat added or updated (each keep
+    records its chat on the change), newest first."""
+    return [int(r[0]) for r in conn.execute(
+        f"SELECT c.skill_id FROM {CHANGES} c JOIN {TABLE} s ON s.id = c.skill_id "  # noqa: S608
+        "WHERE c.person_id = ? AND c.session_id = ? GROUP BY c.skill_id ORDER BY MAX(c.id) DESC",
+        (person_id, chat))]
+
+
+def chat_skill_ids(person_id: int, chat: str, *, db_path: Path | None = None) -> list[int]:
+    """``_kept_in_chat``, read on its own. Empty on any read error."""
+    if not chat:
+        return []
+    try:
+        conn = _connect(db_path)
+        try:
+            return _kept_in_chat(conn, person_id, chat)
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return []
 
 
 def _route_host(text: Any) -> str:
@@ -539,11 +561,10 @@ def save_skill(person_id: int, draft: Draft, *, session_id: str = "", private: b
             f"SELECT * FROM {TABLE} WHERE person_id = ?", (person_id,))  # noqa: S608
             if same_subject(key, str(r["name_key"]))), None)
         if same is None and same_chat and session_id:
-            mine = conn.execute(
-                f"SELECT * FROM {TABLE} WHERE person_id = ? AND session_id = ? LIMIT 2",  # noqa: S608
-                (person_id, session_id)).fetchall()
-            if len(mine) == 1 and _same_job(draft, mine[0]):
-                same = mine[0]
+            mine = _kept_in_chat(conn, person_id, session_id)
+            row = conn.execute(f"SELECT * FROM {TABLE} WHERE id = ?", (mine[0],)).fetchone() if len(mine) == 1 else None  # noqa: S608
+            if row is not None and _same_job(draft, row):
+                same = row
         if same is None and sites:
             there = [r for r in conn.execute(
                 f"SELECT * FROM {TABLE} WHERE person_id = ? AND route != ''", (person_id,))  # noqa: S608
@@ -1013,7 +1034,8 @@ def skills_for(person_id: int | None, message: str, *, chat: str = "",
     from openexecutive.memory.lessons import _stems
 
     skills = list_skills(person_id, db_path=db_path)
-    here = [s for s in skills if chat and s.get("session_id") == chat][:MAX_SHOWN]
+    kept_here = chat_skill_ids(person_id, chat, db_path=db_path)
+    here = sorted((s for s in skills if s["id"] in kept_here), key=lambda s: kept_here.index(s["id"]))[:MAX_SHOWN]
     asked = _stems(message or "")
     if not asked:
         return here
