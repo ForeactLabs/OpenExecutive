@@ -467,6 +467,14 @@ def _read_in_chat_app(session_id: str) -> bool:
     return session_id.startswith(_CHAT_APP_PREFIXES) or is_rolling(session_id)
 
 
+def unread_chats(caller_person_id: int, db_path: Path = DB_PATH) -> dict[str, int]:
+    """The caller's own chats with replies they haven't read, and how many."""
+    if not db_path.exists():
+        return {}
+    with _get_conn(db_path) as conn:
+        return _unread_by_session(conn, caller_person_id)
+
+
 def unread_chat_count(caller_person_id: int, db_path: Path = DB_PATH) -> int:
     """How many of the caller's own chats have a reply they haven't read."""
     if not db_path.exists():
@@ -744,9 +752,11 @@ def delete_session(session_id: str, db_path: Path = DB_PATH) -> bool:
         conn.execute("DELETE FROM chat_messages WHERE session_id = ?", (session_id,))
         conn.execute("DELETE FROM session_shares WHERE session_id = ?", (session_id,))
         conn.execute("DELETE FROM chat_seen WHERE session_id = ?", (session_id,))
+        from openexecutive.memory import chat_alongside
         from openexecutive.memory.chat_branch import forget_chat
 
         forget_chat(session_id, conn)
+        chat_alongside.forget_chat(session_id, conn)
         _forget_main_chat_leftovers(session_id, conn)
         cur = conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
         deleted = cur.rowcount > 0
@@ -758,6 +768,30 @@ def delete_session(session_id: str, db_path: Path = DB_PATH) -> bool:
 
     forget_asks(session_id, db_path=db_path)
     return deleted
+
+
+def titles_and_times(session_ids: list[str], db_path: Path = DB_PATH) -> dict[str, dict[str, Any]]:
+    """Each listed chat's ``title``, ``updated_at`` (UTC) and ``owner`` (its
+    ``caller_person_id``), read in a few queries rather than one per chat.
+    Chats with no row are left out."""
+    if not session_ids or not db_path.exists():
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    with _get_conn(db_path) as conn:
+        for i in range(0, len(session_ids), _IN_BATCH):
+            batch = session_ids[i : i + _IN_BATCH]
+            rows = conn.execute(
+                "SELECT session_id, title, updated_at, caller_person_id FROM sessions "
+                f"WHERE session_id IN ({','.join('?' * len(batch))})",
+                batch,
+            ).fetchall()
+            for row in rows:
+                owner = row["caller_person_id"]
+                out[str(row["session_id"])] = _times_utc({
+                    "title": row["title"], "updated_at": row["updated_at"],
+                    "owner": int(owner) if owner is not None else None,
+                })
+    return out
 
 
 def get_session_metadata(session_id: str, db_path: Path = DB_PATH) -> dict[str, Any] | None:

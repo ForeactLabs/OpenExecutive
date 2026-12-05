@@ -89,7 +89,7 @@ class _Turns:
     async def __call__(self, request: Any, *, message: str, memory_text: str | None = None,
                        on_finished: Callable[[bool], None] | None = None, title: str | None = None,
                        notes_text: str | None = None, notes_context: str = "",
-                       session_id: str | None = None) -> str:
+                       session_id: str | None = None, run_now: bool | None = None) -> str:
         self.calls.append(message)
         return f"session-{len(self.calls)}"
 
