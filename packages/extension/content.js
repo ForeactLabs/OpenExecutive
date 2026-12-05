@@ -691,14 +691,25 @@
       const stepsHere = nativeStepper(el) && (el.getAttribute("type").toLowerCase() === "range" || args.key === "ArrowUp" || args.key === "ArrowDown");
       if (arrow && stepsHere) {
         if (OE.sensitiveField(attrs(el))) return { now: { ok: false, error: "That's a sensitive field. Ask them to do it." } };
-        if (el.disabled || el.readOnly) return { now: { ok: false, error: "That field is turned off on the page right now. Look again." } };
-        // A key the page script sends never moves a plain slider or number
-        // box by itself (only a person's does), so step it as the key would.
-        // On a right-to-left page Right lowers a slider, as a person's key does.
+        if (el.disabled || el.readOnly || el.getAttribute("aria-disabled") === "true" || el.getAttribute("aria-readonly") === "true") {
+          return { now: { ok: false, error: "That field is turned off on the page right now. Look again." } };
+        }
+        // The page hears the key first, as with a person's; if it handles the
+        // key itself (cancels it), its own step stands. Otherwise step the
+        // field as the browser would: a key a page script sends never moves a
+        // plain slider or number box by itself. On a right-to-left page Right
+        // lowers a slider, as a person's key does.
+        const opts = { key: args.key, code: args.key, bubbles: true, cancelable: true, composed: true };
+        const before = el.value;
+        const own = !el.dispatchEvent(new KeyboardEvent("keydown", opts));
         const rtl = (args.key === "ArrowLeft" || args.key === "ArrowRight") && getComputedStyle(el).direction === "rtl";
-        if (!stepNative(el, rtl ? -arrow : arrow)) {
+        const moved = own ? el.value !== before : stepNative(el, rtl ? -arrow : arrow);
+        el.dispatchEvent(new KeyboardEvent("keyup", opts));
+        if (!moved && !own) {
           return { now: { ok: false, error: `It didn't move; it reads ${JSON.stringify(readingOf(el))}. Set it to a value instead (browser_select).` } };
         }
+        // The page's own step may redraw a frame later.
+        if (own) return settle().then(() => ({ now: { ok: true, done: true, reads: readingOf(el) } }));
         return { now: { ok: true, done: true, reads: readingOf(el) } };
       }
       const opts = { key: args.key, code: args.key, bubbles: true, cancelable: true, composed: true };
