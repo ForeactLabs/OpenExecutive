@@ -25,7 +25,7 @@ import {
 } from "@/lib/api";
 import type { HistoryNote } from "@/lib/history";
 import { countLabel, foldsAboutYou } from "@/lib/folds";
-import { lessonUseLine, totalUses, weekUseLine } from "@/lib/lessonUse";
+import { lessonUseLine } from "@/lib/lessonUse";
 import { useFolds } from "@/lib/useFolds";
 import { skillBadge, skillUseLine } from "@/lib/skillLines";
 import type { PulseData } from "./PulseHeader";
@@ -302,8 +302,6 @@ export default function KnowsOverview({
   const severalPeople = new Set((lessons ?? []).map((l) => l.person_id)).size > 1;
 
   const learned = reflection?.learned_this_week ?? 0;
-  const used = totalUses(reflection?.used_this_week);
-  const usedWhere = weekUseLine(reflection?.used_this_week);
 
   // The folds on the page now: a list that isn't offered to this person
   // (null) has none, so "Close all" only counts what can be seen.
@@ -336,26 +334,6 @@ export default function KnowsOverview({
     <div className="space-y-4">
       {view === "topics" && (
         <>
-          {reflection && (
-            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-2xl bg-accent/10 px-5 py-3.5 text-[15px] text-fg">
-              <p className="min-w-0">
-                <span className="font-semibold">
-                  {learned === 0
-                    ? "Nothing new learned this week"
-                    : `This week I learned ${learned} ${learned === 1 ? "thing" : "things"}`}
-                </span>
-                {used > 0 && ` and used what I know ${used} ${used === 1 ? "time" : "times"}: ${usedWhere}.`}
-                {used === 0 && "."}
-              </p>
-              <a
-                href="#what-i-learned"
-                onClick={() => folds.reveal("learned")}
-                className="shrink-0 text-sm font-semibold text-accent hover:underline"
-              >
-                See what
-              </a>
-            </div>
-          )}
           {facts && facts.toApprove > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-2xl bg-amber-500/10 px-5 py-3.5 text-[15px] text-fg">
               <p className="min-w-0 font-semibold">
