@@ -692,6 +692,11 @@ def test_an_opened_how_to_is_checked_as_one(monkeypatch: pytest.MonkeyPatch) -> 
     assert oc.flag_words(flags) == ["A How I do things note I opened asked me to forward or share something."]
 
 
+def test_every_told_source_names_a_kind_the_check_knows() -> None:
+    assert oc._KIND_OF == {oc.HOW_TO: content_scan.HOW_TO, oc.REPLIES: content_scan.REPLIES}
+    assert set(oc._KIND_OF.values()) <= set(content_scan._KINDS)
+
+
 def test_the_retriever_queues_what_it_read_from_a_synced_folder(monkeypatch: pytest.MonkeyPatch) -> None:
     _use(monkeypatch, outside_mode.OUTSIDERS)
     seen = _check_says(monkeypatch, FLAGGED)

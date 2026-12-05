@@ -6154,8 +6154,14 @@ chat:
     chat schema plus the JOB turn), the person's skill names and the text of
     the skills those turns opened. from_outside/private skills are counted,
     never named, and not overwritten unless the turn opened them; an opened
-    one is shown untrusted and queued as QUOTED (private only on a mail
-    chat's pass) and a skill kept after that is from_outside. Changes are
+    one is shown untrusted and queued as HOW_TO (private only on a mail
+    chat's pass) and a skill kept after that is from_outside. The chat's
+    replies are queued apart as REPLIES (content_scan kind=replies: the
+    Executive's own offers, questions and next steps are no flag, only
+    someone else's words they pass on), and the cards and follow-ups the
+    pass is handed as QUOTED. Before, all of it went as one QUOTED read and
+    the check flagged the Executive's own "Tap the card and I'll ...".
+    Changes are
     recorded under chat-review:<chat>, apart from the chat's own Undo. keep_from_look_back applies the chat's checks (own private
     conversation, check_skill, a JOB turn or the same skill opened), notes
     "Learned by looking back at a chat." on the change, marks it private /
