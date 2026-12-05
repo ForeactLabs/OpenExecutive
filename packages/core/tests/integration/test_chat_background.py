@@ -156,6 +156,8 @@ def test_a_turn_past_the_running_ones_waits_its_turn(
         more = client.post("/chat/background", json={"message": "One more."})
         assert more.status_code == 202
         waiting = more.json()["session_id"]
+        # The web chat shows "Starts soon", not Open: nothing to open yet.
+        assert more.json()["waits"] is True
         assert [sid for sid, _ in chat_route.queued_turns(None)] == [waiting]
         assert chat_route.queued_turns(None)[0][1] == "One more."
         # The same ask sent again while it waits (a retry, a double tap) is

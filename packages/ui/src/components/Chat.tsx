@@ -768,13 +768,23 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   const [choiceOpen, setChoiceOpen] = useState(false);
   const [alongsideBusy, setAlongsideBusy] = useState(false);
   // The chat just started alongside, for its "Started alongside · Open" line.
-  const [startedAlongside, setStartedAlongside] = useState<{ sessionId: string; text: string } | null>(null);
+  // `waits` (from the server) holds until a newer Working now read than the
+  // one at the start says otherwise.
+  const [startedAlongside, setStartedAlongside] = useState<{
+    sessionId: string;
+    text: string;
+    waits: boolean;
+    seen: ReturnType<typeof useWorkingNow>;
+  } | null>(null);
   const workingNow = useWorkingNow();
+  const workingNowRef = useRef(workingNow);
+  workingNowRef.current = workingNow;
   // A chat started alongside while three already run waits its turn: it has
   // nothing to open until it starts.
   const alongsideWaits = Boolean(
     startedAlongside &&
-      workingNow.chats.some((c) => c.session_id === startedAlongside.sessionId && c.state === "waiting"),
+      ((startedAlongside.waits && workingNow === startedAlongside.seen) ||
+        workingNow.chats.some((c) => c.session_id === startedAlongside.sessionId && c.state === "waiting")),
   );
   // Only while the turn runs and there is something typed to place.
   const showChoice = choiceOpen && isLoading && Boolean(input.trim());
@@ -787,11 +797,13 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     setAlongsideBusy(true);
     setRedoError(null);
     try {
-      const id = await startBackgroundChat(text, undefined, { alongsideOf: sessionId || undefined });
+      const { sessionId: id, waits } = await startBackgroundChat(text, undefined, {
+        alongsideOf: sessionId || undefined,
+      });
       setInput("");
       if (textareaRef.current) textareaRef.current.style.height = "auto";
       setChoiceOpen(false);
-      setStartedAlongside({ sessionId: id, text });
+      setStartedAlongside({ sessionId: id, text, waits, seen: workingNowRef.current });
       nudgeWorkingNow();
     } catch (err) {
       setRedoError(err instanceof Error ? err.message : "Couldn't start that. Try again.");

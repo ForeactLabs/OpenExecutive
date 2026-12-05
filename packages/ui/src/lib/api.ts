@@ -1507,12 +1507,13 @@ export async function searchSessions(query: string, signal?: AbortSignal): Promi
 /** Ask the Executive in a chat answered on the server, to the end, whether or
  * not anyone stays to watch (POST /chat/background). `sessionId` carries on in
  * that chat of the caller's (an answer to what it asked); the chat it runs in
- * comes back. */
+ * comes back, and `waits` when it waits for one of theirs to end (nothing to
+ * open yet). */
 export async function startBackgroundChat(
   message: string,
   sessionId?: string,
   { alongsideOf }: { alongsideOf?: string } = {},
-): Promise<string> {
+): Promise<{ sessionId: string; waits: boolean }> {
   const payload: Record<string, string> = { message };
   if (sessionId) payload.session_id = sessionId;
   else if (alongsideOf) payload.alongside_of = alongsideOf;
@@ -1533,7 +1534,7 @@ export async function startBackgroundChat(
   }
   const body = await res.json();
   if (typeof body?.session_id !== "string") throw new Error("Couldn't start that. Try again.");
-  return body.session_id;
+  return { sessionId: body.session_id, waits: body.waits === true };
 }
 
 /** A chat's messages. Reading them marks the chat read for the caller (the

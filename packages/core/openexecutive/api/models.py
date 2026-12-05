@@ -119,9 +119,11 @@ class BackgroundChatRequest(BaseModel):
 
 class BackgroundChatResponse(BaseModel):
     """Where the background turn's chat will be: open it from the chat list
-    once the turn has answered."""
+    once the turn has answered. ``waits``: it waits for one of the caller's
+    running turns to end, so the chat has nothing to open until it starts."""
 
     session_id: str
+    waits: bool = False
 
 
 class StopChatRequest(BaseModel):

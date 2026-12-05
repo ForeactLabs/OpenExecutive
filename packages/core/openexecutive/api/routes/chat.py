@@ -3040,7 +3040,7 @@ async def chat_background(body: BackgroundChatRequest, request: Request) -> Back
         request, message=body.message, memory_text=body.memory_text, session_id=body.session_id,
         notes_text=_app_seeded(body.memory_text), alongside_of=body.alongside_of,
     )
-    return BackgroundChatResponse(session_id=session_id)
+    return BackgroundChatResponse(session_id=session_id, waits=turn_waiting(session_id))
 
 
 @router.post("/chat/stop")
