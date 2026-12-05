@@ -2643,9 +2643,10 @@ _queued_turns: dict[str, tuple[int | None, str, str]] = {}
 _queued_asks: dict[str, tuple[tuple[str, str, str | None], str]] = {}
 
 
-def _take_background_slot(owner: str) -> bool:
-    """Take one of the caller's running slots, if one is free."""
-    if _background_counts.get(owner, 0) >= _BACKGROUND_TURNS_PER_CALLER:
+def _take_background_slot(owner: str, *, now: bool = False) -> bool:
+    """Take one of the caller's running slots, if one is free, or at once
+    (``now``) for a turn that must not wait."""
+    if not now and _background_counts.get(owner, 0) >= _BACKGROUND_TURNS_PER_CALLER:
         return False
     _background_counts[owner] = _background_counts.get(owner, 0) + 1
     return True
@@ -2790,7 +2791,10 @@ async def start_background_turn(
     # Claim a slot before the first await: the pre-stream work below takes
     # long enough for a burst of requests to all pass a check made earlier.
     # With none free, the turn waits for one (``later``).
-    held = {"slot": _take_background_slot(owner)}
+    # A tap on a card or a Home offer (``on_finished``) runs at once: what
+    # it shows ("working", an approval "running") and its own timer for a
+    # lost run start now, so it must not wait behind other turns.
+    held = {"slot": _take_background_slot(owner, now=on_finished is not None)}
     queued = not held["slot"]
     # The id returned must be the one the turn uses, so it is settled here:
     # the caller's own chat (or one shared with them) as asked, else a fresh

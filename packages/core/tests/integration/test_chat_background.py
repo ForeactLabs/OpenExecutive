@@ -182,6 +182,44 @@ def test_a_turn_past_the_running_ones_waits_its_turn(
         assert chat_route._queued_asks == {}
 
 
+def test_a_tap_on_a_card_runs_at_once_past_the_running_ones(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A card's Approve or a Home offer's Do it (``on_finished``) starts now:
+    its "working" state and lost-run timer start when it is tapped."""
+
+    app = FastAPI()
+    app.include_router(chat_route.router)
+
+    @app.post("/tap")
+    async def _tap(request: Request) -> dict[str, str]:
+        sid = await chat_route.start_background_turn(
+            request, message="Approved: send it", notes_text="", on_finished=lambda _ok: None
+        )
+        return {"session_id": sid}
+
+    with TestClient(app) as client:
+        release = client.portal.call(asyncio.Event)
+        _executive(monkeypatch, release)
+        ids = [
+            client.post("/chat/background", json={"message": f"Go {i}."}).json()["session_id"]
+            for i in range(chat_route._BACKGROUND_TURNS_PER_CALLER)
+        ]
+        tapped = client.post("/tap").json()["session_id"]
+        assert chat_route.queued_turns(None) == []
+        deadline = time.monotonic() + 5
+        while not chat_route.turn_running(tapped) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert chat_route.turn_running(tapped)
+        client.portal.call(release.set)
+        for session_id in [*ids, tapped]:
+            _wait_for_answer(session_id, temp_db)
+        deadline = time.monotonic() + 5
+        while chat_route._background_counts and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert chat_route._background_counts == {}
+
+
 def test_a_burst_runs_the_cap_at_once_and_the_rest_after(
     temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
