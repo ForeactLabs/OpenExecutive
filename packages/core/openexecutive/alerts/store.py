@@ -982,6 +982,7 @@ def has_open_alert(source: str, dedup_key: str, db_path: Path | None = None) -> 
 def open_cards_by_chat(person_id: int, db_path: Path | None = None) -> dict[str, int]:
     """How many open cards each of this person's own web chats left them
     (``origin_session_id``): what their asks there are waiting on them for.
+    Only cards they answer: one routed to someone else waits on that person.
     Read-only, for the Working now list (``GET /sessions/working``)."""
     if not _resolve_db_path(db_path).exists():
         return {}
@@ -989,9 +990,10 @@ def open_cards_by_chat(person_id: int, db_path: Path | None = None) -> dict[str,
         rows = conn.execute(
             "SELECT origin_session_id AS sid, COUNT(*) AS n FROM alerts "
             "WHERE origin_person_id = ? AND origin_session_id != '' "
+            "AND (routed_to_person_id IS NULL OR routed_to_person_id = ?) "
             "AND status IN ('unread', 'read') AND archived_at IS NULL "
             "GROUP BY origin_session_id",
-            (person_id,),
+            (person_id, person_id),
         ).fetchall()
     return {str(r["sid"]): int(r["n"]) for r in rows}
 

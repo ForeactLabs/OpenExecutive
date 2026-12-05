@@ -80,6 +80,31 @@ def test_lists_working_waiting_needs_you_and_done_in_that_order(
     assert chats[2]["cards"] == 1
 
 
+def test_a_card_routed_to_someone_else_is_not_waiting_on_the_asker(db: Path, client: TestClient) -> None:
+    _chat(db, "invoice", "Invoice to Quinton", ME)
+    alerts_store.insert_alert(
+        source="chat", external_id="x2", severity="info", headline="Send the invoice?", body="", db_path=db,
+    )
+    with episodic._get_conn(db) as conn:
+        conn.execute(
+            "UPDATE alerts SET origin_person_id = ?, origin_session_id = 'invoice', routed_to_person_id = ?",
+            (ME, SOMEONE_ELSE),
+        )
+
+    assert client.get("/sessions/working").json()["chats"] == []
+
+
+def test_alongside_background_reads_as_the_persons_own_earlier_words() -> None:
+    from openexecutive.orchestrator.session import _with_background
+
+    history = [{"role": "user", "content": "Book a hotel there too"}]
+    moved = _with_background(history, "x")[0]["content"]
+    alongside = _with_background(history, "x", "the chat this one was started alongside")[0]["content"]
+    assert "not the person" in moved
+    assert "the person's own earlier words" in alongside
+    assert "not the person" not in alongside
+
+
 def test_only_the_callers_own_chats(db: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     _chat(db, "theirs", "Their payroll", SOMEONE_ELSE)
     _chat(db, "slack:dm:1", "A DM", ME)
