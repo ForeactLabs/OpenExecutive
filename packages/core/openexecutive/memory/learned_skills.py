@@ -1029,9 +1029,9 @@ _HEADER = (
 
 def skills_for(person_id: int | None, message: str, *, chat: str = "",
                db_path: Path | None = None) -> list[dict[str, Any]]:
-    """Up to ``MAX_SHOWN`` of their skills: first those kept in this chat
-    (``chat``, whatever the words of this message: "try again" asks for the
-    same job), then those whose name or when-to-use shares words with
+    """Up to ``MAX_SHOWN`` of their skills: first the one this chat kept
+    last (``chat``, whatever the words of this message: "try again" asks for
+    the same job), then those whose name or when-to-use shares words with
     ``message``, best match first."""
     if person_id is None:
         return []
@@ -1039,7 +1039,8 @@ def skills_for(person_id: int | None, message: str, *, chat: str = "",
 
     skills = list_skills(person_id, db_path=db_path)
     kept_here = chat_skill_ids(person_id, chat, db_path=db_path)
-    here = sorted((s for s in skills if s["id"] in kept_here), key=lambda s: kept_here.index(s["id"]))[:MAX_SHOWN]
+    # The one this chat kept last: the other places stay for word matches.
+    here = sorted((s for s in skills if s["id"] in kept_here), key=lambda s: kept_here.index(s["id"]))[:1]
     asked = _stems(message or "")
     if not asked:
         return here

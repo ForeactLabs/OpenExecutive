@@ -433,6 +433,11 @@ def test_a_skill_kept_in_this_chat_is_offered_whatever_the_words(own_turn: None)
     block = ls.build_skills_block(1, "Try this again. There are 6 of us.", session=_session())
     assert f"(id {sid})" in block
     assert ls.build_skills_block(1, "Try this again.", session=_session(session_id="s2")) == ""
+    # Only the one it kept last takes a place; the rest go to word matches.
+    _keep_in_chat(name="Weekly broker report", when_to_use="When asked for the broker numbers")
+    _save()  # "Pay the power bill", kept elsewhere
+    names = [s["name"] for s in ls.skills_for(1, "pay the power bill", chat="s1")]
+    assert names == ["Weekly broker report", "Pay the power bill"]
 
 
 def test_a_turn_that_did_too_little_keeps_nothing(own_turn: None) -> None:
