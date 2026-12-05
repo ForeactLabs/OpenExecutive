@@ -230,8 +230,11 @@ def save_update(
                 changed = changed or bool(cur.rowcount)
             for section, cap in (("known", MAX_KNOWN), ("done", MAX_DONE)):
                 conn.execute(
-                    f"DELETE FROM {LINES} WHERE page_id = ? AND section = ? AND id NOT IN ("  # noqa: S608
-                    f"SELECT id FROM {LINES} WHERE page_id = ? AND section = ? ORDER BY at DESC, id DESC LIMIT ?)",
+                    # Lines the person wrote are theirs to remove, so the cap
+                    # trims only the Executive's own.
+                    f"DELETE FROM {LINES} WHERE page_id = ? AND section = ? AND by != 'person' AND id NOT IN ("  # noqa: S608
+                    f"SELECT id FROM {LINES} WHERE page_id = ? AND section = ? AND by != 'person' "
+                    "ORDER BY at DESC, id DESC LIMIT ?)",
                     (page_id, section, page_id, section, cap),
                 )
             if changed:

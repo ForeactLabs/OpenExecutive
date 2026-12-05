@@ -489,3 +489,16 @@ def test_outside_text_never_takes_a_line_off_and_their_own_lines_stay(db: Any) -
     assert topics.edit_line(line["id"], person_id=1, text="Home: 12 Oak Lane")
     topics.save_update(1, title="You", kind="you", drop_known=["Home: 12 Oak Lane"])
     assert [x["text"] for x in topics.get_page(pid, person_id=1)["known"]] == ["Home: 12 Oak Lane"]
+
+
+def test_the_cap_never_trims_a_line_the_person_wrote(db: Any) -> None:
+    pid = topics.save_update(1, title="Cabin trip", kind="errand", known=[
+        {"text": "Budget: $300", "source": topic_pass.SAID, "at": "2020-01-01", "from_outside": False}])
+    assert pid is not None
+    [line] = topics.get_page(pid, person_id=1)["known"]
+    assert topics.edit_line(line["id"], person_id=1, text="Budget: $350")
+    topics.save_update(1, title="Cabin trip", kind="errand", known=[
+        {"text": f"Detail {i}", "source": topic_pass.WORKED_OUT, "at": f"2026-12-{i % 28 + 1:02d}",
+         "from_outside": False} for i in range(topics.MAX_KNOWN + 5)])
+    known = [x["text"] for x in topics.get_page(pid, person_id=1)["known"]]
+    assert "Budget: $350" in known
