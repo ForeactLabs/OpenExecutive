@@ -1809,7 +1809,8 @@ test("a custom slider is moved the right way until it reads the value", () => {
   assert.equal(OE.stepToward({ number: "100", text: "Wed, Dec 9, 7:00 PM" }, "Dec 9 7:00 PM"), 0);
   assert.equal(OE.stepToward({ number: "100", text: "Wed, Dec 9, 5:00 PM" }, "Dec 8, 9:00 PM"), -1);
   assert.equal(OE.stepToward({ number: "100", text: "Wed, Dec 9, 5:00 PM" }, "December 10"), 1);
-  assert.equal(OE.stepToward({ number: "100", text: "Wed, Dec 9, 5:00 PM" }, "December 9"), null);
+  assert.equal(OE.stepToward({ number: "100", text: "Wed, Dec 9, 5:00 PM" }, "December 9"), 0);
+  assert.equal(OE.stepToward({ number: null, text: "Wed, Dec 9" }, "December 9, 7:00 PM"), null);
 });
 
 test("a plain field's value is checked against its min and max", () => {

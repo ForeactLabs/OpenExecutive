@@ -617,8 +617,9 @@
       if (textTime != null || wantedTime != null) {
         const byDay = stepToward({ number: null, text: textDay.trim() }, wantedDay.trim());
         if (byDay !== 0) return byDay;
-        // Same day: the times decide, and both must have one.
-        return textTime == null || wantedTime == null ? null : Math.sign(wantedTime - textTime);
+        // Same day: the times decide; a date asked without a time is already there.
+        if (wantedTime == null) return 0;
+        return textTime == null ? null : Math.sign(wantedTime - textTime);
       }
       const hasYear = (t) => /\b\d{4}\b/.test(t);
       const day = (p, y) => Date.UTC(y, p[1] - 1, p[2]);
