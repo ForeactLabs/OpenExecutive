@@ -327,6 +327,8 @@ def test_a_line_typed_on_a_card_waits_its_turn_past_the_running_ones(
         assert chat_route.turn_waiting(said) and not chat_route.turn_running(said)
         a_while_ago = (datetime.now(UTC) - timedelta(seconds=card_talk.TALK_ORPHAN_S + 5)).isoformat()
         assert not card_talk._stale(a_while_ago, said)
+        long_ago = (datetime.now(UTC) - timedelta(seconds=card_talk.TALK_STALE_S + 5)).isoformat()
+        assert not card_talk._stale(long_ago, said)
         client.portal.call(release.set)
         for session_id in [*ids, said]:
             _wait_for_answer(session_id, temp_db)
