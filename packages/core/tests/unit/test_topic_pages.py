@@ -633,3 +633,10 @@ def test_private_pages_never_crowd_out_a_shared_one(db: Any) -> None:
         topics.save_update(1, title=title, kind="errand", stands="x", private=True)
     shared = topics.save_update(1, title="Move", kind="project", stands="Planning")
     assert shared in {p["id"] for p in topics.pages_for(1, "move")}
+
+
+def test_rewriting_where_it_stands_takes_off_the_mail_mark(db: Any) -> None:
+    pid = topics.save_update(1, title="You", kind="you", stands="Lease signed, movers on the 14th", private=True)
+    assert pid is not None and topics.get_page(pid, person_id=1)["private"] is True
+    assert topics.edit_page(pid, person_id=1, stands="Waiting on the landlord")
+    assert topics.get_page(pid, person_id=1)["private"] is False

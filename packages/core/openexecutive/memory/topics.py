@@ -423,8 +423,9 @@ def edit_page(page_id: int, *, person_id: int, title: str | None = None, stands:
         conn.execute(
             f"UPDATE {PAGES} SET title = ?, title_key = ?, stands = ?, stands_outside = ?, title_outside = ?, "  # noqa: S608
             "stands_session = CASE WHEN ? THEN '' ELSE stands_session END, "
+            "stands_private = CASE WHEN ? THEN 0 ELSE stands_private END, "
             "updated_at = ? WHERE id = ?",
-            (new_title, title_key(new_title), new_stands, outside, title_outside, stands_changed,
+            (new_title, title_key(new_title), new_stands, outside, title_outside, stands_changed, stands_changed,
              _now().isoformat(), page_id),
         )
         conn.commit()
