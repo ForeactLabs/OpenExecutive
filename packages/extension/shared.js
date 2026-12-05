@@ -536,7 +536,10 @@
       const mins = minutesOfDay(w);
       const lo = min == null || min === "" ? null : Number(min);
       const hi = max == null || max === "" ? null : Number(max);
-      if (mins != null && lo != null && hi != null && lo >= 0 && hi <= 24 && hi > lo) return String(mins / 60);
+      if (mins != null && lo != null && hi != null && lo >= 0 && hi <= 24 && hi > lo) {
+        // Midnight on a slider that runs to 24 is its top end, not its start.
+        return String(mins === 0 && hi === 24 ? 24 : mins / 60);
+      }
       return null;
     }
     if (type === "time") {
@@ -583,10 +586,16 @@
     const bare = /^-?\d+(\.\d+)?$/.test(w) ? Number(w) : null;
     // What it shows comes first: its number may be in another unit (minutes
     // behind a "5:00 PM").
-    const tm = minutesOfDay(text);
+    let tm = minutesOfDay(text);
     if (tm != null) {
-      const wm = minutesOfDay(w) ?? (bare != null && bare >= 0 && bare <= 24 ? Math.round(bare * 60) : null);
-      return wm == null ? null : Math.sign(wm - tm);
+      let wm = minutesOfDay(w) ?? (bare != null && bare >= 0 && bare <= 24 ? Math.round(bare * 60) : null);
+      if (wm == null) return null;
+      // Midnight past an evening is the day's end: a slider reading "12:00 AM"
+      // with a number above its start, or midnight asked of one in the evening.
+      const nn0 = now.number == null || now.number === "" ? null : Number(now.number);
+      if (tm === 0 && nn0 != null && nn0 > 0) tm = 24 * 60;
+      if (wm === 0 && tm >= 12 * 60) wm = 24 * 60;
+      return Math.sign(wm - tm);
     }
     // A date with a time of day ("Wed, Dec 9, 5:00 PM"): the time apart.
     const TIME_IN = /\b(\d{1,2}(?::\d{2})\s*(?:am|pm|a\.m\.|p\.m\.)?|\d{1,2}\s*(?:am|pm|a\.m\.|p\.m\.))(?=\W*$|\s)/i;

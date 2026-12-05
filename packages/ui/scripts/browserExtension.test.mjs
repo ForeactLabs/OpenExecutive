@@ -1738,6 +1738,10 @@ test("a time, a date or a number is turned into what a plain field takes", () =>
   assert.equal(OE.fieldValue("range", "5:00 PM", { min: "6", max: "24" }), "17");
   assert.equal(OE.fieldValue("range", "5:30 PM", { min: "6", max: "24" }), "17.5");
   assert.equal(OE.fieldValue("range", "17", { min: "6", max: "24" }), "17");
+  // Midnight on a slider that runs to 24 is its top end.
+  assert.equal(OE.fieldValue("range", "midnight", { min: "6", max: "24" }), "24");
+  assert.equal(OE.fieldValue("range", "12:00 AM", { min: "6", max: "24" }), "24");
+  assert.equal(OE.fieldValue("range", "midnight", { min: "0", max: "23" }), "0");
   // Not a day's hours: a time means nothing to it.
   assert.equal(OE.fieldValue("range", "5:00 PM", { min: "0", max: "100" }), null);
   assert.equal(OE.fieldValue("number", "six", {}), null);
@@ -1785,6 +1789,11 @@ test("a custom slider is moved the right way until it reads the value", () => {
   // Across a new year, "December 30" is the one just before Jan 2, 2027.
   assert.equal(OE.stepToward({ number: null, text: "Jan 2, 2027" }, "December 30"), -1);
   assert.equal(OE.stepToward({ number: null, text: "December 30" }, "Jan 2, 2027"), 1);
+  // Midnight past an evening is the day's end, not its start.
+  assert.equal(OE.stepToward({ number: "1380", text: "11:00 PM" }, "midnight"), 1);
+  assert.equal(OE.stepToward({ number: "1440", text: "12:00 AM" }, "11:00 PM"), -1);
+  assert.equal(OE.stepToward({ number: "1440", text: "12:00 AM" }, "midnight"), 0);
+  assert.equal(OE.stepToward({ number: "0", text: "12:00 AM" }, "6:00 AM"), 1);
   // A word that only starts like a month isn't one.
   assert.equal(OE.stepToward({ number: "1", text: "1 - Novice" }, "3"), 1);
   assert.equal(OE.stepToward({ number: "2", text: "Decaf 2" }, "3"), 1);
