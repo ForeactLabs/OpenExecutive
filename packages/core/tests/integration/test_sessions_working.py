@@ -94,6 +94,26 @@ def test_a_card_routed_to_someone_else_is_not_waiting_on_the_asker(db: Path, cli
     assert client.get("/sessions/working").json()["chats"] == []
 
 
+def test_a_card_put_off_till_later_is_not_waiting_on_them_now(db: Path, client: TestClient) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    _chat(db, "invoice", "Invoice to Quinton", ME)
+    alerts_store.insert_alert(
+        source="chat", external_id="x3", severity="info", headline="Send the invoice?", body="", db_path=db,
+    )
+    later = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+    with episodic._get_conn(db) as conn:
+        conn.execute(
+            "UPDATE alerts SET origin_person_id = ?, origin_session_id = 'invoice', snoozed_until = ?",
+            (ME, later),
+        )
+    assert client.get("/sessions/working").json()["chats"] == []
+    earlier = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+    with episodic._get_conn(db) as conn:
+        conn.execute("UPDATE alerts SET snoozed_until = ?", (earlier,))
+    assert [c["state"] for c in client.get("/sessions/working").json()["chats"]] == ["needs_you"]
+
+
 def test_alongside_background_reads_as_the_persons_own_earlier_words() -> None:
     from openexecutive.orchestrator.session import _with_background
 

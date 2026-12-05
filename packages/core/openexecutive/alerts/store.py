@@ -992,8 +992,10 @@ def open_cards_by_chat(person_id: int, db_path: Path | None = None) -> dict[str,
             "WHERE origin_person_id = ? AND origin_session_id != '' "
             "AND (routed_to_person_id IS NULL OR routed_to_person_id = ?) "
             "AND status IN ('unread', 'read') AND archived_at IS NULL "
+            # One they put off till later isn't waiting on them now.
+            "AND (snoozed_until IS NULL OR snoozed_until = '' OR snoozed_until <= ?) "
             "GROUP BY origin_session_id",
-            (person_id, person_id),
+            (person_id, person_id, datetime.now(UTC).isoformat()),
         ).fetchall()
     return {str(r["sid"]): int(r["n"]) for r in rows}
 
