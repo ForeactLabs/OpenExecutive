@@ -947,7 +947,7 @@ routing:
     raising is presented as an option only if the founder wants it.
 
     Where the stage comes from: route_parallel takes `company_stage` per turn,
-    like episodic_context. Executive._stream_agent_loop passes the stage of
+    as other per-turn context. Executive._stream_agent_loop passes the stage of
     the session's company_profile — the profile the Executive's own system
     block renders, and the one the eval runner injects per scenario — or None
     when the session has no profile, in which case the router reads it once
@@ -2615,7 +2615,7 @@ memory:
     - "facts — standing facts and corrections the principal asked to keep, with provenance (memory/facts.py; see `standing_facts` below)."
     - "app_migrations — one-shot data migrations (name PK, applied_at). Schema DDL stays idempotent and is NOT recorded here; only sweeps that must run exactly once per DB insert a row. First user is `cancel_orphaned_talent_reminders` (2026-09), deletable in the release after next."
   formatter: none for initiatives any more (no <past_decisions> block); decisions reach prompts as standing facts marked (decided), ongoing work as topic pages.
-  initiative_privacy: An initiative that came up in one person's own chat (fact_tools.private_owner at extraction time) is theirs alone (initiatives.private_to_person_id) until they share it (episodic.share_initiative; shared_by_person_id lets them take it back). Readers take a reader and return the team's rows plus that person's own; with none, the team's only. format_for_prompt renders the team's; the Executive adds the speaker's own (format_own_for_prompt) only in their own conversation.
+  initiative_privacy: Older initiative rows keep their privacy (initiatives.private_to_person_id; shared with episodic.share_initiative, shared_by_person_id lets them take it back). Readers take a reader and return the team's rows plus that person's own; with none, the team's only. Nothing writes new rows from chat and no prompt reads them.
   drive_reads: |
     memory.drive_reads keeps what a conversation has seen of Google Drive,
     which is otherwise reached only as live Google Workspace calls inside a
@@ -2760,7 +2760,7 @@ memory:
     up; the bar is higher than the removed move offer, which misread one turn.
   session_scoping: |
     Retired. Decisions are standing facts read by everyone's turns, so
-    format_for_prompt ignores session_id and renders active initiatives only.
+    nothing renders a per-session decisions block any more.
   peer_memory_link: |
     External peer-keyed memory layer running alongside the builtin
     episodic store (does not replace it). The full architecture lives
@@ -3873,7 +3873,7 @@ attunement:
     duplicating it; works with HONCHO_ENABLED=false (the default).
   why: |
     Commitments used to be captured only from the principal's words
-    (`episodic.should_extract` requires is_principal) because stored messages
+    because stored messages
     didn't record who said them, and nothing in production set
     `scheduled_actions.awaiting_response_since`, so the nudge engine's
     commitment source never fired on a real install.
@@ -3939,8 +3939,7 @@ attunement:
     module: openexecutive.attunement.open_loops
     pass: |
       `schedule_open_loop_pass` after every turn with a resolved rostered,
-      non-archived speaker (both Executive paths, beside
-      schedule_extraction). Keyword prefilter → atomic daily budget
+      non-archived speaker (both Executive paths, after the reply). Keyword prefilter → atomic daily budget
       (`attunement_usage`, ATTUNEMENT_MAX_CALLS_PER_DAY=200) → one forced
       `record_open_loops` tool call (routing model). Opens: commitment by the
       speaker (owner=speaker); ask of a named rostered person; principal-
@@ -9325,8 +9324,7 @@ integrations:
         user turn before history that opens with an assistant message
         instead of dropping it (web chats still drop it).
       • What spans the stream compares base ids: inbound_resolver
-        (an approval asked before a cut is answered after it) and the
-        session-scoped decisions/advice in format_for_prompt.
+        (an approval asked before a cut is answered after it).
       • Boot (and a client-slot restore) runs split_existing_streams
         once per DB (app_migrations): old history is cut by the same
         rule, each part titled from its first message, a read-mail lock
@@ -9749,8 +9747,7 @@ integrations:
     replayed via ``session_store.load_messages`` and persisted after the
     reply lands (persist failures are logged, never surfaced); a mention
     that roots a thread double-writes into that thread's session so its
-    first continuation is not cold. ``format_for_prompt`` is
-    session-scoped. A per-session ``asyncio.Lock`` serializes turns in one
+    first continuation is not cold. A per-session ``asyncio.Lock`` serializes turns in one
     conversation — ``_MAX_CONCURRENT_HANDLERS`` caps workspace-wide
     fan-out and does nothing about interleaving. The same id is the audit
     grouping key.
