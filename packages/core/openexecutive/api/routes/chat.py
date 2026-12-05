@@ -1573,13 +1573,19 @@ async def _run_chat_turn(
         except Exception:
             logger.exception("chat.host_lines_unreadable session_id=%s", session.session_id)
             session.from_host = True
-    line_surface = "host" if host_call else None
+    # Who wrote the person's line: a host origin's page ("host"), the app on
+    # their behalf, a button or a card hand-off whose text may quote mail
+    # ("app": a turn given ``notes_text``), or the person (None). Only None
+    # rows read as their own words (style, notes, a chat started alongside).
+    line_surface = "host" if host_call else "app" if notes_text is not None else None
     is_first_turn = len(session.conversation_history) == 0
     # A new turn starts with no step of its own yet, not the last turn's.
     _turn_doing.pop(session.session_id, None)
-    if not session.from_host:
-        # Read by a chat started alongside this one while it works.
-        _turn_asks[session.session_id] = (caller_person_id, message)
+    # Read by a chat started alongside this one while it works: only the
+    # person's own words, never a button's or a card's text.
+    own_words = notes_text if notes_text is not None else message
+    if not session.from_host and own_words.strip():
+        _turn_asks[session.session_id] = (caller_person_id, own_words)
 
     # A chat its owner shared (``chat_people``): everyone in it reads every
     # turn, so it is no private conversation (``Session.shared_chat``), the
