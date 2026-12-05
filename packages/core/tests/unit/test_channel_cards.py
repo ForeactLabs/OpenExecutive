@@ -677,6 +677,10 @@ def test_the_executives_training_card_says_its_yes_allows_the_kind(
     text = channel_cards.card_text(card)
     assert text is not None
     assert text.endswith("Approving lets me do this on my own from now on: Send messages and emails.")
-    # With the allowed list full, a yes does it once and says nothing more.
+    shown = channel_cards.version(card, text)
+    # With the allowed list full, a yes does it once and says nothing more,
+    # and the posted card keeps its version: another card's tap filling the
+    # list doesn't make this one "changed meanwhile".
     monkeypatch.setattr(ttl, "room_for", lambda key: False)
     assert "on my own from now on" not in (channel_cards.card_text(card) or "")
+    assert channel_cards.shows(get_decision_instance(card), shown)

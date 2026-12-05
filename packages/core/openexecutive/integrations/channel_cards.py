@@ -179,7 +179,7 @@ def version(decision_id: int, text: str, instance: Any = None) -> str:
     except ValueError:
         payload = {}
     whole = {k: payload.get(k) for k in _SHOWN_IN_PART} if isinstance(payload, dict) else {}
-    step = _without_quote(text)
+    step = _without_learns(_without_quote(text))
     return hashlib.sha256(json.dumps([step, whole], sort_keys=True, default=str).encode()).hexdigest()[:8]
 
 
@@ -200,6 +200,16 @@ def _without_quote(text: str) -> str:
                 end += 1
             return "\n".join(lines[: i + 1] + lines[end:])
     return text
+
+
+def _without_learns(text: str) -> str:
+    """A card without its "Approving lets me…" line (``_learns_line``): it
+    follows the allowed list's room, which other cards' taps change, so it
+    isn't part of what the step is and a posted card keeps its version."""
+    lines = text.split("\n")
+    if lines and lines[-1].startswith(LEARNS):
+        lines = lines[:-2] if len(lines) > 1 and lines[-2] == "" else lines[:-1]
+    return "\n".join(lines)
 
 
 def shows(instance: Any, shown: str) -> bool:
@@ -399,9 +409,13 @@ def _learns_line(instance: Any, payload: dict[str, Any]) -> str | None:
             return None
         if not take_the_lead.room_for(str(grant.get("key"))):
             return None
-        return f"Approving lets me do this on my own from now on: {str(grant.get('label') or 'this')[:200]}."
+        return f"{LEARNS} {str(grant.get('label') or 'this')[:200]}."
     except Exception:
         return None
+
+
+# How an Executive In training card's last line opens (``_learns_line``).
+LEARNS = "Approving lets me do this on my own from now on:"
 
 
 # A button's label is cut to this (Slack's limit for a button's text).
