@@ -972,8 +972,8 @@ async def handle_schedule_followup(tool_input: dict[str, Any]) -> str:
             # A chat shared with teammates (or someone else's) would show
             # them a follow-up meant for the asker alone.
             return json.dumps({"error": (
-                "this chat isn't theirs alone (others read it), so channel 'chat' "
-                "would show it to them too; use their email or chat app"
+                "this chat isn't theirs alone here (others read it, or it is read in a "
+                "chat app), so channel 'chat' won't reach just them; use their email or chat app"
             )})
         channel_ref = str(chat_id)
 

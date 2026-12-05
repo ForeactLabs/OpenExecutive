@@ -2993,13 +2993,18 @@ def _sent(channel: str, to: str | None) -> PrincipalDelivery:
 
 
 def own_private_chat(person: Person, session_id: str, db_path: Any = None) -> bool:
-    """True when ``session_id`` is ``person``'s own app chat and nobody else
-    reads it (no teammate it is shared with). Only then may a follow-up or a
+    """True when ``session_id`` is ``person``'s own app chat, read here (not
+    a chat app's conversation), and nobody else reads it (no teammate it is
+    shared with). Only then may a follow-up or a
     reminder meant for them alone be posted there; otherwise it goes to them
     on their usual channel, so it stays private."""
     from openexecutive.memory.episodic import _resolve_db_path
-    from openexecutive.memory.session_store import get_session_owner, shared_with
+    from openexecutive.memory.session_store import _read_in_chat_app, get_session_owner, shared_with
 
+    if _read_in_chat_app(session_id):
+        # A chat app's conversation carried on here is read in that app: a
+        # line saved to it would reach no one.
+        return False
     path = db_path if db_path is not None else _resolve_db_path(None)
     exists, owner = get_session_owner(session_id, path)
     if not exists or not (owner == person.id or (owner is None and person.is_principal)):

@@ -396,3 +396,17 @@ def test_the_owners_chat_follow_up_sent_to_them_anyway_is_posted_once(db: Path, 
 
     _fire(action_id, chat)
     assert [m["content"] for m in load_messages("web-chat-7", db_path=db)] == ["Dana hasn't replied yet."]
+
+
+@pytest.mark.parametrize("chat_id", ["telegram:42", "slack:dm:U1"])
+def test_a_chat_apps_conversation_carried_on_here_is_never_the_address(
+    db: Path, roster: SimpleNamespace, chat_id: str
+) -> None:
+    create_session(chat_id, "t", _iso(-timedelta(hours=1)), caller_person_id=roster.emerson.id, db_path=db)
+    session = Session(session_id=chat_id, from_web_chat=True, caller_person_id=roster.emerson.id)
+    assert "isn't theirs alone" in _schedule(session)["error"]
+    deliver = AsyncMock(return_value=SimpleNamespace(ok=True, detail="", channel="email"))
+    with patch.object(runner, "deliver_to_person", new=deliver):
+        asyncio.run(runner.post_in_chat(roster.emerson, chat_id, "Pat wrote back."))
+    deliver.assert_called_once()
+    assert load_messages(chat_id, db_path=db) == []
