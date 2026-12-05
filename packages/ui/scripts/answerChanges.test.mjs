@@ -49,3 +49,23 @@ test("a long run of blank space is fast", () => {
   changesMarkdown("First." + " ".repeat(100_000), "Second." + "\n".repeat(100_000) + "x");
   assert.ok(Date.now() - start < 1000);
 });
+
+test("a change inside bold is marked inside it, the bold left whole", () => {
+  assert.equal(
+    changesMarkdown(
+      "The **total is $13,800** with the discount and more words here.",
+      "The **total is $14,200** with the discount and more words here.",
+    ),
+    `The **total is ~~$13,800~~ ${added("$14,200")}** with the discount and more words here.`,
+  );
+});
+
+test("a changed code word is crossed out and added whole", () => {
+  const out = changesMarkdown("Run `old` now, then wait a bit more.", "Run `new` now, then wait a bit more.");
+  assert.equal(out, `Run ~~\`old\`~~ ${added("`new`")} now, then wait a bit more.`);
+});
+
+test("a word only made bold is shown bold, with no marks", () => {
+  const out = changesMarkdown("Pay the total of the invoice by Friday please.", "Pay the **total** of the invoice by Friday please.");
+  assert.equal(out, "Pay the **total** of the invoice by Friday please.");
+});

@@ -35,6 +35,10 @@ interface Op extends Word {
   kind: Kind;
 }
 
+// Bold and italic marks at a word's edges: their own words, so a changed
+// word inside **bold** is marked inside it and the bold stays whole.
+const EDGES = /^([*_]*)([\s\S]*?)([*_]*)$/;
+
 function words(text: string): Word[] {
   // Each word, with the space since the last one: one pass, no backtracking.
   const out: Word[] = [];
@@ -42,8 +46,15 @@ function words(text: string): Word[] {
   let last = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
-    out.push({ space: text.slice(last, m.index), word: m[0] });
+    let space = text.slice(last, m.index);
     last = m.index + m[0].length;
+    const edges = EDGES.exec(m[0]);
+    const parts = edges && edges[2] ? [edges[1] ?? "", edges[2], edges[3] ?? ""] : [m[0]];
+    for (const part of parts) {
+      if (!part) continue;
+      out.push({ space, word: part });
+      space = "";
+    }
   }
   return out;
 }
@@ -97,13 +108,22 @@ function mark(kind: "del" | "ins", text: string, lineStart: boolean): string {
       body = body.slice(lead.length);
     }
   }
-  if (!body) return lead;
+  // Bold and italic marks at the run's edges stay outside it too.
+  const edges = EDGES.exec(body);
+  const open = edges?.[1] ?? "";
+  const close = edges?.[3] ?? "";
+  body = edges?.[2] ?? body;
+  if (!body) return lead + open + close;
+  return lead + open + markBody(kind, body) + close;
+}
+
+function markBody(kind: "del" | "ins", body: string): string {
   if (kind === "del") {
     // Text already holding ~~ can't be crossed out again: left as it is.
-    return body.includes("~~") ? lead + body : `${lead}~~${body}~~`;
+    return body.includes("~~") ? body : `~~${body}~~`;
   }
-  // A run with its own link or code can't sit inside a link: left plain.
-  return /[[\]`]/.test(body) ? lead + body : `${lead}[${body}](${ADDED_HREF})`;
+  // A run with its own link can't sit inside a link: left plain.
+  return /[[\]]/.test(body) ? body : `[${body}](${ADDED_HREF})`;
 }
 
 /** The whole first answer, crossed out line by line. */
@@ -141,7 +161,9 @@ export function changesMarkdown(before: string, after: string): string {
     for (let next = ops[end]; next && next.kind === op.kind && !next.space.includes("\n"); next = ops[++end]) {
       run += next.space + next.word;
     }
-    out += op.space + mark(op.kind, run, lineStart);
+    // Taken-out words and the ones put in their place, apart.
+    const gap = op.kind === "ins" && !op.space && ops[k - 1]?.kind === "del" ? " " : op.space;
+    out += gap + mark(op.kind, run, lineStart);
     k = end;
   }
   // Blank space after the last word, as the new answer has it.
