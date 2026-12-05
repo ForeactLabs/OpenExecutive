@@ -53,6 +53,17 @@ _SMALL_WORDS = frozenset({
     "our", "your", "you", "has", "have", "had", "was", "were", "are", "is", "be", "been", "will", "would",
     "on", "at", "in", "to", "of", "by", "about", "into", "over", "per", "via", "not", "but", "or",
 })
+# Words a label may use without being in the quote: they name what a line
+# is about ("Home: 12 Oak Lane"), never who to send to or what to do.
+_PLAIN_LABELS = frozenset({
+    "home", "address", "work", "office", "phone", "mobile", "cell", "email", "birthday", "anniversary",
+    "daughter", "son", "kids", "children", "child", "wife", "husband", "partner", "spouse", "mother",
+    "father", "mom", "dad", "brother", "sister", "family", "pet", "dog", "cat", "car", "school", "job",
+    "title", "role", "company", "employer", "budget", "deadline", "timezone", "time", "zone", "allergy",
+    "allergies", "diet", "favorite", "favourite", "nickname", "name", "city", "hometown", "doctor",
+    "dentist", "gym", "team", "manager", "boss", "assistant", "date", "dates", "price", "cost", "status",
+    "plan", "where", "when", "who", "what", "next", "step", "goal", "size", "number", "account",
+})
 SAID = "You said it in a chat"
 WORKED_OUT = "Worked out in a chat"
 FROM_STEP = "Found in a chat"
@@ -170,17 +181,23 @@ def _did_something(row: sqlite3.Row) -> bool:
 def _carries(text: str, quote: str) -> bool:
     """Whether ``quote`` (normalised) is long enough and holds the line's
     numbers and names, so it backs ``text`` rather than just appearing in the
-    message. A label before a colon ("Home:") isn't checked; every other
-    word is."""
+    message. Every word is checked, except plain words in a label before a
+    colon ("Home:", "Daughter's school:"), which name what the line is."""
     if len(quote.split()) < _QUOTE_MIN_WORDS or not _numbers(text) <= _numbers(quote):
         return False
     # Every word of the line that says something (past its label) is in the
     # quote, give or take an ending ("moving" for "moved"), so a short "yes
     # go ahead" never backs a line it doesn't say.
-    body = re.sub(r"^\s*[^:]{1,30}:", "", text, count=1)
-    words = [w.casefold() for w in re.findall(r"[^\W\d_][\w'-]*", body)]
-    have = {w[:4] for w in re.findall(r"[^\W\d_][\w'-]*", quote)}
-    return all(w[:4] in have for w in words if len(w) > 2 and w not in _SMALL_WORDS)
+    label_m = re.match(r"^\s*([^:]{1,30}):", text)
+    label, body = (label_m.group(1), text[label_m.end():]) if label_m else ("", text)
+    have = {w[:4] for w in re.findall(r"[^\W\d_][\w'-]*", quote.casefold())}
+
+    def held(part: str, plain: frozenset[str]) -> bool:
+        words = [w.casefold() for w in re.findall(r"[^\W\d_][\w'-]*", part)]
+        return all(w[:4] in have or w.removesuffix("'s") in plain
+                   for w in words if len(w) > 2 and w not in _SMALL_WORDS)
+
+    return held(label, _PLAIN_LABELS) and held(body, frozenset())
 
 
 def _numbers_hold(text: str, source: str) -> bool:
