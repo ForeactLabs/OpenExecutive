@@ -374,6 +374,35 @@ def test_two_turns_keeping_the_same_skill_at_once_add_it_once() -> None:
     assert len(set(ids)) == 1 and len(ls.list_skills(1)) == 1
 
 
+def _keep_in_chat(chat: str = "s1", **kw: Any) -> list[int]:
+    calls = [("browser_open", "page"), ("browser_click", "paid"), _noted(**kw)]
+    return ls.keep_turn_skills(calls, session=_session(session_id=chat), person_id=1, private=False)
+
+
+def test_the_same_job_kept_again_in_the_chat_under_new_words_updates_its_skill(own_turn: None) -> None:
+    [sid] = _keep_in_chat()
+    again = _keep_in_chat(name="Settle the electricity bill", when_to_use="When asked to pay the power company")
+    assert again == [sid] and len(ls.list_skills(1)) == 1
+    skill = ls.get_skill(sid, person_id=1)
+    assert skill is not None and skill["name"] == "Settle the electricity bill"
+    assert ls.changes_for(sid, person_id=1)[0]["made"] is False  # an update, which undo takes back
+    # Another job in the same chat, or the same job in another chat: added.
+    other = _keep_in_chat(name="Weekly broker report", when_to_use="When asked for the broker numbers")
+    elsewhere = _keep_in_chat(chat="s2", name="Pay the electric bill", when_to_use="When asked to pay the power bill")
+    assert other != [sid] and elsewhere != [sid] and len(ls.list_skills(1)) == 3
+    # Two skills kept in the chat: which one it was is unclear, so added.
+    third = _keep_in_chat(name="Power company payment", when_to_use="When the power bill is due")
+    assert third not in ([sid], other) and len(ls.list_skills(1)) == 4
+
+
+def test_a_skill_kept_in_this_chat_is_offered_whatever_the_words(own_turn: None) -> None:
+    [sid] = _keep_in_chat(name="Check Epcot dinner availability on Disney's site",
+                          when_to_use="When asked for Epcot dinner options")
+    block = ls.build_skills_block(1, "Try this again. There are 6 of us.", session=_session())
+    assert f"(id {sid})" in block
+    assert ls.build_skills_block(1, "Try this again.", session=_session(session_id="s2")) == ""
+
+
 def test_a_turn_that_did_too_little_keeps_nothing(own_turn: None) -> None:
     assert ls.keep_turn_skills([("browser_open", "page"), _noted()], session=_session(), person_id=1,
                                private=False) == []
