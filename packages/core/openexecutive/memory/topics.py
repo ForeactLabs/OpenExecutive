@@ -91,7 +91,17 @@ def _connect(db_path: Path | None) -> sqlite3.Connection:
     made = conn.execute(f"SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '{LINES}'").fetchone()
     if made is None:
         _make_tables(conn)
+    else:
+        _add_finished_column(conn)
     return conn
+
+
+def _add_finished_column(conn: sqlite3.Connection) -> None:
+    """Pages made before a project could be marked finished get the column."""
+    cols = {str(r[1]) for r in conn.execute(f"PRAGMA table_info({PAGES})")}
+    if "finished_at" not in cols:
+        conn.execute(f"ALTER TABLE {PAGES} ADD COLUMN finished_at TEXT NOT NULL DEFAULT ''")
+        conn.commit()
 
 
 def _make_tables(conn: sqlite3.Connection) -> None:
@@ -110,6 +120,8 @@ def _make_tables(conn: sqlite3.Connection) -> None:
         "  title_outside INTEGER NOT NULL DEFAULT 0,"
         "  private INTEGER NOT NULL DEFAULT 0,"
         "  private_session TEXT NOT NULL DEFAULT '',"
+        # When a project was finished, dropped or shelved; '' while in play.
+        "  finished_at TEXT NOT NULL DEFAULT '',"
         "  created_at TEXT NOT NULL,"
         "  updated_at TEXT NOT NULL"
         ")"
@@ -178,6 +190,7 @@ def save_update(
     private: bool = False,
     outside: bool = False,
     session_id: str = "",
+    finished: bool | None = None,
     now: datetime | None = None,
     db_path: Path | None = None,
 ) -> int | None:
@@ -187,7 +200,9 @@ def save_update(
     already has it, and each of ``drop_known`` (a line's text) is taken
     off. ``private``: the chat read their mailbox. ``outside``: the chat
     read outside text, so where it stands, and the title of a page it
-    starts, are read back as untrusted. Returns the page id, or
+    starts, are read back as untrusted. ``finished`` (a project only): True
+    marks it finished, dropped or shelved, False puts it back in play, None
+    leaves it. Returns the page id, or
     None when nothing could be saved. Never raises."""
     title = _clean(title, TITLE_MAX)
     if not title_key(title):
@@ -204,7 +219,7 @@ def save_update(
             row = (conn.execute(f"SELECT * FROM {PAGES} WHERE person_id = ? AND kind = 'you' "  # noqa: S608
                                 "ORDER BY id LIMIT 1", (person_id,)).fetchone()
                    if kind == "you" else _page_row(conn, person_id, title))
-            if row is None and not (stands or known or done):
+            if row is None and not (stands or known or done or finished):
                 # Nothing to put on a page that doesn't exist yet.
                 return None
             if row is None:
@@ -234,6 +249,12 @@ def save_update(
                      page_id),
                 )
                 changed = True
+            if finished is not None and kind == "project":
+                was = bool(str(row["finished_at"] or "")) if row is not None else False
+                if was != finished:
+                    conn.execute(f"UPDATE {PAGES} SET finished_at = ? WHERE id = ?",  # noqa: S608
+                                 (when if finished else "", page_id))
+                    changed = True
             # Each line already there, and whether it came from their mailbox.
             # A line the person wrote is never stood in for by a copy.
             have = {(str(r["section"]), title_key(str(r["text"]))):
@@ -562,6 +583,7 @@ def _page_out(row: sqlite3.Row, lines: list[sqlite3.Row], now: datetime) -> dict
         or any(x["private"] for x in out),
         # Its name came from their mailbox: the whole page is theirs alone.
         "name_private": bool(row["private"]),
+        "finished": bool(str(row["finished_at"] or "")),
         "created_at": str(row["created_at"]), "updated_at": str(row["updated_at"]),
         "known": [x for x in out if x["section"] == "known"],
         "done": [x for x in out if x["section"] == "done"],
@@ -688,7 +710,7 @@ def shared_pages(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def own_projects(person_id: int | None, *, now: datetime | None = None,
                  db_path: Path | None = None) -> list[dict[str, Any]]:
     """The person's project pages still in play (changed within
-    ``PROJECT_IN_PLAY``), for a read that goes to them alone (their morning
+    ``PROJECT_IN_PLAY``, not marked finished), for a read that goes to them alone (their morning
     brief, their weekly review): ``{id, title, updated_at}``, the least
     recently changed first. Only what isn't from their mailbox counts
     (``shared_part``), and a page named from outside text is left out. []
@@ -699,7 +721,8 @@ def own_projects(person_id: int | None, *, now: datetime | None = None,
         current = now or _now()
         cutoff = (current - PROJECT_IN_PLAY).isoformat()
         pages = [p for p in shared_pages(list_pages(person_id, db_path=db_path, now=current))
-                 if p["kind"] == "project" and not p["title_outside"] and str(p["updated_at"]) >= cutoff]
+                 if p["kind"] == "project" and not p["finished"] and not p["title_outside"]
+                 and str(p["updated_at"]) >= cutoff]
     except Exception:  # noqa: BLE001 - the brief goes on without them
         logger.warning("topics: couldn't read project pages", exc_info=True)
         return []

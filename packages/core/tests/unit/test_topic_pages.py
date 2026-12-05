@@ -984,3 +984,42 @@ def test_the_brief_reads_project_pages_only_when_it_goes_to_the_principal_alone(
     finally:
         PRINCIPAL_DELIVERY.reset(token)
     assert [p["title"] for p in projects] == ["Website refresh"]
+
+
+def test_a_finished_project_is_no_longer_in_play(roster: SimpleNamespace) -> None:
+    from datetime import timedelta
+
+    now = datetime(2026, 12, 5, 15, 0, tzinfo=UTC)
+    me = roster.principal
+    page = topics.save_update(me, title="Website refresh", kind="project", stands="Copy is in review.",
+                              now=now - timedelta(days=3))
+    assert [p["id"] for p in topics.own_projects(me, now=now)] == [page]
+    # Shipped yesterday: the page changes (and is newer) but is over.
+    topics.save_update(me, title="Website refresh", kind="project", stands="Shipped.",
+                       finished=True, now=now - timedelta(days=1))
+    assert topics.own_projects(me, now=now) == []
+    assert topics.get_page(page, person_id=me)["finished"] is True
+    # Started again: back in play.
+    topics.save_update(me, title="Website refresh", kind="project", finished=False, now=now)
+    assert [p["id"] for p in topics.own_projects(me, now=now)] == [page]
+
+
+def test_only_the_persons_own_chat_finishes_a_project() -> None:
+    turns = [_turn("we shipped the website refresh yesterday", "Congrats!")]
+    payload = {"pages": [{"title": "Website refresh", "kind": "project", "finished": True},
+                         {"title": "Cabin trip", "kind": "errand", "finished": True}]}
+    assert [(p["title"], p["finished"]) for p in topic_pass.accept_update(payload, turns, outside=False)] == [
+        ("Website refresh", True)]
+    assert topic_pass.accept_update(payload, turns, outside=True) == []
+
+
+def test_pages_made_before_finished_existed_get_the_column(db: Any, roster: SimpleNamespace) -> None:
+    import sqlite3
+
+    from openexecutive.memory.episodic import _resolve_db_path
+
+    me = roster.principal
+    topics.save_update(me, title="Old project", kind="project", stands="Going.")
+    with sqlite3.connect(str(_resolve_db_path(None))) as conn:
+        conn.execute(f"ALTER TABLE {topics.PAGES} DROP COLUMN finished_at")
+    assert [p["title"] for p in topics.own_projects(me)] == ["Old project"]

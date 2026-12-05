@@ -108,6 +108,10 @@ TOOL: dict[str, Any] = {
                         },
                         "no_longer": {"type": "array", "items": {"type": "string"},
                                       "description": "Known lines on the page that no longer hold, copied exactly."},
+                        "finished": {"type": "boolean",
+                                     "description": "A project only: true when this chat says it is done, shipped, "
+                                                    "dropped or shelved; false when a finished one starts again. "
+                                                    "Leave out otherwise."},
                     },
                     "required": ["title", "kind"],
                 },
@@ -136,6 +140,8 @@ already has.
 one line each, with the result: "Emailed Pat the signed lease", "Found 3 \
 cabins under $300 a night; the person liked Pine Hollow".
 - no_longer: known lines that this chat shows are out of date.
+- finished: for a project, true when the chat says it is done, shipped, \
+dropped or shelved, false when a finished one starts again.
 
 Keep only what will still matter next week. Leave out small talk, one-off \
 questions, and how you went about it. Never invent a detail, a number or a \
@@ -210,7 +216,7 @@ def accept_update(
     payload: Any, turns: list[sqlite3.Row], *, outside: bool
 ) -> list[dict[str, Any]]:
     """The page updates in ``payload`` that hold up against ``turns``, each
-    ``{"title", "kind", "stands", "known", "done", "no_longer"}`` with lines
+    ``{"title", "kind", "stands", "known", "done", "no_longer", "finished"}`` with lines
     ready for ``topics.save_update``."""
     pages = payload.get("pages") if isinstance(payload, dict) else None
     out: list[dict[str, Any]] = []
@@ -249,10 +255,14 @@ def accept_update(
             stands = ""
         # Outside text never takes a line off a page.
         no_longer = [] if outside else [str(x) for x in page.get("no_longer") or [] if isinstance(x, str)]
-        if not (stands or known or done or no_longer):
+        # Only the person's own chat says a project is over: outside text
+        # never finishes (or restarts) one.
+        raw_finished = page.get("finished")
+        finished = raw_finished if isinstance(raw_finished, bool) and kind == "project" and not outside else None
+        if not (stands or known or done or no_longer or finished is not None):
             continue
         out.append({"title": title, "kind": kind, "stands": stands or None, "known": known,
-                    "done": done, "no_longer": no_longer})
+                    "done": done, "no_longer": no_longer, "finished": finished})
     return out
 
 
@@ -409,7 +419,8 @@ async def update_pages(
                 page_id = topics.save_update(
                     int(person.id), title=page["title"], kind=page["kind"], stands=page["stands"],
                     known=page["known"], done=page["done"], drop_known=page["no_longer"],
-                    private=mail, outside=outside, session_id=session_id, db_path=db_path,
+                    private=mail, outside=outside, session_id=session_id, finished=page["finished"],
+                    db_path=db_path,
                 )
                 if page_id is not None:
                     changed.append(page["title"])
