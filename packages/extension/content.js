@@ -697,7 +697,7 @@
     if (action === "pick") return pickAccount(args);
     if (action === "scroll") {
       if (args.ref != null) {
-        const el = element(args.ref);
+        const el = element(args.ref, false);
         if (!el) return { now: GONE };
         el.scrollIntoView({ block: "center" });
       } else {
@@ -778,7 +778,7 @@
         after: () => clickAt(at, args.cx, args.cy),
       };
     }
-    const el = element(args.ref);
+    const el = element(args.ref, action !== "point");
     if (!el) return { now: GONE };
     if (action === "point") {
       point(el);

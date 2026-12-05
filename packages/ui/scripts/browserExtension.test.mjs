@@ -351,6 +351,8 @@ test("a button the site drew again since the look is found again when it was the
     "a number is found again only on its first step after the look, so a retry never clicks a redrawn button twice",
   );
   assert.ok(content.includes("if (use) keys.delete(Number(ref));"), "only a step uses up the finding-again");
+  assert.ok(content.includes("const el = element(args.ref, false);"), "a scroll to an element doesn't use it up");
+  assert.ok(content.includes('const el = element(args.ref, action !== "point");'), "nor does pointing at one");
   assert.ok(
     content.includes("const target = targetOf(msg.action, msg.args || {}, false);"),
     "naming a held step for its card leaves it for the step after the OK",
