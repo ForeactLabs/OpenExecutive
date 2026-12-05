@@ -956,6 +956,10 @@ def _retry_later(person: str, input_hash: str, *, unparsed: bool = False) -> Non
             # the usual spacing, then runs it whatever the inputs. At it:
             # over its inputs, as a pass that got an answer.
             take_on.record_pass(person, input_hash if streak >= GIVE_UP else "")
+            if streak >= GIVE_UP:
+                # Settled over these inputs: new ones start with fresh retries.
+                _misses.pop(person, None)
+                _unparsed.pop(person, None)
         except Exception:  # noqa: BLE001 - the pass row stays as it was
             logger.warning("take_on_maker: couldn't mark the failed pass", exc_info=True)
         return

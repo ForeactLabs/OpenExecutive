@@ -573,6 +573,11 @@ async def test_a_pass_that_never_gets_a_list_stops_retrying(monkeypatch: pytest.
         assert take_on.last_pass(ME)[1] == ""
     assert await maker.run_pass(ME, _inputs()) == 0
     assert take_on.last_pass(ME)[1] == _inputs().hash
+    # New inputs start over: one more broken reply over them is retried.
+    other = _inputs("INBOUND\n- Lee <lee@acme.example> asked for the budget")
+    assert other.hash != _inputs().hash
+    assert await maker.run_pass(ME, other) == 0
+    assert take_on.last_pass(ME) == (None, "")
 
 
 @pytest.mark.parametrize("reply", [RuntimeError("overloaded"), '[{"kind": "email", "title": "I can se'])
