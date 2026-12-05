@@ -307,6 +307,9 @@ class TurnOutside:
     # budget, or a kind nothing can check): ``reads_came_back_clean``.
     outside_read: bool = False
     unvetted: bool = False
+    # Whether a read was too big to check or past the turn's budget: Balanced
+    # holds it like a flag (``content_scan.Verdict.holds``).
+    too_big: bool = False
 
     @property
     def read(self) -> bool:
@@ -777,6 +780,7 @@ async def _check(state: TurnOutside, content: Any) -> Any:
         # Past the budget a read goes unchecked, and it holds like content
         # too big to check: otherwise the read after the budget is a way past.
         state.unvetted = True
+        state.too_big = True
         return content_scan.TOO_BIG
     state.scans += cost
     return _noted(state, await _unvetted_on_error(state, content_scan.scan(content)))
@@ -790,6 +794,7 @@ async def _check_list(state: TurnOutside, entries: list[Any]) -> Any:
     cost = content_scan.checks_for("\n".join(content_scan._as_text(e) for e in entries))
     if state.scans + cost > content_scan.checks_a_turn():
         state.unvetted = True
+        state.too_big = True
         return content_scan.TOO_BIG
     state.scans += cost
     return _noted(state, await _unvetted_on_error(state, content_scan.scan_list(entries)))
@@ -808,6 +813,8 @@ def _noted(state: TurnOutside, verdict: Any) -> Any:
     did not pass as clean."""
     if getattr(verdict, "flagged", True) or getattr(verdict, "unchecked", True):
         state.unvetted = True
+    if getattr(verdict, "too_big", False) is True:
+        state.too_big = True
     return verdict
 
 
@@ -1835,15 +1842,16 @@ def _own_followup_runs(tool_input: Any) -> bool:
     outside reads, as a look does: its run reports only to them and every
     other step it takes goes through the gate when it runs. Not on Careful,
     which waits after any outside read; not when a read was flagged or is
-    still waiting for its check, since a flagged read could write the
-    follow-up's instructions; and not on a turn answering mail from someone
+    still waiting for its check, or too big to check (Balanced holds that
+    like a flag), since such a read could write the follow-up's
+    instructions; and not on a turn answering mail from someone
     not in People, whose sender is the one asking. Never raises; fails
     closed."""
     from openexecutive.orchestrator import outside_mode
 
     try:
         state = current()
-        if state is None or state.mode == outside_mode.ASK or state.flags or state.pending:
+        if state is None or state.mode == outside_mode.ASK or state.flags or state.pending or state.too_big:
             return False
         if answers_off_team_mail():
             return False

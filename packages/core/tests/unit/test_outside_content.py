@@ -1180,7 +1180,8 @@ def test_a_follow_up_that_comes_back_to_the_asker_follows_the_level() -> None:
     # "Check the inbox every hour and tell me": the follow-up comes back only
     # to whoever asked, so after an outside read the check passed it goes by
     # the level, as a look does. Careful still waits, and so does a turn
-    # whose read was flagged, which could have written its instructions.
+    # whose read was flagged or too big to check, which could have written
+    # its instructions.
     from openexecutive.orchestrator import outside_mode
 
     finley = people_store.upsert_person(full_name="Finley Tan", email="finley@co.example", kind="team")
@@ -1202,6 +1203,18 @@ def test_a_follow_up_that_comes_back_to_the_asker_follows_the_level() -> None:
         state.mode = outside_mode.ASK
         assert oc.outside_withholds("schedule_followup", own)
         state.mode = outside_mode.OUTSIDERS
+        # A read too big to check, or past the turn's budget: Balanced holds
+        # it like a flag, so the follow-up waits too.
+        from openexecutive.orchestrator import content_scan
+
+        oc._noted(state, content_scan.TOO_BIG)
+        assert oc.outside_withholds("schedule_followup", own)
+        state.too_big = False
+        state.scans = content_scan.checks_a_turn()
+        asyncio.run(oc._check(state, "one more read"))
+        assert state.too_big
+        assert oc.outside_withholds("schedule_followup", own)
+        state.too_big = False
         state.flags.append((oc.GATEWAY, ("instructions",), ""))
         assert oc.outside_withholds("schedule_followup", own)
     finally:
