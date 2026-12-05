@@ -139,6 +139,13 @@ def _clean(value: Any, limit: int) -> str:
 # --------------------------------------------------------------------------- #
 
 
+def _shown_text(text: str) -> str:
+    """A line's own text from the way a page shows it: no leading "- " and
+    no "(where it came from, date)" at the end."""
+    text = re.sub(r"^\s*[-*\u2022]\s*", "", str(text or ""))
+    return re.sub(r"\s*\([^()]*\d{4}-\d{2}-\d{2}[^()]*\)\s*$", "", text)
+
+
 def _page_row(conn: sqlite3.Connection, person_id: int, title: str) -> sqlite3.Row | None:
     row: sqlite3.Row | None = conn.execute(
         f"SELECT * FROM {PAGES} WHERE person_id = ? AND title_key = ?",  # noqa: S608
@@ -227,14 +234,15 @@ def save_update(
                     )
                     have.add((section, title_key(text)))
                     changed = True
-            for text in drop_known or []:
-                cur = conn.execute(
-                    # A line the person wrote themselves goes only when they remove it.
-                    f"DELETE FROM {LINES} WHERE page_id = ? AND section = 'known' AND text = ? "  # noqa: S608
-                    "AND by != 'person'",
-                    (page_id, _clean(text, LINE_MAX)),
-                )
-                changed = changed or bool(cur.rowcount)
+            # Matched as the look-back saw them ("- Home: … (You said it in a
+            # chat, 2026-12-01)"), by their words. A line the person wrote
+            # themselves goes only when they remove it.
+            drop = {title_key(_shown_text(t)) for t in drop_known or []} - {""}
+            for line in conn.execute(f"SELECT id, text FROM {LINES} WHERE page_id = ? "  # noqa: S608
+                                     "AND section = 'known' AND by != 'person'", (page_id,)).fetchall():
+                if title_key(str(line["text"])) in drop:
+                    conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(line["id"]),))  # noqa: S608
+                    changed = True
             for section, cap in (("known", MAX_KNOWN), ("done", MAX_DONE)):
                 conn.execute(
                     # Lines the person wrote are theirs to remove, so the cap

@@ -606,3 +606,13 @@ def test_a_quote_must_carry_every_word_of_a_line_from_outside() -> None:
     [page] = topic_pass.accept_update(payload, turns, outside=True)
     [line] = page["known"]
     assert line["from_outside"] is True and line["source"] == topic_pass.FROM_STEP
+
+
+def test_a_line_is_dropped_as_the_look_back_saw_it(db: Any) -> None:
+    pid = topics.save_update(1, title="You", kind="you", known=[
+        {"text": "Home: 12 Oak Lane", "source": topic_pass.SAID, "at": "2026-12-01", "from_outside": False}])
+    topics.save_update(1, title="You", kind="you", known=[
+        {"text": "Home: 4 Elm Street", "source": topic_pass.SAID, "at": "2026-12-05", "from_outside": False}],
+        drop_known=["- Home: 12 Oak Lane (You said it in a chat, 2026-12-01)"])
+    assert pid is not None
+    assert [x["text"] for x in topics.get_page(pid, person_id=1)["known"]] == ["Home: 4 Elm Street"]
