@@ -276,10 +276,14 @@ async def handle_recall(tool_input: dict[str, Any]) -> str:
         pages = [p for p in pages if not p["private"]]
     # A note, a chat that read the speaker's mailbox, or a topic page kept
     # from one, enters the turn only once the turn is kept theirs. Where it
-    # can't be, those rows stay out.
-    elif (notes or any(c["mail_private"] for c in chats) or any(p["private"] for p in pages)) \
+    # can't be, those rows stay out and the rest still answers.
+    kept_out = False
+    if read_notes and (notes or any(c["mail_private"] for c in chats) or any(p["private"] for p in pages)) \
             and not _keep_private(session, speaker):
-        return _error("I couldn't keep this conversation private, so I didn't read your notes. Try again.")
+        kept_out = True
+        notes = []
+        chats = [c for c in chats if not c["mail_private"]]
+        pages = [p for p in pages if not p["private"]]
     # Cited documents only of the chats that stay in, after the filter.
     documents: list[str] = []
     if chats:
@@ -317,6 +321,9 @@ async def handle_recall(tool_input: dict[str, Any]) -> str:
             f"{held_back} of the speaker's own notes or private chats also match. Call {RECALL} again "
             "with notes: true to read them."
         )
+    if kept_out:
+        lines.append("Their own notes and private chats were left out: this conversation couldn't be kept "
+                     "private to them here.")
     hits = len(pages) + len(fact_lines) + len(figure_lines) + len(notes) + len(chats)
     if not hits and not lines:
         if due:

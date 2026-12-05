@@ -183,6 +183,9 @@ def save_update(
             row = (conn.execute(f"SELECT * FROM {PAGES} WHERE person_id = ? AND kind = 'you' "  # noqa: S608
                                 "ORDER BY id LIMIT 1", (person_id,)).fetchone()
                    if kind == "you" else _page_row(conn, person_id, title))
+            if row is None and not (stands or known or done):
+                # Nothing to put on a page that doesn't exist yet.
+                return None
             if row is None:
                 cur = conn.execute(
                     f"INSERT INTO {PAGES} (person_id, title, title_key, kind, private, title_outside, "  # noqa: S608

@@ -331,7 +331,7 @@ def test_each_person_reads_edits_and_removes_only_their_own(
     them = {"x-caller-email": TEAM}
     page = topics.save_update(roster.principal, title="Cabin trip", kind="errand", stands="Looking.",
                               known=[{"text": "Budget: $300", "at": AT}, {"text": "Check-in: 4 PM", "at": AT}])
-    topics.save_update(roster.principal, title="Launch", kind="project")
+    topics.save_update(roster.principal, title="Launch", kind="project", stands="Planning.")
     got = client.get("/memories/topics", headers=me).json()["pages"]
     assert {p["title"] for p in got} == {"Cabin trip", "Launch"}
     assert client.get("/memories/topics", headers=them).json()["pages"] == []
@@ -404,10 +404,17 @@ def test_a_private_page_is_only_counted_unless_notes_are_asked_for(roster: Simpl
 def test_notes_that_cant_be_kept_private_say_so(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
     from openexecutive.orchestrator import history_tools
 
-    topics.save_update(roster.principal, title="Northwind renewal", kind="project", stands="x", private=True)
+    topics.save_update(roster.principal, title="Northwind renewal", kind="project", stands="Quiet one", private=True)
+    topics.save_update(roster.principal, title="Northwind launch", kind="project", stands="Open one")
     monkeypatch.setattr(history_tools, "_keep_private", lambda session, person: False)
-    out = _recall(_web(roster.principal), query="Northwind renewal", notes=True)
-    assert "couldn't keep this conversation private" in out["error"]
+    result = _recall(_web(roster.principal), query="Northwind", notes=True)["result"]
+    assert "Open one" in result and "Quiet one" not in result
+    assert "couldn't be kept private" in result
+
+
+def test_only_no_longer_never_makes_a_page(roster: SimpleNamespace) -> None:
+    assert topics.save_update(roster.principal, title="Boat rental", kind="errand", drop_known=["x"]) is None
+    assert topics.list_pages(roster.principal) == []
 
 
 def test_a_single_word_is_never_the_start_of_someones_name(roster: SimpleNamespace) -> None:
