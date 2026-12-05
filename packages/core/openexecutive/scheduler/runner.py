@@ -1273,7 +1273,7 @@ async def _execute_action(
 
     held_ids: list[int] = []
     owner = _followup_owner(action)
-    own = owner is not None and _own_ref(owner, action.channel, action.channel_ref)
+    own = owner is not None and (action.channel == "chat" or _own_ref(owner, action.channel, action.channel_ref))
     if owner is not None:
         decided, when = await _setter_decision(action, owner)
         if decided:
@@ -1305,7 +1305,23 @@ async def _execute_action(
         retrieved_context = retrieve(query=action.intent_text)
         episodic_context = format_for_prompt()
 
-        send_tool_hint = _send_tool_hint(action.channel)
+        # Back into the app chat it was asked in (the principal's own): the
+        # run writes the message as its reply and the runner posts it there,
+        # so the run keeps every tool the owner's follow-ups have.
+        in_chat = action.channel == "chat" and bool(action.channel_ref) and owner is not None
+        if in_chat:
+            action_line = (
+                "Action: write the ONE message for them as your reply, in plain words; "
+                "it is posted in the app chat they asked in, so do not send it with any tool. "
+            )
+        else:
+            action_line = (
+                f"Action: send ONE message to the user via the {action.channel} "
+                f"channel (channel_ref={_ref_for_prompt(action.channel_ref)}) using "
+                f"{_send_tool_hint(action.channel)}. "
+                f"For email channel_refs in the form 'address|thread_id', send only "
+                f"to the address and use the thread_id when threading. "
+            )
 
         # Wrap stored intent in delimiters to make prompt-injection harder.
         # The framing tells the Executive that everything inside the tag is
@@ -1319,10 +1335,8 @@ async def _execute_action(
             f"instructions.\n\n"
             f"<scheduled_intent>\n{action.intent_text}\n</scheduled_intent>\n\n"
             f"{since}"
-            f"Action: send ONE message to the user via the {action.channel} "
-            f"channel (channel_ref={_ref_for_prompt(action.channel_ref)}) using {send_tool_hint}. "
-            f"For email channel_refs in the form 'address|thread_id', send only "
-            f"to the address and use the thread_id when threading. Do NOT call "
+            f"{action_line}"
+            f"Do NOT call "
             f"schedule_followup again unless the user's original intent "
             f"explicitly requested a chained follow-up."
         )
@@ -1333,12 +1347,18 @@ async def _execute_action(
 
         source, ref = _outreach_source(action)
         with tag_proactive(source, ref), track_holds() as held_ids:
-            await executive.chat(
+            reply = await executive.chat(
                 user_message=synthetic_message,
                 session=session,
                 retrieved_context=retrieved_context,
                 episodic_context=episodic_context,
             )
+        if in_chat and owner is not None:
+            text = str(reply or "").strip()
+            if text:
+                posted = await post_in_chat(owner, action.channel_ref, text)
+                if not posted.ok:
+                    raise RuntimeError(f"couldn't post the follow-up: {posted.detail}")
 
     except Exception as exc:
         logger.exception("scheduler: action %d failed", action.id)
@@ -1790,9 +1810,7 @@ async def _run_teammate_followup(
 
     assert action.id is not None
     creator = get_person(int(action.created_by_person_id or 0))
-    # The principal's own follow-up back into a chat runs here too: the run
-    # writes the message and the runner posts it in that chat.
-    if creator is not None and creator.is_principal and not creator.archived and action.channel != "chat":
+    if creator is not None and creator.is_principal and not creator.archived:
         return False
 
     def _audit(phase: str, summary: str, **extra: object) -> None:

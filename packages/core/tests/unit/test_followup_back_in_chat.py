@@ -234,7 +234,12 @@ def test_it_comes_back_in_that_chat_and_keeps_repeating(db: Path, roster: Simple
 
     deliver = _fire(action_id, chat)
     deliver.assert_not_called()
-    assert seen[0].message_for_person_id == person.id
+    if who == "owner":
+        # The owner's runs as their follow-ups always do, with every tool:
+        # only where it is said changes.
+        assert seen[0].run_for_person_id is None and seen[0].message_for_person_id is None
+    else:
+        assert seen[0].message_for_person_id == person.id
     assert [m["content"] for m in load_messages("web-chat-7", db_path=db)] == ["Nothing new from Pat Kim this hour."]
     assert episodic.get_scheduled_action(action_id).status == "done"  # type: ignore[union-attr]
     # The next hour is queued, back to the same chat.
