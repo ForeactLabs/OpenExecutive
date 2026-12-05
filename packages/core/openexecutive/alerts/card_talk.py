@@ -354,8 +354,9 @@ def _stale(at: str, session_id: str | None = None) -> bool:
         # long it waits.
         if turn_waiting(session_id):
             return False
-        if age <= TALK_STALE_S:
-            return not turn_running(session_id)
+        # Running: it ends on its own time limit and answers or fails then,
+        # however long it waited to start.
+        return not turn_running(session_id)
     return age > TALK_STALE_S
 
 
