@@ -509,3 +509,15 @@ def test_the_chat_channel_says_it_notifies_only_where_a_deployment_does(
     schedule_tools.chat_follow_ups_notify()
     assert words().count("notify me") == 1
     assert "never make a card just to notify them" in words()
+
+
+def test_a_listener_that_hangs_never_holds_the_post(
+    db: Path, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def hangs(post: runner.ChatPost) -> None:
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(runner, "CHAT_POST_LISTENER_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(runner, "_chat_post_listeners", [hangs])
+    create_session("web-chat-7", "t", _iso(-timedelta(hours=1)), caller_person_id=roster.emerson.id, db_path=db)
+    assert asyncio.run(runner.post_in_chat(roster.emerson, "web-chat-7", "Storms moved up.")).ok

@@ -3044,10 +3044,15 @@ def on_posted_in_chat(listener: Callable[[ChatPost], Awaitable[None]]) -> None:
     _chat_post_listeners.append(listener)
 
 
+# How long one listener may take: the follow-up is marked done only once
+# they all return, so a hung notifier never holds it.
+CHAT_POST_LISTENER_TIMEOUT_S = 30.0
+
+
 async def _tell_listeners(post: ChatPost) -> None:
     for listener in list(_chat_post_listeners):
         try:
-            await listener(post)
+            await asyncio.wait_for(listener(post), CHAT_POST_LISTENER_TIMEOUT_S)
         except Exception:
             logger.exception("scheduler: a listener failed on a message posted in a chat")
 
