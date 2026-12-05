@@ -246,12 +246,15 @@ def _row_for(line: Any, turns: list[sqlite3.Row]) -> sqlite3.Row | None:
     return turns[turn - 1]
 
 
-def _pages_block(person_id: int, words: str, *, mail: bool, db_path: Path | None) -> str:
+def _pages_block(person_id: int, words: str, *, mail: bool, db_path: Path | None) -> tuple[str, bool]:
+    """The pages as the pass sees them, and whether any of what it shows came
+    from outside (then whatever the pass writes counts as outside too, since
+    it may have copied from it)."""
     from openexecutive.orchestrator.content_trust import wrap_untrusted
 
     pages = topics.list_pages(person_id, db_path=db_path)
     if not pages:
-        return "THEIR PAGES: none yet."
+        return "THEIR PAGES: none yet.", False
     full = {p["id"] for p in topics.pages_for(person_id, words, limit=SHOWN_IN_FULL, db_path=db_path)}
     full |= {p["id"] for p in pages if p["kind"] == "you"}
     # A page kept from their mailbox is shown, title included, only to a
@@ -259,10 +262,11 @@ def _pages_block(person_id: int, words: str, *, mail: bool, db_path: Path | None
     # into a page that isn't private.
     pages = [p for p in pages if mail or not p["private"]]
     if not pages:
-        return "THEIR PAGES: none yet."
+        return "THEIR PAGES: none yet.", False
     own_titles = [f"{p['title']} ({p['kind']})" for p in pages[:TITLES_SHOWN] if not p["title_outside"]]
     named_outside = [f"{p['title']} ({p['kind']})" for p in pages[:TITLES_SHOWN] if p["title_outside"]]
     parts = ["THEIR PAGES (titles): " + "; ".join(own_titles)]
+    shown_outside = bool(named_outside)
     if named_outside:
         parts.append(wrap_untrusted("Page titles taken from something read: " + "; ".join(named_outside),
                                     source="topic_page"))
@@ -272,8 +276,9 @@ def _pages_block(person_id: int, words: str, *, mail: bool, db_path: Path | None
         own, outside_text = topics.render_page(page)
         parts.append(own)
         if outside_text:
+            shown_outside = True
             parts.append(wrap_untrusted(outside_text, source="topic_page"))
-    return "\n\n".join(parts)
+    return "\n\n".join(parts), shown_outside
 
 
 def _forgotten(person_id: int, session_id: str, row: sqlite3.Row, *, db_path: Path | None) -> bool:
@@ -325,11 +330,9 @@ async def update_pages(
         settings = _settings()
         model = settings.chat_review_model or settings.routing_model
         words = "\n".join(str(r["message"]) for r in turns)
-        content = (
-            f"The person is {person.full_name}.\n\n"
-            + await asyncio.to_thread(_pages_block, int(person.id), words, mail=mail, db_path=db_path)
-            + "\n\nTHE CHAT:\n\n" + rendered
-        )
+        block, shown_outside = await asyncio.to_thread(_pages_block, int(person.id), words, mail=mail,
+                                                       db_path=db_path)
+        content = f"The person is {person.full_name}.\n\n" + block + "\n\nTHE CHAT:\n\n" + rendered
         response = await asyncio.wait_for(
             get_provider(model).messages_create(
                 model=model, max_tokens=_MAX_TOKENS, system=_SYSTEM,
@@ -344,7 +347,8 @@ async def update_pages(
             if getattr(block, "type", "") == "tool_use" and getattr(block, "name", "") == TOOL_NAME:
                 payload = block.input if isinstance(block.input, dict) else {}
                 break
-        outside = learned_skills.chat_read_outside(session_id, db_path=db_path)
+        # Outside text this chat read, or that the pages it was shown carried.
+        outside = shown_outside or learned_skills.chat_read_outside(session_id, db_path=db_path)
 
         def save() -> list[str]:
             changed: list[str] = []

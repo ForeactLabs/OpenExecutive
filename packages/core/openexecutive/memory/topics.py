@@ -104,6 +104,7 @@ def _make_tables(conn: sqlite3.Connection) -> None:
         "  stands_at TEXT NOT NULL DEFAULT '',"
         "  title_outside INTEGER NOT NULL DEFAULT 0,"
         "  private INTEGER NOT NULL DEFAULT 0,"
+        "  private_session TEXT NOT NULL DEFAULT '',"
         "  created_at TEXT NOT NULL,"
         "  updated_at TEXT NOT NULL"
         ")"
@@ -203,10 +204,11 @@ def save_update(
                 return None
             if row is None:
                 cur = conn.execute(
-                    f"INSERT INTO {PAGES} (person_id, title, title_key, kind, private, title_outside, "  # noqa: S608
-                    "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                    f"INSERT INTO {PAGES} (person_id, title, title_key, kind, private, private_session, "  # noqa: S608
+                    "title_outside, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
                     "ON CONFLICT(person_id, title_key) DO NOTHING",
                     (person_id, title, title_key(title), kind, 1 if private and kind != "you" else 0,
+                     str(session_id) if private and kind != "you" else "",
                      1 if outside and kind != "you" else 0, when, when),
                 )
                 # Another look-back for them may have made it a moment ago.
@@ -351,6 +353,8 @@ def drop_older(person_id: int, *, days: int, now: datetime | None = None, db_pat
         conn.execute(f"UPDATE {PAGES} SET stands = '', stands_outside = 0, stands_private = 0, "  # noqa: S608
                      "stands_session = '' WHERE person_id = ? AND stands_session != '' AND stands_at < ?",
                      (person_id, cutoff))
+        conn.execute(f"UPDATE {PAGES} SET private = 0, private_session = '' WHERE person_id = ? "  # noqa: S608
+                     "AND private_session != '' AND created_at < ?", (person_id, cutoff))
         _drop_emptied(conn, touched)
         conn.commit()
     except sqlite3.OperationalError:
@@ -401,6 +405,9 @@ def forget_session(session_id: str, *, db_path: Path | None = None) -> None:
         conn.execute(f"DELETE FROM {LINES} WHERE session_id = ? AND by != 'person'", (sid,))  # noqa: S608
         conn.execute(f"UPDATE {PAGES} SET stands = '', stands_outside = 0, stands_private = 0, "  # noqa: S608
                      "stands_session = '' WHERE stands_session = ?", (sid,))
+        # A name a mail chat gave the page is no longer private once it goes.
+        conn.execute(f"UPDATE {PAGES} SET private = 0, private_session = '' WHERE private_session = ?",  # noqa: S608
+                     (sid,))
         _drop_emptied(conn, touched)
         conn.commit()
     except sqlite3.OperationalError:
@@ -434,9 +441,11 @@ def edit_page(page_id: int, *, person_id: int, title: str | None = None, stands:
             f"UPDATE {PAGES} SET title = ?, title_key = ?, stands = ?, stands_outside = ?, title_outside = ?, "  # noqa: S608
             "stands_session = CASE WHEN ? THEN '' ELSE stands_session END, "
             "stands_private = CASE WHEN ? THEN 0 ELSE stands_private END, "
+            "private = CASE WHEN ? THEN 0 ELSE private END, "
+            "private_session = CASE WHEN ? THEN '' ELSE private_session END, "
             "updated_at = ? WHERE id = ?",
             (new_title, title_key(new_title), new_stands, outside, title_outside, stands_changed, stands_changed,
-             _now().isoformat(), page_id),
+             title_changed, title_changed, _now().isoformat(), page_id),
         )
         conn.commit()
         return True
