@@ -232,8 +232,10 @@ def save_update(
                 )
                 changed = True
             # Each line already there, and whether it came from their mailbox.
-            have = {(str(r["section"]), title_key(str(r["text"]))): (int(r["id"]), bool(r["private"]))
-                    for r in conn.execute(f"SELECT id, section, text, private FROM {LINES} "  # noqa: S608
+            # A line the person wrote is never stood in for by a copy.
+            have = {(str(r["section"]), title_key(str(r["text"]))):
+                    (int(r["id"]), bool(r["private"]) and str(r["by"]) != "person")
+                    for r in conn.execute(f"SELECT id, section, text, private, by FROM {LINES} "  # noqa: S608
                                           "WHERE page_id = ?", (page_id,))}
             for section, lines in (("known", known or []), ("done", done or [])):
                 for line in lines:
@@ -541,7 +543,9 @@ def _page_out(row: sqlite3.Row, lines: list[sqlite3.Row], now: datetime) -> dict
     out = [line(r) for r in lines]
     # A line from their mailbox that a chat also said openly shows once, open.
     said_openly = {(x["section"], title_key(x["text"])) for x in out if not x["private"]}
-    out = [x for x in out if not (x["private"] and (x["section"], title_key(x["text"])) in said_openly)]
+    # (One the person wrote is never hidden that way: no copy stands in for it.)
+    out = [x for x in out if not (x["private"] and x["by"] != "person"
+                                  and (x["section"], title_key(x["text"])) in said_openly)]
     return {
         "id": int(row["id"]), "title": str(row["title"]), "kind": str(row["kind"]),
         "stands": str(row["stands"]), "stands_private": bool(row["stands_private"]),

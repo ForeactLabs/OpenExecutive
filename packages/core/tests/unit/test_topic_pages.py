@@ -914,3 +914,18 @@ def test_a_hand_edit_dates_the_shared_part(db: Any) -> None:
     # Fixing the wording keeps the date the line is about.
     edited = next(x for x in page["known"] if x["id"] == open_line["id"])
     assert edited["text"] == "Home: 14 Oak Lane" and edited["at"] == "2026-11-01"
+
+
+def test_a_line_the_person_rewrote_from_mail_is_never_stood_in_for(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", private=True, session_id="mail", known=[
+        {"text": "Flight: BA 117", "source": topic_pass.FROM_STEP, "at": "2026-11-01", "from_outside": False}])
+    [page] = topics.list_pages(1)
+    [line] = page["known"]
+    assert topics.edit_line(line["id"], person_id=1, text="Flight: BA 119")
+    topics.save_update(1, title="You", kind="you", session_id="plain", known=[
+        {"text": "Flight: BA 119", "source": topic_pass.SAID, "at": "2026-11-02", "from_outside": False}])
+    [page] = topics.list_pages(1)
+    assert [(x["text"], x["by"]) for x in page["known"]] == [("Flight: BA 119", "person")]
+    assert topics.remove_line(page["known"][0]["id"], person_id=1)
+    pages = topics.list_pages(1)
+    assert all(x["text"] != "Flight: BA 119" for p in pages for x in p["known"])
