@@ -590,6 +590,9 @@ class Rule:
     value: str
     created_at: str
     effect: str = EFFECT_WAIT
+    # False when ``add_rule`` found the same rule already there and added
+    # nothing, so the caller never records or says "added" of it.
+    created: bool = field(default=True, compare=False)
 
 
 class RuleError(ValueError):
@@ -677,7 +680,7 @@ def add_rule(
         ).fetchone()
         if same is not None:
             return Rule(id=int(same["id"]), scope=scope, kind=kind, value=text, created_at=same["created_at"],
-                        effect=effect)
+                        effect=effect, created=False)
         count = conn.execute(
             f"SELECT COUNT(*) FROM {RULES_TABLE} WHERE scope = ?", (scope,),  # noqa: S608
         ).fetchone()[0]

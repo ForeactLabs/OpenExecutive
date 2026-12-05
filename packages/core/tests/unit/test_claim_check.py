@@ -128,6 +128,9 @@ def test_a_call_or_talk_with_someone_is_checked() -> None:
         "The recap is all set.",
     ):
         assert claim_check.may_claim(said), said
+    # "Called" naming a thing, or a call still to come, is no claim.
+    for plain in ("The file called Q3 plan has the numbers.", "We can cover it on the call tomorrow."):
+        assert not claim_check.may_claim(plain), plain
     assert "A call or a talk with someone is a change too" in claim_check._SYSTEM
     assert "call card still waiting, backs only that it is" in claim_check._SYSTEM
     assert "is still a claim" in claim_check._SYSTEM

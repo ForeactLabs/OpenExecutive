@@ -287,10 +287,11 @@ def add_company_rule(request: Request, body: RuleIn) -> LeadOut:
         )
     except take_the_lead.RuleError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
-    _audit(
-        "Added an As me rule",
-        {"scope": "company", "kind": rule.kind, "value": rule.value, "effect": rule.effect},
-    )
+    if rule.created:
+        _audit(
+            "Added an As me rule",
+            {"scope": "company", "kind": rule.kind, "value": rule.value, "effect": rule.effect},
+        )
     return _out(principal)
 
 

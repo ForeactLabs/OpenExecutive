@@ -119,6 +119,7 @@ def test_the_same_rule_twice_is_one_rule() -> None:
     assert ttl.has_rule(ttl.SCOPE_COMPANY, "domain", "Harborline.example")
     again = ttl.add_rule(ttl.SCOPE_COMPANY, "domain", "Harborline.example", created_by="u")
     assert again.id == first.id
+    assert first.created and not again.created
     assert len(ttl.list_rules([ttl.SCOPE_COMPANY])) == 1
     # A Goes rule on the same thing is a different rule.
     assert not ttl.has_rule(ttl.SCOPE_COMPANY, "domain", "harborline.example", effect=ttl.EFFECT_GO)

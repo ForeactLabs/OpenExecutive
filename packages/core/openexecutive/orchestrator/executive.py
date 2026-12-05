@@ -3259,7 +3259,9 @@ class Executive:
                 # (an email, a chat app) drops it before it is sent, and the
                 # web chat swaps it out on ``rewrite``.
                 yield {"type": "rewrite"}
-                streamed_tail, rounds = "", []
+                # The retry is checked on its own words: nothing of the
+                # first reply (a cut round's text included) carries over.
+                streamed_tail, rounds, cut_text = "", [], ""
                 nudge: list[dict[str, Any]] = [
                     {"type": "text", "text": claim_check.nudge(claim)}
                 ]

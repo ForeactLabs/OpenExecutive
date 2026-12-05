@@ -64,9 +64,12 @@ CLAIM_RE = re.compile(
     # A call or talk with someone ("when I called Pat today", "spoke with
     # Sam", "Pat confirmed on the phone"), and something said to be in
     # place already ("it's already set up", "that's all set").
-    r"called|phoned|rang|spoke (?:to|with)|talked (?:to|with)|heard back|got hold of|"
-    r"left (?:a |her |him |them )?(?:voicemail|message)|on the (?:phone|call)|"
-    r"already (?:set|on|in place|booked|running|scheduled)|all set|in place)\b",
+    # Narrow on purpose: "a file called Q3", "in place of" and "on the call
+    # tomorrow" are no claims.
+    r"(?:i|we)(?: just| already| also)? (?:called|phoned|rang)|called \w+ (?:today|yesterday|earlier|this morning)|"
+    r"spoke (?:to|with)|talked (?:to|with)|heard back|got hold of|"
+    r"left (?:a |her |him |them )?(?:voicemail|message)|(?:said|told me|confirmed)(?: it)? on the phone|"
+    r"already (?:set|on|in place|booked|running|scheduled)|all set)\b",
     re.IGNORECASE,
 )
 
