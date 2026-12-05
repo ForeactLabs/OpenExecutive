@@ -649,16 +649,24 @@ def list_rules(scopes: list[str], *, db_path: Path | None = None) -> list[Rule]:
             for r in rows]
 
 
-def has_rule(scope: str, kind: str, value: str, *, effect: str = EFFECT_WAIT, db_path: Path | None = None) -> bool:
-    """Whether ``scope`` already has this rule (``add_rule`` keeps one)."""
+def _same_value(stored: str, text: str) -> bool:
+    """Whether a stored rule's value is ``text`` (cleaned): case folded beyond
+    ASCII, which SQLite's lower() isn't."""
+    return str(stored).casefold() == text.casefold()
+
+
+def same_rule_ids(
+    scope: str, kind: str, value: str, *, effect: str = EFFECT_WAIT, db_path: Path | None = None,
+) -> set[int]:
+    """The ids of ``scope``'s rules that are this rule (``add_rule`` keeps one)."""
     try:
         text = clean_rule(kind, value)
     except RuleError:
-        return False
-    return any(
-        r.kind == kind and r.value.casefold() == text.casefold() and r.effect == effect
-        for r in list_rules([scope], db_path=db_path)
-    )
+        return set()
+    return {
+        r.id for r in list_rules([scope], db_path=db_path)
+        if r.kind == kind and r.effect == effect and _same_value(r.value, text)
+    }
 
 
 def add_rule(
@@ -676,15 +684,13 @@ def add_rule(
         # One writer at a time from the look to the insert, so two adds of
         # the same rule at once still make one (and the count holds).
         conn.execute("BEGIN IMMEDIATE")
-        # Compared in Python (casefold), like ``has_rule``: SQLite's lower()
-        # folds ASCII only.
         same = next((
             r for r in conn.execute(
                 f"SELECT id, value, created_at FROM {RULES_TABLE} "  # noqa: S608
                 "WHERE scope = ? AND kind = ? AND effect = ? ORDER BY id",
                 (scope, kind, effect),
             ).fetchall()
-            if str(r["value"]).casefold() == text.casefold()
+            if _same_value(r["value"], text)
         ), None)
         if same is not None:
             return Rule(id=int(same["id"]), scope=scope, kind=kind, value=text, created_at=same["created_at"],

@@ -2903,8 +2903,8 @@ class Executive:
         claim_checks = 0
         # Set when the last nudge was about earlier work, to the number of
         # calls then: a retry that looked nothing up has only the earlier
-        # turns' results to go on, which the check can't see, so it isn't
-        # checked again.
+        # turns to go on, which the check can't see, so an earlier-work claim
+        # it keeps isn't flagged again (a change claimed in it still is).
         earlier_nudged_at: int | None = None
         # Set once the person asks to finish the work themselves: the next
         # round writes up what the turn has, and runs no tool.
@@ -3229,7 +3229,7 @@ class Executive:
                 # turn made gets one more round to make it or say it can't.
                 claim: claim_check.Claim | None = None
                 unseen_evidence = earlier_nudged_at is not None and len(claim_calls) == earlier_nudged_at
-                if claim_checks < claim_check.MAX_CHECKS and not (handing_over or repeating or unseen_evidence):
+                if claim_checks < claim_check.MAX_CHECKS and not (handing_over or repeating):
                     claim_checks += 1
                     reply_text = cut_text + "\n".join(
                         str(b.get("text", "")) for b in response_content if b.get("type") == "text"
@@ -3237,6 +3237,10 @@ class Executive:
                     claim = await claim_check.unbacked_claim(
                         claim_check.last_person_message(messages), reply_text, claim_calls,
                     )
+                    if claim is not None and claim.earlier and unseen_evidence:
+                        # Kept from earlier turns the check can't see: a
+                        # claim of a change in this reply still counts.
+                        claim = None
                 if claim is None:
                     # The reply is the answer alone: a working note written
                     # before a lookup ("Now the live data.") leaves it, on

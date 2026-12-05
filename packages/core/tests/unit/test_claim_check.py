@@ -162,7 +162,7 @@ def test_a_retry_that_keeps_the_claim_gets_one_last_round() -> None:
     assert "Look it up now" in provider.calls[2]["messages"][-1]["content"][0]["text"]
 
 
-def test_a_retry_on_earlier_work_with_no_lookup_is_not_checked_again() -> None:
+def test_a_retry_on_earlier_work_with_no_lookup_is_not_flagged_again() -> None:
     # A true send from an earlier turn: the retry keeps it from that turn's
     # result, which the check can't see, so it isn't flagged a second time.
     provider = ScriptedProvider([
@@ -173,8 +173,30 @@ def test_a_retry_on_earlier_work_with_no_lookup_is_not_checked_again() -> None:
     fake, calls = _verdict(verdict)
     with patch.object(claim_check, "_call_model", fake):
         _run(provider, "Did Sam reply?")
+    # Checked again, but its earlier-work claim is dropped: no third round.
     assert len(provider.calls) == 2
-    assert len(calls) == 1
+    assert len(calls) == 2
+
+
+def test_a_retry_on_earlier_work_that_claims_a_new_change_is_checked() -> None:
+    # Review on #1200: after the earlier-work note, a retry with no call that
+    # says "so I've set it up now" is still checked, and gets its last round.
+    provider = ScriptedProvider([
+        FinalMsg([TextBlock("It's already set up, every Friday.")], "end_turn"),
+        FinalMsg([TextBlock("It wasn't, so I've set it up now: every Friday.")], "end_turn"),
+        FinalMsg([TextBlock("It isn't set up. Want me to set it up?")], "end_turn"),
+    ])
+    verdicts = iter([
+        {"unbacked": True, "claim": "It's already set up", "when": claim_check.WHEN_BEFORE},
+        {"unbacked": True, "claim": "I've set it up now", "when": claim_check.WHEN_THIS_REPLY},
+    ])
+
+    async def fake(model: str, turn: str) -> dict[str, Any]:
+        return next(verdicts)
+
+    with patch.object(claim_check, "_call_model", fake):
+        _run(provider, "Is the weekly recap set up?")
+    assert len(provider.calls) == 3
 
 
 def test_claim_must_be_in_the_reply_word_for_word() -> None:

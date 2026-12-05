@@ -1163,11 +1163,12 @@ async def _add_rule(request: Any, item_id: str, value: str, *, effect: str) -> s
                               effect=effect)
     said = f"{take_the_lead.rule_text(rule)} {'goes on its own' if effect == take_the_lead.EFFECT_GO else 'always waits'}"
     def ids() -> set[int]:
-        return {r.id for r in take_the_lead.list_rules([take_the_lead.SCOPE_COMPANY])}
+        return take_the_lead.same_rule_ids(take_the_lead.SCOPE_COMPANY, kind, what, effect=effect)
 
     # The route does the write (and its own checks); the reply says "added"
-    # only when that write made a new rule. Already there (someone asked for
-    # it before), add_rule keeps the one rule and nothing new appears.
+    # only when that write made this rule. Already there (someone asked for
+    # it before), add_rule keeps the one rule and no new one of it appears;
+    # another rule added meanwhile doesn't count.
     before = await asyncio.to_thread(ids)
     await _signed(lead_route.add_company_rule, request, lead_route.RuleIn(kind=kind, value=what, effect=effect))
     if not (await asyncio.to_thread(ids)) - before:
