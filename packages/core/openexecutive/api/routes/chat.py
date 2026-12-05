@@ -2727,14 +2727,15 @@ def _release_background_slot(owner: str) -> None:
 # The same ask sent again while it waits joins the turn already waiting.
 
 
-def cancel_queued(session_id: str, person_id: int | None) -> bool:
+def cancel_queued(session_id: str, person_id: int | None, *, everyone: bool = False) -> bool:
     """Call off this person's turns waiting in ``session_id`` (deleting the
-    chat they were for): True when one was. A turn already running is not
-    touched here."""
+    chat they were for), or everyone's (``everyone``: the chat itself is
+    deleted, so none may bring it back): True when one was. A turn already
+    running is not touched here."""
     called_off = False
     for key, (who, sid, _title) in list(_queued_turns.items()):
         task = _queued_tasks.get(key)
-        if who == person_id and sid == session_id and task is not None and not task.done():
+        if (everyone or who == person_id) and sid == session_id and task is not None and not task.done():
             task.cancel()
             called_off = True
     return called_off

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import contextlib
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -217,6 +218,41 @@ def test_deleting_the_chat_a_turn_waits_for_calls_it_off(
     assert not session_store.load_messages(waiting, db_path=temp_db)
     assert chat_route._background_counts == {}
     assert chat_route._queued_tasks == {}
+
+
+def test_deleting_a_chat_calls_off_everyones_turn_waiting_for_it(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The person who may delete a chat deletes it for everyone: a turn
+    someone else (a member it was shared with) has waiting for it is called
+    off too, so it can't make the chat anew under them once it starts."""
+    from openexecutive.api.routes import sessions as sessions_route
+
+    app = FastAPI()
+    app.include_router(chat_route.router)
+    app.include_router(sessions_route.router)
+    with TestClient(app) as client:
+        _executive(monkeypatch)
+        sid = client.post("/chat/background", json={"message": "Plan the offsite."}).json()["session_id"]
+        _wait_for_answer(sid, temp_db)
+
+        async def _waits() -> None:
+            await asyncio.Event().wait()
+
+        async def _queue_theirs() -> asyncio.Task[None]:
+            return asyncio.create_task(_waits())
+
+        task = client.portal.call(_queue_theirs)
+        monkeypatch.setitem(chat_route._queued_turns, "theirs-key", (7, sid, "Plan the offsite"))
+        monkeypatch.setitem(chat_route._queued_tasks, "theirs-key", task)
+        assert client.delete(f"/sessions/{sid}").status_code == 204
+
+        async def _settle() -> bool:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            return task.cancelled()
+
+        assert client.portal.call(_settle)
 
 
 def test_a_tap_on_a_card_runs_at_once_past_the_running_ones(

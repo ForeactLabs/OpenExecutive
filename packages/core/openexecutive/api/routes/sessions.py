@@ -1095,6 +1095,9 @@ async def delete_session_route(session_id: str, request: Request) -> Response:
         if not called_off:
             raise
         return Response(status_code=status.HTTP_204_NO_CONTENT)
+    # Theirs to delete: no one's turn still waiting for it may start it
+    # again (a member's in a chat they shared would make it anew).
+    called_off = chat_route.cancel_queued(session_id, caller, everyone=True) or called_off
     deleted = await asyncio.to_thread(delete_session, session_id) or called_off
     chat_route._last_asks.pop(session_id, None)
     # A chat whose row never persisted still counts: dropping its live state
