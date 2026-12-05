@@ -322,6 +322,26 @@ test("the Waiting on you bar shows what it waits on as text, never markup", () =
   assert.ok(!bar.includes("innerHTML"));
 });
 
+test("a button the site drew again since the look is found again, never a look-alike", () => {
+  // Papa John's redrew its "Add deal to cart" between the look and the click.
+  assert.equal(OE.sameAgain({ key: "k", nth: 0, of: 1 }, 1), 0);
+  // Three "Add to cart" buttons at the look and now: the same place among them.
+  assert.equal(OE.sameAgain({ key: "k", nth: 2, of: 3 }, 3), 2);
+  // As many as before is what makes the place count: one of them gone may be the one meant.
+  assert.equal(OE.sameAgain({ key: "k", nth: 2, of: 3 }, 2), -1);
+  assert.equal(OE.sameAgain({ key: "k", nth: 1, of: 2 }, 1), -1);
+  // The look didn't count past its numbered ones: only the only one.
+  assert.equal(OE.sameAgain({ key: "k", nth: 0, of: null }, 2), -1);
+  assert.equal(OE.sameAgain({ key: "k", nth: 0, of: null }, 1), 0);
+  assert.equal(OE.sameAgain({ key: "k", nth: 0, of: 1 }, 0), -1);
+  assert.equal(OE.sameAgain(undefined, 1), -1);
+  const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
+  const lookup = content.slice(content.indexOf("function element(ref)"), content.indexOf("const GONE"));
+  assert.ok(lookup.includes("if (el && el.isConnected) return el;"), "the element numbered, while it is on the page");
+  assert.ok(lookup.includes("visible(x) && keyOf(x) === was.key"), "else one that is the same, on screen");
+  assert.ok(lookup.includes("OE.sameAgain(was, same.length)"));
+});
+
 test("knows email and chat sites", () => {
   assert.equal(OE.sendingSite("https://mail.google.com/mail/u/0/#inbox"), true);
   assert.equal(OE.sendingSite("https://app.slack.com/client/T1/C1"), true);

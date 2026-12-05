@@ -216,6 +216,10 @@
   // ---- Doing steps on this page ----
 
   let refs = new Map();
+  // Each number's element by what it is (`keyOf`) and its place among the
+  // page's elements that are the same (`nth` of `of`), so one the site drew
+  // again since the look is found again (`element`).
+  let keys = new Map();
   // A frame numbers its elements after the page's own and earlier frames'
   // (`base`), so one number names one element across the whole page.
   let refBase = 0;
@@ -330,20 +334,30 @@
 
   function look(base = 0) {
     refs = new Map();
+    keys = new Map();
     refBase = TOP ? 0 : Math.max(0, Number(base) || 0);
     const lines = [];
     let n = refBase;
     let more = false;
+    const seen = new Map();
+    const shown = [];
     for (const el of document.querySelectorAll(INTERACTIVE)) {
       if (!visible(el)) continue;
       if (n - refBase >= MAX_ELEMENTS) {
         more = true;
         break;
       }
+      const key = keyOf(el);
+      const nth = seen.get(key) || 0;
+      seen.set(key, nth + 1);
       n += 1;
       refs.set(n, el);
+      shown.push([n, key, nth]);
       lines.push(`[${n}] ${describe(el)}`);
     }
+    // Past the numbered ones the page wasn't counted: how many are the same
+    // isn't known then, and only the only one is found again.
+    for (const [ref, key, nth] of shown) keys.set(ref, { key, nth, of: more ? null : seen.get(key) });
     return {
       ok: true,
       url: location.href,
@@ -514,10 +528,28 @@
     return el;
   }
 
+  // What an element is, to find it again once the site drew it anew (a
+  // button a page re-renders is a new element with the same name and role).
+  function keyOf(el) {
+    return el.tagName === "A" && el.href ? `${nameOf(el)} -> ${el.href}` : nameOf(el);
+  }
+
+  // The element a number names. One the site drew again since the look (no
+  // longer on the page) is found again: the element that is the same (name,
+  // role, link) in the same place among the same, while the page shows as
+  // many of them as at the look (OE.sameAgain). Anything less sure is gone,
+  // never a guess.
   function element(ref) {
     const el = refs.get(Number(ref));
-    if (!el || !el.isConnected) return null;
-    return el;
+    if (el && el.isConnected) return el;
+    const was = keys.get(Number(ref));
+    if (!was) return null;
+    const same = Array.from(document.querySelectorAll(INTERACTIVE)).filter((x) => visible(x) && keyOf(x) === was.key);
+    const at = OE.sameAgain(was, same.length);
+    if (at < 0) return null;
+    const found = same[at];
+    refs.set(Number(ref), found);
+    return found;
   }
 
   const GONE = { ok: false, error: "That element isn't on the page any more. Look again." };
@@ -645,6 +677,7 @@
       const base = Math.max(0, Number(args.base) || 0);
       if (!TOP && refBase !== base) {
         refs = new Map();
+        keys = new Map();
         refBase = base;
       }
       const found = signInFields();

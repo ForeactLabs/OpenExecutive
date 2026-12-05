@@ -363,6 +363,18 @@
     return Boolean(want) && host === want;
   }
 
+  // Which of the page's elements that are the same as one a look numbered
+  // (same name, role and link) is that one, now that the site drew it anew:
+  // the one in the same place among them while the page shows as many as at
+  // the look (`was.of`); when the look didn't count them all (`was.of`
+  // null), only the only one. -1 when it can't be sure: never a guess between
+  // look-alikes (one of two "Add to cart" buttons gone may be the one meant).
+  function sameAgain(was, count) {
+    if (!was || !Number.isInteger(count) || count < 1) return -1;
+    if (was.of === count && Number.isInteger(was.nth) && was.nth >= 0 && was.nth < count) return was.nth;
+    return was.of === null && count === 1 ? 0 : -1;
+  }
+
   // The person's answers matched to the page's sign-in boxes now: each by
   // kind and label (its number first if that still fits), each box at most
   // once. All or none: if any answer no longer has its box (the page
@@ -770,5 +782,5 @@
     return { ok: false, error: `It reads ${JSON.stringify(shows(read()))} after ${maxPresses} steps. Look again.` };
   }
 
-  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, composedParent, composedContains, shadowOf, deepFind, deepActive, sameSite, matchSignInFields, signInStep, signInAnchor, pickSignInFields, pastSignIn, accountChooserPage, accountRow, otherAccountLabel, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, minutesOfDay, dateParts, fieldValue, stepToward, nativeSetValue, landedOn, pressToward, PROTOCOL };
+  root.OE = { sensitiveField, paymentFrame, scaledMasks, signInField, signInFieldKind, signInAreaOf, composedParent, composedContains, shadowOf, deepFind, deepActive, sameSite, sameAgain, matchSignInFields, signInStep, signInAnchor, pickSignInFields, pastSignIn, accountChooserPage, accountRow, otherAccountLabel, sendingSite, sendingStop, blockedUrl, openableUrl, originOf, onConnected, managedOrigins, connectedOrigins, squeeze, pickOption, pagePath, workingTab, minutesOfDay, dateParts, fieldValue, stepToward, nativeSetValue, landedOn, pressToward, PROTOCOL };
 })(globalThis);
