@@ -8,9 +8,10 @@ traps it hit and how it checks the job is done ("Pay the power bill: Billing,
 not Account; pay from checking; save the receipt to Drive"). People see them
 under Memories as "How I do things".
 
-**What writes them.** The Executive itself, during the turn: after a job
-that took several steps, hit a dead end and found a way round, or that the
-person corrected, it calls the ``keep_skill`` chat tool
+**What writes them.** The Executive itself, during the turn: by default
+after any job it finished that took several steps (above all one in the
+person's browser), hit a dead end and found a way round, or that the person
+corrected, unless it was a true one-off, it calls the ``keep_skill`` chat tool
 (``orchestrator.learned_skill_tools``). The tool only notes the skill; once
 the reply is written, ``keep_turn_skills`` checks it again and keeps it for
 that person alone. A skill comes from what the turn did: the turn must have

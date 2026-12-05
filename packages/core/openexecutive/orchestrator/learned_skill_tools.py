@@ -28,10 +28,12 @@ KEEP_SKILL_TOOL: dict[str, Any] = {
     "name": "keep_skill",
     "description": (
         "Keep how you did a job for this person, so the next time you do the same kind of job you can "
-        "start from it instead of working it out again. Use it after a job that took several steps, "
-        "hit a dead end and found a way round, or that the person corrected; or, after following a "
-        "skill you opened, when a step no longer worked (same name, with what changed). Never for a "
-        "one-off lookup or a plain answer; most turns keep nothing. Write it in plain everyday words, "
+        "start from it instead of working it out again. Keep one by default, before you write the reply, "
+        "whenever you finished a job that took several steps (above all one done in their browser), hit "
+        "a dead end and found a way round, or that the person corrected, unless it was a true one-off "
+        "they won't ask for again; and, after following a skill you opened, when a step no longer worked "
+        "(same name, with what changed). Never for a plain answer, a single look-up or a job that didn't "
+        "get done. Write it in plain everyday words, "
         "naming sites, folders and services by name: no links, addresses, tool names, record ids, "
         "passwords or codes in the steps. Done in their browser? Give the website part too (where to "
         "start and what to click), so next time goes straight there. It allows nothing: every step still goes through the usual approvals. "

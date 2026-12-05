@@ -213,3 +213,17 @@ def test_a_turn_cut_off_after_reading_outside_text_still_marks_its_chat() -> Non
     with patch.object(Executive, "_stream_agent_loop", new=_reads_then_streams):
         asyncio.run(_go())
     assert ls.chat_read_outside("s-cut-off") is True
+
+
+def test_a_finished_multi_step_job_keeps_a_skill_by_default() -> None:
+    """The chat and the look-back are both told to keep one after a job
+    that got done in several steps (above all in the browser), not only
+    when it went badly; a live company kept none in two days the old way."""
+    from openexecutive.memory import chat_review
+    from openexecutive.orchestrator import learned_skill_tools
+
+    keep = learned_skill_tools.KEEP_SKILL_TOOL["description"]
+    assert "Keep one by default" in keep and "browser" in keep and "true one-off" in keep
+    assert "most turns keep nothing" not in keep
+    assert "unless it was a true one-off" in chat_review._GRADE_SYSTEM
+    assert "above all one done in their" in chat_review._SYSTEM
