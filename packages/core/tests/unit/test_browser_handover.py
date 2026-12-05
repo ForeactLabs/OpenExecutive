@@ -741,7 +741,9 @@ def test_the_chats_sign_in_form_reads_and_fills_only_its_own_open_hand_over(
     monkeypatch.setattr(browser_relay, "run", extension)
     handover = browser_handover.start(pid, "sign in to Vrbo")
     got = client.get(f"/browser/hand-over/{handover.id}/fields").json()
-    assert got == {"ok": True, "site": "vrbo.com", "fields": [{"ref": 4, "kind": "email", "label": "Email"}]}
+    assert got == {
+        "ok": True, "site": "vrbo.com", "fields": [{"ref": 4, "kind": "email", "label": "Email"}], "accounts": [], "other": None,
+    }
     assert sent[-1] == ("signin_fields", {"id": handover.id})
 
     filled = client.post(f"/browser/hand-over/{handover.id}/fill", json={
@@ -795,11 +797,80 @@ def test_a_long_sign_in_label_comes_back_whole_so_the_fill_matches_it(
     assert len(sent) == before
 
 
+def test_a_choose_an_account_page_lists_its_accounts_and_only_the_persons_tap_picks_one(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid = client.pid  # type: ignore[attr-defined]
+    sent: list[tuple[str, dict[str, Any]]] = []
+
+    async def extension(person_id: int, action: str, args: dict[str, Any], **_: Any) -> dict[str, Any]:
+        assert person_id == pid
+        sent.append((action, args))
+        if action == "signin_fields":
+            return {"ok": True, "url": "https://accounts.google.com/v3/signin/accountchooser", "fields": [], "accounts": [
+                {"ref": 1, "name": "Dana Reyes", "email": "dana@harborlinens.example"},
+                {"ref": 2, "name": "Dana Reyes", "email": "dana.home@mail.example"},
+                {"ref": "3", "name": "bad", "email": "x@y.example"},
+                {"ref": 4, "name": "No email", "email": "nobody"},
+            ], "other": 5}
+        return {"ok": True, "done": True}
+
+    monkeypatch.setattr(browser_relay, "run", extension)
+    handover = browser_handover.start(pid, "sign in to Harbor Linens")
+    got = client.get(f"/browser/hand-over/{handover.id}/fields").json()
+    assert got["site"] == "accounts.google.com" and got["fields"] == [] and got["other"] == 5
+    assert got["accounts"] == [
+        {"ref": 1, "email": "dana@harborlinens.example", "name": "Dana Reyes"},
+        {"ref": 2, "email": "dana.home@mail.example", "name": "Dana Reyes"},
+    ]
+
+    picked = client.post(f"/browser/hand-over/{handover.id}/pick", json={
+        "site": "accounts.google.com", "ref": 2, "email": "Dana.Home@mail.example",
+    })
+    assert picked.json() == {"ok": True}
+    assert sent[-1] == ("signin_pick", {
+        "id": handover.id, "site": "accounts.google.com", "ref": 2, "email": "dana.home@mail.example",
+    })
+    # "Use another account": its number and no email.
+    assert client.post(f"/browser/hand-over/{handover.id}/pick", json={"site": "accounts.google.com", "ref": 5}).json() == {"ok": True}
+    assert sent[-1][1]["email"] == "" and sent[-1][1]["ref"] == 5
+
+    # Nothing to pick, someone else's, or one that finished: nothing is sent.
+    sent.clear()
+    assert client.post(f"/browser/hand-over/{handover.id}/pick", json={"site": "accounts.google.com"}).status_code == 422
+    assert client.post(f"/browser/hand-over/{handover.id}/pick", json={"site": "", "ref": 1}).status_code == 422
+    assert client.post(f"/browser/hand-over/{handover.id}/pick", json={"site": "a.example", "ref": True}).status_code == 422
+    other = browser_handover.start(pid + 1, "sign in")
+    assert client.post(f"/browser/hand-over/{other.id}/pick", json={"site": "a.example", "ref": 1}).status_code == 404
+    browser_handover.finish(handover.id, pid, "done")
+    assert client.post(f"/browser/hand-over/{handover.id}/pick", json={"site": "a.example", "ref": 1}).status_code == 404
+    assert sent == []
+
+
+def test_a_page_with_no_accounts_offers_no_use_another_account(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid = client.pid  # type: ignore[attr-defined]
+
+    async def extension(person_id: int, action: str, args: dict[str, Any], **_: Any) -> dict[str, Any]:
+        return {"ok": True, "url": "https://example.com/", "fields": [], "accounts": [], "other": 3}
+
+    monkeypatch.setattr(browser_relay, "run", extension)
+    handover = browser_handover.start(pid, "sign in")
+    got = client.get(f"/browser/hand-over/{handover.id}/fields").json()
+    assert got["accounts"] == [] and got["other"] is None
+
+
+def test_the_executive_hands_over_a_choose_an_account_page_and_never_picks_for_them() -> None:
+    said = browser_tools.TOOLS["browser_hand_over"]["description"]
+    assert "Choose an account" in said and "never pick one for them" in said
+
+
 def test_the_executives_browser_tools_can_never_fill_a_sign_in() -> None:
     # The person's own form sends these; no browser tool is named for them.
     names = set(browser_tools.TOOLS)
-    assert not any(name.removeprefix("browser_") in {"signin_fields", "signin_fill", "fill"} for name in names)
-    assert {"signin_fields", "signin_fill"} <= browser_relay.ACTIONS
+    assert not any(name.removeprefix("browser_") in {"signin_fields", "signin_fill", "signin_pick", "fill", "pick"} for name in names)
+    assert {"signin_fields", "signin_fill", "signin_pick"} <= browser_relay.ACTIONS
 
 
 def test_open_it_in_my_browser_brings_up_only_their_own_open_hand_over(

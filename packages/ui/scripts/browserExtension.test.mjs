@@ -271,7 +271,7 @@ test("the chat's sign-in form types only on the site it showed, into the boxes i
   assert.ok(fill.indexOf("pairs.length !== given.length") >= 0 && fill.indexOf("pairs.length !== given.length") < fill.indexOf("setValue("), "every box or none");
   // A plain step (the Executive's) can never ask the page to fill.
   const run = background.slice(background.indexOf("async function run("));
-  const guard = run.indexOf('if (action === "fill") return { ok: false');
+  const guard = run.indexOf('if (action === "fill" || action === "pick") return { ok: false');
   assert.ok(guard > 0 && guard < run.indexOf("actOnPage(tab.id, action, args)"), "fill is refused before any step reaches the page");
   // Boxes in a frame: typed only in that one frame, while it is on the site it was.
   assert.ok(form.includes("frame_site: hostOf(frame.url)"), "a frame's fill names the frame's site");
@@ -285,7 +285,7 @@ test("a page's sign-in fields are listed by number, label and kind, never by wha
   assert.ok(listing.includes("OE.signInFieldKind(") && listing.includes("OE.pickSignInFields(") && listing.includes("OE.signInAreaOf("));
   assert.ok(listing.includes("areas.some((a) => OE.composedContains(a, el))"), "a box with no form: any area holding it, a form around components too");
   assert.ok(!/\.value\b/.test(listing), "never reads a field's value");
-  assert.ok(content.includes('return { now: { ok: true, url: location.href, ...found, last } };'));
+  assert.ok(content.includes('return { now: { ok: true, url: location.href, ...found, ...choices, last } };'));
   assert.ok(listing.includes("document.hasFocus() ? OE.deepActive(document) : null"), "says where the keyboard really types");
   assert.ok(listing.includes('OE.deepFind(document.documentElement, (x) => x.tagName === "INPUT", Infinity)'), "finds boxes inside components");
   assert.ok(!content.includes("document.activeElement"), "every key goes to the box the keyboard is in, inside components too");
@@ -1684,4 +1684,44 @@ test("a key goes to a frame matched only by site only when that frame says it ha
   // One frame of the same site only: it must say it has the focus.
   assert.equal(one([{ focused: false }])([0], false), -1);
   assert.equal(one([{ focused: true }])([0], false), 0);
+});
+
+test("a Choose an account page: its rows, each one account, and Use another account", () => {
+  assert.equal(OE.accountChooserPage(["Sign in - Google Accounts", "Choose an account"]), true);
+  assert.equal(OE.accountChooserPage(["Pick an account"]), true);
+  assert.equal(OE.accountChooserPage(["Which account do you want to use?"]), true);
+  assert.equal(OE.accountChooserPage(["Sign in", "Create an account"]), false);
+  const row = OE.accountRow("Dana Reyes\nDana@HarborLinens.example\nSigned out");
+  assert.equal(row.email, "dana@harborlinens.example");
+  assert.equal(row.name, "Dana Reyes");
+  // Signed out first, no name: just the email.
+  assert.deepEqual({ ...OE.accountRow("Signed out\nsam@mail.example") }, { email: "sam@mail.example", name: "" });
+  // Two accounts in one element is the list, not a row; no email is no row.
+  assert.equal(OE.accountRow("Dana\ndana@a.example\nSam\nsam@b.example"), null);
+  assert.equal(OE.accountRow("Use another account"), null);
+  assert.equal(OE.accountRow("x".repeat(250) + " a@b.example"), null);
+  assert.equal(OE.otherAccountLabel("Use another account"), true);
+  assert.equal(OE.otherAccountLabel(" Add account "), true);
+  assert.equal(OE.otherAccountLabel("Sign in with a different account"), true);
+  assert.equal(OE.otherAccountLabel("Create account"), false);
+  assert.equal(OE.otherAccountLabel("Remove an account"), false);
+});
+
+test("only the person's chat form picks an account, never the Executive's steps", () => {
+  const background = readFileSync(new URL("../../extension/background.js", import.meta.url), "utf8");
+  const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
+  assert.ok(background.includes('if (action === "fill" || action === "pick") return { ok: false, error: "Unknown step." };'));
+  assert.ok(background.includes('action === "signin_pick"'), "the form's pick goes through handoverForm");
+  assert.ok(content.includes('if (action === "pick") return pickAccount(args);'));
+});
+
+test("a Choose an account page counts as a sign-in step, so leaving it for the site finishes the hand-over", () => {
+  const content = readFileSync(new URL("../../extension/content.js", import.meta.url), "utf8");
+  const has = content.slice(content.indexOf("function hasSignIn"), content.indexOf("let handBar"));
+  assert.ok(has.includes("return TOP && accountChoices().accounts.length > 0;"), "a page with accounts to pick is a sign-in page");
+  // The page itself is never "past" the sign-in; a page after it with no form is.
+  const start = "https://accounts.google.com/v3/signin/accountchooser?continue=x";
+  assert.equal(OE.pastSignIn(start, start, true), false);
+  assert.equal(OE.pastSignIn(start, "https://accounts.google.com/v3/signin/challenge/pwd", true), false);
+  assert.equal(OE.pastSignIn(start, "https://shop.example.com/account", false), true);
 });

@@ -23,13 +23,20 @@ as that person, through the UI's backend proxy:
   POST /browser/steps/{id}     — {ok, error?, ...what happened}: the step's answer
   GET  /browser/hand-over/{id}/fields
                                — the sign-in boxes of the page handed over to them, for the
-                                 chat's sign-in form: {ok, site, fields: [{ref, label, kind}]}
+                                 chat's sign-in form: {ok, site, fields: [{ref, label, kind}],
+                                 accounts, other}
                                  (never what is in them; ok false with an error otherwise)
   POST /browser/hand-over/{id}/fill
                                — {fields: [{ref, label, kind, value}], site, submit?}: what they
                                  typed in that form, typed into those boxes on that site (and
                                  Enter): {ok, filled?, error?}. Never kept, logged or shown to
                                  the Executive
+  POST /browser/hand-over/{id}/pick
+                               — {site, ref, email}: the account they tapped in that form on a
+                                 page that asks which account to use ("Choose an account"),
+                                 clicked on that page (email "" for its "Use another account"
+                                 row): {ok, error?}. The fields answer lists those accounts as
+                                 accounts: [{ref, name, email}] and other (its number or null)
   POST /browser/hand-over/{id}/show
                                — {ok, error?}: the page handed over in a chat brought up in
                                  front of them (a chat's hand-over leaves it where it is)
@@ -271,6 +278,31 @@ def _form_fields(raw: Any, *, values: bool) -> list[dict[str, Any]]:
     return out
 
 
+# A page that asks which account to use: at most this many rows.
+SIGN_IN_ACCOUNTS = 8
+SIGN_IN_EMAIL_CHARS = 254
+SIGN_IN_NAME_CHARS = 80
+MAX_PICK_BODY = 2_000
+
+
+def _ref(raw: Any) -> int | None:
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0 else None
+
+
+def _form_accounts(raw: Any) -> list[dict[str, Any]]:
+    """The accounts a "Choose an account" page lists, held to what the form
+    shows: a number, a name and one email."""
+    out: list[dict[str, Any]] = []
+    for item in raw if isinstance(raw, list) else []:
+        if len(out) >= SIGN_IN_ACCOUNTS or not isinstance(item, dict):
+            continue
+        ref, email, name = _ref(item.get("ref")), item.get("email"), item.get("name")
+        if ref is None or not isinstance(email, str) or "@" not in email or len(email) > SIGN_IN_EMAIL_CHARS:
+            continue
+        out.append({"ref": ref, "email": email, "name": name[:SIGN_IN_NAME_CHARS] if isinstance(name, str) else ""})
+    return out
+
+
 def _site_of(url: Any) -> str:
     from urllib.parse import urlsplit
 
@@ -313,8 +345,49 @@ async def hand_over_fields(handover_id: str, request: Request) -> dict[str, Any]
     _open_hand_over(handover_id, person.id)
     result = await _form_step(person.id, "signin_fields", {"id": handover_id})
     if not result.get("ok"):
-        return {"ok": False, "site": "", "fields": [], "error": str(result.get("error") or "")[:300]}
-    return {"ok": True, "site": _site_of(result.get("url")), "fields": _form_fields(result.get("fields"), values=False)}
+        return {"ok": False, "site": "", "fields": [], "accounts": [], "other": None, "error": str(result.get("error") or "")[:300]}
+    accounts = _form_accounts(result.get("accounts"))
+    return {
+        "ok": True,
+        "site": _site_of(result.get("url")),
+        "fields": _form_fields(result.get("fields"), values=False),
+        "accounts": accounts,
+        # "Use another account" only beside a list of accounts.
+        "other": _ref(result.get("other")) if accounts else None,
+    }
+
+
+@router.post(
+    "/hand-over/{handover_id}/pick",
+    openapi_extra={"requestBody": {"required": True, "content": {"application/json": {"schema": {
+        "type": "object",
+        "properties": {"site": {"type": "string"}, "ref": {"type": "integer"}, "email": {"type": "string"}},
+        "required": ["site", "ref"],
+    }}}}},
+)
+async def hand_over_pick(handover_id: str, request: Request) -> dict[str, Any]:
+    """The account they tapped in the chat's sign-in form, clicked on the
+    "Choose an account" page handed over to them, only on the site the form
+    showed. Only the person's tap picks one."""
+    _on()
+    person = _caller(request)
+    _open_hand_over(handover_id, person.id)
+    try:
+        body = json.loads(await _read_capped(request, MAX_PICK_BODY) or b"{}")
+    except (ValueError, RecursionError) as exc:
+        raise HTTPException(status_code=400, detail="Send JSON.") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Send a JSON object.")
+    site, ref, email = body.get("site"), _ref(body.get("ref")), body.get("email", "")
+    if not isinstance(site, str) or not site.strip() or ref is None:
+        raise HTTPException(status_code=422, detail="Say which account.")
+    if not isinstance(email, str) or len(email) > SIGN_IN_EMAIL_CHARS:
+        raise HTTPException(status_code=422, detail="Say which account.")
+    args = {"id": handover_id, "site": site.strip()[:255], "ref": ref, "email": email.strip().lower()}
+    result = await _form_step(person.id, "signin_pick", args)
+    if not result.get("ok"):
+        return {"ok": False, "error": str(result.get("error") or "That didn't go through.")[:300]}
+    return {"ok": True}
 
 
 @router.post(
