@@ -1744,6 +1744,14 @@ test("a time, a date or a number is turned into what a plain field takes", () =>
   assert.equal(OE.fieldValue("time", "5:00 PM"), "17:00");
   assert.equal(OE.fieldValue("date", "Wednesday, December 9, 2026"), "2026-12-09");
   assert.equal(OE.fieldValue("date", "Dec 9th", { year: 2026 }), "2026-12-09");
+  // No year, and long gone this year: next year's ("Jan 5" asked in December).
+  const dec5 = new Date(2026, 11, 5);
+  assert.equal(OE.fieldValue("date", "Jan 5", { today: dec5 }), "2027-01-05");
+  assert.equal(OE.fieldValue("date", "Nov 20", { today: dec5 }), "2026-11-20");
+  assert.equal(OE.fieldValue("date", "1/15", { today: dec5 }), "2027-01-15");
+  assert.equal(OE.fieldValue("date", "1/15/26", { today: dec5 }), "2026-01-15");
+  assert.equal(OE.fieldValue("date", "January 5, 2026", { today: dec5 }), "2026-01-05");
+  assert.equal(OE.fieldValue("datetime-local", "Jan 5 at 7 pm", { today: dec5 }), "2027-01-05T19:00");
   assert.equal(OE.fieldValue("date", "12/9/2026"), "2026-12-09");
   assert.equal(OE.fieldValue("date", "2026-12-09"), "2026-12-09");
   assert.equal(OE.fieldValue("month", "December 2026"), "2026-12");

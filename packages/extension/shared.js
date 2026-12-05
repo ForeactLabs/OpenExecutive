@@ -519,7 +519,8 @@
    * `range` and `number` take a number; a time of day is turned into hours
    * when the field runs over a day's hours (a time slider from 6 to 24).
    */
-  function fieldValue(type, wanted, { min = null, max = null, year = new Date().getFullYear() } = {}) {
+  function fieldValue(type, wanted, { min = null, max = null, year = null, today = new Date() } = {}) {
+    year = year ?? today.getFullYear();
     const w = String(wanted || "").trim();
     if (!w) return null;
     if (type === "range" || type === "number") {
@@ -535,7 +536,13 @@
       return mins == null || mins >= 24 * 60 ? null : `${pad(Math.floor(mins / 60))}:${pad(mins % 60)}`;
     }
     if (type === "date" || type === "month") {
-      const p = dateParts(w, year);
+      let p = dateParts(w, year);
+      // No year given and more than a month gone: the next one ("Jan 5" in December).
+      if (p && type === "date" && !/\b\d{4}\b|\d\/\d{1,2}\/\d{2,4}$/.test(w)) {
+        const asked = Date.UTC(p[0], p[1] - 1, p[2]);
+        const now = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+        if (now - asked > 31 * 86400000) p = [p[0] + 1, p[1], p[2]];
+      }
       if (!p) {
         if (type !== "month") return null;
         const mm = w.match(/^(\d{4})-(\d{1,2})$/);
@@ -549,7 +556,7 @@
     if (type === "datetime-local") {
       const at = w.match(/^(.*?)(?:\s+at\s+|\s+|T)(\d{1,2}(?::\d{2})?\s*(?:am|pm|a|p)?)$/i);
       if (!at) return null;
-      const day = fieldValue("date", at[1], { year });
+      const day = fieldValue("date", at[1], { year, today });
       const time = fieldValue("time", at[2]);
       return day && time ? `${day}T${time}` : null;
     }
@@ -625,8 +632,8 @@
    * `{ value }`, or `{ error }` when it can't take it or it's outside the
    * field's min and max.
    */
-  function nativeSetValue(type, wanted, { min = null, max = null, year } = {}) {
-    const value = fieldValue(type, wanted, { min, max, year });
+  function nativeSetValue(type, wanted, { min = null, max = null, year = null, today = new Date() } = {}) {
+    const value = fieldValue(type, wanted, { min, max, year, today });
     const asked = JSON.stringify(squeeze(wanted, 40));
     if (value == null) {
       const range = min && max ? ` from ${min} to ${max}` : "";
