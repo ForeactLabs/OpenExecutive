@@ -36,11 +36,13 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **kw: None)
     monkeypatch.setattr(wo, "_their_own_turn", lambda session, person_id: True)
     ls._PAGES.clear()
+    ls._LAST_SITE.clear()
     tools._NOTED_THIS_TURN.clear()
     people_registry.invalidate()
     yield path
     people_registry.invalidate()
     ls._PAGES.clear()
+    ls._LAST_SITE.clear()
 
 
 def _session() -> SimpleNamespace:
@@ -210,3 +212,63 @@ def test_note_page_keeps_only_web_pages_of_the_turn() -> None:
         assert ls._pages_this_turn() == {}  # read once
     ls.note_page(START)  # no turn: nothing noted
     assert not ls._PAGES
+
+
+def test_a_click_that_gives_no_address_counts_for_the_page_last_looked_at() -> None:
+    # The browser's clicks and typing answer without the page's address.
+    with set_turn(session_id="s1", turn_id="t1"):
+        ls.note_page(START, ls.SEEN)
+        ls.note_page(None, ls.ACTED)
+        ls.note_page("", ls.ACTED)
+        [sid] = _keep([("browser_look", "{}"), ("browser_click", "{}"), _noted(website={"start": START})])
+    assert ls.get_skill(sid, person_id=1)["route"] == {"start": START, "clicks": [], "sign_in": False}  # type: ignore[index]
+    assert not ls._LAST_SITE  # read with the turn's pages
+
+
+def test_a_click_after_a_page_that_isnt_a_web_page_counts_for_no_site() -> None:
+    with set_turn(session_id="s1", turn_id="t1"):
+        ls.note_page(START, ls.SEEN)
+        ls.note_page("about:blank", ls.SEEN)
+        ls.note_page(None, ls.ACTED)
+        assert ls._pages_this_turn() == {"portal.northwind.example": frozenset({ls.SEEN})}
+    with set_turn(session_id="s1", turn_id="t2"):
+        ls.note_page(None, ls.ACTED)  # nothing looked at this turn
+        assert ls._pages_this_turn() == {}
+
+
+def _keep_named(chat: str, turn: str, name: str, website: Any = WEBSITE, *urls: str) -> list[int]:
+    session = SimpleNamespace(**{**vars(_session()), "session_id": chat})
+    with set_turn(session_id=chat, turn_id=turn):
+        token = current_session.set(session)
+        try:
+            result = tools._keep_skill({"name": name, "when_to_use": "When asked for it",
+                                        "steps": ["Open the page", "Get it"], "website": website})
+        finally:
+            current_session.reset(token)
+        calls = _browsed(*(urls or (START,)))
+        return ls.keep_turn_skills([*calls, (ls.KEEP_TOOL, result)], session=session, person_id=1, private=False)
+
+
+def test_the_same_job_on_the_same_site_in_another_chat_updates_its_skill() -> None:
+    [sid] = _keep_named("c1", "t1", "Download the Northwind invoice PDF")
+    again = _keep_named("c2", "t2", "Download Northwind's invoice PDF")
+    assert again == [sid] and len(ls.list_skills(1)) == 1
+    # Without a website part of its own, the sites it clicked on that turn count.
+    assert _keep_named("c3", "t3", "Download the invoice PDF on Northwind's site", None) == [sid]
+    # A sibling job (statement, not invoice), another job on that site, or the
+    # same words on another site: added.
+    sibling = _keep_named("c6", "t6", "Download the Northwind statement PDF")
+    assert sibling != [sid]
+    assert ls.get_skill(sid, person_id=1)["name"] == "Download the invoice PDF on Northwind's site"  # type: ignore[index]
+    # An action left out of one name (pay, not download) is another job.
+    assert sid not in _keep_named("c7", "t7", "Pay the Northwind invoice")
+    other = _keep_named("c4", "t4", "Update the Northwind billing contact")
+    elsewhere = _keep_named("c5", "t5", "Download the Contoso invoice PDF",
+                            {"start": "https://billing.contoso.example/"}, "https://billing.contoso.example/")
+    assert sid not in other + elsewhere and len(ls.list_skills(1)) == 5
+
+
+def test_a_page_that_isnt_a_web_page_leaves_no_last_site_behind() -> None:
+    with set_turn(session_id="s1", turn_id="t1"):
+        ls.note_page("about:blank")
+    assert not ls._LAST_SITE and not ls._PAGES
