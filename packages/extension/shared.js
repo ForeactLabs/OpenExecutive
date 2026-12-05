@@ -549,11 +549,15 @@
     }
     if (type === "date" || type === "month") {
       let p = dateParts(w, year);
-      // No year given and more than a month gone: the next one ("Jan 5" in December).
-      if (p && type === "date" && !/\b\d{4}\b|\d\/\d{1,2}\/\d{2,4}$/.test(w)) {
+      // A month field given just a month ("December"): that month.
+      if (!p && type === "month" && /^[a-z]+\.?$/i.test(w)) p = dateParts(`1 ${w}`, year);
+      // No year given and more than a month gone: the next one ("Jan 5" in
+      // December); for a month field, any month already past.
+      if (p && !/\b\d{4}\b|\d\/\d{1,2}\/\d{2,4}$/.test(w)) {
         const asked = Date.UTC(p[0], p[1] - 1, p[2]);
         const now = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
-        if (now - asked > 31 * 86400000) p = [p[0] + 1, p[1], p[2]];
+        const gone = type === "date" ? now - asked > 31 * 86400000 : p[0] * 12 + p[1] < today.getFullYear() * 12 + today.getMonth() + 1;
+        if (gone) p = [p[0] + 1, p[1], p[2]];
       }
       if (!p) {
         if (type !== "month") return null;

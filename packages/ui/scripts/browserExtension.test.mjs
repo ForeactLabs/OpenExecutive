@@ -1820,6 +1820,12 @@ test("a custom slider is moved the right way until it reads the value", () => {
 });
 
 test("a plain field's value is checked against its min and max", () => {
+  // A month field given only a month, or a month already gone this year.
+  const dec5 = new Date(2026, 11, 5);
+  assert.equal(OE.fieldValue("month", "December", { today: dec5 }), "2026-12");
+  assert.equal(OE.fieldValue("month", "Jan 5", { today: dec5 }), "2027-01");
+  assert.equal(OE.fieldValue("month", "January 2026", { today: dec5 }), "2026-01");
+  assert.equal(OE.fieldValue("month", "Decaf", { today: dec5 }), null);
   // A min or max written with seconds: a value on it is inside.
   assert.equal(OE.nativeSetValue("time", "9:00 AM", { min: "09:00:00", max: "17:00:00" }).value, "09:00");
   assert.ok(OE.nativeSetValue("time", "8:59 AM", { min: "09:00:00", max: "17:00:00" }).error);
