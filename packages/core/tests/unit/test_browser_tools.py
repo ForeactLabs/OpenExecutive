@@ -1341,3 +1341,15 @@ async def test_a_follow_up_someone_set_for_themselves_works_in_their_browser(
         current_session.reset(token)
     assert step["args"]["window"] == browser_tools.OWN_WINDOW
     assert out["url"] == "https://disneyworld.disney.go.com/dine-res"
+
+
+def test_a_held_set_step_says_what_it_sets_and_to_what() -> None:
+    what = browser_tools._what(
+        "browser_select", {"option": "5:00 PM"},
+        {"url": "https://shop.example/book", "element": "range field \"Time Minimum\""},
+    )
+    assert what == 'Set range field "Time Minimum" to "5:00 PM" on shop.example'
+    # The tool tells the model to set a picker in one step, never by pressing over and over.
+    desc = browser_tools.TOOLS["browser_select"]["description"]
+    assert "in one step" in desc and "never press arrow keys" in desc
+    assert "browser_select instead" in browser_tools.TOOLS["browser_key"]["description"]
