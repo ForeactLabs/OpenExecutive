@@ -1441,6 +1441,9 @@ class Settings(BaseSettings):
     # Learned skills (memory.learned_skills): how the Executive did a job that
     # took several steps, kept for that person so the next time starts from it.
     learned_skills_enabled: bool = Field(True, alias="LEARNED_SKILLS_ENABLED")
+    # Topic pages (memory.topics): one page per topic a person works on with
+    # the Executive, kept by the look-back after a chat goes quiet.
+    topic_pages_enabled: bool = Field(True, alias="TOPIC_PAGES_ENABLED")
     # Replay of the misses (memory.replay): nightly, the turns the review
     # graded a miss run again with today's lessons and facts, in a dry run,
     # and a judge says whether they would now go right. At most MAX_CASES a
