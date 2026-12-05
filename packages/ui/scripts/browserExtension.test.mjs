@@ -1790,6 +1790,9 @@ test("a custom slider is moved the right way until it reads the value", () => {
   assert.equal(OE.stepToward({ number: "3", text: "3 of 10" }, "5"), 1);
   assert.equal(OE.stepToward({ number: "2", text: "Step 2 of 5" }, "1"), -1);
   assert.equal(OE.stepToward({ number: "7", text: "3 of 10" }, "5"), null);
+  // A fraction is not a date when a number is asked.
+  assert.equal(OE.stepToward({ number: "3", text: "3/10" }, "5"), 1);
+  assert.equal(OE.stepToward({ number: "2", text: "2/5" }, "4"), 1);
   // One unit, singular or plural.
   assert.equal(OE.stepToward({ number: "1", text: "1 guest" }, "2 guests"), 1);
   assert.equal(OE.stepToward({ number: "3", text: "3 guests" }, "1 guest"), -1);

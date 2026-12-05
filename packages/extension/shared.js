@@ -616,10 +616,10 @@
     };
     const [textDay, textTime] = split(text);
     const [wantedDay, wantedTime] = split(w);
+    // Dates only when both are dates: "3/10" next to "5" is three out of ten.
     const td = dateParts(textDay, 0);
-    if (td) {
-      const wd = dateParts(wantedDay, 0);
-      if (!wd) return null;
+    const wd = td ? dateParts(wantedDay, 0) : null;
+    if (td && wd) {
       if (textTime != null || wantedTime != null) {
         const byDay = stepToward({ number: null, text: textDay.trim() }, wantedDay.trim());
         if (byDay !== 0) return byDay;
