@@ -373,7 +373,7 @@ async def handle_list_artifacts(tool_input: dict[str, Any]) -> str:
         from openexecutive.orchestrator.artifact_shares import shared_with_me
 
         own = {r.id for r in records}
-        theirs = [(rec, sharer) for rec, sharer in shared_with_me(viewer) if rec.id not in own]
+        theirs = [(rec, sharer) for rec, sharer in await asyncio.to_thread(shared_with_me, viewer) if rec.id not in own]
         shared = {rec.id: sharer for rec, sharer in theirs}
         if theirs:
             records = sorted([*records, *(rec for rec, _ in theirs)], key=lambda r: r.created_at, reverse=True)

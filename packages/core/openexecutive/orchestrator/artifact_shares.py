@@ -257,8 +257,12 @@ def share_with(composite_id: str, person_id: int, *, viewer: Viewer) -> Artifact
     initialize_db()
     with _get_conn() as conn:
         cur = conn.execute(
-            "INSERT OR IGNORE INTO artifact_people (artifact_id, person_id, shared_by, created_at) "
-            "VALUES (?, ?, ?, ?)",
+            # A row an earlier sharer left (a principal since replaced) becomes
+            # this sharer's; the same sharer again changes nothing.
+            "INSERT INTO artifact_people (artifact_id, person_id, shared_by, created_at) "
+            "VALUES (?, ?, ?, ?) ON CONFLICT(artifact_id, person_id) DO UPDATE SET "
+            "shared_by = excluded.shared_by, created_at = excluded.created_at "
+            "WHERE shared_by != excluded.shared_by",
             (rec.id, person_id, viewer.person_id, datetime.now(UTC).isoformat()),
         )
         added = cur.rowcount > 0

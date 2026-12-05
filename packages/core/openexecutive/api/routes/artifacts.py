@@ -197,7 +197,8 @@ async def list_artifacts(
         # Shared with the caller: read only, in a group of their own.
         words = clean_search(q).lower().split()
         own = {r.id for r in records}
-        for rec, sharer in artifact_shares.shared_with_me(viewer):
+        # Off the loop: each one loads its stored document (a sheet can be tens of MB).
+        for rec, sharer in await asyncio.to_thread(artifact_shares.shared_with_me, viewer):
             if rec.id in own:
                 continue
             haystack = f"{rec.title} {rec.source_label} {rec.stored or ''}".lower()

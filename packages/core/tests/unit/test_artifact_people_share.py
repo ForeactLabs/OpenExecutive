@@ -180,3 +180,15 @@ async def test_the_executive_reads_and_lists_what_was_shared(
     assert "Slides" in got["content"] and "rationale" not in got
     listed = json.loads(await artifact_tools.handle_list_artifacts({}))
     assert [a.get("shared_with_you_by") for a in listed["artifacts"] if a["id"] == deck] == ["Alex Teammate"]
+
+
+async def test_a_new_share_takes_over_a_stale_sharers_row(db: dict[str, Any]) -> None:
+    team = _deck(db, owner=None)
+    artifact_shares.share_with(team, 2, viewer=OWNER)
+    with artifact_shares._get_conn() as conn:
+        conn.execute(
+            "INSERT INTO artifact_people (artifact_id, person_id, shared_by, created_at) VALUES (?, 3, 2, 'x')",
+            (team,),
+        )
+    artifact_shares.share_with(team, 3, viewer=OWNER)  # the principal shares it now
+    assert team in await _listed(db, DAN)
