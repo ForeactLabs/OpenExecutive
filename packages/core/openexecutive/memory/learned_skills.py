@@ -144,7 +144,7 @@ PICKER_MARK = " (picker)"
 # " to <a value>" at the end of a picker step: a number, a month or a time
 # word after the last " to " (not "Return to Office Date").
 _PICKER_VALUE = re.compile(
-    r"\s+to\s+(?!.*\sto\s)(?=.*(?:\d|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\b(?:noon|midnight|am|pm)\b)).*$",
+    r"\s+to\s+(?!.*\sto\s)(?=.*(?:\d|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b|\b(?:noon|midnight|am|pm)\b)).*$",
     re.IGNORECASE,
 )
 _CLICK_MAX = 60
