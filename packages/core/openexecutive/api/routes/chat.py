@@ -424,7 +424,7 @@ class _StreamStep(NamedTuple):
 _SSE_KEEPALIVE = ": keepalive\n\n"
 # The steps of a reply the other pages of a shared chat follow live
 # (``chat_live.turn_event``), besides its text and the thinking pings.
-_LIVE_STEPS = frozenset({"activity", "action_taken", "phase", "rewrite"})
+_LIVE_STEPS = frozenset({"activity", "action_taken", "phase", "rewrite", "second_look"})
 # How long a cancelled step gets to unwind before the turn ends without it.
 STEP_UNWIND_S = 10.0
 
@@ -1949,6 +1949,13 @@ async def _run_chat_turn(
         # The reply as it stood before the Executive wrote it again: it
         # stands when the turn ends before the new one has a word.
         first_reply = ""
+        # The reply as it stood when the reply check first sent it round
+        # again (``second_look``), all every page showed until the end: saved
+        # with the new reply (``edited_from``) when the two differ.
+        looked_from = ""
+        # A turn that failed during the second look keeps the first reply,
+        # unedited (with the failed note).
+        second_look_kept = False
         # Messages folded into this turn (POST /chat/add), filled once the
         # turn's inbox closes and persisted with it.
         added_texts: list[str] = []
@@ -2166,6 +2173,11 @@ async def _run_chat_turn(
                     stopped=stopped,
                     sources=json.dumps(answer_sources) if answer_sources else None,
                     steps=json.dumps(saved_steps) if saved_steps else None,
+                    edited_from=looked_from
+                    if looked_from.strip()
+                    and not second_look_kept
+                    and full_response.strip() != looked_from.strip()
+                    else None,
                 )
                 # Saved: from here a stop (say, during the title below) has
                 # nothing left to cut off (``turns_in_flight``).
@@ -2325,6 +2337,9 @@ async def _run_chat_turn(
                                 # A draft written again in this reply replaces
                                 # the earlier one's chip and card.
                                 action_chips[:] = drop_replaced([*action_chips, item])
+                            elif isinstance(item, dict) and item.get("type") == "second_look":
+                                if not looked_from:
+                                    looked_from = full_response
                             elif isinstance(item, dict) and item.get("type") == "rewrite":
                                 # The reply is written again whole: what
                                 # streamed so far is dropped here (the saved
@@ -2410,6 +2425,11 @@ async def _run_chat_turn(
                     with contextlib.suppress(Exception):
                         await aclose()
 
+            if (stopped or timed_out or client_disconnected) and looked_from.strip():
+                # Cut short during a second look: every page still shows the
+                # first reply, so it stands, unedited, not the half-written
+                # new one nobody saw.
+                full_response = looked_from
             if first_reply and not full_response.strip():
                 # Stopped, timed out or cut off after a rewrite began but
                 # before it wrote anything: the first reply stands, saved and
@@ -2553,9 +2573,15 @@ async def _run_chat_turn(
                 if inbox is not None and not added_texts:
                     inbox.close()
                     added_texts.extend(inbox.taken_texts())
+                # Failed during a second look: the first reply, the one every
+                # page still shows, stands unedited, not the half-written
+                # new one nobody saw.
+                second_look_kept = bool(looked_from.strip())
+                if second_look_kept:
+                    full_response = looked_from
                 # The page dropped the first reply on the rewrite: send it back too.
-                restored = bool(first_reply and not full_response.strip())
-                if restored:
+                restored = second_look_kept or bool(first_reply and not full_response.strip())
+                if restored and not second_look_kept:
                     full_response = first_reply
                 kept_note = f"\n\n{FAILED_TURN_NOTE}" if full_response.strip() else FAILED_TURN_NOTE
                 full_response = f"{full_response.rstrip()}{kept_note}"
@@ -2564,6 +2590,13 @@ async def _run_chat_turn(
                 except Exception:
                     logger.exception("chat: couldn't keep failed turn %s", turn_id)
             if kept_note and persisted.get("assistant_message_id"):
+                if second_look_kept:
+                    # The page may hold some of the new reply out of sight:
+                    # what follows replaces it whole.
+                    rewrite = {"type": "rewrite", "session_id": session.session_id}
+                    if live_turn:
+                        chat_live.turn_event(session.session_id, live_key, rewrite)
+                    yield f"data: {json.dumps(rewrite)}\n\n"
                 # Shown as the reply (what reload shows too), not an error.
                 kept = {
                     "type": "chunk",

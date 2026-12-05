@@ -2292,6 +2292,9 @@ class Executive:
                 elif item == {"type": "rewrite"}:
                     # The draft is written again whole: reviewers see only that.
                     draft = ""
+                elif item == {"type": "second_look"}:
+                    # The draft's own retry: the person sees only the revision.
+                    pass
                 else:
                     yield item
         finally:
@@ -3257,7 +3260,12 @@ class Executive:
                 # The retry writes the whole reply again and it replaces the
                 # first, never trailing it as a correction: a collected reply
                 # (an email, a chat app) drops it before it is sent, and the
-                # web chat swaps it out on ``rewrite``.
+                # web chat swaps it out on ``rewrite``. ``second_look`` says
+                # first that this is the check's retry, not a tidy-up: a chat
+                # page keeps the first reply up with a note that it is being
+                # looked at again, puts the new one in place whole when the
+                # turn ends, and marks it edited.
+                yield {"type": "second_look"}
                 yield {"type": "rewrite"}
                 # The retry is checked on its own words: nothing of the
                 # first reply (a cut round's text included) carries over.

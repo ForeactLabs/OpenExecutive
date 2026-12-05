@@ -163,7 +163,11 @@ def turn_event(session_id: str, turn_key: str, event: dict[str, Any]) -> None:
     kind = event.get("type")
     if kind == "chunk":
         text = str(event.get("content") or "")
-        if turn.get("rewriting"):
+        if turn.get("second_look"):
+            # Taking a second look: the first reply stays as it is until the
+            # turn ends, when every page reads the saved (edited) one.
+            pass
+        elif turn.get("rewriting"):
             # Only words replace it: leading blank space keeps the old reply,
             # as the route counts a retry that wrote only that as unwritten.
             if text.strip():
@@ -176,6 +180,8 @@ def turn_event(session_id: str, turn_key: str, event: dict[str, Any]) -> None:
         # words start, so a page joining meanwhile still sees an answer, not
         # a blank while the next round works.
         turn["rewriting"] = True
+    elif kind == "second_look":
+        turn["second_look"] = True
     elif kind == "action_taken":
         turn["actions"].append(event)
     publish(session_id, {**event, "turn_key": turn_key})
@@ -196,7 +202,14 @@ def snapshot(session_id: str) -> dict[str, Any] | None:
         return None
     # ``rewriting``: the reply shown is being written again, so the page's
     # first new chunk replaces it rather than trailing it.
-    return {**turn, "actions": list(turn["actions"]), "rewriting": bool(turn.get("rewriting"))}
+    # ``second_look``: the reply shown is being looked at again; the new one
+    # takes its place when the turn ends.
+    return {
+        **turn,
+        "actions": list(turn["actions"]),
+        "rewriting": bool(turn.get("rewriting")),
+        "second_look": bool(turn.get("second_look")),
+    }
 
 
 def typing(session_id: str, person_id: int, name: str) -> bool:

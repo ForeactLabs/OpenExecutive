@@ -74,6 +74,27 @@ test("opening while the reply is written again replaces it with the new words", 
   assert.equal(step.state.turn?.reply, "Better.");
 });
 
+test("a second look keeps the reply shown until the turn ends", () => {
+  let step = applyLiveEvent(EMPTY_LIVE, started, opts());
+  step = applyLiveEvent(step.state, { type: "chunk", turn_key: "t1", content: "First." }, opts());
+  step = applyLiveEvent(step.state, { type: "second_look", turn_key: "t1" }, opts());
+  step = applyLiveEvent(step.state, { type: "rewrite", turn_key: "t1" }, opts());
+  step = applyLiveEvent(step.state, { type: "chunk", turn_key: "t1", content: "Better." }, opts());
+  assert.equal(step.state.turn?.reply, "First.");
+  assert.equal(step.state.turn?.secondLook, true);
+
+  step = applyLiveEvent(
+    EMPTY_LIVE,
+    {
+      type: "ready",
+      turn: { turn_key: "t2", sender_person_id: 2, sender_name: "Riya", content: "hi", reply: "First.", actions: [], second_look: true },
+    },
+    opts(),
+  );
+  step = applyLiveEvent(step.state, { type: "chunk", turn_key: "t2", content: "Better." }, opts());
+  assert.equal(step.state.turn?.reply, "First.");
+});
+
 test("typing shows for a while, never for the viewer, and stops when they send", () => {
   let step = applyLiveEvent(EMPTY_LIVE, { type: "typing", person_id: 1, name: "Me" }, opts());
   assert.equal(step.state.typing.length, 0);

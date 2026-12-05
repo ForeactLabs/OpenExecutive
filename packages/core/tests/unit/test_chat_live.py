@@ -166,6 +166,18 @@ def test_a_reply_written_again_stays_until_the_new_words_come() -> None:
     assert snap["rewriting"] is False
 
 
+def test_a_second_look_keeps_the_reply_until_the_turn_ends() -> None:
+    chat_live.turn_started("s1", turn_key="k1", sender_person_id=2, sender_name="Riya", content="q")
+    chat_live.turn_event("s1", "k1", {"type": "chunk", "content": "First answer."})
+    chat_live.turn_event("s1", "k1", {"type": "second_look"})
+    chat_live.turn_event("s1", "k1", {"type": "rewrite"})
+    chat_live.turn_event("s1", "k1", {"type": "chunk", "content": "Better answer."})
+    # A page opening now sees what everyone saw, and that it is being looked at.
+    snap = chat_live.snapshot("s1")
+    assert snap is not None and snap["reply"] == "First answer."
+    assert snap["second_look"] is True
+
+
 def test_a_page_that_falls_behind_is_told_to_read_the_chat_again(monkeypatch: pytest.MonkeyPatch) -> None:
     watcher = chat_live.subscribe("s1", 1)
     assert watcher is not None
