@@ -301,6 +301,25 @@ def _forgotten(person_id: int, session_id: str, row: sqlite3.Row, *, db_path: Pa
     return history.is_excluded(person_id, history.conversation_key(channel, session_id), db_path=db_path)
 
 
+def _chat_kept(session_id: str, *, db_path: Path | None) -> bool:
+    """Whether the look-back still has this chat (deleting a chat drops its turns)."""
+    from openexecutive.memory.chat_review import TURNS_TABLE, _connect
+
+    try:
+        conn = _connect(db_path)
+    except sqlite3.Error:
+        return False
+    try:
+        row = conn.execute(
+            f"SELECT 1 FROM {TURNS_TABLE} WHERE session_id = ? LIMIT 1", (str(session_id),)  # noqa: S608
+        ).fetchone()
+    except sqlite3.Error:
+        return False
+    finally:
+        conn.close()
+    return row is not None
+
+
 async def update_pages(
     session_id: str, person: Any, turns: list[sqlite3.Row], *, rendered: str, mail: bool,
     db_path: Path | None = None,
@@ -352,8 +371,16 @@ async def update_pages(
         # Outside text this chat read, or that the pages it was shown carried.
         outside = shown_outside or learned_skills.chat_read_outside(session_id, db_path=db_path)
 
+        def wanted() -> bool:
+            # The chat may have been deleted, or marked "Don't remember this",
+            # while the model was answering.
+            return _chat_kept(session_id, db_path=db_path) and not _forgotten(
+                int(person.id), session_id, turns[-1], db_path=db_path)
+
         def save() -> list[str]:
             changed: list[str] = []
+            if not wanted():
+                return []
             for page in accept_update(payload, turns, outside=outside):
                 page_id = topics.save_update(
                     int(person.id), title=page["title"], kind=page["kind"], stands=page["stands"],
@@ -362,6 +389,10 @@ async def update_pages(
                 )
                 if page_id is not None:
                     changed.append(page["title"])
+            # And if that happened while these were written, take them back.
+            if changed and not wanted():
+                topics.forget_session(session_id, db_path=db_path)
+                return []
             return changed
 
         return await asyncio.to_thread(save)

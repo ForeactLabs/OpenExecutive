@@ -205,7 +205,8 @@ class _Provider:
 
 
 def _run_pass(monkeypatch: pytest.MonkeyPatch, person: Any, turns: list[dict[str, Any]], data: dict[str, Any], *,
-              mail: bool = False, outside: bool = False) -> tuple[list[str], _Provider]:
+              mail: bool = False, outside: bool = False,
+              kept: Any = None) -> tuple[list[str], _Provider]:
     from openexecutive.memory import chat_review, learned_skills
 
     provider = _Provider(data)
@@ -214,6 +215,7 @@ def _run_pass(monkeypatch: pytest.MonkeyPatch, person: Any, turns: list[dict[str
     monkeypatch.setattr(chat_review, "_settings",
                         lambda: SimpleNamespace(chat_review_model="m", routing_model="m"))
     monkeypatch.setattr(learned_skills, "chat_read_outside", lambda session_id, **kw: outside)
+    monkeypatch.setattr(topic_pass, "_chat_kept", kept or (lambda session_id, **kw: True))
     changed = asyncio.run(topic_pass.update_pages("s1", person, turns, rendered="THE CHAT", mail=mail))
     return changed, provider
 
@@ -230,6 +232,28 @@ def test_the_look_back_keeps_the_pages_it_checked(monkeypatch: pytest.MonkeyPatc
     call = provider.calls[0]
     assert call["tool_choice"] == {"type": "tool", "name": topic_pass.TOOL_NAME}
     assert "THEIR PAGES: none yet." in call["messages"][0]["content"]
+
+
+def test_a_chat_deleted_while_the_model_answers_keeps_nothing(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
+    person = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team")
+    turns = [_turn("we're leaving from my place, 12 Oak Lane", "OK.")]
+    changed, _ = _run_pass(monkeypatch, person, turns, {"pages": [
+        {"title": "You", "kind": "you", "known": [{"text": "Home: 12 Oak Lane", "turn": 1, "quote": "12 Oak Lane"}]},
+    ]}, kept=lambda session_id, **kw: False)
+    assert changed == [] and topics.list_pages(roster.principal) == []
+
+
+def test_a_chat_forgotten_while_its_lines_are_written_takes_them_back(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
+    person = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team")
+    turns = [_turn("we're leaving from my place, 12 Oak Lane", "OK.")]
+    asked = iter([False, False, True])  # before the call, before saving, after saving
+    monkeypatch.setattr(topic_pass, "_forgotten", lambda *a, **kw: next(asked))
+    changed, _ = _run_pass(monkeypatch, person, turns, {"pages": [
+        {"title": "You", "kind": "you", "known": [{"text": "Home: 12 Oak Lane", "turn": 1, "quote": "12 Oak Lane"}]},
+    ]})
+    assert changed == [] and topics.list_pages(roster.principal) == []
 
 
 def test_a_private_page_is_shown_only_to_a_look_back_over_mail(
