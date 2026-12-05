@@ -17,6 +17,12 @@ of the person's own chat carries the list of their page titles
 (``index_block``), so the Executive knows a page is there before it reaches
 for earlier chats.
 
+"Keep track of what happens" (their notes switch) and their notes' length
+govern what is written: with it off, no new page or line is kept, while
+the pages already there stay in use until they expire or the person
+removes them, the way a page they wrote by hand would. "Don't remember
+this" on a chat, or deleting it, takes off what that chat put on a page.
+
 Privacy: a page is its person's alone; nobody else reads it, the principal
 included, and it is read only on a turn that is theirs alone
 (``worked_out._their_own_turn``). A line written from a chat that read the
