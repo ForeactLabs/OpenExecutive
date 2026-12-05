@@ -557,6 +557,21 @@ def _speaker() -> int | None:
     return pid if isinstance(pid, int) and not isinstance(pid, bool) else None
 
 
+# Steps a follow-up someone set for themselves may take in their browser
+# when it runs (``extensions.own_run_for``): nobody is at the page, so
+# nothing that shows them a tab or asks them to do something there.
+OWN_RUN = frozenset(TOOLS) - {"browser_show_page", "browser_point", "browser_hand_over"}
+
+
+def _own_run() -> int | None:
+    """The person whose own follow-up this run is, when it is one: its steps
+    work in their browser, in its own window, as a scheduled workflow's do."""
+    from openexecutive.orchestrator import extensions
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    return extensions.own_run_for(current_session.get())
+
+
 # Steps that click or type: on an email or chat site they can send a message,
 # so they go only when Approvals lets them (``send_ok``).
 ACTS = frozenset({"browser_click", "browser_click_at", "browser_type", "browser_select", "browser_key"})
@@ -1151,7 +1166,9 @@ def _handler(name: str) -> Any:
             return await in_workflow(tool_input)
         # A step approved on a card runs unattended: it goes to the browser
         # of the person who asked for it.
-        person_id = _speaker() or levels.approved_requester()
+        # A follow-up they set for themselves works in their browser too.
+        own_run = _own_run()
+        person_id = _speaker() or levels.approved_requester() or own_run
         if person_id is None:
             return json.dumps({"error": not_connected()})
         given = tool_input if isinstance(tool_input, dict) else {}
@@ -1160,8 +1177,8 @@ def _handler(name: str) -> Any:
             return json.dumps({"error": why})
         # A step held while they were away and approved on its card later
         # runs in the same window it was held in (``_own``, set below, never
-        # the model's).
-        away = _away() or (levels.is_approved() and given.get("_own") is True)
+        # the model's). Their own follow-up runs with nobody at the page.
+        away = _away() or own_run is not None or (levels.is_approved() and given.get("_own") is True)
         if away:
             # They aren't at the computer: the steps run in the extension's
             # own window, never the tab in front there, and a look brings
@@ -1272,6 +1289,11 @@ def offered(session: Any) -> bool:
     answers that it can't use a browser at all."""
     if not browser_relay.on():
         return False
+    from openexecutive.orchestrator import extensions
+
+    if extensions.own_run_for(session) is not None:
+        # A follow-up its setter set for themselves (``OWN_RUN``).
+        return True
     pid = getattr(session, "caller_person_id", None)
     if not isinstance(pid, int) or isinstance(pid, bool):
         return False
@@ -1302,4 +1324,7 @@ def register() -> None:
             # Every browser action counts toward a step's own limit, from a
             # script too: a script once made 600 of them in one step.
             step_budget=True,
+            # A follow-up someone set for themselves can use their browser
+            # when it runs; its clicks and typing go through the run's gate.
+            unattended_own=name in OWN_RUN,
         ))

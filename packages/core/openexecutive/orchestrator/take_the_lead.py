@@ -3622,6 +3622,16 @@ async def _gated(name: str, inner: _Handler, tool_input: dict[str, Any], *, sour
         # A check below the rules put it on a card: nothing was done yet.
         return text
     failed = result_failed(text)
+    if not mcp:
+        from openexecutive.orchestrator import extensions
+
+        if extensions.acts_unattended(name):
+            # A step in the person's own browser (a click, typing) is one of
+            # many a run takes: what the run found is its message, not a
+            # Done for you row per click.
+            if isinstance(allowed, Allowed) and not failed:
+                _used(allowed.id)
+            return text
     why = _SOURCE_WHY.get(source, "")
     if isinstance(allowed, Rule):
         why = f"{why} Your rule: {rule_text(allowed)}.".strip()
@@ -3800,10 +3810,14 @@ _SOURCE_WHY: dict[str, str] = {
 
 
 def gated_handlers(handlers: dict[str, Any], *, source: str) -> dict[str, Any]:
-    """``handlers`` with every acting tool behind the gate."""
+    """``handlers`` with every acting tool behind the gate: ours, and an
+    extension's that acts on a setter's own run (``extensions.acts_unattended``:
+    a click in their browser)."""
+    from openexecutive.orchestrator import extensions
+
     out = dict(handlers)
     for name, inner in handlers.items():
-        if name in ACTING_TOOLS:
+        if name in ACTING_TOOLS or extensions.acts_unattended(name):
             async def _wrapped(tool_input: dict[str, Any], _name: str = name, _inner: Any = inner) -> str:
                 return await _gated(_name, _inner, tool_input, source=source, mcp=False)
 

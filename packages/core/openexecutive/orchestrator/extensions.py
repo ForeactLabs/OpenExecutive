@@ -13,7 +13,13 @@ An extension tool is offered only on a turn someone is in:
   registered ``unattended_read=True`` (it must be ``read_only``): it is
   offered on an unattended run a team person set up themselves
   (``Session.set_by_person_id``: a follow-up they scheduled), where its own
-  ``offered`` agrees (``offered_unattended_tools``);
+  ``offered`` agrees (``offered_unattended_tools``). A tool registered
+  ``unattended_own=True`` (one that works in that person's own space, like
+  their browser) is offered too, read-only or not, but only on a run that
+  is the setter's own: a follow-up they set for themselves (``own_run_for``).
+  Its calls that may change something go through the run's gate
+  (``acts_unattended``, ``take_the_lead.gated_handlers``), so Approvals
+  decides each step as for any unattended step;
 - never on a turn private to the principal (mail from one of their contacts);
 - never to a speaker who isn't on the People list (mail from a stranger, an
   unknown chat user), so text from outside the team can't reach these tools.
@@ -138,6 +144,11 @@ class ExtraTool:
     # Also offered on an unattended run a team person set up themselves (see
     # module doc); it must be read_only.
     unattended_read: bool = False
+    # Also offered on an unattended run that is its setter's own follow-up
+    # (``own_run_for``), read-only or not: for a tool that works in that
+    # person's own space (their browser). Its calls that may change
+    # something go through the run's gate (see module doc).
+    unattended_own: bool = False
     # Asked on a turn with no verified caller too (see module doc); needs
     # ``offered``.
     known_caller: bool = True
@@ -323,9 +334,10 @@ def offered_unattended_tools(session: Any) -> list[ExtraTool]:
     if not isinstance(getattr(session, "set_by_person_id", None), int):
         return []
     load()
+    own = own_run_for(session) is not None
     offered: list[ExtraTool] = []
     for tool in _tools.values():
-        if not tool.unattended_read or tool.read_only is not True:
+        if not (tool.unattended_read and tool.read_only is True) and not (own and tool.unattended_own):
             continue
         if tool.offered is not None:
             try:
@@ -336,6 +348,32 @@ def offered_unattended_tools(session: Any) -> list[ExtraTool]:
                 continue
         offered.append(tool)
     return offered
+
+
+def own_run_for(session: Any) -> int | None:
+    """The person an unattended run is the setter's own follow-up for: a
+    team person set it up (``Session.set_by_person_id``) and it runs for
+    them (``run_for_person_id`` or ``message_for_person_id``: its message
+    goes back to them). None for any other turn. Never raises."""
+    try:
+        if getattr(session, "unattended", False) is not True:
+            return None
+        setter = getattr(session, "set_by_person_id", None)
+        if not isinstance(setter, int) or isinstance(setter, bool):
+            return None
+        for_them = (getattr(session, "run_for_person_id", None), getattr(session, "message_for_person_id", None))
+        return setter if setter in for_them else None
+    except Exception:
+        return None
+
+
+def acts_unattended(tool_name: str) -> bool:
+    """Whether ``tool_name`` is an extension tool offered on a setter's own
+    unattended run (``unattended_own``) that may change something: the run's
+    gate holds it (``take_the_lead.gated_handlers``)."""
+    load()
+    tool = _tools.get(tool_name)
+    return tool is not None and tool.unattended_own and tool.read_only is not True
 
 
 def allowed_after_mail_read(tool_name: str) -> bool:
@@ -640,6 +678,7 @@ __all__ = [
     "ExtraTool",
     "WorkflowSignal",
     "activity_label",
+    "acts_unattended",
     "chip_fields",
     "collect_workflow_signals",
     "collection_for_tags",
@@ -655,6 +694,7 @@ __all__ = [
     "notify",
     "offered_tools",
     "offered_unattended_tools",
+    "own_run_for",
     "private_row",
     "register_collection",
     "register_tool",

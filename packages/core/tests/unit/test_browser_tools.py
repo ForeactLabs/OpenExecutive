@@ -1146,3 +1146,48 @@ def test_dropping_older_screenshots_says_where_the_history_first_changed() -> No
     assert tool_images.drop_older(messages[:2]) is None
     assert tool_images.drop_older(messages) == 2
     assert tool_images.drop_older(messages) is None  # nothing left to take out
+
+
+async def test_a_follow_up_someone_set_for_themselves_works_in_their_browser(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rufus 12-05: a repeating check he set in his own chat ("check the
+    dining times every 3 hours") can use his browser when it runs, as a
+    scheduled workflow can. Its clicks go through the run's gate."""
+    from openexecutive.orchestrator import extensions, take_the_lead
+
+    own = SimpleNamespace(
+        unattended=True, set_by_person_id=7, message_for_person_id=7, run_for_person_id=None,
+        caller_person_id=None, from_web_chat=False, from_host=False, from_mcp_client=False,
+    )
+    assert extensions.own_run_for(own) == 7
+    offered = {t.name for t in extensions.offered_unattended_tools(own)}
+    assert {"browser_look", "browser_click", "browser_navigate", "browser_type"} <= offered
+    # Nothing that shows them a tab or waits on them: nobody is at the page.
+    assert not offered & {"browser_show_page", "browser_point", "browser_hand_over"}
+    # Someone else's run, a run nobody set and a turn someone is in are not theirs.
+    for other in (
+        SimpleNamespace(**{**vars(own), "message_for_person_id": 8}),
+        SimpleNamespace(**{**vars(own), "set_by_person_id": None}),
+        SimpleNamespace(**{**vars(own), "unattended": False}),
+    ):
+        assert extensions.own_run_for(other) is None
+        assert not {t.name for t in extensions.offered_unattended_tools(other)} & {"browser_click", "browser_look"}
+    # A click, typing or opening a page goes through the run's gate; a look doesn't.
+    assert extensions.acts_unattended("browser_click") and extensions.acts_unattended("browser_navigate")
+    assert not extensions.acts_unattended("browser_look")
+    handlers = {"browser_click": browser_tools._handler("browser_click"), "browser_look": browser_tools._handler("browser_look")}
+    gated = take_the_lead.gated_handlers(handlers, source="scheduled")
+    assert gated["browser_click"] is not handlers["browser_click"]
+    assert gated["browser_look"] is handlers["browser_look"]
+    # The step goes to the setter's browser, in its own window.
+    await browser_relay.next_step(7, wait=0)
+    token = current_session.set(own)
+    try:
+        run = asyncio.create_task(browser_tools._handler("browser_look")({}))
+        step = await _extension(7, {"ok": True, "url": "https://disneyworld.disney.go.com/dine-res", "text": "x"})
+        out = json.loads(await run)
+    finally:
+        current_session.reset(token)
+    assert step["args"]["window"] == browser_tools.OWN_WINDOW
+    assert out["url"] == "https://disneyworld.disney.go.com/dine-res"
