@@ -133,7 +133,7 @@ def test_a_call_or_talk_with_someone_is_checked() -> None:
         assert not claim_check.may_claim(plain), plain
     assert "A call or a talk with someone is a change too" in claim_check._SYSTEM
     assert "call card still waiting, backs only that it is" in claim_check._SYSTEM
-    assert "is still a claim" in claim_check._SYSTEM
+    assert "are still claims, because a lookup can check them" in claim_check._SYSTEM
 
 
 def test_a_retry_that_keeps_the_claim_gets_one_last_round() -> None:
@@ -358,11 +358,13 @@ def test_a_claim_about_before_this_reply_is_checked_not_redone() -> None:
     text = claim_check.nudge(got)
     assert "Look it up now" in text and "the same dates, times and how often" in text
     assert "waiting on a card is waiting, not done" in text
-    assert "don't say it happened" in text
-    # A send made by a tool in an earlier turn is real: its result counts,
-    # the reply's own earlier words don't.
-    assert "tool result earlier in this conversation" in text
-    assert "Your own earlier words are not such a result" in text
+    assert "it isn't set up" in text
+    # History is text only: a true earlier send can't be looked up, so the
+    # note never has it taken back or sent again, and the judge only flags
+    # the earlier work a lookup can check.
+    assert "Never send or do anything a second time" in text
+    assert "leave out any detail" in text
+    assert "Any other earlier work" in claim_check._SYSTEM and "you can't see earlier turns" in claim_check._SYSTEM
     now = {"unbacked": True, "claim": "I sent the quote just now.", "when": claim_check.WHEN_THIS_REPLY}
     assert claim_check.accept_claim(now, reply) == claim_check.Claim("I sent the quote just now.")
     # The judge must say when; a time word in the claim alone decides nothing.
