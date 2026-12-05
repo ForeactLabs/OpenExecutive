@@ -565,3 +565,36 @@ def test_stop_during_a_rewrite_keeps_the_first_reply(
     rows = _all_sessions(temp_db)
     saved = session_store.load_messages(rows[0]["session_id"])
     assert saved[1]["content"] == "I saved the plan."
+
+
+def test_stop_during_a_second_look_keeps_the_first_reply_unedited(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stopped while a second look writes the new reply out of sight: the
+    first reply, all anyone saw, is saved, not the half-written new one."""
+    from openexecutive.orchestrator import executive as exec_mod
+
+    class _LookingAgain:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def stream_chat(self, **_kwargs: Any) -> Any:
+            yield "Delivery is on the 14th. The total is $13,800."
+            yield {"type": "second_look"}
+            yield {"type": "rewrite"}
+            yield "Delivery is on the"
+            chat_route._request_stop(CLIENT_ID, "local")
+            await asyncio.sleep(30)
+            yield "never reached"
+
+    monkeypatch.setattr(exec_mod, "Executive", _LookingAgain)
+
+    resp = _client().post("/chat", json={"message": "when?", "client_turn_id": CLIENT_ID})
+    assert "stopped" in [e.get("type") for e in _events(resp.text)]
+
+    rows = _all_sessions(temp_db)
+    saved = session_store.load_messages(rows[0]["session_id"])
+    assert saved[1]["content"] == "Delivery is on the 14th. The total is $13,800."
+    assert "edited_from" not in saved[1]

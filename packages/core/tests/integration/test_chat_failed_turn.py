@@ -289,3 +289,4 @@ def test_a_second_look_that_changes_nothing_is_not_edited(
     done = next(e for e in events if e.get("type") == "done")
     reply = session_store.load_messages(done["session_id"], db_path=temp_db)[-1]
     assert "edited_from" not in reply
+

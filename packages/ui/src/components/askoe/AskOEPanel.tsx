@@ -238,6 +238,8 @@ export default function AskOEPanel() {
           setError(e instanceof Error ? e.message : "Request failed.");
         }
       } finally {
+        // Stopped during a second look: the first reply, all they saw, stands.
+        if (wasStopped && lookedFrom !== null) content = lookedFrom;
         // Don't append an empty assistant turn when the request failed
         // before producing anything — the error box is the only signal.
         if (content || actions.length > 0 || patches.length > 0) {

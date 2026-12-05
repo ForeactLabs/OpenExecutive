@@ -1079,6 +1079,10 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
         }
       }
 
+      // Stopped during a second look: the first reply, all they saw, stands
+      // (the server saves it too), not the half-written new one.
+      if (wasStopped && lookedFrom !== null) accumulated = lookedFrom;
+
       // A stop before any output persists nothing server-side — not even the
       // user's message, because saving it alone would break the user/assistant
       // alternation the stored history relies on. So rather than leave a pair
@@ -1140,6 +1144,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
       if (isAbortError(err)) {
         // Our own safety-net abort fired (the server never sent `stopped`).
         // Keep whatever streamed; this is a stop, not a failure.
+        if (lookedFrom !== null) accumulated = lookedFrom;
         if (accumulated || turnActions.length > 0) {
           const takenBubbles = settleWithReply();
           setMessages((prev) => [

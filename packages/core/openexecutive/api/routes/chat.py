@@ -2420,6 +2420,11 @@ async def _run_chat_turn(
                     with contextlib.suppress(Exception):
                         await aclose()
 
+            if (stopped or timed_out or client_disconnected) and looked_from.strip():
+                # Cut short during a second look: every page still shows the
+                # first reply, so it stands, unedited, not the half-written
+                # new one nobody saw.
+                full_response = looked_from
             if first_reply and not full_response.strip():
                 # Stopped, timed out or cut off after a rewrite began but
                 # before it wrote anything: the first reply stands, saved and
