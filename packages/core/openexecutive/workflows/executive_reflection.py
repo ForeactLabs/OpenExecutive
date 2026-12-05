@@ -113,18 +113,31 @@ def _new_cards_since(since: str) -> tuple[list[str], bool]:
         return [], False
 
 
-def _last_look_at() -> str | None:
-    """When the last completed reflection ran (its created_at), or None."""
+def _last_look() -> tuple[str, str] | None:
+    """When the last completed reflection started and finished (its
+    created_at and updated_at, ISO), or None. A card it made itself is
+    between the two."""
     try:
         from openexecutive.workflows import persistence
 
         runs = persistence.list_runs(
             workflow_name="executive_reflection", status="done", limit=1, visible_to=None
         )
-        return str(runs[0].get("created_at") or "") or None if runs else None
+        if not runs:
+            return None
+        started = str(runs[0].get("created_at") or "")
+        finished = str(runs[0].get("updated_at") or "") or started
+        return (started or finished, finished) if finished else None
     except Exception:
         logger.debug("reflection: last look lookup failed", exc_info=True)
         return None
+
+
+def _last_look_at() -> str | None:
+    """When the last completed reflection finished, or None: a card it made
+    while it ran is not new to the next look."""
+    look = _last_look()
+    return look[1] if look else None
 
 
 # Per-channel DM tools, in display order. The "single human owns it"
@@ -405,16 +418,22 @@ def _local_when(iso: Any) -> str:
         return ""
 
 
-def _is_since(iso: Any, last_look_at: str | None) -> bool | None:
-    """Whether ``iso`` is after the last look, or None when either is unknown."""
-    if not iso or not last_look_at:
-        return None
+def _since_mark(iso: Any, look: tuple[str, str] | None) -> str:
+    """Where a card made at ``iso`` stands against the last look (started,
+    finished): open before it, made while it ran (maybe by it), or new since.
+    "" when either is unknown."""
+    if not iso or not look:
+        return ""
     from openexecutive.alerts.lifecycle import parse_aware
 
-    at, last = parse_aware(str(iso)), parse_aware(last_look_at)
-    if at is None or last is None:
-        return None
-    return at > last
+    at, started, finished = parse_aware(str(iso)), parse_aware(look[0]), parse_aware(look[1])
+    if at is None or started is None or finished is None:
+        return ""
+    if at <= started:
+        return " (open at your last look)"
+    if at <= finished:
+        return " (came in while your last look ran: new only if your last look doesn't flag it)"
+    return " (new since your last look)"
 
 
 def _render_reflection_context(
@@ -428,14 +447,14 @@ def _render_reflection_context(
     open_loops: list[str] | None = None,
     outreach: list[str] | None = None,
     mode: str = "team",
-    last_look_at: str | None = None,
+    last_look: tuple[str, str] | None = None,
 ) -> str:
     """Pack /today + activity + open alerts + external signals into a
     single user-turn block for the LLM to reason over.
 
     ``previous_reflection`` is yesterday's standup artifact (capped) so the
     model can see what it already handled and not repeat it.
-    ``last_look_at`` is when that run happened (ISO): its block says so, and
+    ``last_look`` is when that run started and finished (ISO): its block says so, and
     each open alert says whether it came in before or since, so a card the
     last look already flagged is never called new.
 
@@ -525,9 +544,7 @@ def _render_reflection_context(
             raised = _local_when(a.get("created_at"))
             if raised:
                 line += f" raised={raised}"
-            since = _is_since(a.get("created_at"), last_look_at)
-            if since is not None:
-                line += " (new since your last look)" if since else " (open at your last look)"
+            line += _since_mark(a.get("created_at"), last_look)
             verdict = a.get("review_verdict")
             if verdict:
                 line += f" review={verdict}"
@@ -555,7 +572,7 @@ def _render_reflection_context(
         parts.append("")
 
     if previous_reflection:
-        when = _local_when(last_look_at)
+        when = _local_when(last_look[1] if last_look else None)
         parts.append(
             "YESTERDAY'S STANDUP (already handled — do not repeat"
             + (f"; this is your last look, at {when}, which may be from today" if when else "")
@@ -859,7 +876,7 @@ class ExecutiveReflectionWorkflow(Workflow):
         mode = effective_workspace_mode(outer_session)
         solo = mode == "solo"
 
-        last_look = _last_look_at()
+        last_look = _last_look()
         user_content = _render_reflection_context(
             period_label=period,
             today_data=today_data,
@@ -867,7 +884,7 @@ class ExecutiveReflectionWorkflow(Workflow):
             recent_alerts=recent_alerts,
             external_signals=external_signals,
             previous_reflection=_previous_reflection_artifact(),
-            last_look_at=last_look,
+            last_look=last_look,
             open_loops=_open_loop_lines(),
             outreach=_outreach_lines(),
             mode=mode,
@@ -955,7 +972,7 @@ class ExecutiveReflectionWorkflow(Workflow):
                 user_content += f"\n\nWhy you are looking now: {look.prompted_by}."
                 # What came in since: the cards it left. YESTERDAY'S STANDUP
                 # says it is the last look, and when (it may be from today).
-                fresh, fresh_private = _new_cards_since(last_look) if last_look else ([], False)
+                fresh, fresh_private = _new_cards_since(last_look[1]) if last_look else ([], False)
                 private_context = private_context or fresh_private
                 if fresh:
                     user_content += (

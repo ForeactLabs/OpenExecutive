@@ -161,17 +161,22 @@ def test_open_alerts_say_whether_they_came_in_since_the_last_look(monkeypatch) -
              "topic_tags": [], "created_at": "2026-12-05T08:10:00+00:00"},
             {"alert_id": 34, "severity": "high", "headline": "Bank change asked for",
              "topic_tags": [], "created_at": "2026-12-05T10:05:00+00:00"},
+            # Made by the last look itself, while it ran.
+            {"alert_id": 35, "severity": "high", "headline": "Door code asked for",
+             "topic_tags": [], "created_at": "2026-12-05T09:31:20+00:00"},
         ],
         external_signals=[],
         previous_reflection="**Flagged for the brief:** - Payroll details asked for",
-        last_look_at="2026-12-05T09:30:00+00:00",
+        last_look=("2026-12-05T09:30:00+00:00", "2026-12-05T09:32:00+00:00"),
     )
     old = rendered.split("alert_id=33")[1].split("\n")[0]
     new = rendered.split("alert_id=34")[1].split("\n")[0]
     assert "raised=Sat Dec 5, 3:10 AM" in old
     assert "(open at your last look)" in old
+    during = rendered.split("alert_id=35")[1].split("\n")[0]
     assert "(new since your last look)" in new
-    assert "your last look, at Sat Dec 5, 4:30 AM, which may be from today" in rendered
+    assert "came in while your last look ran" in during and "(new since" not in during
+    assert "your last look, at Sat Dec 5, 4:32 AM, which may be from today" in rendered
 
 
 def test_open_alerts_carry_no_mark_without_a_last_look() -> None:
@@ -197,3 +202,17 @@ def test_flag_rule_never_calls_a_still_open_item_new() -> None:
     for prompt in (_build_reflection_system({"discord"}, True), _build_reflection_system_solo()):
         assert "still open, never new" in prompt
         assert "since your last look" in prompt
+
+
+def test_last_look_is_when_the_last_run_finished(monkeypatch) -> None:
+    """A card the last look made while it ran is not new to the next one:
+    the cut-off for "new since" is when that run finished."""
+    from openexecutive.workflows import executive_reflection, persistence
+
+    monkeypatch.setattr(persistence, "list_runs", lambda **_: [
+        {"created_at": "2026-12-05T09:30:00+00:00", "updated_at": "2026-12-05T09:32:00+00:00"},
+    ])
+    assert executive_reflection._last_look() == ("2026-12-05T09:30:00+00:00", "2026-12-05T09:32:00+00:00")
+    assert executive_reflection._last_look_at() == "2026-12-05T09:32:00+00:00"
+    monkeypatch.setattr(persistence, "list_runs", lambda **_: [])
+    assert executive_reflection._last_look() is None
