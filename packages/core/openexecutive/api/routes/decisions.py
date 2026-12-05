@@ -508,10 +508,16 @@ def get_decision(instance_id: int, request: Request) -> DecisionInstance:
     top = card_details.top(
         proposed, approver_id=instance.approver_person_id, viewer_id=_resolve_caller_person_id(request),
     )
-    # ``may_allow``: whether this reader's "on its own next time" would be
-    # taken (Approve's ``allow``), so a page offers it only to them.
+    # ``may_allow``: whether this reader's Approve would teach the card's
+    # kind of step (``_learns_on_approve``: the owner, provably, with room on
+    # the allowed list), so a page promises it only when it will happen.
     try:
         may_allow = _approver_is_principal(request) and _provably_principal(request)
+        grant = proposed.get("allow")
+        if may_allow and isinstance(grant, dict) and grant.get("key"):
+            from openexecutive.orchestrator import take_the_lead
+
+            may_allow = take_the_lead.room_for(str(grant.get("key")))
     except Exception:
         may_allow = False
     # ``held_step``: the card for one held step, whichever check held it

@@ -3224,6 +3224,11 @@ def test_on_its_own_next_time_is_offered_only_to_whom_it_is_taken_from(
     from openexecutive.api.routes import decisions
 
     decision_id, _ = _training_card(owner)
+    monkeypatch.setattr(ttl, "room_for", lambda key: False)
+    # With the allowed list full, an Approve wouldn't teach it: no promise.
+    shown = json.loads(client.get(f"/decisions/{decision_id}").json()["proposed_payload_json"])
+    assert shown["may_allow"] is False
+    monkeypatch.setattr(ttl, "room_for", lambda key: True)
     monkeypatch.setattr(decisions, "_approver_is_principal", lambda request: False)
     shown = json.loads(client.get(f"/decisions/{decision_id}").json()["proposed_payload_json"])
     assert shown["may_allow"] is False
