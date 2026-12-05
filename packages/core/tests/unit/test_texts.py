@@ -2400,3 +2400,30 @@ def _alerts() -> Any:
     from openexecutive.alerts import store as alerts_store
 
     return alerts_store
+
+
+def test_a_number_is_off_the_team_only_when_people_could_be_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    conv = SimpleNamespace(is_group=False, number="+1 555 010 9999", title="x", id="c1")
+    monkeypatch.setattr(tx, "known_person", lambda _conv: None)
+    monkeypatch.setattr(people_store, "list_people", lambda **_k: [])
+    assert texts_watch._off_team_number(conv) is True
+
+    def _broken(**_k: Any) -> list[Any]:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(people_store, "list_people", _broken)
+    assert texts_watch._off_team_number(conv) is False  # unknown, so the turn runs
+
+
+def test_a_note_that_could_not_be_kept_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    def _broken(**_k: Any) -> None:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr("openexecutive.alerts.store.insert_alert", _broken)
+    conv = SimpleNamespace(who="+1 555 010 9999", id="c1")
+    said = SimpleNamespace(id=3, text="call me")
+    assert texts_watch._tell_owner(1, conv, [said]) is False

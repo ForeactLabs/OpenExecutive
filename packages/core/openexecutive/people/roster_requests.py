@@ -737,7 +737,7 @@ def tell_team(request: RosterRequest, principal: Any, db_path: Path | None = Non
     owner = (getattr(principal, "full_name", "") or "The owner").split()[0]
     ext = alert_external_id(request.id)
     made: list[int] = []
-    for person in list_people():
+    for person in list_people(db_path=_resolve_db_path(db_path)):
         if person.id is None or person.is_principal or person.archived or person.kind != "team":
             continue
         try:
@@ -821,6 +821,17 @@ def _clear_card(request_id: int, status: str, db_path: Path | None = None) -> No
         )
     except Exception:
         logger.warning("roster_requests: clearing the card for %d failed", request_id, exc_info=True)
+    # The team's notes about it ("… can add them from Home") are done too.
+    try:
+        from openexecutive.alerts.store import set_status_by_external
+        from openexecutive.people.store import list_people
+
+        ext = alert_external_id(request_id)
+        for person in list_people(include_archived=True, db_path=_resolve_db_path(db_path)):
+            if person.id is not None:
+                set_status_by_external(TEAM_NOTE_SOURCE, f"{ext}:p{person.id}", status, _resolve_db_path(db_path))
+    except Exception:
+        logger.warning("roster_requests: clearing the team's notes for %d failed", request_id, exc_info=True)
 
 
 def parse_alert_tag(topic_tags: list[str]) -> int | None:

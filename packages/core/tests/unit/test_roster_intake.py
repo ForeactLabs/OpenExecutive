@@ -243,6 +243,16 @@ def test_a_chat_message_from_someone_not_on_people_gets_no_answer_and_the_team_h
     with patch.object(roster_intake, "notify_principal", new=AsyncMock()):
         asyncio.run(roster_intake.intake("slack", "U_STRANGER", external_id="1.2", payload={}, send_ack=_ack))
     assert len([a for a in list_alerts(limit=50) if a.source == rr.TEAM_NOTE_SOURCE]) == 2 and acks == []
+    # Each note is that teammate's own: nobody else sees it, the owner included.
+    from openexecutive.alerts.models import visible_alert
+    from openexecutive.orchestrator.artifact_records import Viewer
+
+    owner = Viewer(person_id=roster.owner, is_principal=True)
+    assert [a for a in notes if visible_alert(a, owner)] == []
+    assert [a.routed_to_person_id for a in notes if visible_alert(a, Viewer(person_id=dan))] == [dan]
+    # Once the owner answers the card, the notes are done too.
+    rr._clear_card(request.id, "ack")
+    assert {a.status for a in list_alerts(limit=50) if a.source == rr.TEAM_NOTE_SOURCE} == {"ack"}
 
 
 @pytest.mark.parametrize("error", [

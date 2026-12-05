@@ -165,9 +165,12 @@ async def look(person_id: int) -> bool:
         mine = [x.id for x in new if x.conversation_id == conv.id]
         _note_later(person_id, conv, [x for x in new if x.conversation_id == conv.id])
         if await asyncio.to_thread(_off_team_number, conv):
-            await asyncio.to_thread(
+            told = await asyncio.to_thread(
                 _tell_owner, person_id, conv, [x for x in new if x.conversation_id == conv.id and not x.outgoing],
             )
+            if not told:
+                # Neither a reply nor a note: leave them new for the next look.
+                await asyncio.to_thread(texts.mark_handled, person_id, mine, handled=False)
             continue
         prompt = await asyncio.to_thread(prompt_for, person, [(conv, t)], counts)
         # Every text is outside words, even one showing a teammate's number:
@@ -213,15 +216,24 @@ def _off_team_number(conv: Any) -> bool:
 
     if conv.is_group or len(texts.digits(conv.number or "")) < 7:
         return False
+    try:
+        from openexecutive.people.store import list_people
+
+        list_people(include_contacts=True)
+    except Exception:
+        # People couldn't be read: whose number it is is unknown, so the
+        # turn runs as it did before.
+        return False
     person = texts.known_person(conv)
     return person is None or not (getattr(person, "is_principal", False) or getattr(person, "kind", "") == "team")
 
 
-def _tell_owner(person_id: int, conv: Any, theirs: list[Any]) -> None:
+def _tell_owner(person_id: int, conv: Any, theirs: list[Any]) -> bool:
     """A note of the person's own, on Home and their phone: who texted and
-    what they said, and that no reply went. Never raises."""
+    what they said, and that no reply went. False when it couldn't be kept.
+    Never raises."""
     if not theirs:
-        return
+        return True
     try:
         from openexecutive.alerts.store import insert_alert
         from openexecutive.delegation import texts
@@ -240,6 +252,8 @@ def _tell_owner(person_id: int, conv: Any, theirs: list[Any]) -> None:
         )
     except Exception:
         logger.exception("texts_watch: couldn't tell person %s about a text in %s", person_id, conv.id)
+        return False
+    return True
 
 
 # Answer notes running in the background, held so they aren't collected.
