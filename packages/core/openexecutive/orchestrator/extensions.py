@@ -151,9 +151,10 @@ class ExtraTool:
     unattended_own: bool = False
     # For an ``unattended_own`` tool: what a call the run's gate holds keeps
     # beside the model's input, so its Approve card does it where it was
-    # (the page it was on), read on the run that held it. Keys start with
-    # "_" and are the handler's own: the model's "_" keys are dropped.
-    held_marks: Callable[[], dict[str, Any]] | None = None
+    # (the page it was on, the element it names), read on the run that held
+    # it from the model's input. Keys start with "_" and are the handler's
+    # own: the model's "_" keys are dropped.
+    held_marks: Callable[[dict[str, Any]], dict[str, Any]] | None = None
     # Asked on a turn with no verified caller too (see module doc); needs
     # ``offered``.
     known_caller: bool = True
@@ -404,7 +405,7 @@ def as_held_on_own_run(tool_name: str, tool_input: dict[str, Any]) -> dict[str, 
     if tool is None or tool.held_marks is None:
         return kept
     try:
-        marks = tool.held_marks()
+        marks = tool.held_marks(kept)
     except Exception:
         logger.warning("extensions: couldn't mark held %s", tool_name, exc_info=True)
         return kept

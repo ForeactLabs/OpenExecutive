@@ -576,7 +576,14 @@ def _own_run() -> int | None:
 # step its gate holds: the card's tap does that step only on the same page
 # (``_held_marks``). Kept for the latest runs only.
 _RUN_PAGES: dict[str, str] = {}
+# And the elements its last look numbered there (ref -> the name the
+# extension checks before it acts, ``nameOf`` in content.js), so a held
+# click names the element it meant (``_element``), never just its number.
+_RUN_ELEMENTS: dict[str, dict[int, str]] = {}
 _RUN_PAGES_MAX = 200
+# One listed element: "[4] button \"Check availability\" ...": its number and
+# its name (a kind, then the label as a JSON string).
+_ELEMENT_LINE = re.compile(r'^\[(\d+)\] (.+? "(?:[^"\\]|\\.)*")', re.MULTILINE)
 
 
 def _run_id() -> str:
@@ -586,27 +593,43 @@ def _run_id() -> str:
     return value[:100] if isinstance(value, str) else ""
 
 
-def _note_run_page(url: Any) -> None:
+def _note_run_page(result: dict[str, Any]) -> None:
     run = _run_id()
+    url = result.get("url")
     if not run or not _url_ok(url):
         return
+    if _RUN_PAGES.get(run) != url:
+        # Another page: the numbers listed on the last one don't hold here.
+        _RUN_ELEMENTS.pop(run, None)
     _RUN_PAGES.pop(run, None)
     _RUN_PAGES[run] = str(url)
-    while len(_RUN_PAGES) > _RUN_PAGES_MAX:
-        _RUN_PAGES.pop(next(iter(_RUN_PAGES)))
+    listed = result.get("elements")
+    if isinstance(listed, str):
+        _RUN_ELEMENTS.pop(run, None)
+        _RUN_ELEMENTS[run] = {int(m.group(1)): m.group(2)[:200] for m in _ELEMENT_LINE.finditer(listed)}
+    for kept in (_RUN_PAGES, _RUN_ELEMENTS):
+        while len(kept) > _RUN_PAGES_MAX:
+            kept.pop(next(iter(kept)))
 
 
-def _held_marks() -> dict[str, Any]:
+def _held_marks(tool_input: dict[str, Any]) -> dict[str, Any]:
     """What a step the own follow-up run's gate holds keeps on its card
     (``extensions.held_marks``): its tap runs it in their browser's own
-    window (``_own``), in this run's tabs (``_chat``), and only on the page
-    the run was on (``_at``), as a step held while they were away does."""
+    window (``_own``), in this run's tabs (``_chat``), only on the page the
+    run was on (``_at``) and only on the element its number named there
+    (``_element``), as a step held while they were away does."""
     run = _run_id()
     page = _RUN_PAGES.get(run) if run else None
+    ref = tool_input.get("ref")
+    element = (
+        _RUN_ELEMENTS.get(run, {}).get(ref)
+        if page and isinstance(ref, int) and not isinstance(ref, bool) else None
+    )
     return {
         "_own": True,
         **({"_chat": run} if run else {}),
         **({"_at": page} if page else {}),
+        **({"_element": element} if element else {}),
     }
 
 
@@ -1286,7 +1309,7 @@ def _handler(name: str) -> Any:
         out.setdefault("done", True)
         _ran_on(name, result.get("url"))
         if own_run is not None:
-            _note_run_page(result.get("url"))
+            _note_run_page(result)
         shot = result.get("screenshot")
         save_as = _save_as(given) if name == "browser_look" else None
         if save_as:

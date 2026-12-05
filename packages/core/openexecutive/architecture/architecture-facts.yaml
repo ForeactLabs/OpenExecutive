@@ -13459,8 +13459,9 @@ browser:
     gate, or the browser on a site that sends) is the setter's card
     (extensions.own_run_step in take_the_lead.card_of and levels._approver,
     asked by them), and keeps the browser's held_marks (_own, the run's
-    _chat, and _at, the page the run was on), so their tap does it in their
-    browser's own window on that page. Why - Rufus 12-05: a
+    _chat, _at, the page the run was on, and _element, the name its last
+    look gave that number), so their tap does it in their browser's own
+    window, on that page and that element only. Why - Rufus 12-05: a
     "check the dining times every 3 hours" follow-up set from a chat that
     had used the browser could not open it when it ran.
   approvals: |

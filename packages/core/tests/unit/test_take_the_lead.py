@@ -3600,7 +3600,10 @@ async def test_a_click_held_on_a_teammates_own_follow_up_is_theirs_and_runs_in_t
     try:
         await browser_relay.next_step(sam, wait=0)
         look = asyncio.create_task(browser_tools._handler("browser_look")({}))
-        await _extension(sam, {"ok": True, "url": page, "text": "Dining times"})
+        await _extension(sam, {
+            "ok": True, "url": page, "text": "Dining times",
+            "elements": '[3] link "Cancel reservation" -> https://x.example/\n[4] button "Check \\"all\\" times"',
+        })
         await look
         # Held by the run's gate (Careful): the model's own "_" keys are dropped.
         gated = ttl.hold(
@@ -3614,12 +3617,17 @@ async def test_a_click_held_on_a_teammates_own_follow_up_is_theirs_and_runs_in_t
         ))["decision_instance_id"]
     finally:
         schedule_tools.current_session.reset(token)
-    for decision_id, ref in ((gated, 4), (sent, 5)):
+    button = 'button "Check \\"all\\" times"'
+    for decision_id, held in (
+        (gated, {"ref": 4, "_element": button}),
+        (sent, {"ref": 5}),
+    ):
         row = ledger.get_decision_instance(decision_id)
         assert row is not None and row.approver_person_id == sam
         payload = json.loads(row.proposed_payload_json)
         assert payload["requested_by_person_id"] == sam
-        assert payload["input"] == {"ref": ref, "_own": True, "_chat": "run-1", "_at": page}
+        # Only on that page, and on the element its number named there.
+        assert payload["input"] == {**held, "_own": True, "_chat": "run-1", "_at": page}
         # Sam's tap on his own card does it in his browser, on that page.
         await browser_relay.next_step(sam, wait=0)
         await browser_relay.next_step(owner.id, wait=0)
@@ -3628,4 +3636,5 @@ async def test_a_click_held_on_a_teammates_own_follow_up_is_theirs_and_runs_in_t
         assert json.loads(await go) == {"done": True}
         assert step["args"]["window"] == browser_tools.OWN_WINDOW
         assert step["args"]["at"] == page and step["args"]["chat"] == "run-1"
+        assert step["args"].get("element") == held.get("_element")
     browser_relay._reset_for_tests()
