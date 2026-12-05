@@ -507,6 +507,43 @@ async def test_the_pass_keeps_checked_offers(monkeypatch: pytest.MonkeyPatch) ->
     assert take_on.last_pass(ME)[0] is not None
 
 
+def _replying(monkeypatch: pytest.MonkeyPatch, reply: str | Exception, stop: str = "end_turn") -> None:
+    from openexecutive import providers
+    from openexecutive.audit import usage
+
+    class Provider:
+        async def messages_create(self, **_kw: Any) -> Any:
+            if isinstance(reply, Exception):
+                raise reply
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text=reply)], stop_reason=stop)
+
+    monkeypatch.setattr(providers, "get_provider", lambda _m: Provider())
+    monkeypatch.setattr(usage, "log_model_usage", lambda *a, **k: None)
+    monkeypatch.setattr(take_on.hooks, "background_model", lambda: "claude-haiku-5-5")
+    monkeypatch.setattr(take_on.hooks, "background_on", lambda: True)
+    monkeypatch.setattr(maker, "_checked", {})
+
+
+@pytest.mark.parametrize("reply", [RuntimeError("overloaded"), "", '[{"kind": "email", "title": "I can se'])
+async def test_a_pass_that_got_no_list_runs_again_later(monkeypatch: pytest.MonkeyPatch, reply: Any) -> None:
+    # Test lab 12-05: one failed pass left a teammate's list empty for hours.
+    _replying(monkeypatch, reply, stop="max_tokens")
+    assert await maker.run_pass(ME, _inputs()) == 0
+    assert take_on.last_pass(ME) == (None, "")
+    # Not straight away: after CHECK_AGAIN.
+    assert not maker.soon(ME)
+    later = datetime.now(UTC) + maker.CHECK_AGAIN + timedelta(seconds=1)
+    assert maker.soon(ME, now=later)
+    assert maker.due(ME, _inputs())
+
+
+async def test_a_pass_that_found_nothing_to_offer_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    _replying(monkeypatch, "Nothing calls for a step today.\n[]")
+    assert await maker.run_pass(ME, _inputs()) == 0
+    assert take_on.last_pass(ME)[1] == _inputs().hash
+    assert not maker.due(ME, _inputs())
+
+
 # --------------------------------------------------------------------------- #
 # The routes
 # --------------------------------------------------------------------------- #

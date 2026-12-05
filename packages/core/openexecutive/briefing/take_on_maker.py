@@ -855,7 +855,11 @@ def due(email: str, inputs: Inputs, now: datetime | None = None, *, short: bool 
 
 async def run_pass(email: str, inputs: Inputs) -> int:
     """Write and keep this person's offers. Returns how many were new; 0 on
-    any failure (the pass is recorded either way, so a failure waits a day)."""
+    any failure. A pass that got an answer is recorded, so the same inputs
+    aren't asked about again; one that got none (the call failed, or the
+    reply held no list) is forgotten and may run again after
+    ``CHECK_AGAIN`` (Test lab 12-05: a list left empty for hours, three runs
+    in a row, because one failed pass counted as done)."""
     from openexecutive.agents.utility_fast import get_fast_model
     from openexecutive.audit.usage import log_model_usage
     from openexecutive.providers import get_provider
@@ -869,13 +873,22 @@ async def run_pass(email: str, inputs: Inputs) -> int:
         model = take_on.hooks.background_model() or get_fast_model()
         response = await get_provider(model).messages_create(
             model=model,
-            max_tokens=1200,
+            # Room for four offers in a wordier model's hand: a reply cut off
+            # mid-list holds no list at all.
+            max_tokens=2000,
             system=SYSTEM,
             messages=[{"role": "user", "content": inputs.text}],
         )
         log_model_usage(response, model=model, actor="take_on")
         raw = "".join(getattr(b, "text", "") for b in response.content if getattr(b, "type", "") == "text")
         items = _parse(raw)
+        if not items and not _answered_none(raw):
+            await asyncio.to_thread(_retry_later, person)
+            logger.warning(
+                "take_on_maker: the pass got no list to read%s; it runs again later",
+                " (the reply was cut off)" if getattr(response, "stop_reason", "") == "max_tokens" else "",
+            )
+            return 0
         dropped: dict[str, int] = {}
         turned_down = await asyncio.to_thread(take_on.turned_down_kinds, person)
         offers = mixed(check(items, inputs, turned_down, dropped), inputs.listed, dropped)
@@ -886,10 +899,28 @@ async def run_pass(email: str, inputs: Inputs) -> int:
         )
         return await asyncio.to_thread(take_on.put_made, person, offers)
     except Exception:
-        logger.warning("take_on_maker: the pass failed", exc_info=True)
+        logger.warning("take_on_maker: the pass failed; it runs again later", exc_info=True)
+        await asyncio.to_thread(_retry_later, person)
         return 0
     finally:
         _in_flight.discard(person)
+
+
+def _answered_none(raw: str) -> bool:
+    """Whether the reply is the model saying there is nothing to offer (an
+    empty array, with or without words around it), as against a reply with
+    no list in it at all: nothing came back, or it was cut off mid-list."""
+    return re.search(r"\[\s*\]", raw) is not None
+
+
+def _retry_later(person: str) -> None:
+    """A pass that got no answer runs again on a read after ``CHECK_AGAIN``,
+    not after a day. Never raises."""
+    try:
+        take_on.forget_pass(person)
+    except Exception:  # noqa: BLE001 - at worst it waits for the usual pass
+        logger.warning("take_on_maker: couldn't forget the failed pass", exc_info=True)
+    _checked[person] = datetime.now(UTC)
 
 
 def soon(email: str, now: datetime | None = None, *, short: bool = False) -> bool:
