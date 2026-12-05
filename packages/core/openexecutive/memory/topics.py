@@ -485,8 +485,10 @@ def forget_session(session_id: str, *, person_id: int | None = None, db_path: Pa
 
 
 def edit_page(page_id: int, *, person_id: int, title: str | None = None, stands: str | None = None,
-              db_path: Path | None = None) -> bool:
-    """Rename a page or set where it stands, in the person's own words."""
+              finished: bool | None = None, db_path: Path | None = None) -> bool:
+    """Rename a page or set where it stands, in the person's own words.
+    ``finished`` (a project page only) marks it finished or puts it back in
+    play; None leaves it as it is."""
     conn = _connect(db_path)
     try:
         row = conn.execute(f"SELECT * FROM {PAGES} WHERE id = ? AND person_id = ?",  # noqa: S608
@@ -516,6 +518,11 @@ def edit_page(page_id: int, *, person_id: int, title: str | None = None, stands:
             (new_title, title_key(new_title), new_stands, outside, title_outside, stands_changed, stands_changed,
              title_changed, title_changed, stands_changed, _now().isoformat(), _now().isoformat(), page_id),
         )
+        if finished is not None and str(row["kind"]) == "project":
+            was = bool(str(row["finished_at"] or ""))
+            if was != finished:
+                conn.execute(f"UPDATE {PAGES} SET finished_at = ? WHERE id = ?",  # noqa: S608
+                             (_now().isoformat() if finished else "", page_id))
         conn.commit()
         return True
     finally:

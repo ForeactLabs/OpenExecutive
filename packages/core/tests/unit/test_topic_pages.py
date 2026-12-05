@@ -1023,3 +1023,24 @@ def test_pages_made_before_finished_existed_get_the_column(db: Any, roster: Simp
     with sqlite3.connect(str(_resolve_db_path(None))) as conn:
         conn.execute(f"ALTER TABLE {topics.PAGES} DROP COLUMN finished_at")
     assert [p["title"] for p in topics.own_projects(me)] == ["Old project"]
+
+
+def test_the_person_marks_a_project_finished_and_puts_it_back_in_play(
+        client: TestClient, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **kw: None)
+    me = {"x-caller-email": OWNER}
+    project = topics.save_update(roster.principal, title="Website refresh", kind="project", stands="Drafting.")
+    errand = topics.save_update(roster.principal, title="Cabin trip", kind="errand", stands="Looking.")
+    assert client.get(f"/memories/topics/{project}", headers=me).json()["finished"] is False
+
+    done = client.patch(f"/memories/topics/{project}", json={"finished": True}, headers=me).json()
+    assert done["finished"] is True and done["stands"] == "Drafting."
+    assert topics.own_projects(roster.principal) == []
+    back = client.patch(f"/memories/topics/{project}", json={"finished": False}, headers=me).json()
+    assert back["finished"] is False
+    assert [p["title"] for p in topics.own_projects(roster.principal)] == ["Website refresh"]
+    # Only a project page can be finished.
+    assert client.patch(f"/memories/topics/{errand}", json={"finished": True}, headers=me).json()["finished"] is False
+    # Someone else can't reach it.
+    them = {"x-caller-email": TEAM}
+    assert client.patch(f"/memories/topics/{project}", json={"finished": True}, headers=them).status_code == 404
