@@ -277,6 +277,31 @@ def test_a_chat_started_alongside_never_carries_a_cards_text(
     assert "wire the money" not in seen.get("background", "")
 
 
+@pytest.mark.parametrize("source", ["theirs", "slack:dm:theirs"])
+def test_starting_alongside_a_chat_that_isnt_yours_carries_nothing(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    """Naming someone else's chat (or a chat app's conversation) as the one
+    started alongside takes nothing from it: no note, no background."""
+    session_store.create_session(
+        source, "Their payroll", "2026-12-05T10:00:00+00:00", caller_person_id=7, db_path=temp_db
+    )
+    monkeypatch.setitem(chat_route._session_turn_users, source, 1)
+    monkeypatch.setitem(chat_route._turn_asks, source, (7, "Pay Dana's bonus"))
+    seen = _executive(monkeypatch)
+    app = FastAPI()
+    app.include_router(chat_route.router)
+    with TestClient(app) as client:
+        resp = client.post("/chat/background", json={"message": "Book a hotel", "alongside_of": source})
+        assert resp.status_code == 202
+        new_id = resp.json()["session_id"]
+        _wait_for_answer(new_id, temp_db)
+    from openexecutive.memory import chat_alongside
+
+    assert chat_alongside.started_from(new_id, db_path=temp_db) is None
+    assert not seen["background"]
+
+
 def test_a_refused_turn_gives_its_slot_back(
     temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
