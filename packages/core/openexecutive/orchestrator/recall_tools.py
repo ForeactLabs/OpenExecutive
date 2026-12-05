@@ -178,8 +178,10 @@ def _linked(session: Any, reader: int, query: str) -> dict[str, Any] | None:
             links.ensure_fresh()
             names = links.names()
             tries += [w for w in words if names.people_called(w) or names.things_called(w)]
-        except Exception:  # noqa: BLE001 - a longer query is still tried whole
+        except Exception:  # noqa: BLE001 - the query is still tried whole
             logger.warning("recall: couldn't read the names", exc_info=True)
+            if single:
+                tries = words[:1]
     for name in tries[:5]:
         try:
             found = _gather(session, reader, name)
