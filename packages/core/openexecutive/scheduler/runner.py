@@ -1725,7 +1725,12 @@ async def _as_setter_said(
         logger.warning("scheduler: action %s changed before it could be %s", action.id, outcome)
         return
     try:
-        notice = await deliver_to_person(person, _set_aside_line(action, outcome, when), label="Follow-up")
+        line = _set_aside_line(action, outcome, when)
+        # A follow-up that comes back in a chat says so in that chat too.
+        notice = await (
+            post_in_chat(person, action.channel_ref, line) if action.channel == "chat" and action.channel_ref
+            else deliver_to_person(person, line, label="Follow-up")
+        )
         problem = "" if notice.ok else str(notice.detail)
     except Exception as exc:
         problem = str(exc)

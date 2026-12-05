@@ -283,3 +283,16 @@ def test_solo_chat_follow_up_for_the_principal_drops_its_department(
     assert out["status"] == "scheduled"
     row = episodic.get_scheduled_action(out["id"])
     assert row is not None and (row.department or "") == kept
+
+
+def test_a_chat_follow_up_set_aside_says_so_in_that_chat(db: Path, roster: SimpleNamespace) -> None:
+    create_session("web-chat-7", "t", _iso(-timedelta(hours=1)), caller_person_id=roster.emerson.id, db_path=db)
+    action_id = _hourly(roster.emerson.id, channel="chat", ref="web-chat-7", session_id="web-chat-7")
+    action = episodic.get_scheduled_action(action_id)
+    assert action is not None
+    deliver = AsyncMock(return_value=SimpleNamespace(ok=True, detail="", channel="email"))
+    with patch.object(runner, "deliver_to_person", new=deliver):
+        asyncio.run(runner._as_setter_said(action, roster.emerson, "dropped"))
+    deliver.assert_not_called()
+    said = [m["content"] for m in load_messages("web-chat-7", db_path=db)]
+    assert len(said) == 1 and "Pat Kim" in said[0]
