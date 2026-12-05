@@ -88,3 +88,14 @@ test("a mostly new answer leaves the old code block out of the crossed-out part"
   const out = changesMarkdown("Old way:\n```\nrm -rf build\n```", "Use the cleaner script from the repo instead, it is safer and faster today.");
   assert.equal(out, "~~Old way:~~\n\nUse the cleaner script from the repo instead, it is safer and faster today.");
 });
+
+test("a link taken out is crossed-out words, never still a link", () => {
+  assert.equal(
+    changesMarkdown("See [the docs](https://a.example) now for the details.", "See [the docs](https://b.example) now for the details."),
+    "See ~~the docs~~ [the docs](https://b.example) now for the details.",
+  );
+  assert.equal(
+    changesMarkdown("See [old page](https://x) now please, it has more.", "See [new page](https://x) now please, it has more."),
+    "See ~~old page~~ [new page](https://x) now please, it has more.",
+  );
+});

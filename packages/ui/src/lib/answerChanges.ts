@@ -41,10 +41,11 @@ const EDGES = /^([*_]*)([\s\S]*?)([*_]*)$/;
 
 function words(text: string): Word[] {
   // Each word, with the space since the last one: one pass, no backtracking.
-  // A fenced code block or a `code` span is one word: nothing is ever marked
-  // inside code, where a mark would show as its own characters.
+  // A fenced code block, a `code` span or a [link](…) is one word: nothing
+  // is ever marked inside code, where a mark would show as its own
+  // characters, or split across a link.
   const out: Word[] = [];
-  const re = /(?<![^\n])(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\1[ \t]*(?=\n|$)|`[^`\n]+`|\S+/g;
+  const re = /(?<![^\n])(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\1[ \t]*(?=\n|$)|`[^`\n]+`|!?\[[^\]\n]*\]\([^)\s]*\)|\S+/g;
   let last = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
@@ -126,8 +127,11 @@ function markBody(kind: "del" | "ins", body: string): string {
   // A changed code block: the new one shows as it is, the old one goes.
   if (FENCE.test(body)) return kind === "ins" ? body : "";
   if (kind === "del") {
+    // Taken out, a link is only its words (never still a live link), and a
+    // bracket a split link left behind goes.
+    const words = body.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[[\]]/g, "");
     // Text already holding ~~ can't be crossed out again: left as it is.
-    return body.includes("~~") ? body : `~~${body}~~`;
+    return words.includes("~~") ? words : `~~${words}~~`;
   }
   // A run with its own link can't sit inside a link: left plain.
   return /[[\]]/.test(body) ? body : `[${body}](${ADDED_HREF})`;
