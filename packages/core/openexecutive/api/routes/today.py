@@ -2060,7 +2060,7 @@ def _build_activity(
 
     # Initiatives the Executive kicked off / is tracking. `created_at` marks
     # when it started; a non-active status is appended so the row reads true.
-    for initiative in get_recent_initiatives(limit=pool):
+    for initiative in get_recent_initiatives(limit=pool, reader=None if everyone else viewer):
         summary = initiative.title
         if initiative.status and initiative.status != "active":
             summary = f"{summary} ({initiative.status})"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import os
@@ -47,6 +48,14 @@ class Initiative(BaseModel):
     updated_at: str
     summary: str = ""
     department: str = ""
+    # Whose it is while it is theirs alone: a project that came up in one
+    # person's own chat (``orchestrator.fact_tools.private_owner``) is read
+    # back to them only, until they share it (``share_initiative``). None:
+    # the team's.
+    private_to_person_id: int | None = None
+    # Who shared it with the team from their own chat, so they can take it
+    # back. None for one that was the team's from the start.
+    shared_by_person_id: int | None = None
 
 
 class Advice(BaseModel):
@@ -260,6 +269,18 @@ def initialize_db(db_path: Path | None = None) -> None:
                     conn.execute(
                         f"ALTER TABLE {table} ADD COLUMN department TEXT NOT NULL DEFAULT ''"
                     )
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column" not in str(exc).lower():
+                        raise
+
+        # Additive migration: who an initiative is private to (NULL: the
+        # team's, as every row from before the column is).
+        # ``shared_by_person_id``: who shared one of theirs with the team.
+        _init_existing = {row["name"] for row in conn.execute("PRAGMA table_info(initiatives)")}
+        for _col_name in ("private_to_person_id", "shared_by_person_id"):
+            if _col_name not in _init_existing:
+                try:
+                    conn.execute(f"ALTER TABLE initiatives ADD COLUMN {_col_name} INTEGER")
                 except sqlite3.OperationalError as exc:
                     if "duplicate column" not in str(exc).lower():
                         raise
@@ -927,7 +948,17 @@ def store_initiative(
     person_id: int | None = None,
     db_path: Path | None = None,
     updated_by_person_id: int | None = None,
+    private_to_person_id: int | None = None,
 ) -> None:
+    """Keep an initiative, or update the one with this title.
+
+    ``private_to_person_id`` is whose own chat it came up in: a new one is
+    theirs alone until they share it. The title is matched among the rows
+    that person reads (their own first, then the team's), so one person's
+    private project is never updated, or revealed, by another's turn. A team
+    project stays the team's whoever mentions it, and a turn in someone's
+    own chat moves only its status: what they said there about it is not
+    written into the summary everyone reads."""
     resolved = _resolve_db_path(db_path)
     now = datetime.now(UTC).isoformat()
     is_insert = False
@@ -935,8 +966,16 @@ def store_initiative(
     is_real_update = False
     with _get_conn(resolved) as conn:
         existing = conn.execute(
-            "SELECT id, status, summary FROM initiatives WHERE title = ?", (title,)
+            "SELECT id, status, summary, private_to_person_id FROM initiatives WHERE title = ? "
+            "AND (private_to_person_id IS NULL OR private_to_person_id = ?) "
+            "ORDER BY private_to_person_id IS NOT NULL DESC, status = 'completed', updated_at DESC LIMIT 1",
+            (title, private_to_person_id),
         ).fetchone()
+        if (
+            existing is not None and private_to_person_id is not None
+            and existing["private_to_person_id"] is None
+        ):
+            summary = existing["summary"] or ""
         if existing:
             is_status_change = existing["status"] != status
             is_real_update = is_status_change or (
@@ -958,8 +997,9 @@ def store_initiative(
         else:
             is_insert = True
             conn.execute(
-                "INSERT INTO initiatives (title, status, created_at, updated_at, summary, department) VALUES (?, ?, ?, ?, ?, ?)",
-                (title, status, now, now, summary, department),
+                "INSERT INTO initiatives (title, status, created_at, updated_at, summary, department, "
+                "private_to_person_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (title, status, now, now, summary, department, private_to_person_id),
             )
     if existing and is_real_update:
         # Only a real change answers a check-in — a same-status re-mention
@@ -968,8 +1008,11 @@ def store_initiative(
     # Mirror only on a new initiative OR a real status transition.
     # Idempotent upserts (same title + same status) don't fire — that
     # would spam the dept peer with redundant notes on every routine
-    # extraction pass.
-    if is_insert or is_status_change:
+    # extraction pass. A private one is not the department's to hear of.
+    private = private_to_person_id is not None and (
+        is_insert or existing["private_to_person_id"] is not None
+    )
+    if (is_insert or is_status_change) and not private:
         body = f"Initiative '{title}' → status={status}"
         if summary:
             body = f"{body}\n{summary}"
@@ -1107,13 +1150,29 @@ def decisions_awaiting_outcome(
     return [_as_decision(f) for f in rows]
 
 
-def get_active_initiatives(db_path: Path | None = None) -> list[Initiative]:
+_INITIATIVE_SEEN = "(private_to_person_id IS NULL OR private_to_person_id = ?)"
+
+
+def initiative_readable(initiative: Initiative, reader: int | None) -> bool:
+    """Whether ``reader`` reads this initiative: the team's, or their own."""
+    return initiative.private_to_person_id is None or (
+        reader is not None and initiative.private_to_person_id == reader
+    )
+
+
+def get_active_initiatives(
+    db_path: Path | None = None, *, reader: int | None = None
+) -> list[Initiative]:
+    """The initiatives not yet completed: the team's, and with ``reader``
+    that person's private ones too."""
     resolved = _resolve_db_path(db_path)
     if not resolved.exists():
         return []
     with _get_conn(resolved) as conn:
         rows = conn.execute(
-            "SELECT * FROM initiatives WHERE status != 'completed' ORDER BY updated_at DESC"
+            f"SELECT * FROM initiatives WHERE status != 'completed' AND {_INITIATIVE_SEEN} "
+            "ORDER BY updated_at DESC",
+            (reader,),
         ).fetchall()
     return [Initiative(**dict(row)) for row in rows]
 
@@ -1121,8 +1180,11 @@ def get_active_initiatives(db_path: Path | None = None) -> list[Initiative]:
 def get_recent_initiatives(
     limit: int = 10,
     db_path: Path | None = None,
+    *,
+    reader: int | None = None,
 ) -> list[Initiative]:
-    """Most recently kicked-off initiatives, newest first.
+    """Most recently kicked-off initiatives, newest first: the team's, and
+    with ``reader`` that person's private ones too.
 
     Ordered by `created_at` DESC — the activity rail surfaces these as
     "kicked off initiative" events.
@@ -1132,7 +1194,8 @@ def get_recent_initiatives(
         return []
     with _get_conn(resolved) as conn:
         rows = conn.execute(
-            "SELECT * FROM initiatives ORDER BY created_at DESC LIMIT ?", (limit,)
+            f"SELECT * FROM initiatives WHERE {_INITIATIVE_SEEN} ORDER BY created_at DESC LIMIT ?",
+            (reader, limit),
         ).fetchall()
     return [Initiative(**dict(row)) for row in rows]
 
@@ -1145,14 +1208,23 @@ def list_decisions(db_path: Path | None = None, *, reader: int | None = None) ->
     return [_as_decision(f) for f in facts.decision_rows(limit=1000, reader=reader, db_path=db_path)]
 
 
-def list_initiatives(db_path: Path | None = None) -> list[Initiative]:
+def list_initiatives(
+    db_path: Path | None = None, *, reader: int | None = None, everyone: bool = False
+) -> list[Initiative]:
+    """Every initiative ``reader`` reads (the team's and their own), newest
+    update first. ``everyone`` lists all of them whoever they belong to: for
+    an export of the whole install, never for a person's page."""
     resolved = _resolve_db_path(db_path)
     if not resolved.exists():
         return []
     with _get_conn(resolved) as conn:
-        rows = conn.execute(
-            "SELECT * FROM initiatives ORDER BY updated_at DESC"
-        ).fetchall()
+        if everyone:
+            rows = conn.execute("SELECT * FROM initiatives ORDER BY updated_at DESC").fetchall()
+        else:
+            rows = conn.execute(
+                f"SELECT * FROM initiatives WHERE {_INITIATIVE_SEEN} ORDER BY updated_at DESC",
+                (reader,),
+            ).fetchall()
     return [Initiative(**dict(row)) for row in rows]
 
 
@@ -1182,15 +1254,69 @@ def get_decision(
     return _as_decision(fact)
 
 
-def get_initiative(initiative_id: int, db_path: Path | None = None) -> Initiative | None:
+def get_initiative(
+    initiative_id: int, db_path: Path | None = None, *, reader: int | None = None
+) -> Initiative | None:
+    """The initiative when ``reader`` reads it (the team's, or their own),
+    else None."""
     resolved = _resolve_db_path(db_path)
     if not resolved.exists():
         return None
     with _get_conn(resolved) as conn:
         row = conn.execute(
-            "SELECT * FROM initiatives WHERE id = ?", (initiative_id,)
+            f"SELECT * FROM initiatives WHERE id = ? AND {_INITIATIVE_SEEN}", (initiative_id, reader)
         ).fetchone()
     return Initiative(**dict(row)) if row else None
+
+
+def share_initiative(
+    initiative_id: int, *, shared: bool, person_id: int, db_path: Path | None = None
+) -> Initiative | None:
+    """Share ``person_id``'s own private initiative with the team
+    (``shared``), or take back one they shared. None when it isn't theirs to
+    move: only its owner shares it, and only the person who shared it (kept
+    in ``shared_by_person_id``) makes it private again. Sharing one whose
+    title the team is already running folds it into the team's row, which
+    stays as the team has it."""
+    resolved = _resolve_db_path(db_path)
+    if not resolved.exists():
+        return None
+    now = datetime.now(UTC).isoformat()
+    with _get_conn(resolved) as conn:
+        row = conn.execute("SELECT * FROM initiatives WHERE id = ?", (initiative_id,)).fetchone()
+        if row is None:
+            return None
+        if shared:
+            if row["private_to_person_id"] != person_id:
+                return None
+            # A project of this title the team is still running: theirs
+            # stands as it is (its status and summary are the team's), and
+            # the private one folds into it. A completed one is left alone
+            # and this one becomes the team's in its own right.
+            twin = conn.execute(
+                "SELECT id FROM initiatives WHERE title = ? AND private_to_person_id IS NULL "
+                "AND status != 'completed' ORDER BY updated_at DESC LIMIT 1",
+                (row["title"],),
+            ).fetchone()
+            if twin is not None:
+                conn.execute("DELETE FROM initiatives WHERE id = ?", (initiative_id,))
+                initiative_id = int(twin["id"])
+            else:
+                conn.execute(
+                    "UPDATE initiatives SET private_to_person_id = NULL, shared_by_person_id = ?, "
+                    "updated_at = ? WHERE id = ?",
+                    (person_id, now, initiative_id),
+                )
+        else:
+            if row["private_to_person_id"] is not None or row["shared_by_person_id"] != person_id:
+                return None
+            conn.execute(
+                "UPDATE initiatives SET private_to_person_id = ?, shared_by_person_id = NULL, "
+                "updated_at = ? WHERE id = ?",
+                (person_id, now, initiative_id),
+            )
+        out = conn.execute("SELECT * FROM initiatives WHERE id = ?", (initiative_id,)).fetchone()
+    return Initiative(**dict(out)) if out else None
 
 
 def get_advice(advice_id: int, db_path: Path | None = None) -> Advice | None:
@@ -1295,7 +1421,11 @@ def update_initiative(
     if summary is not None:
         fields.append(("summary", summary))
     if not fields:
-        return get_initiative(initiative_id, resolved) is not None
+        # Whoever it belongs to: the caller already checked it is theirs to change.
+        with _get_conn(resolved) as conn:
+            return conn.execute(
+                "SELECT 1 FROM initiatives WHERE id = ?", (initiative_id,)
+            ).fetchone() is not None
     fields.append(("updated_at", datetime.now(UTC).isoformat()))
     set_clause = ", ".join(f"{name} = ?" for name, _ in fields)
     values = [value for _, value in fields] + [initiative_id]
@@ -1758,7 +1888,7 @@ def count_activity_by_day(
          " WHERE status = 'done' AND substr(updated_at, 1, 10) >= ?"),
         ("initiatives",
          "SELECT substr(created_at, 1, 10) AS day FROM initiatives"
-         " WHERE substr(created_at, 1, 10) >= ?"),
+         " WHERE substr(created_at, 1, 10) >= ? AND private_to_person_id IS NULL"),
         # Private rows are left out, as the feed leaves them out: a decision
         # or alert private to the principal (today._payload_is_private,
         # alerts.models.PRIVATE_ALERT_TAG) is not everyone's heartbeat.
@@ -2398,14 +2528,18 @@ def format_for_prompt(
     db_path: Path | None = None,
     max_chars: int = 2500,
     session_id: str = "",
+    *,
+    reader: int | None = None,
 ) -> str:
     """Render the active initiatives (projects) for prompt injection, at most
-    ten plus a "+N more" line, bounded by ``max_chars``. Company-wide, so
-    ``session_id`` no longer narrows anything. Decisions are standing facts
-    now (``memory.facts``) and render in that block; advice is no longer kept.
+    ten plus a "+N more" line, bounded by ``max_chars``: the team's, and with
+    ``reader`` (the person whose own conversation the turn is) that person's
+    private ones too. ``session_id`` no longer narrows anything. Decisions
+    are standing facts now (``memory.facts``) and render in that block;
+    advice is no longer kept.
     """
     del session_id
-    initiatives = get_active_initiatives(db_path=_resolve_db_path(db_path))
+    initiatives = get_active_initiatives(db_path=_resolve_db_path(db_path), reader=reader)
     if not initiatives:
         return ""
     _MAX_INITIATIVES_RENDERED = 10
@@ -2422,6 +2556,31 @@ def format_for_prompt(
         out.append(line)
         used += len(line) + 1
     return "\n".join(out)
+
+
+def format_own_for_prompt(
+    reader: int | None, db_path: Path | None = None, max_chars: int = 1200
+) -> str:
+    """``reader``'s own private initiatives for their own conversation's
+    prompt, at most ten, bounded by ``max_chars``; "" when they have none.
+    The team's are in ``format_for_prompt``."""
+    if reader is None:
+        return ""
+    own = [
+        i for i in get_active_initiatives(db_path=_resolve_db_path(db_path), reader=reader)
+        if i.private_to_person_id == reader
+    ]
+    if not own:
+        return ""
+    out = ["Their own projects (private to them until they share them with the team):"]
+    used = len(out[0]) + 1
+    for i in own[:10]:
+        line = f"- {i.title} [{i.status}]: {i.summary}"
+        if used + len(line) + 1 > max_chars:
+            break
+        out.append(line)
+        used += len(line) + 1
+    return "\n".join(out) if len(out) > 1 else ""
 
 
 _EXTRACTION_TOOL: dict[str, Any] = {
@@ -2767,6 +2926,13 @@ def _accept(
 
 _ITEM_SPECS = (_INITIATIVES,)
 
+# Whose own chat the turn being extracted was (``schedule_extraction``'s
+# ``private_to_person_id``): what the pass keeps is theirs alone. Bound for
+# the length of one pass, which runs as its own task.
+_extraction_owner: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+    "episodic_extraction_owner", default=None
+)
+
 # How much of an item's label rides in its drop record, in the retry prompt and
 # in the identity the two passes use to recognise the same item. One number,
 # because a drop record and a re-submission must cut the label identically to
@@ -2798,6 +2964,7 @@ def _store_item(
         summary=item["summary"],
         db_path=db_path,
         updated_by_person_id=_principal_person_id(),
+        private_to_person_id=_extraction_owner.get(),
     )
 
 
@@ -3119,8 +3286,12 @@ async def extract_and_store(
     session_id: str = "",
     audit_session_id: str | None = None,
     audit_turn_id: str | None = None,
+    private_to_person_id: int | None = None,
 ) -> None:
     """Extract memorable items from a conversation turn and persist them.
+
+    ``private_to_person_id`` is whose own chat the turn was: an initiative
+    it finds is theirs alone until they share it (``store_initiative``).
 
     `session_id` is forwarded to store_decision/store_advice so the stored
     rows can later be scoped back to this conversation via format_for_prompt.
@@ -3132,9 +3303,28 @@ async def extract_and_store(
     caller's `with set_turn(...)` has already exited, so without them this
     function's model call records unattributed.
     """
-    from openexecutive.audit.context import get_active_ids, set_turn
-
     resolved = _resolve_db_path(db_path)
+    owner_token = _extraction_owner.set(private_to_person_id)
+    try:
+        await _extract_bound(
+            user_message, assistant_response, resolved, session_id,
+            audit_session_id=audit_session_id, audit_turn_id=audit_turn_id,
+        )
+    finally:
+        _extraction_owner.reset(owner_token)
+
+
+async def _extract_bound(
+    user_message: str,
+    assistant_response: str,
+    resolved: Path,
+    session_id: str,
+    *,
+    audit_session_id: str | None,
+    audit_turn_id: str | None,
+) -> None:
+    """``extract_and_store`` under the caller's audit ids."""
+    from openexecutive.audit.context import get_active_ids, set_turn
 
     # Fall back per field, not as a pair. Binding a half-empty snapshot
     # would erase the ambient counterpart — a row under a session with no
@@ -3188,7 +3378,9 @@ async def _extract_and_store(
         # on a database that is already sprawled — draining duplicates is
         # the job of the consolidate-initiatives CLI, not this block.
         _MAX_EXISTING_TITLES = 30
-        active = get_active_initiatives(db_path=db_path)[:_MAX_EXISTING_TITLES]
+        active = get_active_initiatives(db_path=db_path, reader=_extraction_owner.get())[
+            :_MAX_EXISTING_TITLES
+        ]
         if active:
             existing_block = "EXISTING ACTIVE INITIATIVES (reuse the title verbatim if this turn touches one — do NOT rephrase or create a variant):\n" + "\n".join(
                 f"- {i.title}" for i in active
@@ -3286,6 +3478,7 @@ def schedule_extraction(
     user_message: str,
     assistant_response: str,
     session_id: str = "",
+    private_to_person_id: int | None = None,
 ) -> None:
     """Fire-and-forget extraction. Safe to call from sync or async context.
 
@@ -3319,6 +3512,7 @@ def schedule_extraction(
                 session_id=session_id,
                 audit_session_id=audit_sid,
                 audit_turn_id=audit_tid,
+                private_to_person_id=private_to_person_id,
             )
         )
         # Hold a strong reference so GC cannot cancel the task mid-flight.
@@ -3334,6 +3528,7 @@ def schedule_extraction(
                     session_id=session_id,
                     audit_session_id=audit_sid,
                     audit_turn_id=audit_tid,
+                    private_to_person_id=private_to_person_id,
                 )
             ),
             daemon=True,

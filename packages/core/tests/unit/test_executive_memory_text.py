@@ -263,3 +263,57 @@ def test_open_loop_pass_is_told_when_the_principal_is_verified(
         set_audit_logger(None)
         people_registry.invalidate()
     assert seen == [True]
+
+
+@pytest.mark.parametrize("entry", ["stream_chat", "stream_chat_with_committee"])
+def test_extraction_marks_initiatives_from_an_own_chat_as_that_persons(
+    entry: str, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both turn paths hand the extraction pass whose chat it was
+    (``private_owner``), so an initiative picked up there stays theirs."""
+    from openexecutive.audit import AuditLogger, set_audit_logger
+    from openexecutive.memory import episodic
+    from openexecutive.orchestrator.executive import Executive
+    from openexecutive.orchestrator.session import Session
+
+    monkeypatch.setattr(episodic, "DB_PATH", tmp_path / "turn.db")
+    set_audit_logger(AuditLogger(db_path=tmp_path / "turn.db"))
+    asked: list[Session] = []
+
+    def _owner(session: Session) -> int:
+        asked.append(session)
+        return 77
+
+    monkeypatch.setattr("openexecutive.orchestrator.executive.private_owner", _owner)
+    owners: list[Any] = []
+    session = Session(session_id=f"t-own-{entry}")
+
+    async def _run() -> None:
+        async for _ in getattr(Executive(), entry)(
+            PROMPT, session, person_id=42, peer_memory_context=""
+        ):
+            pass
+
+    with (
+        patch("openexecutive.orchestrator.executive.get_provider", return_value=_provider()),
+        patch("openexecutive.memory.honcho_client.sync_turn", new=lambda *a, **k: None),
+        patch(
+            "openexecutive.orchestrator.executive._sync_consulted_departments_to_honcho",
+            new=lambda *a, **k: None,
+        ),
+        patch(
+            "openexecutive.memory.episodic.schedule_extraction",
+            new=lambda *a, **k: owners.append(k.get("private_to_person_id")),
+        ),
+        patch("openexecutive.attunement.open_loops.schedule_open_loop_pass", new=lambda *a, **k: None),
+        patch(
+            "openexecutive.orchestrator.content_trust.principal_speaking",
+            return_value=True,
+        ),
+    ):
+        try:
+            asyncio.run(_run())
+        finally:
+            set_audit_logger(None)
+    assert owners == [77]
+    assert session in asked

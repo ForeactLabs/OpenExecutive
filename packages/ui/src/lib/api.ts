@@ -1841,6 +1841,10 @@ export interface Initiative {
   created_at: string;
   updated_at: string;
   summary: string;
+  // Only you read it: it came up in your own chat and isn't shared yet.
+  private?: boolean;
+  can_share?: boolean;
+  can_make_private?: boolean;
 }
 
 export interface Advice {
@@ -2016,6 +2020,17 @@ export async function updateInitiative(id: number, patch: Partial<Omit<Initiativ
   });
   if (!res.ok) throw new Error("Failed to update initiative");
   return res.json();
+}
+
+// Share your own private initiative with the team, or make one you shared
+// private again.
+export async function shareInitiative(id: number, shared: boolean): Promise<void> {
+  const res = await fetch(`${API_BASE}/memories/initiatives/${id}/share`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ shared }),
+  });
+  if (!res.ok) throw new Error("Couldn't change who sees it");
 }
 
 export async function deleteInitiative(id: number): Promise<void> {

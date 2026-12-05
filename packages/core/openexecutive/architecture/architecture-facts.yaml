@@ -2612,6 +2612,7 @@ memory:
     - "facts — standing facts and corrections the principal asked to keep, with provenance (memory/facts.py; see `standing_facts` below)."
     - "app_migrations — one-shot data migrations (name PK, applied_at). Schema DDL stays idempotent and is NOT recorded here; only sweeps that must run exactly once per DB insert a row. First user is `cancel_orphaned_talent_reminders` (2026-09), deletable in the release after next."
   formatter: openexecutive.memory.episodic.format_for_prompt — produces a compact prompt block of active initiatives (decisions now reach prompts as standing facts marked (decided)).
+  initiative_privacy: An initiative that came up in one person's own chat (fact_tools.private_owner at extraction time) is theirs alone (initiatives.private_to_person_id) until they share it (episodic.share_initiative; shared_by_person_id lets them take it back). Readers take a reader and return the team's rows plus that person's own; with none, the team's only. format_for_prompt renders the team's; the Executive adds the speaker's own (format_own_for_prompt) only in their own conversation.
   drive_reads: |
     memory.drive_reads keeps what a conversation has seen of Google Drive,
     which is otherwise reached only as live Google Workspace calls inside a

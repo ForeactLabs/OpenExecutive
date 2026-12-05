@@ -370,9 +370,11 @@ def quiet_projects(now: datetime, *, days: int = QUIET_PROJECT_DAYS) -> list[dic
     failure."""
     from openexecutive.alerts.lifecycle import parse_aware
     from openexecutive.memory.episodic import _resolve_db_path, get_active_initiatives
+    from openexecutive.memory.facts import brief_reader
 
     try:
-        initiatives = get_active_initiatives(db_path=_resolve_db_path(None))
+        # The principal's own private ones too, when the review goes to them alone.
+        initiatives = get_active_initiatives(db_path=_resolve_db_path(None), reader=brief_reader())
     except Exception:
         logger.warning("weekly_review: initiatives unreadable", exc_info=True)
         return []
