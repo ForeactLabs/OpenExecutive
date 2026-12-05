@@ -882,7 +882,10 @@ async def run_pass(email: str, inputs: Inputs) -> int:
         log_model_usage(response, model=model, actor="take_on")
         raw = "".join(getattr(b, "text", "") for b in response.content if getattr(b, "type", "") == "text")
         items = _parse(raw)
-        if not items and not _answered_none(raw):
+        cut_off = getattr(response, "stop_reason", "") == "max_tokens"
+        # A reply that ran out of room holds no whole answer, even an empty
+        # list somewhere inside it.
+        if not items and (cut_off or not _answered_none(raw)):
             await asyncio.to_thread(_retry_later, person)
             logger.warning(
                 "take_on_maker: the pass got no list to read%s; it runs again later",

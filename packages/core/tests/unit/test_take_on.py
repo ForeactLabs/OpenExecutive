@@ -525,7 +525,10 @@ def _replying(monkeypatch: pytest.MonkeyPatch, reply: str | Exception, stop: str
     monkeypatch.setattr(maker, "_misses", {})
 
 
-@pytest.mark.parametrize("reply", [RuntimeError("overloaded"), "", '[{"kind": "email", "title": "I can se'])
+@pytest.mark.parametrize("reply", [
+    RuntimeError("overloaded"), "", '[{"kind": "email", "title": "I can se',
+    '[{"kind": "doc", "title": "I can draft the plan", "preview": [], "body": "I can wri',
+])
 async def test_a_pass_that_got_no_list_runs_again_later(monkeypatch: pytest.MonkeyPatch, reply: Any) -> None:
     # Test lab 12-05: one failed pass left a teammate's list empty for hours.
     _replying(monkeypatch, reply, stop="max_tokens")
