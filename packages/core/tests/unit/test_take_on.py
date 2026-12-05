@@ -522,6 +522,7 @@ def _replying(monkeypatch: pytest.MonkeyPatch, reply: str | Exception, stop: str
     monkeypatch.setattr(take_on.hooks, "background_model", lambda: "claude-haiku-5-5")
     monkeypatch.setattr(take_on.hooks, "background_on", lambda: True)
     monkeypatch.setattr(maker, "_checked", {})
+    monkeypatch.setattr(maker, "_misses", {})
 
 
 @pytest.mark.parametrize("reply", [RuntimeError("overloaded"), "", '[{"kind": "email", "title": "I can se'])
@@ -535,6 +536,18 @@ async def test_a_pass_that_got_no_list_runs_again_later(monkeypatch: pytest.Monk
     later = datetime.now(UTC) + maker.CHECK_AGAIN + timedelta(seconds=1)
     assert maker.soon(ME, now=later)
     assert maker.due(ME, _inputs())
+
+
+async def test_a_pass_that_never_gets_a_list_stops_retrying(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The same failure every time (a reply with no list) waits for the usual
+    # pass after RETRIES, instead of a call every CHECK_AGAIN.
+    _replying(monkeypatch, "Nothing here calls for a step today.")
+    for _ in range(maker.RETRIES):
+        assert await maker.run_pass(ME, _inputs()) == 0
+        assert take_on.last_pass(ME) == (None, "")
+    assert await maker.run_pass(ME, _inputs()) == 0
+    assert take_on.last_pass(ME)[1] == _inputs().hash
+    assert not maker.due(ME, _inputs())
 
 
 async def test_a_pass_that_found_nothing_to_offer_counts(monkeypatch: pytest.MonkeyPatch) -> None:

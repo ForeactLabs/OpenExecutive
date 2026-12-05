@@ -889,6 +889,7 @@ async def run_pass(email: str, inputs: Inputs) -> int:
                 " (the reply was cut off)" if getattr(response, "stop_reason", "") == "max_tokens" else "",
             )
             return 0
+        _misses.pop(person, None)
         dropped: dict[str, int] = {}
         turned_down = await asyncio.to_thread(take_on.turned_down_kinds, person)
         offers = mixed(check(items, inputs, turned_down, dropped), inputs.listed, dropped)
@@ -913,9 +914,23 @@ def _answered_none(raw: str) -> bool:
     return re.search(r"\[\s*\]", raw) is not None
 
 
+# Passes in a row that got no answer, per person: past ``RETRIES`` the
+# failure is taken to be the same every time (a reply that never holds a
+# list, a request that is always refused) and the pass counts as done, as it
+# did before, so it waits for the usual pass instead of calling every
+# ``CHECK_AGAIN``.
+RETRIES = 2
+_misses: dict[str, int] = {}
+
+
 def _retry_later(person: str) -> None:
     """A pass that got no answer runs again on a read after ``CHECK_AGAIN``,
-    not after a day. Never raises."""
+    not after a day, up to ``RETRIES`` times in a row. Never raises."""
+    misses = _misses.get(person, 0) + 1
+    if misses > RETRIES:
+        _misses.pop(person, None)
+        return
+    _misses[person] = misses
     try:
         take_on.forget_pass(person)
     except Exception:  # noqa: BLE001 - at worst it waits for the usual pass
