@@ -26,6 +26,7 @@ from openexecutive.orchestrator.reading import (
     _TOOL_NAME_MARKER_MAX,
     _TURN_BUDGET_FLOOR,
     OLDER_LOOK,
+    PRESS_REPEAT_LIMIT,
     REPEAT_LIMIT,
     TurnReadingBudget,
     _cap_tool_result,
@@ -928,6 +929,23 @@ def test_pressing_the_same_key_on_a_picker_is_not_a_repeat() -> None:
         budget.came_back("browser_key", press, '{"done": true, "browser": "yours"}')
         budget.came_back("browser_click", {"ref": 8}, '{"done": true, "clicked": "Next month"}')
     assert not budget.repeating
+
+
+def test_a_blind_loop_of_presses_or_scrolls_still_ends() -> None:
+    """A press answers "done" even when nothing moved (a disabled button), so
+    pressing it blind still ends at its own limit; a scroll at the page's
+    bottom ends at the usual one."""
+    budget = TurnReadingBudget(ReadingLimits(per_read=5_000, per_turn=1_000_000))
+    for _ in range(PRESS_REPEAT_LIMIT - 1):
+        budget.came_back("browser_click", {"ref": 12}, '{"done": true, "clicked": "Next"}')
+    assert not budget.repeating
+    budget.came_back("browser_click", {"ref": 12}, '{"done": true, "clicked": "Next"}')
+    assert budget.repeating
+
+    budget = TurnReadingBudget(ReadingLimits(per_read=5_000, per_turn=1_000_000))
+    for _ in range(REPEAT_LIMIT):
+        budget.came_back("browser_scroll", {"direction": "down"}, '{"done": true}')
+    assert budget.repeating
 
 
 def test_a_page_step_that_fails_or_a_look_that_never_changes_still_repeats() -> None:

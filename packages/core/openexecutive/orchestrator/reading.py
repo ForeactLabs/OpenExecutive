@@ -259,21 +259,24 @@ def call_key(name: str, tool_input: Any, result: Any) -> str:
     ).hexdigest()
 
 
-# Browser steps that act on the page. Pressing the same key or button again
-# is how a slider, a time picker or a calendar's next month moves (one press
-# per 15 minutes on a booking site's time slider), and each press that went
-# through answers the same short "done": counted as a repeat, the fourth
-# press ended the turn part way (Rufus, 12-05, an Epcot dinner search). A
-# look that shows nothing changed still counts, and so does a step that
-# failed or waited.
-PAGE_STEPS = frozenset({
-    "browser_click", "browser_click_at", "browser_key", "browser_type", "browser_select", "browser_scroll",
-})
+# Browser presses on the page. Pressing the same key or button again is how
+# a slider, a time picker or a calendar's next month moves (one press per 15
+# minutes on a booking site's time slider), and each press that went through
+# answers the same short "done": at REPEAT_LIMIT the fourth press ended the
+# turn part way (Rufus, 12-05, an Epcot dinner search). They get their own,
+# higher limit: a press answers "done" whether or not anything moved (a
+# disabled button), so a blind loop of them still ends. Enough for a picker
+# stepped across a whole day (6 am to 6 pm in 15 minutes is 48 presses).
+# Scrolling and typing the same thing again is rarely right, so those keep
+# REPEAT_LIMIT, as does a step that failed or waited and a look that shows
+# nothing changed.
+PAGE_PRESSES = frozenset({"browser_click", "browser_click_at", "browser_key", "browser_select"})
+PRESS_REPEAT_LIMIT = 48
 
 
 def moved_the_page(name: str, result: Any) -> bool:
-    """Whether this was a browser step on the page that went through."""
-    if name not in PAGE_STEPS:
+    """Whether this was a browser press on the page that went through."""
+    if name not in PAGE_PRESSES:
         return False
     try:
         out = json.loads(str(result))
@@ -497,6 +500,8 @@ class TurnReadingBudget:
         self._replayed: set[str] = set()
         # How often each call came back with the same result (call_key).
         self._repeats: dict[str, int] = {}
+        # The same for browser presses that went through (PRESS_REPEAT_LIMIT).
+        self._presses: dict[str, int] = {}
         # Looks still in the prompt (NEWEST_ONLY), by tool_use id: what each
         # counted toward ``used``, its call's key (for its held parts), what
         # is kept when it is left out and its page's address (``_look_info``).
@@ -504,11 +509,12 @@ class TurnReadingBudget:
 
     def came_back(self, name: str, tool_input: Any, result: Any) -> int:
         """Note what one call returned; how many times it has now come back
-        the same (``repeating`` at REPEAT_LIMIT). A browser step that went
-        through is never a repeat (``moved_the_page``)."""
-        if moved_the_page(name, result):
-            return 0
+        the same (``repeating`` at REPEAT_LIMIT, or PRESS_REPEAT_LIMIT for
+        a browser press that went through: ``moved_the_page``)."""
         key = call_key(name, tool_input, result)
+        if moved_the_page(name, result):
+            self._presses[key] = seen = self._presses.get(key, 0) + 1
+            return seen
         self._repeats[key] = seen = self._repeats.get(key, 0) + 1
         return seen
 
@@ -516,7 +522,10 @@ class TurnReadingBudget:
     def repeating(self) -> bool:
         """A call came back the same REPEAT_LIMIT times: the turn should
         write up from what it has."""
-        return max(self._repeats.values(), default=0) >= REPEAT_LIMIT
+        return (
+            max(self._repeats.values(), default=0) >= REPEAT_LIMIT
+            or max(self._presses.values(), default=0) >= PRESS_REPEAT_LIMIT
+        )
 
     def prompt_was(self, tokens: int) -> None:
         """Note how big the turn's last prompt was, as the model counted it:
