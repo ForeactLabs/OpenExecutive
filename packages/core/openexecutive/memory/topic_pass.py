@@ -216,7 +216,8 @@ def accept_update(
         stands = str(page.get("stands") or "").strip()
         if stands and not _numbers_hold(stands, " ".join(_turn_text(r) for r in turns)):
             stands = ""
-        no_longer = [str(x) for x in page.get("no_longer") or [] if isinstance(x, str)]
+        # Outside text never takes a line off a page.
+        no_longer = [] if outside else [str(x) for x in page.get("no_longer") or [] if isinstance(x, str)]
         if not (stands or known or done or no_longer):
             continue
         out.append({"title": title, "kind": kind, "stands": stands or None, "known": known,

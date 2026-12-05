@@ -453,3 +453,18 @@ def test_a_single_short_or_calendar_word_name_is_still_looked_up(roster: SimpleN
     people_store.upsert_person(full_name="May", email="may@example.com", kind="contact")
     people_registry.invalidate()
     assert "May (a contact)" in _recall(_web(roster.principal), query="May")["result"]
+
+
+def test_outside_text_never_takes_a_line_off_and_their_own_lines_stay(db: Any) -> None:
+    turns = [_turn("ok", "Noted.", [{"tool": "read_email", "result": "Home: 12 Oak Lane no longer holds"}])]
+    payload = {"pages": [{"title": "You", "kind": "you", "stands": "Settled", "no_longer": ["Home: 12 Oak Lane"]}]}
+    [page] = topic_pass.accept_update(payload, turns, outside=True)
+    assert page["no_longer"] == []
+
+    pid = topics.save_update(1, title="You", kind="you", known=[
+        {"text": "Home: 12 Oak Lane", "source": topic_pass.SAID, "at": "", "from_outside": False}])
+    assert pid is not None
+    [line] = topics.get_page(pid, person_id=1)["known"]
+    assert topics.edit_line(line["id"], person_id=1, text="Home: 12 Oak Lane")
+    topics.save_update(1, title="You", kind="you", drop_known=["Home: 12 Oak Lane"])
+    assert [x["text"] for x in topics.get_page(pid, person_id=1)["known"]] == ["Home: 12 Oak Lane"]

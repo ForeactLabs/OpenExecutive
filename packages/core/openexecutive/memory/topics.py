@@ -219,7 +219,9 @@ def save_update(
                     changed = True
             for text in drop_known or []:
                 cur = conn.execute(
-                    f"DELETE FROM {LINES} WHERE page_id = ? AND section = 'known' AND text = ?",  # noqa: S608
+                    # A line the person wrote themselves goes only when they remove it.
+                    f"DELETE FROM {LINES} WHERE page_id = ? AND section = 'known' AND text = ? "  # noqa: S608
+                    "AND by != 'person'",
                     (page_id, _clean(text, LINE_MAX)),
                 )
                 changed = changed or bool(cur.rowcount)
