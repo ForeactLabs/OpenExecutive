@@ -215,6 +215,93 @@ def _names_not_ids(text: str) -> str:
     return _PERSON_ID.sub(name, text)
 
 
+# A web address in a card's title: the text carries it whole. The title
+# drops it ("a Google Sheet", not the sheet's address), but keeps a short
+# form when it ends in a number ("github.com/…/41"), so two cards about
+# different issues or runs still read as two.
+_TITLE_LINK = re.compile(r"\s*(?:\(\s*<?(https?://[^\s)>]+)>?\s*\)|<?(https?://[^\s)>]+)>?)")
+
+
+_LINK_VERBS = frozenset({"edit", "view", "preview", "open", "copy", "comments", "share", "details", "overview"})
+
+
+def _short_link(match: re.Match[str]) -> str:
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(match.group(1) or match.group(2))
+    steps = [p for p in parts.path.split("/") if p]
+    # The page's own id, not what is done with it ("/d/1AbC/edit").
+    while steps and steps[-1].lower() in _LINK_VERBS:
+        steps.pop()
+    last = steps[-1] if steps else ""
+    # Kept when it names one thing (an issue number, a doc id, a page
+    # slug with an id): two cards about different things stay two.
+    if not re.fullmatch(r"[\w-]{1,200}", last) or not re.search(r"\d", last):
+        return " "
+    tail = last if len(last) <= 12 else f"…{last[-8:]}"
+    short = f"{parts.netloc.lower().removeprefix('www.')}/…/{tail}"
+    return f" ({short})" if match.group(1) else f" {short}"
+
+
+def _first_name(person_id: int | None) -> str:
+    if person_id is None:
+        return ""
+    try:
+        from openexecutive.people.registry import get_person
+
+        person = get_person(int(person_id), include_contacts=True)
+    except Exception:
+        return ""
+    return ((person.full_name or "").split() or [""])[0] if person is not None else ""
+
+
+def card_title(headline: str, *, reader_id: int | None = None) -> str:
+    """A card's title as a title: no web address in it (the text keeps
+    it; a numbered one stays in short form), and not opening on its reader's name ("Rufus, Alex wants…" reads
+    "Alex wants…"): the card is already theirs. Never empty when
+    ``headline`` isn't."""
+    title = str(headline or "")
+    if not title.strip():
+        return title
+    if _TITLE_LINK.search(title):
+        bare = " ".join(_TITLE_LINK.sub(_short_link, title).split())
+        bare = re.sub(r"\s+([.,;:!?)])", r"\1", bare)
+        if bare:
+            title = bare
+    name = _first_name(reader_id)
+    if name and title.lstrip().lower().startswith(name.lower() + ","):
+        rest = title.lstrip()[len(name) + 1:].strip()
+        # "Rufus, Alex and Sam: …" lists the reader first: keep it whole.
+        if rest and not _LIST_AFTER.match(rest):
+            title = rest[:1].upper() + rest[1:]
+    return title
+
+
+_LIST_AFTER = re.compile(r"[A-Z][\w'.-]*(?:\s*,|\s+(?:and|or|&)\s)")
+
+
+def body_after_title(body: str, headline: str) -> str:
+    """A card's text without its title said again at the top: "What
+    happened" says only what the title doesn't. The whole text when it
+    says nothing more, or doesn't start with the title."""
+    text = str(body or "")
+    head = " ".join(str(headline or "").split()).rstrip("….")
+    if len(head) < 20:
+        return text
+    flat = " ".join(text.split())
+    if not flat.lower().startswith(head.lower()):
+        return text
+    # Cut where the title's words end in the original text.
+    words, cut = head.split(), 0
+    for word in words:
+        cut = text.lower().find(word.lower(), cut) + len(word)
+    # A title cut short mid-word ("the Q3 bud…") keeps the whole text.
+    if cut < len(text) and text[cut].isalnum():
+        return text
+    rest = text[cut:].lstrip(" .,:;—-…\n")
+    return rest if len(rest.split()) >= 3 else text
+
+
 def insert_alert(
     *,
     source: str,
@@ -245,6 +332,16 @@ def insert_alert(
     # Only the words the card shows. Its plan (``suggested_action``) is what
     # Approve carries out, and keeps the id that says exactly who.
     headline, body, question = _names_not_ids(headline), _names_not_ids(body), _names_not_ids(question)
+    # A title reads as a title, and the text doesn't say it twice.
+    shown = card_title(headline, reader_id=routed_to_person_id)
+    body = body_after_title(body, headline) if shown == headline else body
+    # A link taken out of the title stays on the card: in the text, unless
+    # the card already carries it.
+    kept = " ".join(str(x or "") for x in (body, suggested_action, artifact_url))
+    moved = [u for u in re.findall(r"https?://[^\s)>]+", str(headline or "")) if u not in kept and u not in shown]
+    if moved:
+        body = (str(body or "").rstrip() + "\n\n" + "\n".join(dict.fromkeys(moved))).strip()
+    headline = shown
     # Made on a person's own turn: the card keeps whose ask it was, so it can
     # say why it's there (alerts.origin).
     from openexecutive.alerts.origin import from_turn

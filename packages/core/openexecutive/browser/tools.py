@@ -919,8 +919,12 @@ def _handover_card(person_id: int, need: str, task: str, site: str, handover_id:
     from openexecutive.alerts.models import NEEDS_OK
     from openexecutive.browser import handover as browser_handover
 
+    # The card's own joins never appear inside what was asked, so its
+    # asks and tasks read back whole when a later ask folds it in.
+    need, task = _plain_part(need), _plain_part(task)
     where = f" on {site}" if site else ""
-    return store.insert_alert(
+    site_tag = f"{browser_handover.TAG}:site:{site.lower().removeprefix('www.')}" if site else ""
+    card_id = store.insert_alert(
         source=browser_handover.SOURCE,
         external_id=f"{browser_handover.SOURCE}:{handover_id}",
         severity="high",
@@ -930,14 +934,133 @@ def _handover_card(person_id: int, need: str, task: str, site: str, handover_id:
             + (f" Then I'll carry on: {task}." if task else "")
         ),
         suggested_action=(
-            f"I did this in my browser{where}: {need}. Look at the page again (browser_look) and carry on"
+            f"I did this in my browser{where}: {need}{_LOOK_AGAIN} (browser_look) and carry on"
             + (f" with: {task}" if task else " with what you were doing there.")
         ),
-        topic_tags=[browser_handover.TAG],
+        topic_tags=[browser_handover.TAG, *([site_tag] if site_tag else [])],
         dedup_key=f"{browser_handover.SOURCE}:{handover_id}",
         routed_to_person_id=person_id,
         needs=NEEDS_OK,
     )
+    if card_id is not None and site_tag:
+        _fold_older_asks(card_id, person_id, site_tag)
+    return card_id
+
+
+_CARRY_ON = " with: "
+_ALSO = "; also: "
+_LOOK_AGAIN = ". Look at the page again"
+
+
+_AND = "; and "
+
+
+def _plain_part(text: str) -> str:
+    """An ask or task without the card's own joins in it ("Sign in with:
+    your passkey" reads "Sign in with your passkey")."""
+    out = str(text or "")
+    for join, plain in ((_CARRY_ON, " with "), (_ALSO, ", also "), (_AND, ", and "), (_LOOK_AGAIN, ". Look again")):
+        out = out.replace(join, plain)
+    return out
+
+
+def _needs_in(action: str) -> list[str]:
+    """What a hand-over card asks the person to do on the page ("Approve
+    the Duo push"), its own ask first, then any it took in from earlier
+    asks (joined by "; and ")."""
+    head, sep, _ = action.partition(_LOOK_AGAIN)
+    if not sep:
+        return []
+    _, colon, needs = head.partition(": ")
+    return [n.strip() for n in needs.split(_AND) if n.strip()] if colon else []
+
+
+def _tasks_in(action: str) -> list[str]:
+    """What a hand-over card says it'll carry on with, one entry per task
+    (a card that took in earlier asks lists theirs after "; also: ")."""
+    _, sep, rest = action.partition(_CARRY_ON)
+    if not sep:
+        return []
+    return [t.strip() for t in rest.split(_ALSO) if t.strip()]
+
+
+def _turn_waits_on(card_id: int) -> bool:
+    """Whether a chat turn is still waiting on that card's hand-over: its
+    own Done carries that turn on, so the card isn't folded away."""
+    from openexecutive.browser import handover as browser_handover
+
+    handover = browser_handover.by_card(card_id)
+    return handover is not None and browser_handover.waited_on(handover)
+
+
+def _done_note(handover: Any, task: str) -> str:
+    """What a waiting turn is told on Done: carry on, and with the work of
+    any earlier ask for the site that was folded onto its card."""
+    from openexecutive.alerts import store
+
+    try:
+        card = store.get_alert(handover.card_id) if handover.card_id else None
+    except Exception:
+        card = None
+    own = _plain_part(task)
+    also = [t for t in _tasks_in(card.suggested_action or "") if t != own] if card is not None else []
+    return HANDED_DONE + (f" Then also carry on with: {'; '.join(also)}." if also else "")
+
+
+def _fold_older_asks(card_id: int, person_id: int, site_tag: str) -> None:
+    """One card per site: an earlier open ask of the same person for the
+    same site folds into the new card (its count goes up), so the newest
+    ask is the one on Home. What each earlier ask was in the middle of
+    moves onto the new card, so Done carries all of it on. Never raises."""
+    from openexecutive.alerts import store
+    from openexecutive.browser import handover as browser_handover
+
+    try:
+        with store._get_conn() as conn:
+            rows = conn.execute(
+                "SELECT id, suggested_action FROM alerts WHERE source = ? AND routed_to_person_id = ? "
+                "AND status = 'unread' AND id < ? AND topic_tags LIKE ? ORDER BY id",
+                (browser_handover.SOURCE, person_id, card_id, f'%"{site_tag}"%'),
+            ).fetchall()
+        rows = [row for row in rows if not _turn_waits_on(int(row[0]))]
+        # Only an ask that really folded moves onto the new card: one
+        # answered from Home meanwhile is done already.
+        rows = [row for row in rows if store.mark_superseded(int(row[0]), card_id)]
+        for row in rows:
+            # Its hand-over ends with it: the bar comes down, and nothing
+            # waits on it any more (a turn still waiting was left out above).
+            browser_handover.card_closed(int(row[0]))
+        if rows:
+            with store._get_conn() as conn:
+                kept = conn.execute(
+                    "SELECT body, suggested_action FROM alerts WHERE id = ?", (card_id,)
+                ).fetchone()
+                body, action = (kept[0] or "", kept[1] or "") if kept else ("", "")
+                # What each earlier ask needed from the person stays on the
+                # card too, so Done means all of it was done on the page.
+                have = {n.casefold() for n in _needs_in(action)}
+                needs = []
+                for row in rows:
+                    for need in _needs_in(row[1] or ""):
+                        if need.casefold() not in have:
+                            have.add(need.casefold())
+                            needs.append(need)
+                if kept and needs:
+                    body = f"{body} Also waiting on you: {_AND.join(needs)}."
+                    action = action.replace(_LOOK_AGAIN, f"{_AND}{_AND.join(needs)}{_LOOK_AGAIN}", 1)
+                tasks = _tasks_in(action)
+                more = [t for row in rows for t in _tasks_in(row[1] or "") if t not in tasks]
+                more = list(dict.fromkeys(more))
+                if kept and more:
+                    also = _ALSO.join(more)
+                    body = f"{body} Also: {'; '.join(more)}."
+                    action = f"{action}{_ALSO}{also}" if tasks else f"{action} Also carry on{_CARRY_ON}{also}"
+                if kept and (needs or more):
+                    conn.execute(
+                        "UPDATE alerts SET body = ?, suggested_action = ? WHERE id = ?", (body, action, card_id)
+                    )
+    except Exception:
+        logger.warning("browser hand-over: couldn't fold earlier asks for the site", exc_info=True)
 
 
 async def _card_when_due(
@@ -1103,7 +1226,7 @@ async def _hand_over(person_id: int, given: dict[str, Any], window: str | None) 
         return json.dumps({"waiting": True, "note": HANDED_WAITING})
     card.cancel()
     if outcome == "done":
-        return json.dumps({"done": True, "note": HANDED_DONE})
+        return json.dumps({"done": True, "note": _done_note(handover, task)})
     return json.dumps({"stopped": True, "note": HANDED_STOP})
 
 

@@ -902,3 +902,77 @@ def test_open_it_in_my_browser_brings_up_only_their_own_open_hand_over(
     assert got["ok"] is False and got["error"]
     assert "hand_over_show" in browser_relay.ACTIONS
     assert not any(name.removeprefix("browser_") == "hand_over_show" for name in browser_tools.TOOLS)
+
+
+def test_a_new_sign_in_ask_for_the_same_site_folds_the_open_one(alerts_db: Path) -> None:
+    first = browser_tools._handover_card(7, "sign in to Vrbo", "check the trip", "www.vrbo.com", "h1")
+    other_site = browser_tools._handover_card(7, "sign in to Disney", "", "disney.go.com", "h2")
+    someone_else = browser_tools._handover_card(8, "sign in to Vrbo", "", "www.vrbo.com", "h3")
+    second = browser_tools._handover_card(7, "sign in to Vrbo", "pull the reservation", "vrbo.com", "h4")
+    assert alert_store.get_alert(first).status == "dismissed"  # type: ignore[arg-type,union-attr]
+    newest = alert_store.get_alert(second)  # type: ignore[arg-type]
+    assert newest is not None and newest.status == "unread" and newest.occurrence_count == 2
+    # Done on the card that stays carries on with both asks' work.
+    assert browser_tools._tasks_in(newest.suggested_action or "") == ["pull the reservation", "check the trip"]
+    assert "check the trip" in newest.body
+    # A third ask folds both in, with no task asked twice.
+    third = browser_tools._handover_card(7, "sign in to Vrbo", "", "vrbo.com", "h5")
+    last = alert_store.get_alert(third)  # type: ignore[arg-type]
+    assert last is not None
+    assert browser_tools._tasks_in(last.suggested_action or "") == ["pull the reservation", "check the trip"]
+    # Another site, or another person's ask, is a card of its own.
+    assert alert_store.get_alert(other_site).status == "unread"  # type: ignore[arg-type,union-attr]
+    assert alert_store.get_alert(someone_else).status == "unread"  # type: ignore[arg-type,union-attr]
+
+
+def test_a_folded_ask_keeps_what_it_needed_from_the_person(alerts_db: Path) -> None:
+    browser_tools._handover_card(7, "Approve the Duo push", "", "vrbo.com", "d1")
+    seat = browser_tools._handover_card(7, "Pick your seat", "book the stay", "vrbo.com", "d2")
+    card = alert_store.get_alert(seat)  # type: ignore[arg-type]
+    assert card is not None
+    assert "Approve the Duo push" in card.body and "Approve the Duo push" in (card.suggested_action or "")
+    assert browser_tools._tasks_in(card.suggested_action or "") == ["book the stay"]
+    # The same need asked twice is said once.
+    again = browser_tools._handover_card(7, "Pick your seat", "", "vrbo.com", "d3")
+    last = alert_store.get_alert(again)  # type: ignore[arg-type]
+    assert last is not None and last.body.count("Pick your seat") == 0
+    assert last.body.count("Approve the Duo push") == 1
+
+
+async def test_folding_ends_the_older_hand_over_and_spares_one_a_turn_waits_on(alerts_db: Path) -> None:
+    # An older ask nobody waits on any more (its turn ended): folding it
+    # ends its hand-over too, so nothing is left open on it.
+    stale = browser_handover.start(7, "sign in to Vrbo")
+    stale_card = browser_tools._handover_card(7, "sign in to Vrbo", "check the trip", "vrbo.com", stale.id)
+    browser_handover.place_card(stale, stale_card)
+    # A newer ask its turn is still waiting on stays a card of its own.
+    live = browser_handover.start(7, "sign in to Vrbo")
+    live_future = browser_handover.arm(live)
+    live_card = browser_tools._handover_card(7, "sign in to Vrbo", "pull the reservation", "vrbo.com", live.id)
+    browser_handover.place_card(live, live_card)
+    assert browser_handover.get(stale.id) is None
+    assert alert_store.get_alert(stale_card).status == "dismissed"  # type: ignore[arg-type,union-attr]
+    # Then a third ask: the live one's turn waits, so its card stays.
+    third = browser_tools._handover_card(7, "sign in to Vrbo", "book the car", "vrbo.com", "h9")
+    assert alert_store.get_alert(live_card).status == "unread"  # type: ignore[arg-type,union-attr]
+    assert not live_future.done()
+    # Done on the live card tells its turn about the folded work too.
+    note = browser_tools._done_note(live, "pull the reservation")
+    assert "check the trip" in note and note.startswith(browser_tools.HANDED_DONE)
+    assert browser_tools._done_note(SimpleNamespace(card_id=third), "book the car") == browser_tools.HANDED_DONE
+
+
+def test_an_ask_using_the_cards_own_joins_reads_back_whole(alerts_db: Path) -> None:
+    card_id = browser_tools._handover_card(7, "Sign in with: your passkey", "export; also: the invoices", "x.com", "j1")
+    card = alert_store.get_alert(card_id)  # type: ignore[arg-type]
+    assert card is not None
+    assert browser_tools._needs_in(card.suggested_action or "") == ["Sign in with your passkey"]
+    assert browser_tools._tasks_in(card.suggested_action or "") == ["export, also the invoices"]
+    # Done tells its turn about nothing else: the task is its own.
+    plain = SimpleNamespace(card_id=card_id)
+    assert browser_tools._done_note(plain, "export; also: the invoices") == browser_tools.HANDED_DONE
+
+
+def test_a_task_with_a_semicolon_stays_whole() -> None:
+    action = "Carry on with: check the trip; then pull the receipt; also: book the car"
+    assert browser_tools._tasks_in(action) == ["check the trip; then pull the receipt", "book the car"]

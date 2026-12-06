@@ -429,10 +429,10 @@ async def test_a_step_held_by_approvals_names_the_page_and_element_it_would_act_
     # The card says it in words.
     assert take_the_lead.summarize(
         "browser_click", {"ref": 10, "doing": "Checking Wednesday, Dec 9", **keys}, quote=True,
-    ) == 'Click (button "Wednesday, December 9") on disneyworld.disney.go.com: “Checking Wednesday, Dec 9”'
+    ) == 'Click (button "Wednesday, December 9") on disneyworld.disney.go.com'
     assert take_the_lead.summarize(
         "browser_click_at", {"x": 1, "y": 2, "doing": "Keeping all-day times", "_at": page}, quote=True,
-    ) == "Click on disneyworld.disney.go.com"
+    ) == "Click on disneyworld.disney.go.com: “Keeping all-day times”"
     # Held by Approvals: the model's own "_" keys go, the browser's are added.
     held: list[dict[str, Any]] = []
     from openexecutive.orchestrator import department_gate

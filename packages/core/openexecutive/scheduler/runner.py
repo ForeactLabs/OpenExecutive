@@ -1361,11 +1361,14 @@ async def _execute_action(
         )
 
         executive = Executive(mcp_gateway=gateway)
+        from openexecutive.alerts import one_card
         from openexecutive.attunement.outcomes import tag_proactive
         from openexecutive.people.held_messages import track_holds
 
         source, ref = _outreach_source(action)
-        with tag_proactive(source, ref), track_holds() as held_ids:
+        # Its cards come from this run: a later run's on the same matter
+        # restates the card instead of adding one (``one_card``).
+        with tag_proactive(source, ref), one_card.in_run(f"action:{action.id}"), track_holds() as held_ids:
             reply = await executive.chat(
                 user_message=synthetic_message,
                 session=session,
@@ -1969,8 +1972,10 @@ async def _run_teammate_followup(
                 f"asked for a chained follow-up."
             )
         executive = Executive(mcp_gateway=gateway)
+        from openexecutive.alerts import one_card
+
         source, ref = _outreach_source(action)
-        with tag_proactive(source, ref), track_holds() as held_ids:
+        with tag_proactive(source, ref), one_card.in_run(f"action:{action.id}"), track_holds() as held_ids:
             text = (await executive.chat(
                 user_message=synthetic_message,
                 session=session,

@@ -1121,16 +1121,9 @@ export default function Briefing({ onContinue, onOpenChat, onAttach, showHeader 
                       key={p.alert_id}
                       proposal={p}
                       people={today.people}
-                      onContinue={onContinue}
-                      // Someone else's card is theirs (or the principal's)
-                      // to approve; the server refuses anyone else.
-                      onApprove={isPrincipalCaller ? handleApprove : undefined}
-                      onDismiss={handleDismiss}
-                      onSnooze={handleSnooze}
-                      onRerun={handleRerun}
-                      onApproveWithEdits={isPrincipalCaller ? handleApproveWithEdits : undefined}
-                      onAnswer={isPrincipalCaller ? handleAnswer : undefined}
-                      onClosed={handleClosed}
+                      // Someone else's card, to read: no buttons, so nothing
+                      // here answers it for them.
+                      lookOnly
                     />
                   ))}
                   {otherProposals.length === 0 && (
