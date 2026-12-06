@@ -338,12 +338,20 @@ def test_a_quiet_chat_takes_one_pass_for_all_they_typed(
 
 
 def test_a_deleted_chat_leaves_nothing_waiting(roster: SimpleNamespace, model: dict[str, Any]) -> None:
+    """Deleting a chat (chat_review.forget_session -> history_chat.drop_waiting)
+    drops its waiting messages, so the look-back still scheduled for it
+    writes no notes from it."""
     from openexecutive.memory import chat_review
 
     h.set_person_settings(roster.teammate, by="test", reply_notes=True)
     hc._queue(roster.teammate, text=MESSAGE, channel="web", conversation_ref="s-1", context="", said_at=WHEN,
               turn_id="")
+    hc._queue(roster.teammate, text=MESSAGE, channel="web", conversation_ref="s-2", context="", said_at=WHEN,
+              turn_id="")
+    assert _waiting_count() == 2
     chat_review.forget_session("s-1")
+    # Only the deleted chat's message is gone.
+    assert _waiting_count() == 1
     assert asyncio.run(hc.take_waiting_notes("s-1", WHEN + timedelta(days=1), quiet=timedelta(minutes=30))) is None
     assert model["turns"] == []
 

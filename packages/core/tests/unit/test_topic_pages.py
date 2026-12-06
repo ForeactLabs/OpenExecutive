@@ -1339,6 +1339,17 @@ def test_forgetting_the_chat_that_changed_a_detail_shows_the_old_one_again(db: A
     assert [x["text"] for x in topics.list_pages(1)[0]["known"]] == ["Bookkeeper: Dana Lee"]
 
 
+def test_removing_a_changed_detail_by_hand_doesnt_bring_the_old_one_back(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you",
+                       known=[{"text": "Bookkeeper: Dana Lee", "at": "2026-12-01T10:00:00+00:00"},
+                              {"text": "Home: 12 Oak Lane", "at": "2026-12-01T10:00:00+00:00"}])
+    topics.save_update(1, title="You", kind="you",
+                       known=[{"text": "Bookkeeper: Dana Leigh", "at": "2026-12-03T10:00:00+00:00"}])
+    [shown] = [x for x in topics.list_pages(1)[0]["known"] if x["text"] == "Bookkeeper: Dana Leigh"]
+    assert topics.remove_line(shown["id"], person_id=1)
+    assert [x["text"] for x in topics.list_pages(1)[0]["known"]] == ["Home: 12 Oak Lane"]
+
+
 def test_a_line_the_person_wrote_is_never_replaced_by_label(db: Any) -> None:
     topics.save_update(1, title="You", kind="you", known=[{"text": "Gym time: Tuesdays", "at": AT}])
     [line] = topics.list_pages(1)[0]["known"]

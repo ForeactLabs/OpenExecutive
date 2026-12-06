@@ -938,16 +938,39 @@ def edit_page(page_id: int, *, person_id: int, title: str | None = None, stands:
 
 def remove_line(line_id: int, *, person_id: int, db_path: Path | None = None) -> bool:
     """Take one line off, and any copy of it from their mailbox that the
-    open one was shown in place of."""
+    open one was shown in place of, and any older value of it that it was
+    shown in place of ("Bookkeeper: Dana Lee" under "Bookkeeper: Dana
+    Leigh"): taking it off by hand says the detail no longer holds, so an
+    older value must not come back."""
     conn = _connect(db_path)
     try:
         _drop_mail_twins(conn, line_id, person_id)
+        _drop_replaced(conn, line_id, person_id)
         cur = conn.execute(f"DELETE FROM {LINES} WHERE id = ? AND person_id = ?",  # noqa: S608
                            (line_id, person_id))
         conn.commit()
         return bool(cur.rowcount)
     finally:
         conn.close()
+
+
+def _drop_replaced(conn: sqlite3.Connection, line_id: int, person_id: int) -> None:
+    def as_line(r: sqlite3.Row) -> dict[str, Any]:
+        return {"text": str(r["text"]), "at": str(r["at"]), "private": bool(r["private"]),
+                "from_outside": bool(r["from_outside"]), "by": str(r["by"])}
+
+    row = conn.execute(f"SELECT page_id, section, text, at, private, from_outside, by FROM {LINES} "  # noqa: S608
+                       "WHERE id = ? AND person_id = ?", (line_id, person_id)).fetchone()
+    if row is None or str(row["section"]) != "known" or not _one_value_label(str(row["text"])):
+        return
+    removed = as_line(row)
+    older = [int(r["id"]) for r in conn.execute(
+        f"SELECT id, text, at, private, from_outside, by FROM {LINES} "  # noqa: S608
+        "WHERE page_id = ? AND person_id = ? AND section = 'known' AND id != ?",
+        (int(row["page_id"]), person_id, line_id)) if _replaces(removed, as_line(r))]
+    if older:
+        conn.execute(f"DELETE FROM {LINES} WHERE id IN ({','.join('?' * len(older))})",  # noqa: S608
+                     older)
 
 
 def forget_page(page_id: int, *, person_id: int, db_path: Path | None = None) -> bool:
