@@ -173,6 +173,25 @@ def test_a_report_without_moves_doesnt_say_first_up() -> None:
     assert note.line == "Your month in review is ready." and note.body == ""
 
 
+def test_a_report_keeps_the_capitals_of_a_name_in_it() -> None:
+    assert notices.report("Harbor Weekly Check-In", "x").title == "Your Harbor weekly check-in"
+    assert notices.report("Morning Brief", "x").title == "Your morning brief"
+
+
+def test_a_reminder_a_phone_took_counts_as_reached_when_the_chat_app_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def devices(person: Any, note: notices.Notice, line: str) -> int:
+        return 1
+
+    async def _deliver(person: Any, text: str, **kw: Any) -> runner.PrincipalDelivery:
+        return runner.PrincipalDelivery(False, "no channel", "no_channel")
+
+    monkeypatch.setattr(runner, "deliver_to_person", _deliver)
+    notices.plug(devices=devices)
+    note = notices.Notice(notices.REMINDER, "Your reminder", "call the insurer", line="Your reminder: call the insurer")
+    delivery = asyncio.run(notices.tell(DANA, note))
+    assert delivery.ok and delivery.channel == notices.DEVICES
+
+
 def test_a_follow_up_goes_as_written(sent: list[Any]) -> None:
     note = notices.Notice(notices.FOLLOW_UP, "Your follow-up", "Sam hasn't answered.", detail="Sam hasn't answered.")
     asyncio.run(notices.tell(DANA, note))

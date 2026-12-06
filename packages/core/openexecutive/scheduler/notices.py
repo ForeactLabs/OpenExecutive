@@ -115,6 +115,15 @@ class Notice:
     ref: Mapping[str, Any] = field(default=_EMPTY)
 
 
+# Words of a report's name said in lower case ("Morning Brief" reads "your
+# morning brief"); any other word (a name, "Harbor") keeps its capitals.
+_PLAIN_WORDS: Final = frozenset({
+    "brief", "digest", "review", "summary", "report", "update", "check-in", "check", "in", "of", "for",
+    "the", "your", "morning", "evening", "daily", "weekly", "monthly", "month", "week", "day", "client",
+    "clients", "team", "teammate", "end", "start",
+})
+
+
 def report(
     name: str, text: str, *, label: str = "", ref: Mapping[str, Any] | None = None, first_up: bool = True,
 ) -> Notice:
@@ -126,7 +135,7 @@ def report(
 
     name = _one_line(name) or "Update"
     # "Morning Brief" reads "Your morning brief"; a word in capitals stays.
-    said = " ".join(w if w.isupper() and len(w) > 1 else w.lower() for w in name.split())
+    said = " ".join(w.lower() if w.lower() in _PLAIN_WORDS else w for w in name.split())
     title = said[0].upper() + said[1:] if said.startswith("your ") else f"Your {said}"
     top = top_line(text) if first_up else ""
     body = f"First up: {top}" if top else ""
@@ -330,7 +339,12 @@ async def tell(
             options["chat_only"] = True
         if email_only:
             options["email_only"] = True
-        return await deliver_to_person(person, text, label=notice.label or notice.title, **options)
+        delivery = await deliver_to_person(person, text, label=notice.label or notice.title, **options)
+        if not delivery.ok and took:
+            # Their phone or browser has it: it reached them, so a retry
+            # never tells them again.
+            return PrincipalDelivery(True, f"{DEVICES} → person {getattr(person, 'id', None)}", "delivered", DEVICES)
+        return delivery
     except Exception as exc:
         logger.exception("notices: a %s didn't go", notice.kind)
         return PrincipalDelivery(False, f"{type(exc).__name__}: {exc}"[:200], "send_failed")
