@@ -235,9 +235,9 @@ def _claims_an_act(text: str) -> bool:
 _ASK_STARTS = re.compile(
     r"^\s*(?:(?:hey|hi|ok(?:ay)?|so|and|also|quick(?: question)?|please|can you|could you|would you|"
     r"will you)[\s,:]+)*"
-    r"(?:what|what's|whats|how|how's|when|when's|where|where's|who|who's|which|why|is|are|does|do|did|"
-    r"can|could|should|will|look up|find|check|work out|figure out|tell me|give me|get me|list|"
-    r"compare|calculate|convert|search|research|pull up|see if|confirm)\b",
+    r"(?:what|what's|whats|how|how's|when|when's|where|where's|who|who's|which|why|"
+    r"look up|find out|check whether|check if|work out|figure out|tell me|compare|calculate|convert|"
+    r"research|see if)\b",
     re.IGNORECASE,
 )
 # Nothing is kept from a turn that asks to forget something.
@@ -288,7 +288,9 @@ def keep_answers(
                 str(c.get("tool") or "").startswith("forget") for c in _calls(row)):
             continue
         answer = _answered(row)
-        if not answer:
+        # A reply that says it acted is kept only by a step that did (the
+        # done-line rule): an errand asked as a question is not an answer.
+        if not answer or (_claims_an_act(answer) and not _did_something(row)):
             continue
         from openexecutive.delegation.ghostwriter import one_line
 

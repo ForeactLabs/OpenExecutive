@@ -227,6 +227,10 @@ def test_a_kept_answer_goes_on_the_page_the_pass_changed_and_not_twice() -> None
     ("can you check the lease?", "Sorry, I couldn't open it."),
     ("forget the keypad code please", "Done, it's gone."),
     ("great, thanks", "You're welcome, happy to help."),
+    # Errands, with or without a question mark: never an answer.
+    ("Can you email Pat the lease", "Done, I've emailed Pat the lease."),
+    ("Can you email Pat the lease?", "Done, I've emailed Pat the lease."),
+    ("Do it", "Done, I've booked Pine Hollow for you."),
 ])
 def test_nothing_is_kept_from_a_turn_that_asked_nothing_or_got_no_answer(message: str, reply: str) -> None:
     assert topic_pass.keep_answers([], [_turn(message, reply)], title="Chat", outside=False) == []
