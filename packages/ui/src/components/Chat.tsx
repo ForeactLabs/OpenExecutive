@@ -214,7 +214,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   // The cards this turn's held steps wait on, for the live slot.
   const heldNow = useMemo(() => heldCardIds(streamingActions), [streamingActions]);
   // A yes pressed on a card while its reply ran goes only from this chat:
-  // leaving it drops them (lib/okAfterReply).
+  // closing it drops them, as does switching to another chat (lib/okAfterReply).
   useEffect(() => dropAllOks, []);
   // An offer to do what they keep asking for on a schedule, under the reply
   // to the repeated ask (workflows/repeat_asks.py). Gone once answered or
@@ -514,6 +514,8 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   useEffect(() => {
     if (initialSessionId === adoptedSessionIdRef.current) return;
     adoptedSessionIdRef.current = initialSessionId;
+    // A yes kept in the chat left behind never goes from this one.
+    dropAllOks();
     setMessages(initialMessages ?? []);
     setPinned(false);
     pinScrollPendingRef.current = false;

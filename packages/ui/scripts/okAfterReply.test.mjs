@@ -41,7 +41,10 @@ test("only the chat's own copies of a card take or send a kept yes", async () =>
   assert.match(card, /useState\(\(\) => inChat && hasOk\(id\)\)/);
   assert.match(card, /const sendKept = kept && onApprove !== undefined && /);
   // The chat drops them when it closes.
-  assert.match(await read("components/Chat.tsx"), /useEffect\(\(\) => dropAllOks, \[\]\)/);
+  const chat = await read("components/Chat.tsx");
+  assert.match(chat, /useEffect\(\(\) => dropAllOks, \[\]\)/);
+  // Switching to another chat (Chat isn't remounted) drops them too.
+  assert.match(chat, /adoptedSessionIdRef\.current = initialSessionId;\s+\/\/[^\n]*\n\s+dropAllOks\(\);/);
 });
 
 test("two kept yeses go one turn at a time", () => {
