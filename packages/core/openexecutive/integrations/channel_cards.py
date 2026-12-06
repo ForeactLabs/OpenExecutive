@@ -978,11 +978,16 @@ def shown_at(decision_id: int, db_path: Path | None = None) -> str:
     """When card ``decision_id`` was posted to its person's chat app (an ISO
     time), so a tap on it is checked against what it showed
     (``card_drafts.asks_again``). "" when it wasn't, or can't be read."""
+    from openexecutive.scheduler.notices import DEVICES
+
     try:
         conn = _connect(db_path)
         try:
             row = conn.execute(
-                "SELECT pushed_at FROM chat_card_pushes WHERE decision_id = ? AND state = 'sent'", (decision_id,),
+                # A card only shown on their phone or browser was never
+                # posted to the chat app: no copy there to check a tap against.
+                "SELECT pushed_at FROM chat_card_pushes WHERE decision_id = ? AND state = 'sent' AND channel != ?",
+                (decision_id, DEVICES),
             ).fetchone()
         finally:
             conn.close()

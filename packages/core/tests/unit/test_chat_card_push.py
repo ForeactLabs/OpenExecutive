@@ -386,6 +386,8 @@ def test_a_card_their_phone_already_showed_does_not_go_again(owner: int, pushed:
         # Settled: a later pass doesn't send it either.
         assert asyncio.run(channel_cards.push_waiting(NOW + timedelta(minutes=1))) == 0
         assert pushed == []
+        # Never posted to the chat app: a tap there has nothing to check against.
+        assert channel_cards.shown_at(card) == ""
     finally:
         notices.unplug()
 
