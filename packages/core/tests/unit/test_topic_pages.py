@@ -1609,6 +1609,12 @@ def test_a_rule_for_everyone_said_in_private_stays_private() -> None:
     assert topic_pass.for_the_team("Our policy is: do not mention pricing to prospects.")
     assert not topic_pass.for_the_team("Company rule for everyone soon, but don't share this yet.")
     assert not topic_pass.for_the_team("The office policy is changing; don't tell the team.")
+    # A heading for everyone covers the list under it, up to a blank line.
+    listed = ("Rules for the whole team:\n- Expenses over $500 need a receipt\n- No client calls after 6pm"
+              "\n\nAlso, my dentist moved to Friday.")
+    assert topic_pass._said_for_the_team(listed, topic_pass._norm("expenses over $500 need a receipt"))
+    assert topic_pass._said_for_the_team(listed, topic_pass._norm("no client calls after 6pm"))
+    assert not topic_pass._said_for_the_team(listed, topic_pass._norm("my dentist moved to friday"))
 
 
 @pytest.mark.parametrize("who,mail", [("teammate", False), ("principal", True)])

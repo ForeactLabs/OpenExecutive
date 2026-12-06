@@ -424,11 +424,19 @@ def _said_for_the_team(message: str, quote: str) -> bool:
     """Whether the sentence ``quote`` comes from says it is for everyone,
     and nothing in the message says it is private: one rule for the team
     doesn't take the rest of the message with it."""
-    if _NOT_FOR_TEAM.search(message):
+    if _NOT_FOR_TEAM.search(message) or not quote:
         return False
     for sentence in re.split(r"(?<=[.!?;])\s+|\n+", message):
-        if quote and quote in _norm(sentence) and for_the_team(sentence):
+        if quote in _norm(sentence) and for_the_team(sentence):
             return True
+    # A heading that says it is for everyone ("Rules for the whole team:")
+    # covers the lines under it, up to a blank line.
+    for block in re.split(r"\n\s*\n", message):
+        lines = [x for x in block.split("\n") if x.strip()]
+        for i, line in enumerate(lines):
+            if line.rstrip().endswith(":") and for_the_team(line) and any(
+                    quote in _norm(below) for below in lines[i + 1:]):
+                return True
     return False
 
 
