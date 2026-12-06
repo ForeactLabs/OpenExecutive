@@ -215,9 +215,22 @@ def _names_not_ids(text: str) -> str:
     return _PERSON_ID.sub(name, text)
 
 
-# A web address in a card's title: the details carry it, the title says
-# what it is about ("a Google Sheet", not the sheet's address).
-_TITLE_LINK = re.compile(r"\s*(?:\(\s*<?https?://[^\s)>]+>?\s*\)|<?https?://[^\s)>]+>?)")
+# A web address in a card's title: the text carries it whole. The title
+# drops it ("a Google Sheet", not the sheet's address), but keeps a short
+# form when it ends in a number ("github.com/…/41"), so two cards about
+# different issues or runs still read as two.
+_TITLE_LINK = re.compile(r"\s*(?:\(\s*<?(https?://[^\s)>]+)>?\s*\)|<?(https?://[^\s)>]+)>?)")
+
+
+def _short_link(match: re.Match[str]) -> str:
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(match.group(1) or match.group(2))
+    last = ([p for p in parts.path.split("/") if p] or [""])[-1]
+    if not re.fullmatch(r"\d{1,12}", last):
+        return " "
+    short = f"{parts.netloc.lower().removeprefix('www.')}/…/{last}"
+    return f" ({short})" if match.group(1) else f" {short}"
 
 
 def _first_name(person_id: int | None) -> str:
@@ -233,20 +246,17 @@ def _first_name(person_id: int | None) -> str:
 
 
 def card_title(headline: str, *, reader_id: int | None = None) -> str:
-    """A card's title as a title: no web address in it (the body keeps
-    it), and not opening on its reader's name ("Rufus, Alex wants…" reads
+    """A card's title as a title: no web address in it (the text keeps
+    it; a numbered one stays in short form), and not opening on its reader's name ("Rufus, Alex wants…" reads
     "Alex wants…"): the card is already theirs. Never empty when
     ``headline`` isn't."""
     title = str(headline or "")
     if not title.strip():
         return title
     if _TITLE_LINK.search(title):
-        bare = " ".join(_TITLE_LINK.sub(" ", title).split())
+        bare = " ".join(_TITLE_LINK.sub(_short_link, title).split())
         bare = re.sub(r"\s+([.,;:!?)])", r"\1", bare)
-        # A link that is the title's whole subject ("New issue opened:
-        # https://…/41") stays: without it two different matters would read
-        # the same and be taken for one card.
-        if bare and not bare.endswith(":"):
+        if bare:
             title = bare
     name = _first_name(reader_id)
     if name and title.lstrip().lower().startswith(name.lower() + ","):

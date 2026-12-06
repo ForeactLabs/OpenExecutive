@@ -80,5 +80,10 @@ def test_a_link_inside_words_in_brackets_leaves_the_brackets_paired() -> None:
 
 
 def test_a_link_that_is_the_whole_subject_stays_in_the_title() -> None:
-    title = "New issue opened: https://github.com/acme/app/issues/41"
-    assert store.card_title(title) == title
+    assert store.card_title("New issue opened: https://github.com/acme/app/issues/41") == (
+        "New issue opened: github.com/…/41"
+    )
+    # Two titles told apart only by their links stay two.
+    one = store.card_title("Build failed on https://github.com/acme/api/pull/41")
+    two = store.card_title("Build failed on https://github.com/acme/api/pull/52")
+    assert one != two and one == "Build failed on github.com/…/41"
