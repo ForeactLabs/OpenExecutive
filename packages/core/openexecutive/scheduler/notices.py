@@ -135,7 +135,9 @@ def report(
 
     name = _one_line(name) or "Update"
     # "Morning Brief" reads "Your morning brief"; a word in capitals stays.
-    said = " ".join(w.lower() if w.lower() in _PLAIN_WORDS else w for w in name.split())
+    said = " ".join(
+        "-".join(p.lower() if p.lower() in _PLAIN_WORDS else p for p in w.split("-")) for w in name.split()
+    )
     title = said[0].upper() + said[1:] if said.startswith("your ") else f"Your {said}"
     top = top_line(text) if first_up else ""
     body = f"First up: {top}" if top else ""

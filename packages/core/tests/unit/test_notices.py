@@ -176,6 +176,7 @@ def test_a_report_without_moves_doesnt_say_first_up() -> None:
 def test_a_report_keeps_the_capitals_of_a_name_in_it() -> None:
     assert notices.report("Harbor Weekly Check-In", "x").title == "Your Harbor weekly check-in"
     assert notices.report("Morning Brief", "x").title == "Your morning brief"
+    assert notices.report("End-of-Day Digest", "x", first_up=False).line == "Your end-of-day digest is ready."
 
 
 def test_a_reminder_a_phone_took_counts_as_reached_when_the_chat_app_fails(monkeypatch: pytest.MonkeyPatch) -> None:

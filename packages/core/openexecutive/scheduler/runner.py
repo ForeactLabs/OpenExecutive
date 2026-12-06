@@ -3396,7 +3396,12 @@ async def _run_principal_brief(action: ScheduledAction, now: datetime) -> None:
 
                 note = (
                     notices.Notice(notices.AWAY, "While you were away", detail=delivered_text)
-                    if held_only else notices.report(workflow.title, delivered_text, ref={"run_id": run_id})
+                    if held_only else notices.report(
+                        workflow.title, delivered_text, ref={"run_id": run_id},
+                        # Only the morning brief opens with moves to make; a
+                        # digest or review opens with what already happened.
+                        first_up=kind == "principal_brief_morning",
+                    )
                 )
                 sent_text = await notices.principal_words(note)
                 delivery = await _deliver_to_principal(sent_text, label=workflow.title)
