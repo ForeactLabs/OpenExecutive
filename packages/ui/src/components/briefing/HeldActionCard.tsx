@@ -103,8 +103,11 @@ export default function HeldActionCard({
   const seen = { ...Object.fromEntries((held?.fields ?? []).map((f) => [f.field, f.value])), ...said };
   // The card's choices spelled out: what yes does, and what no means.
   const top = heldCardTop(proposal.view?.top) ?? held?.top ?? null;
-  const yesLine = top?.yesLine || (held?.yes ?? YES);
-  const noLine = top?.noLine || "Skip";
+  // Once something was said on the card the step changed: the plain
+  // words, not a sentence naming the step as it was held.
+  const changed = Object.keys(said).length > 0;
+  const yesLine = (!changed && top?.yesLine) || (held?.yes ?? YES);
+  const noLine = (!changed && top?.noLine) || "Skip";
   // What its yes sends: what was said on the card goes as the edit.
   const approve = () =>
     Object.keys(said).length > 0 ? approveLeadCard(decisionId, { input: said }) : approveDecision(decisionId);

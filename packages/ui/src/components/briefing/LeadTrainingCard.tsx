@@ -108,8 +108,10 @@ export default function LeadTrainingCard({
   const yes = card?.yes ?? YES;
   // The card's choices spelled out: what yes does, and what no means.
   const top = heldCardTop(proposal.view?.top) ?? card?.top ?? null;
-  const yesLine = top?.yesLine || yes;
-  const noLine = top?.noLine || "Skip";
+  // Once something was said on the card the step changed: the plain words.
+  const saidOn = Object.keys(card?.said ?? {}).length > 0;
+  const yesLine = (!saidOn && top?.yesLine) || yes;
+  const noLine = (!saidOn && top?.noLine) || "Skip";
   const fields = card?.fields ?? [];
   // What it would send or set, shown in full: the card's own fields, or a
   // connected app's email.

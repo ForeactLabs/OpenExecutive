@@ -1112,6 +1112,9 @@ def choice_lines(title: str, yes: str) -> tuple[str, str]:
     and what not doing it means ("Don't email Leo Park"). A title too long
     for a button, or none, keeps the verb (``yes``) and "Skip"."""
     line = " ".join((title or "").split()).rstrip(".")
+    # A quoted message is never part of the choice: "Text Leo: “ok”" says
+    # "Text Leo", however short.
+    line = line.split(": \u201c", 1)[0]
     if ": " in line and len(line) > CHOICE_MAX:
         # "Follow up Dec 14, 9:00 AM: Pay the bill": the step, not its subject.
         line = line.split(": ", 1)[0]

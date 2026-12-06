@@ -400,6 +400,8 @@ def test_a_cards_choices_say_what_happens() -> None:
     assert card_details.choice_lines("RSVP yes to the offsite", "Do it")[1] == "Don't RSVP yes to the offsite"
     assert card_details.choice_lines("OK the invoice", "Do it") == ("Do it", "Skip")
     assert card_details.choice_lines("Yes, renew", "Do it") == ("Do it", "Skip")
+    # A quoted message is cut, however short.
+    assert card_details.choice_lines("Text Leo: \u201cok, see you at 5\u201d", "Send") == ("Text Leo", "Don't text Leo")
     # A served card carries its choices too, from its headline.
     shown = card_details.served({"tool": "send_email", "input": {"to": "leo@acme.com"}, "headline": "Email Leo Park"})
     assert (shown["yes_line"], shown["no_line"]) == ("Email Leo Park", "Don't email Leo Park")
