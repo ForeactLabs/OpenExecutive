@@ -101,6 +101,7 @@ def test_a_look_back_over_an_earlier_chat_doesnt_write_it_back(roster: SimpleNam
         me, title="Selling the company", kind="project", stands="Thinking of selling to Brightwater Group.",
         known=[{"text": "Possible buyer: Brightwater Group", "at": BEFORE},
                {"text": "Year-end party: December 19", "at": BEFORE}],
+        as_of=BEFORE,
     )
     page = topics.list_pages(me)[0]
     assert page["stands"] == "" and _lines(me) == ["Year-end party: December 19"]
@@ -112,6 +113,9 @@ def test_a_look_back_over_an_earlier_chat_doesnt_write_it_back(roster: SimpleNam
     topics.save_update(me, title="Selling the company", kind="project",
                        known=[{"text": "Brightwater Group called back", "at": AFTER}])
     assert "Brightwater Group called back" in _lines(me)
+    topics.save_update(me, title="Selling the company", kind="project",
+                       stands="Brightwater signed a letter of intent.", as_of=AFTER)
+    assert topics.list_pages(me)[0]["stands"] == "Brightwater signed a letter of intent."
     # What they asked not to keep isn't kept to hold it back either.
     with topics._connect(None) as conn:
         assert "brightwater" not in json.dumps([tuple(r) for r in conn.execute("SELECT * FROM topic_forgotten")])
@@ -176,3 +180,15 @@ def test_the_look_back_is_told_to_keep_what_was_found_and_drop_what_was_forgotte
     prompt = topic_pass._SYSTEM
     assert "even for a" in prompt and "quick question" in prompt
     assert "asked you to forget" in prompt
+
+
+def test_pages_made_before_forgetting_get_its_table(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    assert _keypad_page(me) is not None
+    with topics._connect(None) as conn:
+        conn.execute("DROP TABLE topic_forgotten")
+        conn.commit()
+    assert topics.save_update(me, title="Storage room", kind="errand",
+                              known=[{"text": "Light switch by the door", "at": BEFORE}]) is not None
+    assert _forget(me, about="4417")["status"] == "ok"
+    assert "Keypad backup code: 4417" not in _lines(me)

@@ -49,8 +49,10 @@ logger = logging.getLogger(__name__)
 
 PAGES = "topic_pages"
 LINES = "topic_lines"
-# What a person asked to forget (``forget_words``): a hash of each word,
-# never the words (they asked not to keep them), and when.
+# What a person asked to forget (``forget_words``): a hash of each word, not
+# the word as written, and when. A short word (a code, a name) can be worked
+# back from its hash, so this only keeps it out of plain sight, as their
+# chats still hold it; it goes after FORGOTTEN_FOR.
 FORGOTTEN = "topic_forgotten"
 # How long a look-back over a chat from before then is kept from writing it
 # back; past it the row goes (look-backs run on chats that just went quiet).
@@ -123,6 +125,7 @@ def _connect(db_path: Path | None) -> sqlite3.Connection:
         _make_tables(conn)
     else:
         _add_finished_column(conn)
+        _add_forgotten_table(conn)
     return conn
 
 
@@ -187,6 +190,12 @@ def _make_tables(conn: sqlite3.Connection) -> None:
         ")"
     )
     conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{LINES}_page ON {LINES}(page_id, section, at DESC)")
+    _add_forgotten_table(conn)
+    conn.commit()
+
+
+def _add_forgotten_table(conn: sqlite3.Connection) -> None:
+    """Made here too for databases whose pages came before forgetting."""
     conn.execute(
         f"CREATE TABLE IF NOT EXISTS {FORGOTTEN} ("
         "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -335,6 +344,7 @@ def save_update(
     outside: bool = False,
     session_id: str = "",
     finished: bool | None = None,
+    as_of: str = "",
     now: datetime | None = None,
     db_path: Path | None = None,
 ) -> int | None:
@@ -386,8 +396,9 @@ def save_update(
                 page_id = int(row["id"])
             changed = False
             forgotten = _forgotten(conn, person_id, now or _now())
-            if stands is not None and any(_holds_hashed(stands, hashes) for hashes, _ in forgotten):
-                # Rewritten from a chat about what they asked to forget.
+            if stands is not None and _held_back_by_forget(forgotten, stands, as_of or when):
+                # Rewritten from a chat about what they asked to forget, from
+                # before they asked (``as_of``: the newest turn it covered).
                 stands = None
             if stands is not None and _clean(stands, STANDS_MAX):
                 conn.execute(

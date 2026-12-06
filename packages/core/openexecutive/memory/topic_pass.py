@@ -432,6 +432,7 @@ async def update_pages(
                     # A chat that read their mailbox can't mark a project
                     # finished: the mark has no private copy.
                     finished=None if mail else page["finished"],
+                    as_of=str(turns[-1]["created_at"] or ""),
                     db_path=db_path,
                 )
                 if page_id is not None:
