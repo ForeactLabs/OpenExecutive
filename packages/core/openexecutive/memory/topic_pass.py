@@ -262,6 +262,16 @@ _RESULT_ONLY = re.compile(
 )
 
 
+# In an answer a bare opening verb is usually a status ("Signed on 3
+# March", "Yes, booked for 9am Friday"): only "I"/"we" or "done," says the
+# Executive itself did it.
+_ACTS_IN_ANSWER = re.compile(
+    r"(?:\b(?:done|ok(?:ay)?)[,:]?\s+(?:i(?:'ve|\s+have)?\s+|we(?:'ve|\s+have)?\s+)?|"
+    r"\b(?:i|we)(?:'ve|\s+have|\s+had|'d)?\s+)(?:(?:just|also|already|now)\s+)?" + _ACT_VERBS,
+    re.IGNORECASE,
+)
+
+
 def _claims_an_act(text: str) -> bool:
     return bool(_ACTS.search(text))
 
@@ -326,7 +336,7 @@ def keep_answers(
         answer = _answered(row)
         # A reply that says it acted is kept only by a step that did (the
         # done-line rule): an errand asked as a question is not an answer.
-        if not answer or (_claims_an_act(answer) and not _did_something(row)):
+        if not answer or (_ACTS_IN_ANSWER.search(answer) and not _did_something(row)):
             continue
         from openexecutive.delegation.ghostwriter import one_line
 

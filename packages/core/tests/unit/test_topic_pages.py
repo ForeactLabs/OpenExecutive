@@ -247,6 +247,8 @@ def test_a_kept_answer_goes_on_the_page_the_pass_changed_and_not_twice() -> None
     "The fee changed to $30 last month.",
     "It has been scheduled for Monday at 10.",
     "Yes, the March invoice was paid on the 4th.",
+    "Signed on 3 March 2024 by both parties.",
+    "Yes, booked through the airline for 9am Friday.",
 ])
 def test_an_answer_that_reports_an_act_is_still_kept(reply: str) -> None:
     [page] = topic_pass.keep_answers([], [_turn("When is the board meeting?", reply)], title="Chat", outside=False)
