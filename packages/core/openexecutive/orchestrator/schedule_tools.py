@@ -526,8 +526,8 @@ SCHEDULE_FOLLOWUP_TOOL: dict[str, Any] = {
                     "1-3 sentences on what to do at run_at, with the context it needs "
                     "(topic, decision, key facts). Say only what is true now: never that "
                     "data is already pulled, compiled or ready unless this turn did it. "
-                    "A chat follow-up's run sees this chat's latest replies; one sent "
-                    "anywhere else does not see this conversation."
+                    "Put the key facts here: only a follow-up back into a chat that is "
+                    "the asker's alone also sees that chat's latest replies."
                 ),
             },
             "title": {
