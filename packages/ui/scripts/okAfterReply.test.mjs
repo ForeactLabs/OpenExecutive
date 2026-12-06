@@ -49,6 +49,8 @@ test("only the chat's own copies of a card take or send a kept yes", async () =>
   assert.match(card, /useNextTimeRule\([^;]*, editing \|\| lockApprove\)/);
   const chat = await read("components/Chat.tsx");
   assert.match(chat, /useEffect\(\(\) => dropAllOks, \[\]\)/);
+  // A failed reply drops them: no card comes back under it to send one.
+  assert.match(chat, /dropAllOks\(\);\s+setMessages\(\(prev\) => \[\s+\.\.\.prev,\s+\{ role: "assistant", content: `Something went wrong/);
   // Switching to another chat (Chat isn't remounted) drops them too.
   assert.match(chat, /adoptedSessionIdRef\.current = initialSessionId;\s+\/\/[^\n]*\n\s+dropAllOks\(\);/);
 });

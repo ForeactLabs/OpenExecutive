@@ -1187,6 +1187,9 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
           setInput(composerText("", queuedRef.current));
           setQueued([]);
         }
+        // No card comes back under a failed reply to send a yes kept during
+        // it: drop them, and the card asks again wherever it shows next.
+        dropAllOks();
         setMessages((prev) => [
           ...prev,
           { role: "assistant", content: `Something went wrong: ${detail}` },
