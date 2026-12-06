@@ -3591,7 +3591,7 @@ class Executive:
             # Exactly one activity per sentinel, unconditionally. Skipping it
             # on the None/raise paths would leave a client that keeps the last
             # label it saw captioning this round with the previous round's
-            # work; an honest "Working…" beats a stale name.
+            # work; an honest fallback beats a stale name.
             yield activity or fallback_activity(iteration=iteration)
             # A step in their browser only they can do is asked in the chat
             # they're typing in, with Done and Stop, before it runs

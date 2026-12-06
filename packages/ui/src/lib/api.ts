@@ -92,7 +92,7 @@ export interface ChatDraftState {
 // `FALLBACK_LABEL` in orchestrator/activity_labels.py: both mean "something is
 // running that we can't name". Nothing enforces that across the language
 // boundary, so change the two together.
-export const FALLBACK_ACTIVITY_LABEL = "Working…";
+export const FALLBACK_ACTIVITY_LABEL = "Thinking it through";
 
 export interface Activity {
   type: "activity";

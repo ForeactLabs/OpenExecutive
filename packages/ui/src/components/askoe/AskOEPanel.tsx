@@ -443,7 +443,7 @@ export default function AskOEPanel() {
               secondLook={secondLook}
               status={
                 streamingContent && status.show ? (
-                  <TurnStatusRow status={status} committeePhase={null} />
+                  <TurnStatusRow status={status} />
                 ) : undefined
               }
             />
