@@ -152,8 +152,9 @@ dropped or shelved, false when a finished one starts again.
 The person's own company (the one they work at, not one they deal with) \
 has one page everyone on their team reads: "Our company" (kind company). \
 Its rules, policies and facts that hold for the whole team ("Expenses over \
-$500 need a receipt", "Team lunch budget: $30 a head") go there; what is \
-theirs alone stays on "You" or its own page.
+$500 need a receipt", "Team lunch budget: $30 a head"), when they say it \
+is for everyone, go there; what is theirs alone, or anything about one \
+person (pay, health, plans not yet told), stays on "You" or its own page.
 
 A detail that changes keeps its label: when "Bookkeeper: Dana Lee" is now \
 someone else, write "Bookkeeper: Dana Leigh" (the new line takes the old \
@@ -337,22 +338,50 @@ def keep_answers(
     return pages
 
 
+# What the person says when they mean something for everyone on the team, and
+# what they say when they don't: only the first, without the second, puts a
+# line where every teammate reads it.
+_FOR_TEAM = re.compile(
+    r"\b(?:for (?:the )?(?:whole )?(?:everyone|everybody|team|company|staff|office)"
+    r"|(?:everyone|everybody) (?:on the team|here|in the company|should|must|needs? to|has to)"
+    r"|(?:company|team|office)[- ](?:wide|rule|rules|policy|policies)"
+    r"|all (?:staff|employees|teammates|of us)"
+    r"|(?:let|tell) (?:the team|everyone|everybody)|our (?:company )?(?:policy|rule) is)\b",
+    re.IGNORECASE,
+)
+_NOT_FOR_TEAM = re.compile(
+    r"\b(?:between (?:us|you and me)|confidential|private(?:ly)?|personal(?:ly)?|secret"
+    r"|don[’']?t (?:tell|share|mention)|do not (?:tell|share|mention)|keep (?:this|it) (?:to yourself|quiet|private|between)"
+    r"|just for you|only for you|off the record)\b",
+    re.IGNORECASE,
+)
+
+
+def for_the_team(message: str) -> bool:
+    """Whether the person said this turn is for everyone on the team (a
+    company rule, a team policy), and nothing in it says it is private."""
+    return bool(_FOR_TEAM.search(message)) and not _NOT_FOR_TEAM.search(message)
+
+
 def for_company(
     page: dict[str, Any], person: Any, *, mail: bool, outside: bool
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """(what goes on the company's own page, what stays on the person's).
     The company page takes the own words of someone who does administration
-    alone (company-wide memory is on that list, ``topics.administers``): known lines they said, and where it stands
-    from a chat that read nothing from outside or from their mailbox. The
+    alone (company-wide memory is on that list, ``topics.administers``): known
+    lines they said in a turn that says it is for everyone (``for_the_team``),
+    and with them where it stands, from a chat that read nothing from outside
+    or from their mailbox. The
     rest of an "Our company" update, and anyone else's, stays on their own
     page of that name."""
     if not topics.is_company_title(page["title"]) or not topics.administers(person) or mail:
         return None, page
-    theirs = [x for x in page["known"] if x["source"] == SAID and not x["from_outside"]]
+    # Only what they said for everyone: anything else stays theirs alone.
+    theirs = [x for x in page["known"] if x["source"] == SAID and not x["from_outside"] and x.get("for_team")]
     rest = [x for x in page["known"] if x not in theirs]
-    stands = None if outside else page["stands"]
+    stands = None if outside or not theirs else page["stands"]
     company = {"stands": stands, "known": theirs, "no_longer": [] if outside else page["no_longer"]}
-    left = {**page, "known": rest, "stands": page["stands"] if outside else None,
+    left = {**page, "known": rest, "stands": page["stands"] if stands is None else None,
             "no_longer": page["no_longer"] if outside else []}
     keep_left = bool(left["known"] or left["done"] or left["stands"] or left["no_longer"])
     keep_company = bool(theirs or stands or company["no_longer"])
@@ -432,7 +461,8 @@ def accept_update(
             # the line where it came from, outside text included.
             said = bool(quote) and _carries(text, quote)
             known.append({"text": text, "source": SAID if said else (FROM_STEP if outside else WORKED_OUT),
-                          "at": str(row["created_at"] or ""), "from_outside": outside and not said})
+                          "at": str(row["created_at"] or ""), "from_outside": outside and not said,
+                          "for_team": said and for_the_team(str(row["message"] or ""))})
         done: list[dict[str, Any]] = []
         for line in _lines(page, "done")[:MAX_DONE_PER_PAGE]:
             row = _row_for(line, turns)

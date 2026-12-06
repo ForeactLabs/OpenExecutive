@@ -1337,6 +1337,27 @@ def test_the_owners_company_rule_goes_on_the_page_everyone_reads(
     assert [p["title"] for p in topics.pages_for(roster.teammate, "expenses receipt")] == ["Our company"]
 
 
+@pytest.mark.parametrize("said", [
+    "Between us, Dana's salary goes to $140k in January.",
+    "Dana's salary goes to $140k in January.",
+])
+def test_the_owners_words_not_said_for_everyone_stay_their_own(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace, said: str) -> None:
+    owner = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team", is_principal=True)
+    _run_pass(monkeypatch, owner, [_turn(said, "Noted.")], {"pages": [
+        {"title": "Our company", "kind": "company", "known": [
+            {"text": "Salary: Dana $140k", "turn": 1, "quote": said.split(", ")[-1].rstrip(".")}]},
+    ]})
+    assert topics.list_pages(topics.COMPANY) == []
+    assert topics.index_block(roster.teammate, _web(roster.teammate)).find("Our company") == -1
+
+
+def test_a_rule_for_everyone_said_in_private_stays_private() -> None:
+    assert topic_pass.for_the_team("Company rule for everyone: invoices over $1,000 need two signatures.")
+    assert not topic_pass.for_the_team("Company rule for everyone, but keep it private for now: invoices need two.")
+    assert not topic_pass.for_the_team("Our accountant is Ines Duarte.")
+
+
 @pytest.mark.parametrize("who,mail", [("teammate", False), ("principal", True)])
 def test_a_teammates_or_a_mail_chats_company_line_stays_their_own(
         monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace, who: str, mail: bool) -> None:
