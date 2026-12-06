@@ -1516,6 +1516,15 @@ def test_their_own_line_is_kept_when_a_newer_outside_line_came_first(db: Any) ->
     assert sorted(x["text"] for x in topics.list_pages(1)[0]["known"]) == ["Bookkeeper: Dana Lee", "Bookkeeper: Mallory"]
 
 
+def test_a_phone_or_an_office_can_have_several(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", known=[{"text": "Phone: 407-555-0100 (work)", "at": AT},
+                                                          {"text": "Office: London", "at": AT}])
+    topics.save_update(1, title="You", kind="you",
+                       known=[{"text": "Phone: 407-555-0199 (home)", "at": "2026-12-09T10:00:00+00:00"},
+                              {"text": "Office: Austin", "at": "2026-12-09T10:00:00+00:00"}])
+    assert len(topics.list_pages(1)[0]["known"]) == 4
+
+
 def test_a_contact_never_reads_the_company_page(roster: SimpleNamespace) -> None:
     topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
                        known=[{"text": "Expenses over $500 need a receipt", "at": AT}])

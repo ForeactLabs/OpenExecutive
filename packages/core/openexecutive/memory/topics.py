@@ -85,15 +85,15 @@ COMPANY_TITLE = "Our company"
 # A line that starts with a label ("Team lunch budget: $30 a head") stands
 # for that detail: a newer line with the same label takes the old one's place.
 _LABEL = re.compile(r"^\s*([^:\n]{2,40}):\s*\S")
-# Labels that hold one value (by their last word: "team lunch budget" is a
-# budget): a newer line replaces the old. Any other label ("Allergy",
-# "Client", "Expense policy") can hold several, so lines are only added.
+# Labels that hold one value at a time (by their last word: "team lunch
+# budget" is a budget): who fills a role, and a single amount or date. A
+# newer line replaces the old. Any other label ("Allergy", "Phone",
+# "Office", "Expense policy") can hold several, so lines are only added.
 _ONE_VALUE = frozenset({
     "bookkeeper", "accountant", "lawyer", "attorney", "banker", "advisor", "adviser", "doctor", "dentist",
     "manager", "boss", "assistant", "landlord", "budget", "limit", "cap", "price", "cost", "rate", "fee",
-    "salary", "address", "home", "office", "phone", "mobile", "cell", "email", "birthday", "anniversary",
-    "deadline", "due", "date", "time", "day", "title", "role", "employer", "timezone", "zone", "status",
-    "stage", "size", "headcount", "count", "total", "number", "hours", "renewal", "start", "end",
+    "salary", "birthday", "anniversary", "deadline", "due", "title", "role", "employer", "timezone",
+    "headcount", "renewal",
 })
 # How close by meaning alone a private page must be to be found.
 PRIVATE_CLOSE_AT = 0.55
