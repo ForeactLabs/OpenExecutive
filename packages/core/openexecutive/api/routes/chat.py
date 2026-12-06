@@ -1966,6 +1966,8 @@ async def _run_chat_turn(
         looked_from = ""
         # The words the check caught in it, for the compare at the end.
         looked_claim = ""
+        # The second look only reworded it: the first reply goes back out.
+        first_back = False
         # A turn that failed during the second look keeps the first reply,
         # unedited (with the failed note).
         second_look_kept = False
@@ -2481,13 +2483,11 @@ async def _run_chat_turn(
                     actor="executive",
                     details={"stopped": compare_stopped},
                 )
-                for kept_first in (
-                    {"type": "rewrite", "session_id": session.session_id},
-                    {"type": "chunk", "content": looked_from, "session_id": session.session_id},
-                ):
-                    if live_turn:
-                        chat_live.turn_event(session.session_id, live_key, kept_first)
-                    yield f"data: {json.dumps(kept_first)}\n\n"
+                # Sent back once the turn is saved, below: a tab closed
+                # during the compare must not cost the saved turn.
+                first_back = True
+                if await request.is_disconnected():
+                    client_disconnected = True
 
             if not turn_sources.is_empty():
                 answer_sources = turn_sources.payload()
@@ -2528,6 +2528,17 @@ async def _run_chat_turn(
             # makes the button feel dead.
             await _persist_turn()
             settled = True
+
+            if first_back:
+                # The first reply, sent back whole, so every page holding
+                # the second look's reply out of sight ends on it.
+                for kept_first in (
+                    {"type": "rewrite", "session_id": session.session_id},
+                    {"type": "chunk", "content": full_response, "session_id": session.session_id},
+                ):
+                    if live_turn:
+                        chat_live.turn_event(session.session_id, live_key, kept_first)
+                    yield f"data: {json.dumps(kept_first)}\n\n"
 
             # Before the terminal frames, which is when the UI finishes the
             # reply. Shown under it: what it looked at, and any area missing.
