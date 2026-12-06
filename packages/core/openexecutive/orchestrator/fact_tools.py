@@ -891,7 +891,8 @@ def _forget_fact(tool_input: dict[str, Any]) -> str | _Hold:
         owner = _speaker_id(teammate)
         if owner is None:
             return _bad(tool, "couldn't tell who is speaking. Tell them nothing was forgotten.")
-        args: dict[str, Any] = {"about": words, "person_id": owner, "rationale": rationale[:_RATIONALE_MAX]}
+        args: dict[str, Any] = {"about": words, "person_id": owner, "rationale": rationale[:_RATIONALE_MAX],
+                                "named": topics.names_alone(words, about)}
         if held:
             return _Hold(tool, {"tool": tool, "args": args, "provenance": {}},
                          # Never the words: this goes back into the chat
@@ -949,7 +950,8 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
 
     # One cap over everything that would go: the notes and facts count too.
     lines = topics.forget_words(person_id, words, turn_id=str(get_active_turn_id() or ""),
-                                others=len(notes) + len(private))
+                                others=len(notes) + len(private),
+                                found_elsewhere=bool(notes or private or team or args.get("named")))
     if lines is None:
         return _bad(tool, "too many kept pieces hold those words, so nothing went. "
                           "Pass words that name only what they asked you to forget.")
@@ -972,9 +974,13 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
         out["next"] = ("These team facts hold it too: forget each by its N if they asked for that. "
                        "One they can't take off comes back refused; then tell them who can.")
     if not (notes or lines or private or team):
-        out["note"] = ("Nothing kept held all of those words yet. This forget still counts: earlier chats "
-                       "holding them won't be kept or shown again. If what they meant is kept under other "
-                       "words, forget it again with fewer, more telling ones (the number or the name alone).")
+        out["note"] = (("Nothing kept held all of those words yet. This forget still counts: earlier chats "
+                        "holding them won't be kept or shown again. If what they meant is kept under other "
+                        "words, forget it again with fewer, more telling ones (the number or the name alone).")
+                       if args.get("named") or topics.names_alone(words) else
+                       ("Nothing kept held that word, and one common word alone isn't kept as forgotten, "
+                        "since many chats use it. Forget it again with two words or the name or number "
+                        "itself before telling them it is forgotten."))
     return json.dumps(out)
 
 

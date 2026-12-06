@@ -110,6 +110,15 @@ def test_a_short_name_takes_only_whole_words_not_longer_ones(roster: SimpleNames
     assert topics.forgotten_in(me, "two Marks", BEFORE)
 
 
+def test_one_common_word_matching_nothing_is_not_kept_as_forgotten(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    out = _forget(me, about="plan")
+    assert out["forgotten"] == {"notes": 0, "topic_lines": 0, "facts": 0} and "isn't kept" in out["note"]
+    assert not topics.forgotten_in(me, "The launch plan is ready", BEFORE)
+    assert _forget(me, about="Nils")["status"] == "ok"
+    assert topics.forgotten_in(me, "Nils called", BEFORE)
+
+
 def test_a_team_fact_that_holds_it_is_listed_to_forget_by_its_number(roster: SimpleNamespace) -> None:
     team, _ = facts.record_fact(subject="Storage keypad", statement="Backup keypad code is 4417.", source_quote="q")
     out = _forget(roster.principal, about="keypad 4417")

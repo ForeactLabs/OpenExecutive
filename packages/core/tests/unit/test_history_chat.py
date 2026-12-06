@@ -486,7 +486,7 @@ def test_no_note_brings_back_what_they_asked_to_forget(roster: SimpleNamespace, 
 
     me = roster.principal
     with set_turn(session_id="s-1", turn_id="t-ask"):
-        assert topics.forget_words(me, topics.words_of("Dana"), turn_id="t-ask") == []
+        assert topics.forget_words(me, topics.words_of("Dana"), turn_id="t-ask", written="Dana") == []
     model["notes"] = [_raw()]
     later = WHEN + timedelta(days=400)
 

@@ -268,6 +268,15 @@ def _is_word(have: str, word: str) -> bool:
     return have.startswith(word) and have[len(word):] in _ENDINGS
 
 
+def names_alone(words: list[str], written: str = "") -> bool:
+    """Whether ``words`` say what to forget even when nothing kept holds them
+    yet: two words or more, a word with a digit, a long one, or a name
+    (capitalised as ``written``): "Nils" or "Brightwater", not a word such
+    as "plan" that many chats hold."""
+    named = any(w[:1].isupper() for w in written.split())
+    return named or len(words) > 1 or any(any(c.isdigit() for c in w) or len(w) >= 7 for w in words)
+
+
 def holds_words(text: str, words: list[str]) -> bool:
     """Every one of ``words`` is in ``text`` as a whole word or its plural
     ("keypad" in "keypads", not "mark" in "marketing")."""
@@ -326,13 +335,17 @@ def _holds_hashed(text: str, kept: list[str]) -> bool:
 
 
 def forget_words(person_id: int, words: list[str], *, turn_id: str = "", others: int = 0, now: datetime | None = None,
-                 db_path: Path | None = None) -> list[str] | None:
+                 found_elsewhere: bool = False, written: str = "", db_path: Path | None = None) -> list[str] | None:
     """Take off ``person_id``'s pages every line holding all of ``words``,
     and where a page stands when that does, and keep the words so a
     look-back over an earlier chat doesn't write them back. Returns what
     went, or None when more than ``FORGET_MAX`` lines match, counting
     every line of a page named for them and ``others`` (the caller's own
-    matches) (too broad: nothing goes)."""
+    matches) (too broad: nothing goes). The words are kept only when
+    something held them (here, or ``found_elsewhere`` by the caller) or
+    they name it alone (``names_alone``, over ``written``, the words as the
+    person wrote them): one common word matching nothing
+    would hide every earlier chat that uses it."""
     words = [w for w in words if w][:8]
     if not names_enough(words):
         return []
@@ -370,8 +383,9 @@ def forget_words(person_id: int, words: list[str], *, turn_id: str = "", others:
             conn.execute(f"UPDATE {PAGES} SET stands = '', stands_at = ? WHERE id = ?",  # noqa: S608
                          (when, int(page["id"])))
             gone.append(f"{page['title']}: {page['stands']}")
-        conn.execute(f"INSERT INTO {FORGOTTEN} (person_id, words, at, turn_id) VALUES (?, ?, ?, ?)",  # noqa: S608
-                     (person_id, json.dumps([_kept_hash(w) for w in words]), when, turn_id or ""))
+        if gone or found_elsewhere or names_alone(words, written):
+            conn.execute(f"INSERT INTO {FORGOTTEN} (person_id, words, at, turn_id) VALUES (?, ?, ?, ?)",  # noqa: S608
+                         (person_id, json.dumps([_kept_hash(w) for w in words]), when, turn_id or ""))
         _drop_emptied(conn, [int(p["id"]) for p in pages] + [int(r["page_id"]) for r in lines])
         conn.commit()
         return gone
