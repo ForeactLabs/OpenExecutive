@@ -517,10 +517,10 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   useEffect(() => {
     if (initialSessionId === adoptedSessionIdRef.current) return;
     adoptedSessionIdRef.current = initialSessionId;
-    // Moving to another chat mid-answer: the reply left behind is new.
-    if (turnIdRef.current) leaveRunningChat(turnIdRef.current);
     // A yes kept in the chat left behind never goes from this one.
     dropAllOks();
+    // Moving to another chat mid-answer: the reply left behind is new.
+    if (turnIdRef.current) leaveRunningChat(turnIdRef.current);
     setMessages(initialMessages ?? []);
     setPinned(false);
     pinScrollPendingRef.current = false;
