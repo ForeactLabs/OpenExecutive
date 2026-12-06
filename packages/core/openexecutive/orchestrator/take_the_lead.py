@@ -2366,9 +2366,10 @@ _LOOK_APPS: dict[str, tuple[tuple[re.Pattern[str], str], ...]] = {
             (r"chat|space", "Google Chat"),
         ),
         "microsoft_365": (
+            # Teams before mail: a Teams read names "chat-messages" too.
+            (r"chat|team|channel", "Microsoft Teams"),
             (r"mail|message", "your Outlook mail"),
             (r"calendar|event", "your Outlook calendar"),
-            (r"chat|team", "Microsoft Teams"),
             (r"file|drive|folder|onedrive", "your OneDrive"),
             (r"contact|people", "your Outlook contacts"),
         ),
