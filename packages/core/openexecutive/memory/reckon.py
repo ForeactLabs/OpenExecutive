@@ -195,10 +195,7 @@ def date_numbers(day: date) -> set[str]:
     return {str(day.day), f"{day.day:02d}", str(day.month), f"{day.month:02d}", str(day.year)}
 
 
-def without_date(text: str, day: date) -> str:
-    """``text`` with each way of writing ``day`` taken out ("27 December
-    2026", "Dec 27, 2026", "2026-12-27", "12/27"), so a check of its other
-    figures doesn't count the date's numbers as theirs."""
+def _date_forms(day: date) -> str:
     months = rf"(?:{calendar.month_name[day.month]}|{calendar.month_abbr[day.month]}\.?)"
     d, m, y = rf"0?{day.day}(?:st|nd|rd|th)?", rf"0?{day.month}", rf"(?:,?\s*{day.year})?"
     forms = [
@@ -208,7 +205,26 @@ def without_date(text: str, day: date) -> str:
         rf"{d}/{m}(?:/{day.year})?",
         rf"{m}/{d}(?:/{day.year})?",
     ]
-    return re.sub(rf"(?<![\w/-])(?:{'|'.join(forms)})(?![\w/-])", " ", text, flags=re.IGNORECASE)
+    return rf"(?<![\w/-])(?:{'|'.join(forms)})(?![\w/-])"
+
+
+def without_date(text: str, day: date) -> str:
+    """``text`` with each way of writing ``day`` taken out ("27 December
+    2026", "Dec 27, 2026", "2026-12-27", "12/27"), with its own weekday
+    before it, so a check of its other figures doesn't count the date's
+    numbers as theirs."""
+    weekday = rf"(?:\b{calendar.day_name[day.weekday()]},?\s+(?:the\s+)?)?"
+    return re.sub(weekday + _date_forms(day), " ", text, flags=re.IGNORECASE)
+
+
+def wrong_weekday(text: str, day: date) -> str | None:
+    """The weekday ``text`` names right before ``day`` when it isn't that
+    day's ("Monday 27 December 2026" for a Sunday), else None."""
+    names = "|".join(calendar.day_name)
+    for m in re.finditer(rf"\b({names}),?\s+(?:the\s+)?(?={_date_forms(day)})", text, flags=re.IGNORECASE):
+        if m.group(1).casefold() != calendar.day_name[day.weekday()].casefold():
+            return m.group(1)
+    return None
 
 
 def shown(day: date) -> str:

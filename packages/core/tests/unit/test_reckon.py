@@ -110,6 +110,11 @@ def test_a_date_worked_out_from_their_words_is_kept_marked(
                 statement="The tax review starts Sunday 27 December 2026.",
                 worked_out=[{"when": "three weeks from today"}])
     assert out["status"] == "ok", out
+    # The right date with the wrong weekday: refused, with the right one.
+    misdated = _call(fact_tools.handle_remember_fact, subject="Tax review 2", source_quote=said,
+                     statement="The tax review starts Monday 27 December 2026.",
+                     worked_out=[{"when": "three weeks from today"}])
+    assert "Sunday 27 December 2026" in misdated["error"] and "Monday" in misdated["error"]
     [kept] = [f for f in facts.list_facts(limit=10) if f.subject == "Tax review"]
     assert "27 December 2026" in kept.statement and "worked out" in kept.statement
     assert "three weeks from today, said 06 Dec 2026" in kept.statement

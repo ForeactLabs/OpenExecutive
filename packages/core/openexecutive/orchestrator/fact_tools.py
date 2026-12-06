@@ -49,6 +49,7 @@ The schemas are static, so the cached tool prefix never moves.
 from __future__ import annotations
 
 import asyncio
+import calendar
 import json
 import logging
 import re
@@ -552,6 +553,11 @@ def _claim_error(label: str, text: str, session: Any, *,
 
     allowed, results, days = worked
     for day in days:
+        wrong = reckon.wrong_weekday(text, day)
+        if wrong:
+            return (f"the {label} says {wrong} {day.day} {calendar.month_name[day.month]} {day.year}, but that "
+                    f"date is a {calendar.day_name[day.weekday()]}. Write it as worked_out gives it: "
+                    f"{reckon.shown(day)}.")
         text = reckon.without_date(text, day)
     for n in _numbers_in(text):
         if not _number_in_own_words(n, session) and not any(_same(n, a) for a in allowed):
