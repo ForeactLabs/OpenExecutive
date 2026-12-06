@@ -111,6 +111,7 @@ def recent_chats_block(session: Any, now: datetime | None = None) -> str:
     try:
         from openexecutive.delegation.ghostwriter import one_line
         from openexecutive.memory import replay as chat_replay
+        from openexecutive.memory import topics
         from openexecutive.memory.session_store import recent_own_chats, session_mail_private
         from openexecutive.memory.workspace_settings import get_user_timezone
         from openexecutive.utils.prompt_blocks import no_tags, plain
@@ -146,6 +147,10 @@ def recent_chats_block(session: Any, now: datetime | None = None) -> str:
             except ValueError:
                 at = row["updated_at"][:16]
             title = one_line(plain(row["title"]), 80)
+            # Named from its first message: a title holding what they asked
+            # to forget isn't shown (titled before the forget, as a rule).
+            if topics.forgotten_in(int(person.id), title, ""):
+                title = "an earlier chat"
             lines.append(no_tags(f"- {at}: {title}"))
         if unnamed:
             lines.append(f"- and {unnamed} more that read their mail (title not shown here)")
@@ -161,6 +166,39 @@ def recent_chats_block(session: Any, now: datetime | None = None) -> str:
         return ""
 
 
+# A chat turn is saved when its reply ends, so the message that asked to
+# forget (and the reply to it) is stamped after the forget it made. A hit is
+# timed this much earlier, so the turn that asked counts as before it.
+_TURN_GRACE = timedelta(minutes=15)
+
+
+def _before_its_turn(said_at: str) -> str:
+    try:
+        when = datetime.fromisoformat(said_at)
+    except ValueError:
+        return said_at
+    return (when - _TURN_GRACE).isoformat()
+
+
+def _without_forgotten(person_id: int, hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The hits less what the person asked to forget since it was said: a
+    hit that holds it goes, and an answer that holds it is left off."""
+    from openexecutive.memory import topics
+
+    kept: list[dict[str, Any]] = []
+    for hit in hits:
+        at = _before_its_turn(str(hit.get("said_at") or ""))
+        if topics.forgotten_in(person_id, str(hit.get("excerpt") or ""), at):
+            continue
+        if hit.get("answer") and topics.forgotten_in(person_id, str(hit["answer"]), at):
+            hit = {k: v for k, v in hit.items() if k != "answer"}
+        if topics.forgotten_in(person_id, str(hit.get("title") or ""), at):
+            # Named from its first message, which may hold it.
+            hit = {**hit, "title": "an earlier chat"}
+        kept.append(hit)
+    return kept
+
+
 def render_hits(hits: list[dict[str, Any]]) -> str:
     """The hits as one ``<past_chats>`` block, one line each."""
     from openexecutive.delegation.ghostwriter import one_line
@@ -172,7 +210,10 @@ def render_hits(hits: list[dict[str, Any]]) -> str:
         title = one_line(plain(str(hit.get("title") or "")), 80)
         who = "you said" if hit.get("role") == "assistant" else "they said"
         text = one_line(plain(str(hit.get("excerpt") or "")), 900)
-        lines.append(no_tags(f'[{when}] chat "{title}", {who}: {text}'))
+        line = f'[{when}] chat "{title}", {who}: {text}'
+        if hit.get("answer"):
+            line += f" / you answered: {one_line(plain(str(hit['answer'])), 900)}"
+        lines.append(no_tags(line))
     return "<past_chats>\n" + "\n".join(lines) + "\n</past_chats>"
 
 
@@ -189,7 +230,9 @@ async def handle_search_past_chats(tool_input: dict[str, Any]) -> str:
     query = str(query).strip()[:200] if isinstance(query, str) else ""
     if not query:
         return _error("Pass a few words to look for.")
-    hits = search_past_messages(person.id, query, exclude_session_id=getattr(session, "session_id", None))
+    hits = await asyncio.to_thread(
+        search_past_messages, person.id, query, exclude_session_id=getattr(session, "session_id", None))
+    hits = await asyncio.to_thread(_without_forgotten, int(person.id), hits)
     if not hits:
         return json.dumps({"hits": 0, "result": "No earlier chat matches. Look it up in the source."})
     if any(hit["mail_private"] for hit in hits) and not _keep_private(session, person):

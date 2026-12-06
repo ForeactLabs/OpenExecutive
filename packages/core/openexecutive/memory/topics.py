@@ -36,6 +36,7 @@ as it is.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -48,6 +49,14 @@ logger = logging.getLogger(__name__)
 
 PAGES = "topic_pages"
 LINES = "topic_lines"
+# What a person asked to forget (``forget_words``): a hash of each word, not
+# the word as written, and when. A short word (a code, a name) can be worked
+# back from its hash, so this only keeps it out of plain sight, as their
+# chats still hold it. Kept as long as those chats may be: a look-back over
+# one and past-chat search read it at any age.
+FORGOTTEN = "topic_forgotten"
+# More lines than this match the words, and nothing goes: they name too much.
+FORGET_MAX = 20
 KINDS = ("you", "person", "company", "project", "errand")
 SECTIONS = ("known", "done")
 # Lines kept per page and section; past it the oldest go.
@@ -114,6 +123,7 @@ def _connect(db_path: Path | None) -> sqlite3.Connection:
         _make_tables(conn)
     else:
         _add_finished_column(conn)
+        _add_forgotten_table(conn)
     return conn
 
 
@@ -178,6 +188,22 @@ def _make_tables(conn: sqlite3.Connection) -> None:
         ")"
     )
     conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{LINES}_page ON {LINES}(page_id, section, at DESC)")
+    _add_forgotten_table(conn)
+    conn.commit()
+
+
+def _add_forgotten_table(conn: sqlite3.Connection) -> None:
+    """Made here too for databases whose pages came before forgetting."""
+    conn.execute(
+        f"CREATE TABLE IF NOT EXISTS {FORGOTTEN} ("
+        "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "  person_id INTEGER NOT NULL,"
+        "  words TEXT NOT NULL,"
+        "  at TEXT NOT NULL,"
+        "  turn_id TEXT NOT NULL DEFAULT ''"
+        ")"
+    )
+    conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{FORGOTTEN}_person ON {FORGOTTEN}(person_id)")
     conn.commit()
 
 
@@ -211,6 +237,179 @@ def _page_row(conn: sqlite3.Connection, person_id: int, title: str) -> sqlite3.R
     return row
 
 
+# Words that say whose or which, not what: a note or line is written about
+# the person, so "my keypad code" must find "Keypad backup code".
+_FILLER = frozenset({
+    "my", "me", "mine", "our", "ours", "we", "us", "your", "yours", "you", "his", "her", "hers", "its",
+    "their", "theirs", "they", "them", "the", "an", "and", "or", "of", "to", "in", "on", "at", "for",
+    "with", "from", "about", "that", "this", "these", "those", "it", "is", "was", "are", "be",
+})
+
+
+def words_of(text: str) -> list[str]:
+    """The words of ``text`` that ``holds_words`` looks for: casefolded, two
+    characters or more, not a word like "my" or "the", at most eight."""
+    return [w for w in title_key(text).split() if len(w) > 1 and w not in _FILLER][:8]
+
+
+def names_enough(words: list[str]) -> bool:
+    """Whether ``words`` name something: one of them has a digit or four
+    letters or more, so "the" or "it" alone never matches a whole memory."""
+    return any(any(c.isdigit() for c in w) or len(w) >= 4 for w in words)
+
+
+def stem(word: str) -> str:
+    """A word without a plain plural "s", so "codes" and "code" are one word
+    and "keypad" holds "keypads", but "Mark" never "Marketing". Forgetting
+    deletes for good, so a match is the whole word or its plural only."""
+    return word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
+
+
+def _is_word(have: str, word: str) -> bool:
+    return stem(have) == stem(word)
+
+
+def names_alone(words: list[str], written: str = "") -> bool:
+    """Whether ``words`` say what to forget even when nothing kept holds them
+    yet: two words or more, a word with a digit, a long one, or a name
+    (capitalised inside ``written``, as in "the Nils thing"): not a word
+    such as "plan" that many chats hold."""
+    # A capital that starts the text, or on a word like "My", says nothing.
+    kept = {stem(w) for w in words}
+    named = any(t[:1].isupper() and stem(title_key(t)) in kept for t in written.split()[1:])
+    return named or len(words) > 1 or any(any(c.isdigit() for c in w) or len(w) >= 7 for w in words)
+
+
+def holds_words(text: str, words: list[str]) -> bool:
+    """Every one of ``words`` is in ``text`` as a whole word or its plural
+    ("keypad" in "keypads", not "mark" in "marketing")."""
+    have = title_key(text).split()
+    return bool(words) and all(any(_is_word(h, w) for h in have) for w in words)
+
+
+def _hashed(word: str) -> str:
+    return hashlib.sha256(f"topic-forgotten:{word}".encode()).hexdigest()
+
+
+Forgotten = list[tuple[list[str], str, str]]
+
+
+def _forgotten(conn: sqlite3.Connection, person_id: int) -> Forgotten:
+    """Each forget of theirs: its word hashes, when, and the turn that asked
+    for it."""
+    return [(json.loads(r["words"]), str(r["at"]), str(r["turn_id"] or "")) for r in conn.execute(
+        f"SELECT words, at, turn_id FROM {FORGOTTEN} WHERE person_id = ?", (person_id,))]  # noqa: S608
+
+
+def forgotten_in(person_id: int, text: str, at: str, *, turn_id: str = "",
+                 db_path: Path | None = None) -> bool:
+    """``text``, said at ``at``, holds what ``person_id`` asked to forget
+    since (``forget_words``), as a look-back would hold it back. Said in
+    ``turn_id``, the turn that asked counts as before it."""
+    try:
+        conn = _connect(db_path)
+        try:
+            return _held_back_by_forget(_forgotten(conn, person_id), text, at,
+                                        turn_times={turn_id: at} if turn_id else None)
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 - a broken store hides nothing
+        logger.warning("topics.forgotten_in failed", exc_info=True)
+        return False
+
+
+def _kept_hash(word: str) -> str:
+    """A forgotten word as kept: its length and hash, so its plural still
+    matches, as in ``holds_words``."""
+    word = stem(word)
+    return f"{len(word)}:{_hashed(word)}"
+
+
+def _holds_hashed(text: str, kept: list[str]) -> bool:
+    """Every kept word is a word of ``text`` or its plural (``holds_words`` by hash)."""
+    have = title_key(text).split()
+
+    def found(entry: str) -> bool:
+        size, _, digest = entry.partition(":")
+        n = int(size) if size.isdigit() else 0
+        return n > 0 and any(_hashed(stem(w)) == digest for w in have)
+
+    return bool(kept) and all(found(entry) for entry in kept)
+
+
+def forget_words(person_id: int, words: list[str], *, turn_id: str = "", others: int = 0, now: datetime | None = None,
+                 found_elsewhere: bool = False, written: str = "", db_path: Path | None = None) -> list[str] | None:
+    """Take off ``person_id``'s pages every line holding all of ``words``,
+    and where a page stands when that does, and keep the words so a
+    look-back over an earlier chat doesn't write them back. Returns what
+    went, or None when more than ``FORGET_MAX`` lines match, counting
+    every line of a page named for them and ``others`` (the caller's own
+    matches) (too broad: nothing goes). The words are kept only when
+    something held them (here, or ``found_elsewhere`` by the caller) or
+    they name it alone (``names_alone``, over ``written``, the words as the
+    person wrote them): one common word matching nothing
+    would hide every earlier chat that uses it."""
+    words = [w for w in words if w][:8]
+    if not names_enough(words):
+        return []
+    when = (now or _now()).isoformat()
+    conn = _connect(db_path)
+    try:
+        # Held from the first read to the write, so a look-back saving now
+        # can't read the forgets before this one and write the line back.
+        conn.execute("BEGIN IMMEDIATE")
+        lines = [r for r in conn.execute(f"SELECT id, page_id, text FROM {LINES} WHERE person_id = ?",  # noqa: S608
+                                         (person_id,)) if holds_words(str(r["text"]), words)]
+        # A page named for it goes whole (its name is in every turn's index).
+        named = [r for r in conn.execute(f"SELECT id, title FROM {PAGES} WHERE person_id = ? "  # noqa: S608
+                                         "AND kind != 'you'", (person_id,)) if holds_words(str(r["title"]), words)]
+        named_ids = {int(r["id"]) for r in named}
+        lines = [r for r in lines if int(r["page_id"]) not in named_ids]
+        pages = [r for r in conn.execute(f"SELECT id, title, stands FROM {PAGES} WHERE person_id = ?",  # noqa: S608
+                                         (person_id,))
+                 if int(r["id"]) not in named_ids and holds_words(str(r["stands"]), words)]
+        named_lines = [r for r in conn.execute(
+            f"SELECT text FROM {LINES} WHERE person_id = ? AND page_id IN ({','.join('?' * len(named_ids))})",  # noqa: S608
+            (person_id, *named_ids))] if named_ids else []
+        if len(lines) + len(pages) + len(named) + len(named_lines) + others > FORGET_MAX:
+            return None
+        gone: list[str] = [str(r["text"]) for r in named_lines]
+        for page in named:
+            conn.execute(f"DELETE FROM {LINES} WHERE page_id = ?", (int(page["id"]),))  # noqa: S608
+            conn.execute(f"DELETE FROM {PAGES} WHERE id = ?", (int(page["id"]),))  # noqa: S608
+            gone.append(f"page {page['title']}")
+        for line in lines:
+            _drop_mail_twins(conn, int(line["id"]), person_id)
+            conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(line["id"]),))  # noqa: S608
+            gone.append(str(line["text"]))
+        for page in pages:
+            conn.execute(f"UPDATE {PAGES} SET stands = '', stands_at = ? WHERE id = ?",  # noqa: S608
+                         (when, int(page["id"])))
+            gone.append(f"{page['title']}: {page['stands']}")
+        if gone or found_elsewhere or names_alone(words, written):
+            conn.execute(f"INSERT INTO {FORGOTTEN} (person_id, words, at, turn_id) VALUES (?, ?, ?, ?)",  # noqa: S608
+                         (person_id, json.dumps([_kept_hash(w) for w in words]), when, turn_id or ""))
+        _drop_emptied(conn, [int(p["id"]) for p in pages] + [int(r["page_id"]) for r in lines])
+        conn.commit()
+        return gone
+    finally:
+        conn.close()
+
+
+def _held_back_by_forget(forgotten: Forgotten, text: str, at: str, *,
+                         turn_times: dict[str, str] | None = None) -> bool:
+    """A line from a turn at or before the person asked to forget what it
+    says: never written back. A turn's time is when it was kept, after its
+    reply, so the turn that asked (by id, in ``turn_times``: turn id to
+    the time it was kept) counts as before."""
+    def cut(when: str, asked_by: str) -> str:
+        kept = (turn_times or {}).get(asked_by) if asked_by else None
+        return max(when[:26], kept[:26]) if kept else when[:26]
+
+    return any(at[:26] <= cut(when, asked_by) and _holds_hashed(text, hashes)
+               for hashes, when, asked_by in forgotten)
+
+
 def save_update(
     person_id: int,
     *,
@@ -224,6 +423,8 @@ def save_update(
     outside: bool = False,
     session_id: str = "",
     finished: bool | None = None,
+    as_of: str = "",
+    turn_times: dict[str, str] | None = None,
     now: datetime | None = None,
     db_path: Path | None = None,
 ) -> int | None:
@@ -248,7 +449,30 @@ def save_update(
         conn = _connect(db_path)
         try:
             # Their "You" page is found by kind, so it stays one page after
-            # they rename it.
+            # they rename it. Held from reading the forgets to the write, so a
+            # forget made meanwhile can't be written past.
+            conn.execute("BEGIN IMMEDIATE")
+            forgotten = _forgotten(conn, person_id)
+            said_at = as_of or max((str(line.get("at") or "") for line in (known or []) + (done or [])),
+                                   default="") or when
+            def forgot(text: str, at: str) -> bool:
+                return _held_back_by_forget(forgotten, text, at, turn_times=turn_times)
+
+            # The title and where it stands can draw on any turn covered:
+            # held back when any of them came before the forget.
+            covered = list((turn_times or {}).values()) or [said_at]
+
+            def forgot_any(text: str) -> bool:
+                return any(forgot(text, at) for at in covered)
+
+            # A line on it from a turn after the forget (timed against the title).
+            said_after = any(not forgot(title, str(line.get("at") or when))
+                             for line in (known or []) + (done or []))
+            if kind != "you" and forgot_any(title) and not said_after:
+                # A page named for what they asked to forget, from a chat
+                # before they asked: not made, nor added to, unless a line
+                # on it was said after (that one is news).
+                return None
             row = (conn.execute(f"SELECT * FROM {PAGES} WHERE person_id = ? AND kind = 'you' "  # noqa: S608
                                 "ORDER BY id LIMIT 1", (person_id,)).fetchone()
                    if kind == "you" else _page_row(conn, person_id, title))
@@ -274,6 +498,10 @@ def save_update(
             else:
                 page_id = int(row["id"])
             changed = False
+            if stands is not None and forgot_any(stands):
+                # Rewritten from a chat about what they asked to forget, from
+                # before they asked.
+                stands = None
             if stands is not None and _clean(stands, STANDS_MAX):
                 conn.execute(
                     f"UPDATE {PAGES} SET stands = ?, stands_private = ?, stands_outside = ?, stands_session = ?, "  # noqa: S608
@@ -311,7 +539,11 @@ def save_update(
             for section, lines in (("known", known or []), ("done", done or [])):
                 for line in lines:
                     text = _clean(line.get("text"), LINE_MAX)
-                    if not title_key(text):
+                    line_at = str(line.get("at") or when)
+                    # On a page named for what they asked to forget, a line
+                    # from before the forget goes whatever its own words.
+                    if not title_key(text) or forgot(text, line_at) or (
+                            kind != "you" and forgot(title, line_at)):
                         continue
                     there = have.get((section, title_key(text)))
                     # A line already there is skipped, unless it came from

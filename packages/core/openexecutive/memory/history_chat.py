@@ -414,6 +414,18 @@ async def take_chat_notes(
     return kept
 
 
+def _without_forgotten(person_id: int, notes: list[Any], when: datetime) -> list[Any]:
+    """The notes less any holding what they asked to forget, by then or in
+    this very turn (the one that asked)."""
+    from openexecutive.audit.context import get_active_turn_id
+    from openexecutive.memory import topics
+
+    turn_id = str(get_active_turn_id() or "")
+    at = when.isoformat()
+    return [n for n in notes
+            if not topics.forgotten_in(person_id, f"{n.summary} {n.quote}", at, turn_id=turn_id)]
+
+
 async def note_chat_message(
     person_id: int,
     *,
@@ -440,6 +452,7 @@ async def note_chat_message(
             logger.info("history: chat notes for person %s skipped, daily passes spent", person_id)
             return []
         notes = await take_chat_notes(text, channel=channel, said_on=when.date(), model=model, context=context)
+        notes = _without_forgotten(person_id, notes, when)
         if not notes:
             return []
         ids = history.add_notes(

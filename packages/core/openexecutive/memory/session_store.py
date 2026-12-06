@@ -656,7 +656,7 @@ def search_past_messages(
     with _get_conn(db_path) as conn:
         rows = conn.execute(
             f"""
-            SELECT m.session_id, s.title, m.role, m.content, m.created_at,
+            SELECT m.id, m.session_id, s.title, m.role, m.content, m.created_at,
                    COALESCE(s.mail_private, 0) AS mail_private
             FROM chat_messages m JOIN sessions s ON s.session_id = m.session_id
             WHERE s.caller_person_id = ? AND m.session_id != ?
@@ -673,7 +673,7 @@ def search_past_messages(
         if per_chat.get(sid, 0) >= _PAST_CHAT_PER_CHAT:
             continue
         per_chat[sid] = per_chat.get(sid, 0) + 1
-        out.append({
+        hit = {
             "session_id": sid,
             "title": row["title"],
             "said_at": row["created_at"],
@@ -682,10 +682,35 @@ def search_past_messages(
             # as text trying to give orders (content_trust.unwrapped).
             "excerpt": _excerpt(unwrapped(row["content"]), words, _PAST_CHAT_EXCERPT_CHARS),
             "mail_private": bool(row["mail_private"]),
-        })
+        }
+        if row["role"] == "user":
+            # What they asked is found by their words; what came of it is in
+            # the answer that followed, which seldom repeats them ("three
+            # names for the winter blend" -> "Hearthside Roast, ...").
+            answer = _answer_after(sid, int(row["id"]), db_path)
+            if answer:
+                hit["answer"] = answer[:_PAST_CHAT_EXCERPT_CHARS]
+        out.append(hit)
         if len(out) >= _PAST_CHAT_LIMIT:
             break
     return out
+
+
+def _answer_after(session_id: str, message_id: int, db_path: Path) -> str:
+    """The Executive's answer right after message ``message_id`` in the
+    chat, before the person's next message: '' when there is none."""
+    from openexecutive.orchestrator.content_trust import unwrapped
+
+    with _get_conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT role, content, stopped FROM chat_messages WHERE session_id = ? AND id > ? "
+            "AND role IN ('assistant', 'user') ORDER BY id LIMIT 1",
+            (session_id, message_id),
+        ).fetchone()
+    if row is None or row["role"] != "assistant" or row["stopped"]:
+        # A reply the person stopped isn't what it concluded.
+        return ""
+    return " ".join(unwrapped(str(row["content"] or "")).split())
 
 
 _RECENT_CHAT_LIMIT = 15
