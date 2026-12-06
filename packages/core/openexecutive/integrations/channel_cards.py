@@ -1099,7 +1099,7 @@ async def push_waiting(now: datetime | None = None, *, db_path: Path | None = No
         if not text:
             continue
         note = card_notice(card.id, text)
-        if notices.reached(person, note):
+        if await notices.reached(person, note):
             # Their phone or browser already showed it: one copy. Marked, so
             # it isn't looked at again.
             if _mark_pushed(card.id, person.id, notices.DEVICES, now, db_path):

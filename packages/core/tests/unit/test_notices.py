@@ -209,6 +209,19 @@ _SENDERS = {"deliver_to_person", "_deliver_to_principal", "_send_on_plan"}
 _ROOT = Path(notices.__file__).resolve().parents[1]
 
 
+def test_an_alert_already_on_their_phone_isnt_worded(sent: list[Any]) -> None:
+    worded: list[str] = []
+
+    async def writer(person: Any, note: notices.Notice) -> str:
+        worded.append(note.title)
+        return "never"
+
+    notices.plug(writer=writer, reached=lambda person, note: True)
+    note = notices.Notice(notices.ALERT, "Payout failed", detail="The payout failed.", ref={"alert_id": 9})
+    assert asyncio.run(notices.tell(DANA, note, chat_only=True)).channel == notices.DEVICES
+    assert worded == [] and sent == []
+
+
 def test_every_feature_words_what_it_sends_through_the_one_sender() -> None:
     """A module that sends to a person through the scheduler's channels
     gets its words from scheduler.notices, so no feature words its own."""

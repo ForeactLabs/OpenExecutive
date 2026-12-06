@@ -303,13 +303,16 @@ def to_devices_soon(person: Any, notice: Notice) -> None:
     task.add_done_callback(_soon.discard)
 
 
-def reached(person: Any, notice: Notice) -> bool:
+async def reached(person: Any, notice: Notice) -> bool:
     """Whether a phone or browser notification already told ``person`` of
-    ``notice`` (an install's ``reached``). Never raises; False when unknown."""
+    ``notice`` (an install's ``reached``, off the event loop, since it may
+    read a database). Never raises; False when unknown."""
     if _reached is None or person is None:
         return False
     try:
-        return bool(_reached(person, notice))
+        return bool(await asyncio.wait_for(
+            asyncio.to_thread(_reached, person, notice), timeout=DEVICES_TIMEOUT_S,
+        ))
     except Exception:
         logger.warning("notices: couldn't tell whether a %s reached them", notice.kind, exc_info=True)
         return False
@@ -327,9 +330,13 @@ async def tell(
 
     try:
         policy = _POLICY[notice.kind]
+        shown = f"{DEVICES} → person {getattr(person, 'id', None)}"
+        # Already on their phone: nothing to word or send.
+        if policy.only_when_missed and await reached(person, notice):
+            return PrincipalDelivery(True, shown, "delivered", DEVICES)
         line, text = await words(person, notice)
         took = await to_devices(person, notice, line) if policy.devices and not email_only else 0
-        if policy.only_when_missed and (took or reached(person, notice)):
+        if policy.only_when_missed and took:
             return PrincipalDelivery(True, f"{DEVICES} → person {getattr(person, 'id', None)}", "delivered", DEVICES)
         # Only what was asked for, as the feature itself would have sent it.
         options: dict[str, Any] = {}
