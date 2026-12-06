@@ -149,7 +149,8 @@ nothing about that, and no line saying they asked.
 - finished: for a project, true when the chat says it is done, shipped, \
 dropped or shelved, false when a finished one starts again.
 
-Keep only what will still matter next week. Leave out small talk and how you \
+Keep what will still matter next week, and the answer to every question \
+they asked. Leave out small talk and how you \
 went about it, and never keep what the person asked you to forget. Never \
 invent a detail, a number or a \
 date that isn't in the chat. Use an existing page's title when the topic is \
@@ -201,6 +202,116 @@ def _did_something(row: sqlite3.Row) -> bool:
         str(c.get("tool") or "") in SIDE_EFFECTING_TOOLS and not _FAILED_RE.search(str(c.get("result") or ""))
         for c in _calls(row)
     )
+
+
+# A done line that says something was done out in the world: it needs a
+# step that did it. Anything else ("Found", "Worked out", "Suggested") is
+# what the reply itself gave.
+_ACTS = re.compile(
+    r"\b(?:sent|emailed|mailed|texted|messaged|called|phoned|booked|reserved|ordered|bought|paid|"
+    r"scheduled|rescheduled|cancel(?:l)?ed|invited|shared|posted|published|submitted|signed|"
+    r"saved|created|made|added|set up|updated|changed|moved|deleted|removed|forwarded|replied|"
+    r"accepted|declined|filed|uploaded|drafted|wrote to|told)\b",
+    re.IGNORECASE,
+)
+
+
+def _claims_an_act(text: str) -> bool:
+    return bool(_ACTS.search(text))
+
+
+# A turn that asks for something to be found out or worked out: a question,
+# or an ask to look up, check or work something out.
+_ASK_STARTS = re.compile(
+    r"^\s*(?:(?:hey|hi|ok(?:ay)?|so|and|also|quick(?: question)?|please|can you|could you|would you|"
+    r"will you)[\s,:]+)*"
+    r"(?:what|what's|whats|how|how's|when|when's|where|where's|who|who's|which|why|is|are|does|do|did|"
+    r"can|could|should|will|look up|find|check|work out|figure out|tell me|give me|get me|list|"
+    r"compare|calculate|convert|search|research|pull up|see if|confirm)\b",
+    re.IGNORECASE,
+)
+# Nothing is kept from a turn that asks to forget something.
+_FORGET_ASK = re.compile(r"\b(?:forget|don'?t (?:remember|keep)|stop remembering)\b", re.IGNORECASE)
+# A reply shorter than this, or one that only asks back, answers nothing to keep.
+_ANSWER_MIN_CHARS = 12
+_ANSWER_MAX_CHARS = 170
+_QUESTION_SHOWN = 60
+
+
+def _asked(row: sqlite3.Row) -> bool:
+    message = str(row["message"] or "").strip()
+    return bool(message) and (message.endswith("?") or bool(_ASK_STARTS.match(message)))
+
+
+def _answered(row: sqlite3.Row) -> str:
+    """The reply's answer on one line, or '' when it gave none (it asked
+    back, or said it couldn't)."""
+    from openexecutive.delegation.ghostwriter import one_line
+    from openexecutive.utils.prompt_blocks import plain
+
+    reply = one_line(plain(str(row["reply"] or "")), 2000)
+    if len(reply) < _ANSWER_MIN_CHARS or reply.endswith("?"):
+        return ""
+    if re.match(r"^\s*(?:sorry|i (?:couldn't|could not|can't|cannot|wasn't able|don't know))", reply, re.I):
+        return ""
+    if len(reply) <= _ANSWER_MAX_CHARS:
+        return reply
+    cut = reply[:_ANSWER_MAX_CHARS]
+    # End on a sentence or word, not mid-number.
+    end = max(cut.rfind(". "), cut.rfind("; "))
+    return cut[:end + 1] if end >= 60 else cut.rsplit(" ", 1)[0] + "…"
+
+
+def keep_answers(
+    pages: list[dict[str, Any]], turns: list[sqlite3.Row], *, title: str, outside: bool
+) -> list[dict[str, Any]]:
+    """``pages`` with every question asked in ``turns`` that the pass kept
+    nothing from added as a done line ("Answered “…”: …"), so the result of
+    quick work is on a page even when the pass judged it small. It goes on
+    the first page the pass changed that isn't "You", or on a page for the
+    chat (``title``)."""
+    kept_at = {str(line["at"]) for p in pages for key in ("known", "done") for line in p[key]}
+    added: list[dict[str, Any]] = []
+    for row in turns:
+        at = str(row["created_at"] or "")
+        if at in kept_at or not _asked(row) or _FORGET_ASK.search(str(row["message"] or "")) or any(
+                str(c.get("tool") or "").startswith("forget") for c in _calls(row)):
+            continue
+        answer = _answered(row)
+        if not answer:
+            continue
+        from openexecutive.delegation.ghostwriter import one_line
+
+        question = one_line(str(row["message"] or ""), _QUESTION_SHOWN * 2)
+        if len(question) > _QUESTION_SHOWN:
+            question = question[:_QUESTION_SHOWN].rsplit(" ", 1)[0] + "…"
+        added.append({"text": f"Answered \u201c{question}\u201d: {answer}", "source": "", "at": at,
+                      "from_outside": outside})
+    if not added:
+        return pages
+    home = next((p for p in pages if p["kind"] != "you"), None)
+    if home is None:
+        name = title.strip() or "Questions answered"
+        home = next((p for p in pages if topics.title_key(p["title"]) == topics.title_key(name)), None)
+        if home is None:
+            home = {"title": name, "kind": "errand", "stands": None, "known": [], "done": [],
+                    "no_longer": [], "finished": None}
+            pages = [*pages, home]
+    home["done"] = [*home["done"], *added]
+    return pages
+
+
+def _chat_title(session_id: str, *, db_path: Path | None) -> str:
+    """The chat's own title, for a page made for its answers."""
+    from openexecutive.memory import session_store
+
+    try:
+        meta = (session_store.get_session_metadata(session_id, db_path=db_path) if db_path
+                else session_store.get_session_metadata(session_id)) or {}
+    except Exception:
+        return ""
+    title = str(meta.get("title") or "").strip()
+    return "" if title.casefold() in {"", "new chat", "untitled"} else title
 
 
 def _carries(text: str, quote: str) -> bool:
@@ -265,7 +376,11 @@ def accept_update(
         done: list[dict[str, Any]] = []
         for line in _lines(page, "done")[:MAX_DONE_PER_PAGE]:
             row = _row_for(line, turns)
-            if row is None or not _did_something(row) or not _numbers_hold(str(line["text"]), _turn_text(row)):
+            if row is None or not _numbers_hold(str(line["text"]), _turn_text(row)):
+                continue
+            # "Emailed Pat the lease" needs a step that sent it; "Found 3
+            # cabins" or "Worked out the total" needs none.
+            if _claims_an_act(str(line["text"])) and not _did_something(row):
                 continue
             done.append({"text": str(line["text"]), "source": "", "at": str(row["created_at"] or ""),
                          "from_outside": outside})
@@ -437,7 +552,9 @@ async def update_pages(
             changed: list[str] = []
             if not wanted():
                 return []
-            for page in accept_update(payload, turns, outside=outside):
+            pages = keep_answers(accept_update(payload, turns, outside=outside), turns,
+                                 title=_chat_title(session_id, db_path=db_path), outside=outside)
+            for page in pages:
                 page_id = topics.save_update(
                     int(person.id), title=page["title"], kind=page["kind"], stands=page["stands"],
                     known=page["known"], done=page["done"], drop_known=page["no_longer"],

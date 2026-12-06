@@ -179,15 +179,57 @@ def test_a_date_worked_out_from_a_time_they_named_is_kept(monkeypatch: pytest.Mo
     assert [x["text"] for x in page["known"]] == ["Tax review starts Sunday 27 December 2026"]
 
 
-def test_done_needs_a_step_that_did_something() -> None:
+def test_a_done_line_saying_it_acted_needs_a_step_that_did_it() -> None:
     looked = _turn("where are we on the cabin?", "Still looking.", [{"tool": "recall", "result": "{}"}])
     booked = _turn("book Pine Hollow", "Booked Pine Hollow for Jan 9.", [{"tool": "call_tool", "result": "ok"}], n=2)
     payload = {"pages": [{"title": "Cabin trip", "kind": "errand", "done": [
-        {"text": "Looked up the cabin", "turn": 1}, {"text": "Booked Pine Hollow for Jan 9", "turn": 2},
+        {"text": "Booked Pine Hollow for Jan 9", "turn": 1}, {"text": "Booked Pine Hollow for Jan 9", "turn": 2},
+        {"text": "Found cabins near the lake", "turn": 1},
     ]}]}
     [page] = topic_pass.accept_update(payload, [looked, booked], outside=True)
-    assert [x["text"] for x in page["done"]] == ["Booked Pine Hollow for Jan 9"]
+    # The booking claimed on the turn that only looked is dropped; what was
+    # found needs no step.
+    assert [(x["text"], x["at"]) for x in page["done"]] == [
+        ("Booked Pine Hollow for Jan 9", AT), ("Found cabins near the lake", AT)]
     assert page["done"][0]["from_outside"] is True
+
+
+def _at(row: dict[str, Any], at: str) -> dict[str, Any]:
+    return {**row, "created_at": at}
+
+
+def test_every_question_answered_is_kept_even_when_the_pass_skipped_it() -> None:
+    asked = _at(_turn("Look up the population of Reykjavik", "Reykjavik has about 140,000 people."),
+                "2026-12-01T10:00:00+00:00")
+    chat = _at(_turn("thanks!", "Any time."), "2026-12-01T10:01:00+00:00")
+    pages = topic_pass.keep_answers([], [asked, chat], title="Iceland trip", outside=False)
+    assert [(p["title"], p["kind"]) for p in pages] == [("Iceland trip", "errand")]
+    [line] = pages[0]["done"]
+    assert line["text"] == "Answered \u201cLook up the population of Reykjavik\u201d: Reykjavik has about 140,000 people."
+    assert line["at"] == "2026-12-01T10:00:00+00:00"
+
+
+def test_a_kept_answer_goes_on_the_page_the_pass_changed_and_not_twice() -> None:
+    first = _at(_turn("what's the lunch budget?", "It's $30 a head."), "2026-12-01T10:00:00+00:00")
+    second = _at(_turn("how long is the drive to Ridgecrest?", "About 2 hours each way."), "2026-12-01T10:05:00+00:00")
+    kept = [{"title": "You", "kind": "you", "stands": None, "known": [], "done": [], "no_longer": [], "finished": None},
+            {"title": "Offsite", "kind": "project", "stands": None, "done": [], "no_longer": [], "finished": None,
+             "known": [{"text": "Lunch budget: $30 a head", "source": "", "at": first["created_at"],
+                        "from_outside": False}]}]
+    pages = topic_pass.keep_answers(kept, [first, second], title="Chat", outside=False)
+    assert [p["title"] for p in pages] == ["You", "Offsite"]
+    assert [x["text"] for x in pages[1]["done"]] == [
+        "Answered \u201chow long is the drive to Ridgecrest?\u201d: About 2 hours each way."]
+
+
+@pytest.mark.parametrize("message,reply", [
+    ("Which Friday do you mean?", "This one?"),
+    ("can you check the lease?", "Sorry, I couldn't open it."),
+    ("forget the keypad code please", "Done, it's gone."),
+    ("great, thanks", "You're welcome, happy to help."),
+])
+def test_nothing_is_kept_from_a_turn_that_asked_nothing_or_got_no_answer(message: str, reply: str) -> None:
+    assert topic_pass.keep_answers([], [_turn(message, reply)], title="Chat", outside=False) == []
 
 
 def test_an_update_with_nothing_that_holds_up_changes_no_page() -> None:
