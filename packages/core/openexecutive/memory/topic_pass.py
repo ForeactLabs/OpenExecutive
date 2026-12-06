@@ -441,7 +441,8 @@ def accept_update(
             # "Emailed Pat the lease" needs a step that sent it; only a line
             # that reports a result ("Found 3 cabins", "Worked out the total")
             # needs none.
-            if not _RESULT_ONLY.match(str(line["text"])) and not _did_something(row):
+            text = str(line["text"])
+            if (not _RESULT_ONLY.match(text) or _claims_an_act(text)) and not _did_something(row):
                 continue
             done.append({"text": str(line["text"]), "source": "", "at": str(row["created_at"] or ""),
                          "from_outside": outside})
