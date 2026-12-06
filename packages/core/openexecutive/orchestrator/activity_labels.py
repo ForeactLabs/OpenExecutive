@@ -26,8 +26,19 @@ from openexecutive.orchestrator import step_icons, tool_labels
 
 # Shown when a round contains only tools with no entry in `_LABELS`. Going
 # silent is not an option — a round with no label is the exact failure this
-# event exists to fix, and the UI would fall back to its own placeholder.
-FALLBACK_LABEL = "Working…"
+# event exists to fix, and the UI would fall back to its own placeholder. It
+# says what the Executive is doing, never a bare "Working…".
+FALLBACK_LABEL = "Thinking it through…"
+
+# What older servers and clients sent for an unnamed round. Still read as
+# unnamed, so a step list never shows it.
+_LEGACY_FALLBACK = "Working…"
+
+
+def is_unnamed(label: Any) -> bool:
+    """True for an empty label or the unnamed-round one (old or new)."""
+    text = " ".join(str(label or "").split())
+    return not text or text in (FALLBACK_LABEL, _LEGACY_FALLBACK)
 
 SPECIALIST_LABEL = "Consulting specialists…"
 
@@ -380,7 +391,7 @@ def _pick(tool_uses: list[dict[str, Any]]) -> dict[str, Any]:
     Ranked tools win first. Failing that, prefer any block we can actually
     name over block order — otherwise an unlabelled tool sitting in position
     zero would shadow a nameable one behind it and the round would render
-    "Working…" despite having something to say. Only a round where nothing is
+    the fallback despite having something to say. Only a round where nothing is
     nameable falls back to the first block.
     """
     for bucket in _PRIORITY:
@@ -399,7 +410,7 @@ def fallback_activity(*, iteration: int | None = None) -> dict[str, Any]:
     The agent loop pairs every `_THINKING` sentinel with exactly one `activity`
     event. Yielding nothing here would break that pairing, and a client that
     keeps the last label it saw would then caption this round with the previous
-    round's work — a stale label is worse than an honest "Working…".
+    round's work — a stale label is worse than an honest fallback.
     """
     payload: dict[str, Any] = {
         "type": "activity",

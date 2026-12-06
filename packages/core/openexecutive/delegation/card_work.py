@@ -312,13 +312,13 @@ def _all_steps(payload: dict[str, Any]) -> list[str]:
 
 def _progress(card_id: int) -> Any:
     """The turn's ``on_progress``: each round of tools is a step on the card."""
-    from openexecutive.orchestrator.activity_labels import FALLBACK_LABEL
+    from openexecutive.orchestrator.activity_labels import is_unnamed
 
     def seen(event: dict[str, Any]) -> None:
         if event.get("type") != "activity":
             return
         label = " ".join(str(event.get("label") or "").split())[:80]
-        if not label or label == FALLBACK_LABEL:
+        if is_unnamed(label):
             return
 
         def change(payload: dict[str, Any]) -> dict[str, Any]:

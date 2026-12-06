@@ -101,7 +101,7 @@ import { nudgeWorkingNow, useWorkingNow } from "@/lib/workingNow";
 import RepeatOfferCard from "@/components/jobs/RepeatOfferCard";
 import { RunningJobs } from "@/components/RunningJobs";
 import type { RepeatOffer } from "@/lib/api";
-import { turnStatus } from "@/lib/turnStatus";
+import { plainLabel, turnStatus } from "@/lib/turnStatus";
 import { isNearBottom, lastUserIndex, pinScrollTop, pinSpacerHeight } from "@/lib/chatPin";
 import { isImeComposing } from "@/lib/imeComposing";
 import StepsChip, { StepsPanel } from "@/components/StepsTimeline";
@@ -1329,6 +1329,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     isConsulting,
     activityLabel,
     inCommittee: committeePhase !== null,
+    committeePhase,
     msSinceTurnStart: turnClock.msSinceTurnStart,
     msSinceLastEvent: turnClock.msSinceLastEvent,
     fallbackLabel: FALLBACK_ACTIVITY_LABEL,
@@ -1353,6 +1354,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
           elapsed={elapsedSeconds}
           nowLabel={handingOver ? "Writing up what I have so far" : writingReply ? "Writing the answer" : null}
           onOpen={() => setStepsOpen({ live: messages.length })}
+          showMark={Boolean(streamingContent)}
         />
       </div>
     ) : liveKind === "steps" ? (
@@ -1362,9 +1364,10 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
         liveLine={writingReply ? "Writing the answer" : liveLine}
         elapsed={status.elapsed}
         handingOver={handingOver}
+        showMark={Boolean(streamingContent)}
       />
     ) : liveKind === "status" ? (
-      <TurnStatusRow status={status} committeePhase={committeePhase} showMark={Boolean(streamingContent)} />
+      <TurnStatusRow status={status} showMark={Boolean(streamingContent)} />
     ) : null;
   // The open timeline: the running turn's until its reply lands, then that
   // reply's; or the reply it was opened from.
@@ -1997,7 +2000,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                       <div className="flex-1 pt-1.5">
                         <div className="text-xs text-fg-muted mb-3 font-medium tracking-wide uppercase">{executiveName}</div>
                         <p className="text-sm text-fg-muted" aria-live="polite">
-                          {othersTurn.activity ?? FALLBACK_ACTIVITY_LABEL}
+                          {plainLabel(othersTurn.activity, FALLBACK_ACTIVITY_LABEL)}
                         </p>
                       </div>
                     </div>
