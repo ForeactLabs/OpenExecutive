@@ -708,6 +708,14 @@ def test_a_mail_search_reads_as_a_look() -> None:
     ]
 
 
+def test_a_step_that_acts_on_a_search_shows_it_whole() -> None:
+    tool = "google_workspace__batch_modify_gmail_message_labels"
+    query = "older_than:1y -{from:a@co.example}"
+    shown = {row["field"]: row["value"] for row in card_details.plain(tool, {"query": query, "max_results": 500})}
+    assert query in shown.values()
+    assert "500" in shown.values() or 500 in shown.values()
+
+
 def test_the_asker_and_the_approver_read_who_a_step_goes_to(monkeypatch) -> None:
     from openexecutive.orchestrator import take_the_lead
 

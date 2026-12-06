@@ -337,6 +337,16 @@ def _followup_to(channel: str, ref: str) -> str:
     return ref.split("|", 1)[0].strip() if channel == "email" else ref.strip()
 
 
+def _only_looks(tool: str) -> bool:
+    """Whether a connected app's step only reads (fails closed)."""
+    try:
+        from openexecutive.orchestrator.take_the_lead import mcp_tool_acts
+
+        return not mcp_tool_acts(tool)
+    except Exception:
+        return False
+
+
 def _repeat_words(repeat: Any) -> str:
     """How often a follow-up repeats, in words: "every day", "every 15
     minutes", "every hour"; "again" for a repeat it can't read; "" for none."""
@@ -735,6 +745,9 @@ def plain(tool: str, tool_input: Any) -> list[dict[str, Any]]:
     google = isinstance(tool, str) and tool.startswith("google_workspace__")
     # One of our own tools, not a connected app's ("server__tool").
     own = isinstance(tool, str) and "__" not in tool
+    # A connected app's look-up: its paging and left-out addresses are
+    # folded away. A step that acts shows every field as it will run.
+    look = not own and isinstance(tool, str) and _only_looks(tool)
     out: list[dict[str, Any]] = []
     refs: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -818,9 +831,9 @@ def plain(tool: str, tool_input: Any) -> list[dict[str, Any]]:
             continue
         if (google and norm in _GOOGLE_ACCOUNT) or norm in _HIDDEN or value is None or value == "" or value == [] or value == {}:
             continue
-        if not own and norm in _LOOK_PLUMBING:
+        if look and norm in _LOOK_PLUMBING:
             continue
-        if not own and norm in ("query", "q") and isinstance(value, str) and _LEFT_OUT.search(value):
+        if look and norm in ("query", "q") and isinstance(value, str) and _LEFT_OUT.search(value):
             # The search itself, then how many addresses it skips.
             skipped = _LEFT_OUT.findall(value)
             emails = {e.lower() for group in skipped for e in _ADDRESS.findall(group)}

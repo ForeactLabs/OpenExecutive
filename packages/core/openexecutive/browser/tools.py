@@ -1006,7 +1006,7 @@ def _fold_older_asks(card_id: int, person_id: int, site_tag: str) -> None:
         with store._get_conn() as conn:
             rows = conn.execute(
                 "SELECT id, suggested_action FROM alerts WHERE source = ? AND routed_to_person_id = ? "
-                "AND status = 'unread' AND id != ? AND topic_tags LIKE ? ORDER BY id",
+                "AND status = 'unread' AND id < ? AND topic_tags LIKE ? ORDER BY id",
                 (browser_handover.SOURCE, person_id, card_id, f'%"{site_tag}"%'),
             ).fetchall()
             rows = [row for row in rows if not _turn_waits_on(int(row[0]))]
