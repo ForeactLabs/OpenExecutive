@@ -508,7 +508,7 @@ def test_the_flagged_claim_goes_to_the_compare(monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_a_step_on_a_card_is_marked_not_done() -> None:
-    """Braden 12-06: a sheet write held on a card, and the reply said "Done.
+    """A sheet write held on a card, and the reply said "Done.
     40 rows written, it's waiting on your tap". The check sees the held call
     marked NOT DONE up front, even when the write's rows fill the line, and
     is told a reply that says it went and waits still claims it went."""
