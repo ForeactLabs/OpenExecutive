@@ -257,3 +257,14 @@ def test_the_turn_that_asked_counts_as_before_it(roster: SimpleNamespace) -> Non
     topics.save_update(me, title="Storage room", kind="errand", stands="Code 4417 works again.",
                        as_of=later, turn_times={"t-later": later})
     assert topics.list_pages(me)[0]["stands"] == "Code 4417 works again."
+
+
+def test_past_chat_search_still_leaves_it_out_long_after(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    assert _forget(me, about="4417")["status"] == "ok"
+    with topics._connect(None) as conn:  # asked to forget 400 days ago
+        conn.execute("UPDATE topic_forgotten SET at = ?", ((NOW - timedelta(days=400)).isoformat(),))
+        conn.commit()
+    old = (NOW - timedelta(days=401)).isoformat()
+    hits = [{"said_at": old, "excerpt": "The keypad code 4417 works", "answer": ""}]
+    assert chat_search_tools._without_forgotten(me, hits) == []

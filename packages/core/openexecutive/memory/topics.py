@@ -52,11 +52,9 @@ LINES = "topic_lines"
 # What a person asked to forget (``forget_words``): a hash of each word, not
 # the word as written, and when. A short word (a code, a name) can be worked
 # back from its hash, so this only keeps it out of plain sight, as their
-# chats still hold it; it goes after FORGOTTEN_FOR.
+# chats still hold it. Kept as long as those chats may be: a look-back over
+# one and past-chat search read it at any age.
 FORGOTTEN = "topic_forgotten"
-# How long a look-back over a chat from before then is kept from writing it
-# back; past it the row goes (look-backs run on chats that just went quiet).
-FORGOTTEN_FOR = timedelta(days=30)
 # More lines than this match the words, and nothing goes: they name too much.
 FORGET_MAX = 20
 KINDS = ("you", "person", "company", "project", "errand")
@@ -265,13 +263,11 @@ def _hashed(word: str) -> str:
 Forgotten = list[tuple[list[str], str, str]]
 
 
-def _forgotten(conn: sqlite3.Connection, person_id: int, now: datetime) -> Forgotten:
-    """Each forget of the last ``FORGOTTEN_FOR``: its word hashes, when, and
-    the turn that asked for it."""
-    since = (now - FORGOTTEN_FOR).isoformat()
+def _forgotten(conn: sqlite3.Connection, person_id: int) -> Forgotten:
+    """Each forget of theirs: its word hashes, when, and the turn that asked
+    for it."""
     return [(json.loads(r["words"]), str(r["at"]), str(r["turn_id"] or "")) for r in conn.execute(
-        f"SELECT words, at, turn_id FROM {FORGOTTEN} WHERE person_id = ? AND at >= ?",  # noqa: S608
-        (person_id, since))]
+        f"SELECT words, at, turn_id FROM {FORGOTTEN} WHERE person_id = ?", (person_id,))]  # noqa: S608
 
 
 def forgotten_in(person_id: int, text: str, at: str, *, db_path: Path | None = None) -> bool:
@@ -280,7 +276,7 @@ def forgotten_in(person_id: int, text: str, at: str, *, db_path: Path | None = N
     try:
         conn = _connect(db_path)
         try:
-            return _held_back_by_forget(_forgotten(conn, person_id, _now()), text, at)
+            return _held_back_by_forget(_forgotten(conn, person_id), text, at)
         finally:
             conn.close()
     except Exception:  # noqa: BLE001 - a broken store hides nothing
@@ -348,8 +344,6 @@ def forget_words(person_id: int, words: list[str], *, turn_id: str = "", others:
             conn.execute(f"UPDATE {PAGES} SET stands = '', stands_at = ? WHERE id = ?",  # noqa: S608
                          (when, int(page["id"])))
             gone.append(f"{page['title']}: {page['stands']}")
-        conn.execute(f"DELETE FROM {FORGOTTEN} WHERE at < ?",  # noqa: S608
-                     (((now or _now()) - FORGOTTEN_FOR).isoformat(),))
         conn.execute(f"INSERT INTO {FORGOTTEN} (person_id, words, at, turn_id) VALUES (?, ?, ?, ?)",  # noqa: S608
                      (person_id, json.dumps([_kept_hash(w) for w in words]), when, turn_id or ""))
         _drop_emptied(conn, [int(p["id"]) for p in pages] + [int(r["page_id"]) for r in lines])
@@ -413,7 +407,7 @@ def save_update(
         try:
             # Their "You" page is found by kind, so it stays one page after
             # they rename it.
-            forgotten = _forgotten(conn, person_id, now or _now())
+            forgotten = _forgotten(conn, person_id)
             said_at = as_of or max((str(line.get("at") or "") for line in (known or []) + (done or [])),
                                    default="") or when
             def forgot(text: str, at: str) -> bool:
