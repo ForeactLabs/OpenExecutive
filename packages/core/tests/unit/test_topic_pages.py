@@ -1256,3 +1256,91 @@ def test_a_chat_that_read_their_mail_cant_finish_a_project(
         {"title": "Northwind deal", "kind": "project", "finished": True},
     ]})
     assert topics.get_page(page, person_id=roster.principal)["finished"] is True
+
+
+# --------------------------------------------------------------------------- #
+# The company's own page, and one line per detail
+# --------------------------------------------------------------------------- #
+
+
+def test_a_newer_line_with_the_same_label_takes_the_old_ones_place(db: Any) -> None:
+    page = topics.save_update(1, title="You", kind="you",
+                              known=[{"text": "Bookkeeper: Dana Lee", "at": "2026-12-01T10:00:00+00:00"},
+                                     {"text": "Home: 12 Oak Lane", "at": "2026-12-01T10:00:00+00:00"}])
+    topics.save_update(1, title="You", kind="you",
+                       known=[{"text": "Bookkeeper: Dana Leigh", "at": "2026-12-03T10:00:00+00:00"}])
+    [you] = topics.list_pages(1)
+    assert you["id"] == page
+    assert sorted(x["text"] for x in you["known"]) == ["Bookkeeper: Dana Leigh", "Home: 12 Oak Lane"]
+    # A line from an older chat never replaces a newer one.
+    topics.save_update(1, title="You", kind="you",
+                       known=[{"text": "Bookkeeper: Morgan", "at": "2026-12-02T10:00:00+00:00"}])
+    assert sorted(x["text"] for x in topics.list_pages(1)[0]["known"]) == [
+        "Bookkeeper: Dana Leigh", "Home: 12 Oak Lane"]
+
+
+def test_a_line_the_person_wrote_is_never_replaced_by_label(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", known=[{"text": "Gym: Tuesdays", "at": AT}])
+    [line] = topics.list_pages(1)[0]["known"]
+    assert topics.edit_line(line["id"], person_id=1, text="Gym: Tuesdays and Fridays")
+    topics.save_update(1, title="You", kind="you", known=[{"text": "Gym: Mondays", "at": "2026-12-09T10:00:00+00:00"}])
+    assert sorted(x["text"] for x in topics.list_pages(1)[0]["known"]) == ["Gym: Mondays", "Gym: Tuesdays and Fridays"]
+
+
+def _company_pass(monkeypatch: pytest.MonkeyPatch, person: Any, *, outside: bool = False,
+                  mail: bool = False) -> list[str]:
+    turns = [_turn("Company rule for everyone: expenses over $500 need a receipt", "Got it.")]
+    changed, _ = _run_pass(monkeypatch, person, turns, {"pages": [
+        {"title": "Our company", "kind": "company", "known": [
+            {"text": "Expenses over $500 need a receipt", "turn": 1,
+             "quote": "expenses over $500 need a receipt"}]},
+    ]}, outside=outside, mail=mail)
+    return changed
+
+
+def test_the_owners_company_rule_goes_on_the_page_everyone_reads(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
+    owner = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team", is_principal=True)
+    assert _company_pass(monkeypatch, owner) == ["Our company"]
+    assert topics.list_pages(roster.principal) == []
+    [page] = topics.list_pages(topics.COMPANY)
+    assert page["company"] and [x["text"] for x in page["known"]] == ["Expenses over $500 need a receipt"]
+    # Every teammate's turns read it: in their index and through recall.
+    assert "- Our company" in topics.index_block(roster.teammate, _web(roster.teammate))
+    assert [p["title"] for p in topics.pages_for(roster.teammate, "expenses receipt")] == ["Our company"]
+
+
+@pytest.mark.parametrize("who,mail", [("teammate", False), ("principal", True)])
+def test_a_teammates_or_a_mail_chats_company_line_stays_their_own(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace, who: str, mail: bool) -> None:
+    pid = getattr(roster, who)
+    person = SimpleNamespace(id=pid, full_name="X", kind="team", is_principal=who == "principal")
+    assert _company_pass(monkeypatch, person, mail=mail) == ["Our company"]
+    assert topics.list_pages(topics.COMPANY) == []
+    [page] = topics.list_pages(pid)
+    assert page["title"] == "Our company" and not page["company"]
+
+
+def test_only_the_principal_changes_the_company_page(
+        client: TestClient, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **kw: None)
+    page = topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                              known=[{"text": "Lunch budget: $30 a head", "at": AT}])
+    me, them = {"x-caller-email": OWNER}, {"x-caller-email": TEAM}
+    seen = client.get("/memories/topics", headers=them).json()["pages"]
+    assert [(p["title"], p["company"]) for p in seen] == [("Our company", True)]
+    line = seen[0]["known"][0]["id"]
+    assert client.get(f"/memories/topics/{page}", headers=them).status_code == 200
+    assert client.patch(f"/memories/topics/{page}/lines/{line}", json={"text": "x"}, headers=them).status_code == 404
+    assert client.delete(f"/memories/topics/{page}", headers=them).status_code == 404
+    edited = client.patch(f"/memories/topics/{page}/lines/{line}", json={"text": "Lunch budget: $35 a head"},
+                          headers=me).json()
+    assert [x["text"] for x in edited["known"]] == ["Lunch budget: $35 a head"]
+
+
+def test_the_company_page_never_expires_with_anyones_notes(db: Any) -> None:
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                       known=[{"text": "Expenses over $500 need a receipt", "at": "2020-01-01T00:00:00+00:00"}],
+                       now=datetime(2020, 1, 1, tzinfo=UTC))
+    topics.sweep_expired(now=datetime(2026, 12, 1, tzinfo=UTC))
+    assert len(topics.list_pages(topics.COMPANY)[0]["known"]) == 1

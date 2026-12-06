@@ -1038,6 +1038,13 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
     if lines is None:
         return _bad(tool, "too many kept pieces hold those words, so nothing went. "
                           "Pass words that name only what they asked you to forget.")
+    from openexecutive.people.store import get_person
+
+    speaker = get_person(person_id)
+    if speaker is not None and speaker.is_principal:
+        # The company's own page is theirs to change too (company-wide memory).
+        lines += topics.forget_words(topics.COMPANY, words, turn_id=str(get_active_turn_id() or ""),
+                                     found_elsewhere=True) or []
     for note in notes:
         history.forget_note(person_id, note.id)
     for fact in private:

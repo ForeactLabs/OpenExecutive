@@ -254,7 +254,7 @@ function TopicPageView({
         )}
       </div>
       <p className="mt-1 text-sm text-fg-muted">
-        Updated {topicDate(page.updated_at)} · only you see this
+        Updated {topicDate(page.updated_at)} · {page.company ? "everyone on your team sees this" : "only you see this"}
         {page.title_outside ? " · name from something I read" : ""}
       </p>
       {page.kind === "project" ? (

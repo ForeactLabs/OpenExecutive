@@ -3236,6 +3236,17 @@ memory:
       (user turn, own turn where recall is offered) lists non-private titles;
       recall returns matching pages first (a private page only by words or a
       cosine of 0.55). Only the person reads or edits their pages.
+    - Memory test 2026-12-06 fixes: a done line needs a step that acts only
+      when it says it acted (topic_pass._claims_an_act); code keeps every
+      asked question's answer the pass skipped (keep_answers, "Answered"
+      done lines); a labelled known line replaces the older same-label line
+      (topics._replace_label), so stale twins go; dates a time they named
+      works out to count as the turn's numbers (memory/reckon.py). The
+      company's own page "Our company" (topics.COMPANY = person id 0) takes
+      the principal's own-words company lines (not from mail or outside
+      text; company-wide memory is administration); everyone's index,
+      recall and look-back read it (with_company); the principal edits it;
+      it doesn't expire with notes.
     - Matching by meaning (memory/meaning.py): facts ranking, figures_for and
       recall's notes also count a row whose cosine with the message is at
       least 0.42, scored with the knowledge base's own embedding model

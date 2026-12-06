@@ -76,6 +76,15 @@ NEW_FOR = timedelta(days=1)
 # brief and the weekly review read those, and leave older ones be.
 PROJECT_IN_PLAY = timedelta(days=30)
 YOU_TITLE = "You"
+# The company's own page ("Our company"): its rules, policies and facts
+# everyone on the team should know. Kept under this person id, read by
+# everyone's turns, written from the principal's own chats (company-wide
+# memory is administration), never from their mailbox or outside text.
+COMPANY = 0
+COMPANY_TITLE = "Our company"
+# A line that starts with a label ("Team lunch budget: $30 a head") stands
+# for that detail: a newer line with the same label takes the old one's place.
+_LABEL = re.compile(r"^\s*([^:\n]{2,40}):\s*\S")
 # How close by meaning alone a private page must be to be found.
 PRIVATE_CLOSE_AT = 0.55
 
@@ -209,6 +218,16 @@ def _add_forgotten_table(conn: sqlite3.Connection) -> None:
 
 def title_key(title: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", " ", (title or "").casefold()).split())
+
+
+def is_company_title(title: str) -> bool:
+    return title_key(title) == title_key(COMPANY_TITLE)
+
+
+def label_of(text: str) -> str:
+    """The label a line starts with, folded ("team lunch budget"), or ''."""
+    m = _LABEL.match(str(text or ""))
+    return title_key(m.group(1)) if m else ""
 
 
 def _clean(value: Any, limit: int) -> str:
@@ -552,6 +571,9 @@ def save_update(
                     # one, and gone again if this chat is forgotten).
                     if there is not None and not (there[1] and not private):
                         continue
+                    if section == "known" and not _replace_label(conn, page_id, text, line_at, private=private):
+                        # A newer line already says it differently.
+                        continue
                     conn.execute(
                         f"INSERT INTO {LINES} (page_id, person_id, section, text, source, at, private, "  # noqa: S608
                         "from_outside, session_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -581,6 +603,28 @@ def save_update(
     except Exception:
         logger.warning("topics: couldn't save a page", exc_info=True)
         return None
+
+
+def _replace_label(conn: sqlite3.Connection, page_id: int, text: str, at: str, *, private: bool) -> bool:
+    """Take off the page's older known lines with ``text``'s label ("Team
+    lunch budget: $25" for "Team lunch budget: $30"), so the page keeps one
+    line per detail. False when a line with that label is newer than ``at``
+    (then ``text`` is the stale one). A line the person wrote stays, and a
+    line from their mailbox doesn't replace an open one (the open page
+    would lose it)."""
+    label = label_of(text)
+    if not label:
+        return True
+    same = [r for r in conn.execute(f"SELECT id, text, at, private, by FROM {LINES} "  # noqa: S608
+                                    "WHERE page_id = ? AND section = 'known'", (page_id,)).fetchall()
+            if label_of(str(r["text"])) == label and title_key(str(r["text"])) != title_key(text)]
+    if any(str(r["at"])[:26] > at[:26] for r in same):
+        return False
+    for r in same:
+        if str(r["by"]) == "person" or (private and not r["private"]):
+            continue
+        conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(r["id"]),))  # noqa: S608
+    return True
 
 
 def _trim(conn: sqlite3.Connection, page_id: int, section: str, cap: int) -> None:
@@ -651,27 +695,30 @@ def _drop_emptied(conn: sqlite3.Connection, page_ids: list[int]) -> None:
                      f"AND NOT EXISTS (SELECT 1 FROM {LINES} WHERE page_id = ?)", (page_id, page_id))
 
 
-def forget_conversation(person_id: int, channel: str, key: str, *, db_path: Path | None = None) -> None:
+def forget_conversation(person_id: int, channel: str, key: str, *, company: bool = False,
+                        db_path: Path | None = None) -> None:
     """"Don't remember this" on a note: drop what the pages kept from the
-    same conversation (``history.conversation_key(channel, chat id)``)."""
+    same conversation (``history.conversation_key(channel, chat id)``).
+    ``company``: theirs is the company's own page too (the principal's)."""
     from openexecutive.memory import history
 
+    whose = [person_id, *([COMPANY] if company else [])]
     try:
         conn = _connect(db_path)
     except sqlite3.Error:
         return
     try:
-        sessions = {str(r[0]) for r in conn.execute(
-            f"SELECT session_id FROM {LINES} WHERE person_id = ? AND session_id != '' "  # noqa: S608
-            f"UNION SELECT stands_session FROM {PAGES} WHERE person_id = ? AND stands_session != ''",
-            (person_id, person_id))}
+        sessions = {(int(r[0]), str(r[1])) for pid in whose for r in conn.execute(
+            f"SELECT person_id, session_id FROM {LINES} WHERE person_id = ? AND session_id != '' "  # noqa: S608
+            f"UNION SELECT person_id, stands_session FROM {PAGES} WHERE person_id = ? AND stands_session != ''",
+            (pid, pid))}
     except sqlite3.OperationalError:
         return
     finally:
         conn.close()
-    for sid in sessions:
+    for pid, sid in sessions:
         if history.conversation_key(channel, sid) == key:
-            forget_session(sid, person_id=person_id, db_path=db_path)
+            forget_session(sid, person_id=pid, db_path=db_path)
 
 
 def drop_older(person_id: int, *, days: int, now: datetime | None = None, db_path: Path | None = None) -> None:
@@ -717,7 +764,10 @@ def sweep_expired(*, now: datetime | None = None, db_path: Path | None = None) -
         try:
             if conn.execute(f"SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '{PAGES}'").fetchone() is None:
                 return
-            people = [int(r[0]) for r in conn.execute(f"SELECT DISTINCT person_id FROM {PAGES}")]  # noqa: S608
+            # The company's page is the company's: it doesn't expire with
+            # anyone's notes, as a team fact doesn't.
+            people = [int(r[0]) for r in conn.execute(f"SELECT DISTINCT person_id FROM {PAGES} "  # noqa: S608
+                                                      "WHERE person_id != ?", (COMPANY,))]
         finally:
             conn.close()
         for person_id in people:
@@ -871,6 +921,8 @@ def _page_out(row: sqlite3.Row, lines: list[sqlite3.Row], now: datetime) -> dict
                                   and (x["section"], title_key(x["text"])) in said_openly)]
     return {
         "id": int(row["id"]), "title": str(row["title"]), "kind": str(row["kind"]),
+        # The company's own page, read by everyone on the team.
+        "company": int(row["person_id"]) == COMPANY,
         "stands": str(row["stands"]), "stands_private": bool(row["stands_private"]),
         "stands_at": str(row["stands_at"] or ""),
         "stands_outside": bool(row["stands_outside"]),
@@ -915,8 +967,22 @@ def list_pages(person_id: int, *, db_path: Path | None = None, now: datetime | N
     return [_page_out(r, by_page.get(int(r["id"]), []), current) for r in rows]
 
 
-def get_page(page_id: int, *, person_id: int, db_path: Path | None = None) -> dict[str, Any] | None:
-    return next((p for p in list_pages(person_id, db_path=db_path) if p["id"] == page_id), None)
+def with_company(person_id: int, *, db_path: Path | None = None, now: datetime | None = None) -> list[dict[str, Any]]:
+    """The person's pages and the company's own page after their You page:
+    everything their turns read."""
+    own = list_pages(person_id, db_path=db_path, now=now)
+    if person_id == COMPANY:
+        return own
+    company = list_pages(COMPANY, db_path=db_path, now=now)
+    you = [p for p in own if p["kind"] == "you"]
+    return you + company + [p for p in own if p["kind"] != "you"]
+
+
+def get_page(page_id: int, *, person_id: int, company: bool = False,
+             db_path: Path | None = None) -> dict[str, Any] | None:
+    """One of the person's pages; with ``company``, the company's own page too."""
+    pages = with_company(person_id, db_path=db_path) if company else list_pages(person_id, db_path=db_path)
+    return next((p for p in pages if p["id"] == page_id), None)
 
 
 def _page_text(page: dict[str, Any]) -> str:
@@ -933,7 +999,7 @@ def pages_for(person_id: int, query: str, *, limit: int = MAX_FOUND, shared: boo
     from openexecutive.memory import meaning
     from openexecutive.memory.lessons import _stems
 
-    pages = list_pages(person_id, db_path=db_path)
+    pages = with_company(person_id, db_path=db_path)
     if shared:
         pages = shared_pages(pages)
     want = _stems(query)
@@ -1077,7 +1143,7 @@ def index_block(person_id: int | None, session: Any, *, db_path: Path | None = N
         # Left out: a page named from their mailbox (recall reads it, and
         # keeps the turn theirs) and one named from outside text. A page with
         # only some lines from mail is listed: its title isn't from mail.
-        pages = [p for p in list_pages(person_id, db_path=db_path)
+        pages = [p for p in with_company(person_id, db_path=db_path)
                  if not p["name_private"] and not p["title_outside"]][:INDEX_SHOWN]
         if not pages:
             return ""

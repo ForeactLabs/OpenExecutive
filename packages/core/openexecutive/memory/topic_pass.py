@@ -149,6 +149,16 @@ nothing about that, and no line saying they asked.
 - finished: for a project, true when the chat says it is done, shipped, \
 dropped or shelved, false when a finished one starts again.
 
+The person's own company (the one they work at, not one they deal with) \
+has one page everyone on their team reads: "Our company" (kind company). \
+Its rules, policies and facts that hold for the whole team ("Expenses over \
+$500 need a receipt", "Team lunch budget: $30 a head") go there; what is \
+theirs alone stays on "You" or its own page.
+
+A detail that changes keeps its label: when "Bookkeeper: Dana Lee" is now \
+someone else, write "Bookkeeper: Dana Leigh" (the new line takes the old \
+one's place) and put the old one in no_longer.
+
 Keep what will still matter next week, and the answer to every question \
 they asked. Leave out small talk and how you \
 went about it, and never keep what the person asked you to forget. Never \
@@ -268,8 +278,8 @@ def keep_answers(
     """``pages`` with every question asked in ``turns`` that the pass kept
     nothing from added as a done line ("Answered “…”: …"), so the result of
     quick work is on a page even when the pass judged it small. It goes on
-    the first page the pass changed that isn't "You", or on a page for the
-    chat (``title``)."""
+    the first page the pass changed that isn't "You" or "Our company", or on
+    a page for the chat (``title``)."""
     kept_at = {str(line["at"]) for p in pages for key in ("known", "done") for line in p[key]}
     added: list[dict[str, Any]] = []
     for row in turns:
@@ -289,7 +299,8 @@ def keep_answers(
                       "from_outside": outside})
     if not added:
         return pages
-    home = next((p for p in pages if p["kind"] != "you"), None)
+    # Never the company's own page: an answer is the asker's.
+    home = next((p for p in pages if p["kind"] != "you" and not topics.is_company_title(p["title"])), None)
     if home is None:
         name = title.strip() or "Questions answered"
         home = next((p for p in pages if topics.title_key(p["title"]) == topics.title_key(name)), None)
@@ -299,6 +310,28 @@ def keep_answers(
             pages = [*pages, home]
     home["done"] = [*home["done"], *added]
     return pages
+
+
+def for_company(
+    page: dict[str, Any], person: Any, *, mail: bool, outside: bool
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """(what goes on the company's own page, what stays on the person's).
+    The company page takes the principal's own words alone (company-wide
+    memory is administration): known lines they said, and where it stands
+    from a chat that read nothing from outside or from their mailbox. The
+    rest of an "Our company" update, and anyone else's, stays on their own
+    page of that name."""
+    if not topics.is_company_title(page["title"]) or not getattr(person, "is_principal", False) or mail:
+        return None, page
+    theirs = [x for x in page["known"] if x["source"] == SAID and not x["from_outside"]]
+    rest = [x for x in page["known"] if x not in theirs]
+    stands = None if outside else page["stands"]
+    company = {"stands": stands, "known": theirs, "no_longer": [] if outside else page["no_longer"]}
+    left = {**page, "known": rest, "stands": page["stands"] if outside else None,
+            "no_longer": page["no_longer"] if outside else []}
+    keep_left = bool(left["known"] or left["done"] or left["stands"] or left["no_longer"])
+    keep_company = bool(theirs or stands or company["no_longer"])
+    return (company if keep_company else None), (left if keep_left else None)
 
 
 def _chat_title(session_id: str, *, db_path: Path | None) -> str:
@@ -355,6 +388,8 @@ def accept_update(
             continue
         title = str(page.get("title") or "").strip()
         kind = str(page.get("kind") or "")
+        if topics.is_company_title(title):
+            title, kind = topics.COMPANY_TITLE, "company"
         if not topics.title_key(title) or kind not in topics.KINDS:
             continue
         known: list[dict[str, Any]] = []
@@ -420,12 +455,12 @@ def _pages_block(person_id: int, words: str, *, mail: bool, db_path: Path | None
     it may have copied from it)."""
     from openexecutive.orchestrator.content_trust import wrap_untrusted
 
-    pages = topics.list_pages(person_id, db_path=db_path)
+    pages = topics.with_company(person_id, db_path=db_path)
     if not pages:
         return "THEIR PAGES: none yet.", False
     full = {p["id"] for p in topics.pages_for(person_id, words, limit=SHOWN_IN_FULL, shared=not mail,
                                               db_path=db_path)}
-    full |= {p["id"] for p in pages if p["kind"] == "you"}
+    full |= {p["id"] for p in pages if p["kind"] == "you" or p.get("company")}
     # What came from their mailbox (lines, where it stands, a name) is shown
     # only to a look-back over a chat that read it too, so nothing from it is
     # copied into a page that isn't private. The rest of the page is shown.
@@ -550,11 +585,27 @@ async def update_pages(
 
         def save() -> list[str]:
             changed: list[str] = []
+            wrote_company = False
             if not wanted():
                 return []
             pages = keep_answers(accept_update(payload, turns, outside=outside), turns,
                                  title=_chat_title(session_id, db_path=db_path), outside=outside)
-            for page in pages:
+            for update in pages:
+                company, page = for_company(update, person, mail=mail, outside=outside)
+                if company is not None:
+                    company_id = topics.save_update(
+                        topics.COMPANY, title=topics.COMPANY_TITLE, kind="company", stands=company["stands"],
+                        known=company["known"], done=[], drop_known=company["no_longer"],
+                        session_id=session_id, as_of=str(turns[-1]["created_at"] or ""),
+                        turn_times={str(dict(t).get("turn_id")): str(t["created_at"] or "")
+                                    for t in turns if dict(t).get("turn_id")},
+                        db_path=db_path,
+                    )
+                    if company_id is not None:
+                        wrote_company = True
+                        changed.append(topics.COMPANY_TITLE)
+                if page is None:
+                    continue
                 page_id = topics.save_update(
                     int(person.id), title=page["title"], kind=page["kind"], stands=page["stands"],
                     known=page["known"], done=page["done"], drop_known=page["no_longer"],
@@ -571,6 +622,8 @@ async def update_pages(
             # And if that happened while these were written, take them back.
             if changed and not wanted():
                 topics.forget_session(session_id, person_id=int(person.id), db_path=db_path)
+                if wrote_company:
+                    topics.forget_session(session_id, person_id=topics.COMPANY, db_path=db_path)
                 return []
             return changed
 
