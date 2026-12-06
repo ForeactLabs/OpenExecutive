@@ -270,13 +270,16 @@ def _forgotten(conn: sqlite3.Connection, person_id: int) -> Forgotten:
         f"SELECT words, at, turn_id FROM {FORGOTTEN} WHERE person_id = ?", (person_id,))]  # noqa: S608
 
 
-def forgotten_in(person_id: int, text: str, at: str, *, db_path: Path | None = None) -> bool:
+def forgotten_in(person_id: int, text: str, at: str, *, turn_id: str = "",
+                 db_path: Path | None = None) -> bool:
     """``text``, said at ``at``, holds what ``person_id`` asked to forget
-    since (``forget_words``), as a look-back would hold it back."""
+    since (``forget_words``), as a look-back would hold it back. Said in
+    ``turn_id``, the turn that asked counts as before it."""
     try:
         conn = _connect(db_path)
         try:
-            return _held_back_by_forget(_forgotten(conn, person_id), text, at)
+            return _held_back_by_forget(_forgotten(conn, person_id), text, at,
+                                        turn_times={turn_id: at} if turn_id else None)
         finally:
             conn.close()
     except Exception:  # noqa: BLE001 - a broken store hides nothing

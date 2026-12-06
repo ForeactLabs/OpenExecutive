@@ -478,3 +478,26 @@ def test_the_executive_notes_every_turn_from_what_they_typed() -> None:
         assert "speaker_text or mail_words, session=session, person_id=person_id," in src, method.__name__
         assert "added=inbox.taken_texts() if inbox is not None else ()" in src, method.__name__
         assert "if not touched_mail:\n                schedule_chat_notes" not in src, method.__name__
+
+
+def test_no_note_brings_back_what_they_asked_to_forget(roster: SimpleNamespace, model: dict[str, Any]) -> None:
+    from openexecutive.audit.context import set_turn
+    from openexecutive.memory import topics
+
+    me = roster.principal
+    with set_turn(session_id="s-1", turn_id="t-ask"):
+        assert topics.forget_words(me, topics.words_of("Dana"), turn_id="t-ask") == []
+    model["notes"] = [_raw()]
+    later = WHEN + timedelta(days=400)
+
+    def note(turn: str, said_at: datetime) -> list[int]:
+        async def go() -> list[int]:
+            with set_turn(session_id="s-1", turn_id=turn):
+                return await hc.note_chat_message(me, text=MESSAGE, channel="slack", conversation_ref="slack:dm:x",
+                                                  said_at=said_at)
+        return asyncio.run(go())
+
+    # The asking turn's own message, noted after the forget: nothing kept.
+    assert note("t-ask", later) == []
+    # A later turn that says it again: kept, it's news.
+    assert len(note("t-later", later)) == 1
