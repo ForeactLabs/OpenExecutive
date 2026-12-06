@@ -3551,6 +3551,10 @@ async def _send_teammate_briefs(now: datetime) -> None:
             brief = await teammate_brief.write(person, now)
             if brief is None:
                 continue
+            # Worded as it reads anywhere (scheduler.notices), held or sent.
+            from openexecutive.scheduler import notices
+
+            _, sent_text = await notices.words(person, notices.report("Morning Brief", brief.text))
             quiet_until = _teammate_quiet_until(person, now)
             if quiet_until is not None:
                 # Their quiet hours: it goes when they end, as their other
@@ -3558,7 +3562,7 @@ async def _send_teammate_briefs(now: datetime) -> None:
                 from openexecutive.people.held_messages import hold
 
                 held_id = hold(
-                    person.id, brief.text, source=teammate_brief.KIND, release_at=quiet_until, now=now,
+                    person.id, sent_text, source=teammate_brief.KIND, release_at=quiet_until, now=now,
                 )
                 # Told once it is sent, not now (teammate_brief.settle_kept).
                 teammate_brief.record_kept(person.id, brief, held_id)
@@ -3575,9 +3579,6 @@ async def _send_teammate_briefs(now: datetime) -> None:
                 continue
             # A brief to its reader: its done row must not read as work
             # done, or the next brief repeats it as news.
-            from openexecutive.scheduler import notices
-
-            _, sent_text = await notices.words(person, notices.report("Morning Brief", brief.text))
             with recorded_as(BRIEF_DELIVERY_KIND):
                 delivery = await deliver_to_person(
                     person, sent_text, label="Morning Brief", chat_only=chat_only,

@@ -169,9 +169,10 @@ def test_a_teammate_in_quiet_hours_gets_it_when_they_end(monkeypatch: pytest.Mon
         raise AssertionError("not sent in their quiet hours")
 
     held: list[tuple[int, datetime]] = []
+    texts: list[str] = []
     monkeypatch.setattr(
         "openexecutive.people.held_messages.hold",
-        lambda pid, text, **kw: held.append((pid, kw["release_at"])) or 1,
+        lambda pid, text, **kw: held.append((pid, kw["release_at"])) or texts.append(text) or 1,
     )
     kept: list[int] = []
     monkeypatch.setattr(teammate_brief, "write", _write)
@@ -180,6 +181,8 @@ def test_a_teammate_in_quiet_hours_gets_it_when_they_end(monkeypatch: pytest.Mon
     asyncio.run(runner._send_teammate_briefs(NOW))
     assert written == [5]  # the one on leave is not written to
     assert held == [(5, later)] and kept == [5]  # told only once it is sent
+    # Held as it would read sent now: with its opening line.
+    assert texts[0].startswith("Your morning brief is ready.")
 
 
 def test_nobody_is_written_a_brief_nothing_can_reach(monkeypatch: pytest.MonkeyPatch) -> None:
