@@ -440,6 +440,17 @@ def test_their_own_turn_lists_the_titles_but_not_a_private_page(roster: SimpleNa
     assert topics.index_block(roster.principal, _web(roster.principal, shared_chat=True)) == ""
 
 
+def test_an_old_own_page_called_our_company_takes_the_new_name(roster: SimpleNamespace) -> None:
+    topics.save_update(roster.principal, title="Cabin trip", kind="errand", stands="Booked.")
+    conn = topics._connect(None)
+    try:
+        conn.execute(f"UPDATE {topics.PAGES} SET title = 'Our company', title_key = 'our company'")
+        conn.commit()
+    finally:
+        conn.close()
+    assert [p["title"] for p in topics.list_pages(roster.principal)] == [topics.OWN_COMPANY_TITLE]
+
+
 def test_quick_answer_pages_never_push_a_topic_out_of_the_list(roster: SimpleNamespace) -> None:
     topics.save_update(roster.principal, title="Acme renewal", kind="project", stands="Waiting on legal.")
     for n in range(topics.INDEX_SHOWN):

@@ -143,7 +143,20 @@ def _connect(db_path: Path | None) -> sqlite3.Connection:
     else:
         _add_finished_column(conn)
         _add_forgotten_table(conn)
+        _rename_own_company_pages(conn)
     return conn
+
+
+def _rename_own_company_pages(conn: sqlite3.Connection) -> None:
+    """A person's own page called "Our company", from before the company had
+    its own page, takes the name their notes on the company go under now, so
+    only the shared page is called that."""
+    conn.execute(
+        f"UPDATE OR IGNORE {PAGES} SET title = ?, title_key = ? "  # noqa: S608
+        "WHERE person_id != ? AND title_key = ?",
+        (OWN_COMPANY_TITLE, title_key(OWN_COMPANY_TITLE), COMPANY, title_key(COMPANY_TITLE)),
+    )
+    conn.commit()
 
 
 def _add_finished_column(conn: sqlite3.Connection) -> None:
