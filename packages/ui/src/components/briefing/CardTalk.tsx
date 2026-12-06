@@ -471,9 +471,11 @@ export default function CardTalk({
     ) : null;
 
   const optionButtons = (where: string) =>
-    options.length > 0 && onPick && !going ? (
+    options.length > 0 && onPick && (!going || where === "card") ? (
       <div className="mt-3 flex flex-col gap-2" role="group" aria-label="Options">
-        {options.map((o, i) => (
+        {/* While an answer goes, only the no stays: the card's side Skip
+            is hidden for it (ProposalCard's noInChoices). */}
+        {!going && options.map((o, i) => (
           <button
             key={`${where}-${i}-${o.label}`}
             type="button"

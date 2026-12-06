@@ -396,6 +396,10 @@ def test_a_cards_choices_say_what_happens() -> None:
     # Nothing to say it with: the verb and Skip.
     assert card_details.choice_lines("", "Send") == ("Send", "Skip")
     assert card_details.choice_lines("x" * 80, "Do it") == ("Do it", "Skip")
+    # An acronym keeps its case; a yes-like label can't be turned into a no.
+    assert card_details.choice_lines("RSVP yes to the offsite", "Do it")[1] == "Don't RSVP yes to the offsite"
+    assert card_details.choice_lines("OK the invoice", "Do it") == ("Do it", "Skip")
+    assert card_details.choice_lines("Yes, renew", "Do it") == ("Do it", "Skip")
 
 
 def test_a_held_cards_top_says_who_it_waits_on_who_started_it_and_why_it_waits(monkeypatch) -> None:

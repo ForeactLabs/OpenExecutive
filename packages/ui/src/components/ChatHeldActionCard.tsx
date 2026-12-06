@@ -117,7 +117,7 @@ export default function ChatHeldActionCard({
   // The card stays in the chat once done, so nothing to drop.
   // Not while the reply runs: a yes kept then is sent by the card's copy
   // under the finished reply, which wouldn't know what was picked here.
-  const nextTime = useNextTimeRule(parseOffers(shownPayload?.offers), () => {}, editing || lockApprove);
+  const nextTime = useNextTimeRule(parseOffers(shownPayload?.offers), () => {}, editing || mustWait);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -182,7 +182,7 @@ export default function ChatHeldActionCard({
 
   // The yes: now if it can go, else kept for when the reply ends.
   // `chosen`: the Next time rule picked as one of the card's choices (none
-  // are offered while the reply runs, so a kept yes never carries one).
+  // are offered while the yes must wait, so a kept yes never carries one).
   const yes = (input?: Record<string, string>, chosen?: number) => {
     if (mustWait) {
       // Nothing here could send it later: the yes waits for the reply.
@@ -282,7 +282,7 @@ export default function ChatHeldActionCard({
             })),
           ].map((c, n) => (
             <button
-              key={c.label}
+              key={n}
               type="button"
               onClick={() => yes(undefined, c.chosen)}
               disabled={busy !== null || kept || (mustWait && !inChat)}

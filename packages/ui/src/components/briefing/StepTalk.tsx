@@ -108,14 +108,14 @@ export default function StepTalk({
   function optionButton(o: StepOption, i: number) {
     return (
       <button
-        key={o.label}
+        key={i}
         type="button"
         disabled={off}
-        onClick={() => (o.opens ? void o.run() : void run(o.label, o.run))}
-        aria-busy={running === o.label}
-        className={`${buttonClass(i === 0 ? "primary" : "secondary", "md")} h-auto min-h-11 w-full min-w-0 flex-col items-start justify-center whitespace-normal py-2 text-left ${running === o.label ? "disabled:cursor-wait disabled:opacity-100" : ""}`}
+        onClick={() => (o.opens ? void o.run() : void run(`option-${i}`, o.run))}
+        aria-busy={running === `option-${i}`}
+        className={`${buttonClass(i === 0 ? "primary" : "secondary", "md")} h-auto min-h-11 w-full min-w-0 flex-col items-start justify-center whitespace-normal py-2 text-left ${running === `option-${i}` ? "disabled:cursor-wait disabled:opacity-100" : ""}`}
       >
-        {running === o.label ? (
+        {running === `option-${i}` ? (
           <span className="inline-flex items-center gap-2">
             {done ? (
               <span aria-hidden="true">✓</span>

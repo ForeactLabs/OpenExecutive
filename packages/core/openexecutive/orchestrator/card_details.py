@@ -1115,9 +1115,12 @@ def choice_lines(title: str, yes: str) -> tuple[str, str]:
     if ": " in line and len(line) > CHOICE_MAX:
         # "Follow up Dec 14, 9:00 AM: Pay the bill": the step, not its subject.
         line = line.split(": ", 1)[0]
-    if not line or len(line) > CHOICE_MAX or line.lower().startswith(("waiting on you", "don't ")):
+    low = line.lower()
+    if not line or len(line) > CHOICE_MAX or low.startswith(("waiting on you", "don't ")) or re.match(r"(yes|ok|okay)\b", low):
         return yes, NO
-    return line, f"Don't {line[:1].lower()}{line[1:]}"
+    # "Email Dana" -> "Don't email Dana"; an acronym keeps its case ("RSVP").
+    first = line[:1].lower() if line[1:2].islower() else line[:1]
+    return line, f"Don't {first}{line[1:]}"
 
 
 def yes_for(count: int) -> str:
