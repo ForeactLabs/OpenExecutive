@@ -338,7 +338,7 @@ def test_a_second_look_that_changes_nothing_is_not_edited(
 
 
 
-def test_a_stop_while_the_rewrite_is_compared_keeps_the_first_reply(
+def test_a_stop_while_the_rewrite_is_compared_keeps_the_new_reply(
     temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import asyncio
@@ -351,11 +351,11 @@ def test_a_stop_while_the_rewrite_is_compared_keeps_the_first_reply(
         return True
 
     monkeypatch.setattr(chat_route.claim_check, "rewrite_matters", _slow)
-    assert asyncio.run(chat_route._rewrite_matters_or_stop("a", "b", "", stop)) is False
+    assert asyncio.run(chat_route._rewrite_matters_or_stop("a", "b", "", stop)) is True
 
     async def _fast(_first: str, _second: str, _claim: str = "") -> bool:
-        return True
+        return False
 
     monkeypatch.setattr(chat_route.claim_check, "rewrite_matters", _fast)
-    assert asyncio.run(chat_route._rewrite_matters_or_stop("a", "b", "", asyncio.Event())) is True
-    assert asyncio.run(chat_route._rewrite_matters_or_stop("a", "b", "", None)) is True
+    assert asyncio.run(chat_route._rewrite_matters_or_stop("a", "b", "", asyncio.Event())) is False
+    assert asyncio.run(chat_route._rewrite_matters_or_stop("a", "b", "", None)) is False

@@ -636,11 +636,12 @@ def test_a_failure_during_a_second_look_keeps_the_first_reply_unedited(
     assert "edited_from" not in saved[1]
 
 
-def test_stop_during_the_reword_compare_keeps_the_first_reply_as_a_finished_turn(
+def test_stop_during_the_reword_compare_keeps_the_finished_new_reply(
     temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Stop pressed while the finished second look is compared: the first
-    reply stands, and the turn is saved as finished, not stopped."""
+    """Stop pressed while the finished second look is compared: the new
+    reply, already whole, stands marked edited, and the turn is saved as
+    finished, not stopped."""
     from openexecutive.orchestrator import executive as exec_mod
 
     class _Rewords:
@@ -669,6 +670,6 @@ def test_stop_during_the_reword_compare_keeps_the_first_reply_as_a_finished_turn
     rows = _all_sessions(temp_db)
     saved = session_store.load_messages(rows[0]["session_id"])
     assert len(saved) == 2
-    assert saved[1]["content"] == "Delivery is on the 14th."
+    assert saved[1]["content"] == "Delivery is set for the 14th."
+    assert saved[1]["edited_from"] == "Delivery is on the 14th."
     assert not saved[1].get("stopped")
-    assert "edited_from" not in saved[1]

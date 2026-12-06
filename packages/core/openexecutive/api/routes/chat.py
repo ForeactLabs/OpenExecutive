@@ -432,9 +432,10 @@ STEP_UNWIND_S = 10.0
 async def _rewrite_matters_or_stop(
     first: str, second: str, claim: str, stop_event: asyncio.Event | None
 ) -> bool:
-    """``claim_check.rewrite_matters``, cut short by a stop: a person who
-    presses Stop while it compares gets the first reply, the one they saw,
-    as on any stop during a second look."""
+    """``claim_check.rewrite_matters``, cut short by a stop. The new reply
+    is already whole by then, so a stop skips only the compare and the new
+    reply stands, marked edited: a correction is never dropped because the
+    person pressed Stop while it was checked."""
     compare = asyncio.ensure_future(claim_check.rewrite_matters(first, second, claim))
     if stop_event is None:
         return await compare
@@ -447,7 +448,7 @@ async def _rewrite_matters_or_stop(
         if not compare.done():
             compare.cancel()
     if stop_event.is_set() or compare.cancelled():
-        return False
+        return True
     return compare.result()
 
 
@@ -2461,11 +2462,7 @@ async def _run_chat_turn(
                 and full_response.strip() != looked_from.strip()
                 and not await _rewrite_matters_or_stop(looked_from, full_response, looked_claim, stop_event)
             ):
-                # A stop during the compare keeps the first reply too, and
-                # only that: the turn itself had finished, so it is no stop.
-                compare_stopped = bool(stop_event is not None and stop_event.is_set())
-                # The second look only said it again in other words (or the
-                # person stopped while that was checked): the
+                # The second look only said it again in other words: the
                 # first reply, the one every page still shows, stands as it
                 # was, unmarked. It is sent back whole so a page holding the
                 # new one out of sight ends on the first.
@@ -2481,7 +2478,6 @@ async def _run_chat_turn(
                     session_id=session.session_id,
                     turn_id=turn_id,
                     actor="executive",
-                    details={"stopped": compare_stopped},
                 )
                 # Sent back once the turn is saved, below: a tab closed
                 # during the compare must not cost the saved turn.
