@@ -385,15 +385,20 @@ def _names_page(title: str, said: set[str]) -> bool:
 # What the person says when they mean something for everyone on the team, and
 # what they say when they don't: only the first, without the second, puts a
 # line where every teammate reads it.
+_EVERYONE = r"(?:the )?(?:whole )?(?:everyone|everybody|team|company|staff|office)"
 _FOR_TEAM = re.compile(
-    # "For the team" marks who it is for only where it closes a clause
-    # ("Rule for the whole team: ...", "... from now on, for everyone."),
-    # not as an object ("hiring Sam for the team", "lunch for everyone").
-    r"\b(?:for (?:the )?(?:whole )?(?:everyone|everybody|team|company|staff|office)(?=\s*(?::|\.|!|$))"
-    r"|(?:everyone|everybody) (?:on the team|here|in the company)(?=\s*(?::|\.|!|$))"
-    r"|(?:company|team|office)[- ](?:wide|rule|rules|policy|policies)"
-    r"|all (?:staff|employees|teammates|of us)"
-    r"|(?:let|tell) (?:the team|everyone|everybody)|our (?:company )?(?:policy|rule) is)\b",
+    # Only words that say a line is meant for everyone. "For the team" as an
+    # object ("a bad fit for the team.", "runway left for the company.")
+    # says nothing about who it's for: it counts only as a heading ("For the
+    # whole team: ..."), set off at the end ("..., for everyone."), or after
+    # a rule or policy ("Rule for everyone: ...").
+    r"(?:^|[\n.!?;]\s*)for " + _EVERYONE + r"\s*:"
+    r"|,\s*for " + _EVERYONE + r"(?=\s*(?:[.!]|$))"
+    r"|\b(?:rules?|polic(?:y|ies)|reminder|heads[- ]up|announcement) for " + _EVERYONE + r"\b"
+    r"|(?:^|[\n.!?;]\s*)(?:everyone|everybody) (?:on the team|here|in the company)\s*:"
+    r"|\b(?:company|team|office)[- ](?:wide|rules?|polic(?:y|ies))\b"
+    r"|(?:^|[\n.!?;:]\s*)(?:please\s+)?(?:let|tell) (?:the (?:whole )?team|everyone|everybody)\b"
+    r"|\bour (?:company )?(?:policy|rule) is\b",
     re.IGNORECASE,
 )
 _NOT_FOR_TEAM = re.compile(
