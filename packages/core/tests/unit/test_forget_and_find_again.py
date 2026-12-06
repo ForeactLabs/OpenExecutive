@@ -108,6 +108,9 @@ def test_a_look_back_over_an_earlier_chat_doesnt_write_it_back(roster: SimpleNam
     topics.save_update(me, title="Selling the company", kind="project",
                        known=[{"text": "Brightwater Group called back", "at": AFTER}])
     assert "Brightwater Group called back" in _lines(me)
+    # What they asked not to keep isn't kept to hold it back either.
+    with topics._connect(None) as conn:
+        assert "brightwater" not in json.dumps([tuple(r) for r in conn.execute("SELECT * FROM topic_forgotten")])
 
 
 def test_a_teammate_forgets_their_own_fact_but_not_the_principals(roster: SimpleNamespace) -> None:

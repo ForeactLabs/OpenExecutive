@@ -928,9 +928,12 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
     tool = "forget_fact"
     words: list[str] = [str(w) for w in args.get("about") or []]
     person_id = int(args["person_id"])
-    notes = [n for n in history.list_notes(person_id, limit=1000) if topics.holds_words(
+    # Matched in the store by every word (a word inside one too), then by
+    # whole words or their starts, so no older note is cut off first.
+    notes = [n for n in history.list_notes(person_id, query=" ".join(words), limit=history.MAX_LIST)
+             if topics.holds_words(
         " ".join([n.summary, n.quote, n.subject, n.counterpart, n.correction or ""]), words)]
-    mine = [f for f in facts.list_facts(reader=person_id) if f.kind != "profile"
+    mine = [f for f in facts.list_facts(reader=person_id, limit=100_000) if f.kind != "profile"
             and topics.holds_words(f"{f.subject} {f.statement}", words)]
     private = [f for f in mine if f.private_to_person_id == person_id]
     team = [f for f in mine if f.private_to_person_id is None]

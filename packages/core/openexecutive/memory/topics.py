@@ -36,6 +36,7 @@ as it is.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -48,12 +49,12 @@ logger = logging.getLogger(__name__)
 
 PAGES = "topic_pages"
 LINES = "topic_lines"
-# What a person asked to forget (``forget_words``): the words, and when.
+# What a person asked to forget (``forget_words``): a hash of each word,
+# never the words (they asked not to keep them), and when.
 FORGOTTEN = "topic_forgotten"
-# How long a look-back over chats from before then is kept from writing it
-# back as where a page stands (a line carries its own time, so it is held
-# back for good).
-FORGOTTEN_STANDS_FOR = timedelta(days=30)
+# How long a look-back over a chat from before then is kept from writing it
+# back; past it the row goes (look-backs run on chats that just went quiet).
+FORGOTTEN_FOR = timedelta(days=30)
 # More lines than this match the words, and nothing goes: they name too much.
 FORGET_MAX = 20
 KINDS = ("you", "person", "company", "project", "errand")
@@ -247,9 +248,21 @@ def holds_words(text: str, words: list[str]) -> bool:
     return bool(words) and all(any(h.startswith(w) for h in have) for w in words)
 
 
-def _forgotten(conn: sqlite3.Connection, person_id: int) -> list[tuple[list[str], str]]:
+def _hashed(word: str) -> str:
+    return hashlib.sha256(f"topic-forgotten:{word}".encode()).hexdigest()
+
+
+def _forgotten(conn: sqlite3.Connection, person_id: int, now: datetime) -> list[tuple[list[str], str]]:
+    """Each forget of the last ``FORGOTTEN_FOR``: its word hashes, and when."""
+    since = (now - FORGOTTEN_FOR).isoformat()
     return [(json.loads(r["words"]), str(r["at"])) for r in conn.execute(
-        f"SELECT words, at FROM {FORGOTTEN} WHERE person_id = ?", (person_id,))]  # noqa: S608
+        f"SELECT words, at FROM {FORGOTTEN} WHERE person_id = ? AND at >= ?", (person_id, since))]  # noqa: S608
+
+
+def _holds_hashed(text: str, hashes: list[str]) -> bool:
+    """Every hashed word is a whole word of ``text``."""
+    have = {_hashed(w) for w in title_key(text).split()}
+    return bool(hashes) and all(h in have for h in hashes)
 
 
 def forget_words(person_id: int, words: list[str], *, now: datetime | None = None,
@@ -280,8 +293,10 @@ def forget_words(person_id: int, words: list[str], *, now: datetime | None = Non
             conn.execute(f"UPDATE {PAGES} SET stands = '', stands_at = ? WHERE id = ?",  # noqa: S608
                          (when, int(page["id"])))
             gone.append(f"{page['title']}: {page['stands']}")
+        conn.execute(f"DELETE FROM {FORGOTTEN} WHERE at < ?",  # noqa: S608
+                     (((now or _now()) - FORGOTTEN_FOR).isoformat(),))
         conn.execute(f"INSERT INTO {FORGOTTEN} (person_id, words, at) VALUES (?, ?, ?)",  # noqa: S608
-                     (person_id, json.dumps(words), when))
+                     (person_id, json.dumps([_hashed(w) for w in words]), when))
         _drop_emptied(conn, [int(p["id"]) for p in pages] + [int(r["page_id"]) for r in lines])
         conn.commit()
         return gone
@@ -292,7 +307,7 @@ def forget_words(person_id: int, words: list[str], *, now: datetime | None = Non
 def _held_back_by_forget(forgotten: list[tuple[list[str], str]], text: str, at: str) -> bool:
     """A line from a turn at or before the person asked to forget what it
     says: never written back."""
-    return any(at[:26] <= when[:26] and holds_words(text, words) for words, when in forgotten)
+    return any(at[:26] <= when[:26] and _holds_hashed(text, hashes) for hashes, when in forgotten)
 
 
 def save_update(
@@ -358,11 +373,8 @@ def save_update(
             else:
                 page_id = int(row["id"])
             changed = False
-            forgotten = _forgotten(conn, person_id)
-            if stands is not None and any(
-                holds_words(stands, words) and datetime.fromisoformat(at) > datetime.fromisoformat(when)
-                - FORGOTTEN_STANDS_FOR for words, at in forgotten
-            ):
+            forgotten = _forgotten(conn, person_id, now or _now())
+            if stands is not None and any(_holds_hashed(stands, hashes) for hashes, _ in forgotten):
                 # Rewritten from a chat about what they asked to forget.
                 stands = None
             if stands is not None and _clean(stands, STANDS_MAX):
