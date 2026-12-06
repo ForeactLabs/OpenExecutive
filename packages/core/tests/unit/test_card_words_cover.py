@@ -128,6 +128,12 @@ def test_a_post_to_a_room_can_be_edited_on_its_card():
     ("Dana gets a promotion with the new sales team", True),
     ("Promote Priya, announce it in the newsletter", True),
     ("promoting our launch next week", False),
+    ("Promote our sales lead Dana to VP", True),
+    ("promote the product manager to director", True),
+    ("Promoting the store manager, Leo, to regional lead", True),
+    ("promote the events coordinator to head of events", True),
+    ("promotion for the sales team", True),
+    ("Start promoting Dana to senior engineer", True),
     ("the offer letter is ready", True),
 ])
 def test_promoting_a_product_is_not_a_people_decision(text, people):
