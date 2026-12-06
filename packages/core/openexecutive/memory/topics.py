@@ -272,9 +272,11 @@ def _is_word(have: str, word: str) -> bool:
 def names_alone(words: list[str], written: str = "") -> bool:
     """Whether ``words`` say what to forget even when nothing kept holds them
     yet: two words or more, a word with a digit, a long one, or a name
-    (capitalised as ``written``): "Nils" or "Brightwater", not a word such
-    as "plan" that many chats hold."""
-    named = any(w[:1].isupper() for w in written.split())
+    (capitalised inside ``written``, as in "the Nils thing"): not a word
+    such as "plan" that many chats hold."""
+    # A capital that starts the text, or on a word like "My", says nothing.
+    kept = {stem(w) for w in words}
+    named = any(t[:1].isupper() and stem(title_key(t)) in kept for t in written.split()[1:])
     return named or len(words) > 1 or any(any(c.isdigit() for c in w) or len(w) >= 7 for w in words)
 
 

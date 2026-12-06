@@ -114,8 +114,10 @@ def test_one_common_word_matching_nothing_is_not_kept_as_forgotten(roster: Simpl
     me = roster.principal
     out = _forget(me, about="plan")
     assert out["forgotten"] == {"notes": 0, "topic_lines": 0, "facts": 0} and "isn't kept" in out["note"]
+    assert "isn't kept" in _forget(me, about="Plan")["note"]
+    assert "isn't kept" in _forget(me, about="My plan")["note"]
     assert not topics.forgotten_in(me, "The launch plan is ready", BEFORE)
-    assert _forget(me, about="Nils")["status"] == "ok"
+    assert _forget(me, about="the Nils")["status"] == "ok"
     assert topics.forgotten_in(me, "Nils called", BEFORE)
 
 
