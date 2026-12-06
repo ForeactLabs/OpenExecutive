@@ -258,11 +258,21 @@ def names_enough(words: list[str]) -> bool:
     return any(any(c.isdigit() for c in w) or len(w) >= 4 for w in words)
 
 
+# What may follow a word and still be that word: "keypad" holds "keypads",
+# never "Mark" "Marketing". Forgetting deletes for good, so a match is the
+# whole word or its plural only.
+_ENDINGS = ("", "s", "es")
+
+
+def _is_word(have: str, word: str) -> bool:
+    return have.startswith(word) and have[len(word):] in _ENDINGS
+
+
 def holds_words(text: str, words: list[str]) -> bool:
-    """Every one of ``words`` is in ``text``, as a word or the start of one
-    ("keypad" in "keypads")."""
+    """Every one of ``words`` is in ``text`` as a whole word or its plural
+    ("keypad" in "keypads", not "mark" in "marketing")."""
     have = title_key(text).split()
-    return bool(words) and all(any(h.startswith(w) for h in have) for w in words)
+    return bool(words) and all(any(_is_word(h, w) for h in have) for w in words)
 
 
 def _hashed(word: str) -> str:
@@ -297,19 +307,20 @@ def forgotten_in(person_id: int, text: str, at: str, *, turn_id: str = "",
 
 
 def _kept_hash(word: str) -> str:
-    """A forgotten word as kept: its length and hash, so a word that starts
-    with it still matches, as in ``holds_words``."""
+    """A forgotten word as kept: its length and hash, so its plural still
+    matches, as in ``holds_words``."""
     return f"{len(word)}:{_hashed(word)}"
 
 
 def _holds_hashed(text: str, kept: list[str]) -> bool:
-    """Every kept word starts a word of ``text`` (``holds_words`` by hash)."""
+    """Every kept word is a word of ``text`` or its plural (``holds_words`` by hash)."""
     have = title_key(text).split()
 
     def found(entry: str) -> bool:
         size, _, digest = entry.partition(":")
         n = int(size) if size.isdigit() else 0
-        return n > 0 and any(len(w) >= n and _hashed(w[:n]) == digest for w in have)
+        return n > 0 and any(w[n:] in _ENDINGS and _hashed(w[:n]) == digest
+                             for w in have if len(w) >= n)
 
     return bool(kept) and all(found(entry) for entry in kept)
 

@@ -96,6 +96,20 @@ def test_an_older_note_past_the_newest_screenful_is_forgotten_too(roster: Simple
     assert _forget(me, about="\u00c9mile")["forgotten"]["notes"] == 1
 
 
+def test_a_short_name_takes_only_whole_words_not_longer_ones(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    topics.save_update(me, title="Marketing plan", kind="project",
+                       known=[{"text": "Market launch in March", "at": BEFORE}])
+    topics.save_update(me, title="Mark", kind="person",
+                       known=[{"text": "Mark's marks: 3 desks", "at": BEFORE}])
+    assert _forget(me, about="Mark")["status"] == "ok"
+    assert [p["title"] for p in topics.list_pages(me)] == ["Marketing plan"]
+    assert _lines(me) == ["Market launch in March"]
+    assert not topics.forgotten_in(me, "the marketing budget", BEFORE)
+    assert topics.forgotten_in(me, "Mark's desk", BEFORE)
+    assert topics.forgotten_in(me, "two Marks", BEFORE)
+
+
 def test_a_team_fact_that_holds_it_is_listed_to_forget_by_its_number(roster: SimpleNamespace) -> None:
     team, _ = facts.record_fact(subject="Storage keypad", statement="Backup keypad code is 4417.", source_quote="q")
     out = _forget(roster.principal, about="keypad 4417")
