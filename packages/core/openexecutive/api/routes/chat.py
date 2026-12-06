@@ -2467,6 +2467,11 @@ async def _run_chat_turn(
                 # first reply, the one every page still shows, stands as it
                 # was, unmarked. It is sent back whole so a page holding the
                 # new one out of sight ends on the first.
+                # The live Session took the new one at the turn's end: it
+                # holds what was saved, so the next turn reads what they saw.
+                history = session.conversation_history
+                if history and history[-1].get("role") == "assistant" and history[-1].get("content") == full_response:
+                    history[-1] = {"role": "assistant", "content": looked_from}
                 full_response = looked_from
                 audit_log(
                     "claim_check",
