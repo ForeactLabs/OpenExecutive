@@ -41,6 +41,9 @@ test("only the chat's own copies of a card take or send a kept yes", async () =>
   assert.match(card, /useState\(\(\) => inChat && hasOk\(id\)\)/);
   assert.match(card, /const sendKept = kept && onApprove !== undefined && /);
   // The chat drops them when it closes.
+  // The next-time box waits for the reply too: its pick would be lost when
+  // the copy under the finished reply sends the kept yes.
+  assert.match(card, /useNextTimeRule\([^;]*, editing \|\| lockApprove\)/);
   const chat = await read("components/Chat.tsx");
   assert.match(chat, /useEffect\(\(\) => dropAllOks, \[\]\)/);
   // Switching to another chat (Chat isn't remounted) drops them too.

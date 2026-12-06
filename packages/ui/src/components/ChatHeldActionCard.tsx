@@ -105,7 +105,9 @@ export default function ChatHeldActionCard({
   const mustWait = lockApprove || (onApprove !== undefined && approveDisabled);
   const shownPayload = instance ? readPayload(instance) : null;
   // The card stays in the chat once done, so nothing to drop.
-  const nextTime = useNextTimeRule(parseOffers(shownPayload?.offers), () => {}, editing);
+  // Not while the reply runs: a yes kept then is sent by the card's copy
+  // under the finished reply, which wouldn't know what was picked here.
+  const nextTime = useNextTimeRule(parseOffers(shownPayload?.offers), () => {}, editing || lockApprove);
 
   useEffect(() => {
     const controller = new AbortController();
