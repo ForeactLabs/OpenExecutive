@@ -244,7 +244,7 @@ _ACT_VERBS = (
 # passive report ("It was moved to Thursday", "the invoice was paid") is an
 # answer, not a claim.
 _ACTS = re.compile(
-    r"(?:^|(?:[.;!:\u2014]|\s-)\s*|\b(?:done|ok(?:ay)?)[,:]?\s+|\band\s+|"
+    r"(?:^|(?:[.,;!:\u2014]|\s-)\s*(?:then\s+)?|\b(?:done|ok(?:ay)?)[,:]?\s+|\band\s+|"
     r"\b(?:i|we)(?:'ve|\s+have|\s+had|'d)?\s+)(?:(?:just|also|already|now)\s+)?" + _ACT_VERBS,
     re.IGNORECASE,
 )

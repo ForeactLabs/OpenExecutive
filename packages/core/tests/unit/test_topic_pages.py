@@ -260,6 +260,9 @@ def test_an_answer_that_reports_an_act_is_still_kept(reply: str) -> None:
     ("Found a slot and booked it", True),
     ("Done, I've booked Pine Hollow for you.", True),
     ("Looked up the price; ordered two.", True),
+    ("Found a 9am flight, booked it", True),
+    ("Compared quotes, then paid Acme $400", True),
+    ("Yes, the March invoice was paid on the 4th.", False),
 ])
 def test_an_act_is_claimed_only_where_the_line_says_it_did_it(text: str, claims: bool) -> None:
     assert topic_pass._claims_an_act(text) is claims
@@ -1588,6 +1591,7 @@ def test_a_done_line_needs_a_step_unless_it_only_reports_a_result() -> None:
     row = _turn("can you sort a car for Friday at 9?", "I've arranged a car for Friday at 9.")
     payload = {"pages": [{"title": "Trip", "kind": "errand", "done": [
         {"text": "Arranged a car for Friday at 9", "turn": 1},
-        {"text": "Looked up cars for Friday at 9", "turn": 1}]}]}
+        {"text": "Looked up cars for Friday at 9", "turn": 1},
+        {"text": "Looked up cars for Friday at 9, booked one", "turn": 1}]}]}
     [page] = topic_pass.accept_update(payload, [row], outside=False)
     assert [x["text"] for x in page["done"]] == ["Looked up cars for Friday at 9"]
