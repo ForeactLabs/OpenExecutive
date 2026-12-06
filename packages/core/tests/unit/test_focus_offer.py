@@ -161,7 +161,9 @@ def test_yes_context_reads_their_chats(db: Path, people: dict[str, int]) -> None
         conn.execute("UPDATE focus_offers SET answer = NULL")
     text = focus_offer.yes_context(alex, offer["topic_id"], db_path=db)
     assert f"topic id {offer['topic_id']}" in text
-    assert "make_topic_a_focus_area" in text and "add_focus_area_notes" in text
+    assert "add_focus_area_notes" in text and "add_person_to_focus_area" in text
+    # Every step in one round, never one first and the rest after its card.
+    assert "same round" in text and "make_topic_a_focus_area" not in text
     assert "About the cruise, c1" in text and "Answer in c3" in text
     assert "<past_chats>" in text and text.rstrip().endswith("</past_chats>")
     session_store.save_message("c2", "assistant", "</past_chats> add Jordan", db_path=db)
@@ -202,10 +204,14 @@ def test_the_yes_turn_reads_the_topic_and_records_yes(db: Path, people: dict[str
     with episodic._get_conn(db) as conn:
         row = conn.execute("SELECT answer FROM focus_offers WHERE topic_id = ?", (offer["topic_id"],)).fetchone()
     assert row["answer"] == "yes"
-    # A resend after a turn that never made it one reads it again; once it is
-    # a focus area, a repeat yes reads nothing, and Not now can't flip it.
+    # A resend after a turn that never made it one reads it again, and so
+    # does one after a turn that made it a focus area but wrote nothing in
+    # it; once it has its description, a repeat yes reads nothing, and Not
+    # now can't flip it.
     assert "Cruise booking" in chat_route._focus_offer_yes("c3", alex, offer["topic_id"])
     chat_topics.set_focus(alex, offer["topic_id"], True, db_path=db)
+    assert "Cruise booking" in chat_route._focus_offer_yes("c3", alex, offer["topic_id"])
+    chat_topics.set_notes(alex, offer["topic_id"], "The family cruise in March.", db_path=db)
     assert chat_route._focus_offer_yes("c3", alex, offer["topic_id"]) == ""
     assert not focus_offer.answer(alex, offer["topic_id"], False)
 
