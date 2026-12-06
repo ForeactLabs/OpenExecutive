@@ -559,9 +559,13 @@ async def run_scheduled(session_id: str, now: datetime, *, db_path: Path | None 
     # follow their own switch, not the review's.
     from openexecutive.memory import history_chat
 
-    notes_due = await history_chat.take_waiting_notes(session_id, now, quiet=_quiet(), db_path=db_path)
-    if notes_due is not None:
-        result["rescheduled"] = _reschedule(session_id, notes_due, db_path=db_path)
+    try:
+        notes_due = await history_chat.take_waiting_notes(session_id, now, quiet=_quiet(), db_path=db_path)
+        if notes_due is not None:
+            result["rescheduled"] = _reschedule(session_id, notes_due, db_path=db_path)
+    except Exception:
+        # The review below still runs; what waits is swept after a day.
+        logger.warning("chat_review: couldn't take or reschedule a chat's waiting notes", exc_info=True)
     try:
         if not enabled():
             return result
