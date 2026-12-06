@@ -142,6 +142,21 @@ def test_a_worked_out_time_must_be_a_whole_one_they_named(
     assert not reckon.named_in("tomorrow", said) and reckon.named_in("day after tomorrow", said)
 
 
+def test_next_weekday_said_on_saturday_is_kept_through_worked_out(
+    principal: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    said = "The report is due next friday please."
+    saturday = datetime(2026, 12, 5, 12, tzinfo=UTC)
+    principal.turn_delegation.speaker_text = said
+    monkeypatch.setattr(fact_tools, "datetime", SimpleNamespace(now=lambda tz=None: saturday))
+    # Which words name a time doesn't depend on the day it is checked.
+    for phrase in ("next friday", "next tuesday", "next monday"):
+        assert reckon.named_in(phrase, f"due {phrase} please"), phrase
+    out = _call(fact_tools.handle_remember_fact, subject="Report", source_quote=said,
+                statement="The report is due Friday 11 December 2026.", worked_out=[{"when": "next friday"}])
+    assert out["status"] == "ok", out
+
+
 def test_a_worked_out_date_lets_its_numbers_through_only_as_that_date(
     principal: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
 ) -> None:

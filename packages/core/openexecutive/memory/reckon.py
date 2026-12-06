@@ -110,8 +110,8 @@ def named_in(phrase: str, text: str) -> bool:
     if not key or key not in whole:
         return False
     anyday = date(2000, 1, 3)
-    named = {m for m, _ in _resolve(whole, anyday)[0]}
-    own = [m for m, _ in _resolve(key, anyday)[0]]
+    named = {m for m, _ in _resolve(whole, anyday, wording=True)[0]}
+    own = [m for m, _ in _resolve(key, anyday, wording=True)[0]]
     return bool(own) and all(m in named for m in own)
 
 
@@ -155,10 +155,12 @@ def _shift(day: date, count: int, unit: str) -> date:
     return day + timedelta(days=count * _UNITS[unit])
 
 
-def _resolve(text: str, today: date) -> tuple[list[tuple[str, date]], bool]:
+def _resolve(text: str, today: date, *, wording: bool = False) -> tuple[list[tuple[str, date]], bool]:
     """Each time named in ``text`` (casefolded), with its date, and whether
     any time named there was left out as one this can't work out (a range,
-    a day counted from, a "next Friday" that may mean either week)."""
+    a day counted from, a "next Friday" that may mean either week).
+    ``wording`` only asks which words name a time, so a "next Friday" is
+    kept whatever day ``today`` is (its date is then not the point)."""
     found: list[tuple[str, date]] = []
     skipped = False
     taken: list[tuple[int, int]] = [(m.start(), m.end()) for m in _PART_SPAN.finditer(text)]
@@ -185,7 +187,7 @@ def _resolve(text: str, today: date) -> tuple[list[tuple[str, date]], bool]:
         ahead = (target - today.weekday()) % 7
         if m.group(1) == "next" and ahead == 0:
             ahead = 7
-        elif m.group(1) == "next" and (today.weekday() + ahead <= 6 or today.weekday() == 6):
+        elif not wording and m.group(1) == "next" and (today.weekday() + ahead <= 6 or today.weekday() == 6):
             # Later this same week: "next Friday" said on a Thursday may mean
             # tomorrow or the week after, so it names no one day. Said on a
             # Sunday, where many count the week from, it is the same.
