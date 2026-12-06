@@ -1230,7 +1230,9 @@ async def _hand_over(person_id: int, given: dict[str, Any], window: str | None) 
     return json.dumps({"stopped": True, "note": HANDED_STOP})
 
 
-ASK_DETAIL = "Do it in your browser, then tap carry on here, or press Done on the bar at the top of the page."
+# The in-chat ask keeps its own Done and Stop buttons, so it says Done;
+# only the card's yes reads "I've signed in, carry on".
+ASK_DETAIL = "Do it in your browser, then press Done here or on the bar at the top of the page."
 
 
 def hand_over_asks(round_work: list[dict[str, Any]], session_id: Any = None) -> list[dict[str, Any]]:
