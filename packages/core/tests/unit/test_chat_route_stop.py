@@ -634,3 +634,41 @@ def test_a_failure_during_a_second_look_keeps_the_first_reply_unedited(
     saved = session_store.load_messages(rows[0]["session_id"])
     assert saved[1]["content"] == sent_after
     assert "edited_from" not in saved[1]
+
+
+def test_stop_during_the_reword_compare_keeps_the_first_reply_as_a_finished_turn(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stop pressed while the finished second look is compared: the first
+    reply stands, and the turn is saved as finished, not stopped."""
+    from openexecutive.orchestrator import executive as exec_mod
+
+    class _Rewords:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def stream_chat(self, **_kwargs: Any) -> Any:
+            yield "Delivery is on the 14th."
+            yield {"type": "second_look", "claim": "on the 14th"}
+            yield {"type": "rewrite"}
+            yield "Delivery is set for the 14th."
+
+    async def _slow(_first: str, _second: str, _claim: str = "") -> bool:
+        chat_route._request_stop(CLIENT_ID, "local")
+        await asyncio.sleep(30)
+        return True
+
+    monkeypatch.setattr(exec_mod, "Executive", _Rewords)
+    monkeypatch.setattr(chat_route.claim_check, "rewrite_matters", _slow)
+
+    resp = _client().post("/chat", json={"message": "when?", "client_turn_id": CLIENT_ID})
+    assert "stopped" not in [e.get("type") for e in _events(resp.text)]
+
+    rows = _all_sessions(temp_db)
+    saved = session_store.load_messages(rows[0]["session_id"])
+    assert len(saved) == 2
+    assert saved[1]["content"] == "Delivery is on the 14th."
+    assert not saved[1].get("stopped")
+    assert "edited_from" not in saved[1]
