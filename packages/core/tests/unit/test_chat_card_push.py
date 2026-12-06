@@ -409,3 +409,21 @@ def test_a_card_opens_with_the_line_a_writer_gives_and_keeps_its_buttons(owner: 
     assert shown == f"Harbor & Pine\nQuick one: {text.splitlines()[0].lower()}.\n\n{text}"
     # The buttons are the card's own, versioned by the card's words alone.
     assert options == channel_cards.card_options(card, text)
+
+
+def test_a_card_near_the_limit_goes_without_its_line() -> None:
+    from openexecutive.integrations.discord_bot import _MAX_CARD_TEXT
+    from openexecutive.scheduler import notices
+
+    assert channel_cards.MESSAGE_MAX <= _MAX_CARD_TEXT
+
+    async def writer(person: Any, note: notices.Notice) -> str:
+        return "A reply is ready for you to look at, and it's a long one, " * 2
+
+    text = "Reply ready to send\n" + "x" * (channel_cards.CARD_MAX - 30)
+    notices.plug(writer=writer)
+    try:
+        shown = asyncio.run(channel_cards._opened(None, channel_cards.card_notice(1, text), text))
+    finally:
+        notices.unplug()
+    assert shown == text

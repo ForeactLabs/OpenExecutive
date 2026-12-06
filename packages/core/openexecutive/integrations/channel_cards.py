@@ -1133,9 +1133,10 @@ async def push_waiting(now: datetime | None = None, *, db_path: Path | None = No
     return sent
 
 
-# The longest message a card may go as (Discord's cap, with room): a card
-# whose opening line would push it past this goes without the line.
-MESSAGE_MAX = 1990
+# The longest message a card may go as: the smallest a chat app sends a
+# card whole (Discord cuts a card at 1900, discord_bot._MAX_CARD_TEXT). A
+# card whose opening line would push it past this goes without the line.
+MESSAGE_MAX = 1900
 
 
 def card_notice(decision_id: int, text: str) -> Any:
