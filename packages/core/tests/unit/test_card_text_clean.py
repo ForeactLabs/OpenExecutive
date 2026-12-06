@@ -24,6 +24,11 @@ def test_a_title_has_no_link_and_doesnt_open_on_its_readers_name(rufus: None) ->
     # Someone else's name is part of what it says.
     assert store.card_title("Dana, from Northpeak, wrote back", reader_id=1) == "Dana, from Northpeak, wrote back"
     assert store.card_title("Lease signed", reader_id=None) == "Lease signed"
+    # The reader first in a list of names stays: they are part of it.
+    assert store.card_title("Rufus, Alex and Sam: standup moved to 10", reader_id=1) == (
+        "Rufus, Alex and Sam: standup moved to 10"
+    )
+    assert store.card_title("Rufus, Alex, Sam: lunch at noon", reader_id=1) == "Rufus, Alex, Sam: lunch at noon"
 
 
 def test_the_text_doesnt_repeat_the_title() -> None:

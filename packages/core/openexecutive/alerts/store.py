@@ -261,9 +261,13 @@ def card_title(headline: str, *, reader_id: int | None = None) -> str:
     name = _first_name(reader_id)
     if name and title.lstrip().lower().startswith(name.lower() + ","):
         rest = title.lstrip()[len(name) + 1:].strip()
-        if rest:
+        # "Rufus, Alex and Sam: …" lists the reader first: keep it whole.
+        if rest and not _LIST_AFTER.match(rest):
             title = rest[:1].upper() + rest[1:]
     return title
+
+
+_LIST_AFTER = re.compile(r"[A-Z][\w'.-]*(?:\s*,|\s+(?:and|or|&)\s)")
 
 
 def body_after_title(body: str, headline: str) -> str:
