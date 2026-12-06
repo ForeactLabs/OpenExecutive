@@ -388,7 +388,8 @@ async def _call_model(model: str, turn: str, count: int = 1) -> dict[str, Any]:
     from openexecutive.memory.history_notes import _MAX_TOKENS, record
 
     return await record(model, turn, system=CHAT_PROMPT, actor="history_chat", tool=_record_tool(count),
-                        max_tokens=_MAX_TOKENS * min(max(1, count), 8))
+                        # Room for every message's notes: a reply cut short loses the whole part.
+                        max_tokens=_MAX_TOKENS * min(max(1, count), MAX_PER_PASS))
 
 
 @dataclass(frozen=True)

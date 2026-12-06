@@ -363,6 +363,18 @@ def for_the_team(message: str) -> bool:
     return bool(_FOR_TEAM.search(message)) and not _NOT_FOR_TEAM.search(message)
 
 
+def _said_for_the_team(message: str, quote: str) -> bool:
+    """Whether the sentence ``quote`` comes from says it is for everyone,
+    and nothing in the message says it is private: one rule for the team
+    doesn't take the rest of the message with it."""
+    if _NOT_FOR_TEAM.search(message):
+        return False
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", message):
+        if quote and quote in _norm(sentence) and for_the_team(sentence):
+            return True
+    return False
+
+
 def for_company(
     page: dict[str, Any], person: Any, *, mail: bool, outside: bool
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
@@ -469,7 +481,7 @@ def accept_update(
             said = bool(quote) and _carries(text, quote)
             known.append({"text": text, "source": SAID if said else (FROM_STEP if outside else WORKED_OUT),
                           "at": str(row["created_at"] or ""), "from_outside": outside and not said,
-                          "for_team": said and for_the_team(str(row["message"] or ""))})
+                          "for_team": said and _said_for_the_team(str(row["message"] or ""), quote)})
         done: list[dict[str, Any]] = []
         for line in _lines(page, "done")[:MAX_DONE_PER_PAGE]:
             row = _row_for(line, turns)

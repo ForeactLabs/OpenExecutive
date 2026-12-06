@@ -1377,6 +1377,30 @@ def test_a_rule_for_everyone_with_nothing_to_drop_leaves_the_owner_no_page(
     assert len(topics.list_pages(topics.COMPANY)) == 1
 
 
+def test_a_rule_for_everyone_doesnt_take_the_rest_of_the_message_with_it(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
+    owner = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team", is_principal=True)
+    said = "Company rule for everyone: expenses over $500 need a receipt. Also, Dana's raise to $140k starts in March."
+    _run_pass(monkeypatch, owner, [_turn(said, "Got it.")], {"pages": [
+        {"title": "Our company", "kind": "company", "known": [
+            {"text": "Expenses over $500 need a receipt", "turn": 1, "quote": "expenses over $500 need a receipt"},
+            {"text": "Dana's raise to $140k starts in March", "turn": 1,
+             "quote": "Dana's raise to $140k starts in March"}]}]})
+    [company] = topics.list_pages(topics.COMPANY)
+    assert [x["text"] for x in company["known"]] == ["Expenses over $500 need a receipt"]
+    [mine] = topics.list_pages(roster.principal)
+    assert [x["text"] for x in mine["known"]] == ["Dana's raise to $140k starts in March"]
+
+
+def test_a_private_forget_doesnt_hold_back_a_later_rule_for_everyone(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", known=[{"text": "Acme side deal: 5% off", "at": AT}])
+    assert topics.forget_words(1, ["acme", "side", "deal"], company=True, found_elsewhere=True) == ["Acme side deal: 5% off"]
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                       known=[{"text": "Acme side deal approvals need two signatures",
+                               "at": "2026-01-01T10:00:00+00:00"}])
+    assert len(topics.list_pages(topics.COMPANY)[0]["known"]) == 1
+
+
 def test_a_rule_for_everyone_said_in_private_stays_private() -> None:
     assert topic_pass.for_the_team("Company rule for everyone: invoices over $1,000 need two signatures.")
     assert not topic_pass.for_the_team("Company rule for everyone, but keep it private for now: invoices need two.")
