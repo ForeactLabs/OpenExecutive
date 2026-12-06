@@ -1485,6 +1485,11 @@ def test_a_rule_for_everyone_said_in_private_stays_private() -> None:
     assert not topic_pass.for_the_team("Company rule for everyone, but this is confidential for now.")
     assert not topic_pass.for_the_team("Between us, the office policy is changing.")
     assert topic_pass.for_the_team("Company rule for everyone: don't share client passwords over Slack.")
+    # "The team" as an object says nothing about who it's for.
+    hiring = "I'm hiring Sam Ortiz for the team; his salary will be $140k."
+    assert not topic_pass._said_for_the_team(hiring, topic_pass._norm("his salary will be $140k"))
+    assert not topic_pass.for_the_team("I bought lunch for everyone, it was $200.")
+    assert topic_pass.for_the_team("Expenses over $500 need a receipt, for the whole team.")
     assert topic_pass.for_the_team("Our policy is: do not mention pricing to prospects.")
     assert not topic_pass.for_the_team("Company rule for everyone soon, but don't share this yet.")
     assert not topic_pass.for_the_team("The office policy is changing; don't tell the team.")

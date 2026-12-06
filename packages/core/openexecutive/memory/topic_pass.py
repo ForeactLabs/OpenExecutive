@@ -363,7 +363,10 @@ def _names_page(title: str, said: set[str]) -> bool:
 # what they say when they don't: only the first, without the second, puts a
 # line where every teammate reads it.
 _FOR_TEAM = re.compile(
-    r"\b(?:for (?:the )?(?:whole )?(?:everyone|everybody|team|company|staff|office)"
+    # "For the team" marks who it is for only where it closes a clause
+    # ("Rule for the whole team: ...", "... from now on, for everyone."),
+    # not as an object ("hiring Sam for the team", "lunch for everyone").
+    r"\b(?:for (?:the )?(?:whole )?(?:everyone|everybody|team|company|staff|office)(?=\s*(?::|\.|!|$))"
     r"|(?:everyone|everybody) (?:on the team|here|in the company|should|must|needs? to|has to)"
     r"|(?:company|team|office)[- ](?:wide|rule|rules|policy|policies)"
     r"|all (?:staff|employees|teammates|of us)"
@@ -400,7 +403,7 @@ def _said_for_the_team(message: str, quote: str) -> bool:
     doesn't take the rest of the message with it."""
     if _NOT_FOR_TEAM.search(message):
         return False
-    for sentence in re.split(r"(?<=[.!?])\s+|\n+", message):
+    for sentence in re.split(r"(?<=[.!?;])\s+|\n+", message):
         if quote and quote in _norm(sentence) and for_the_team(sentence):
             return True
     return False
