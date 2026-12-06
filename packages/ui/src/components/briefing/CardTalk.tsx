@@ -496,7 +496,8 @@ export default function CardTalk({
         {where === "card" && onSkip && options.some((o) => o.action === "approve") && (
           <button
             type="button"
-            disabled={disabled || sending !== null || working}
+            // As the side Skip it replaces: never stuck behind a running answer.
+            disabled={disabled}
             onClick={onSkip.onSelect}
             className={buttonClass(
               "ghost",
