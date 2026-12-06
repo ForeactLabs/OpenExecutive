@@ -111,6 +111,7 @@ def recent_chats_block(session: Any, now: datetime | None = None) -> str:
     try:
         from openexecutive.delegation.ghostwriter import one_line
         from openexecutive.memory import replay as chat_replay
+        from openexecutive.memory import topics
         from openexecutive.memory.session_store import recent_own_chats, session_mail_private
         from openexecutive.memory.workspace_settings import get_user_timezone
         from openexecutive.utils.prompt_blocks import no_tags, plain
@@ -146,6 +147,10 @@ def recent_chats_block(session: Any, now: datetime | None = None) -> str:
             except ValueError:
                 at = row["updated_at"][:16]
             title = one_line(plain(row["title"]), 80)
+            # Named from its first message: a title holding what they asked
+            # to forget isn't shown (titled before the forget, as a rule).
+            if topics.forgotten_in(int(person.id), title, ""):
+                title = "an earlier chat"
             lines.append(no_tags(f"- {at}: {title}"))
         if unnamed:
             lines.append(f"- and {unnamed} more that read their mail (title not shown here)")
