@@ -212,6 +212,12 @@ RUN W=/app/openexecutive/workflows/python_job_worker.mjs \
     && rm -rf /tmp/deno-smoke
 
 ENV PYTHONUNBUFFERED=1
+# glibc gives each thread that allocates its own malloc arena (up to 8 per
+# CPU). The API runs work on many threads (to_thread, SQLite, the embedder),
+# and freed memory in an arena is only reused by that arena, so the process
+# keeps growing after busy turns and rarely shrinks. Two shared arenas keep a
+# long-running instance's memory close to what it actually uses.
+ENV MALLOC_ARENA_MAX=2
 ENV VECTOR_STORE_PATH=/data/chroma_db
 ENV COMPANY_PROFILE_PATH=/data/company/profile.yaml
 # Both embedding models were baked into the image above (sentence-transformers
