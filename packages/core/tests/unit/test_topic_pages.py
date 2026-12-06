@@ -242,6 +242,29 @@ def test_a_kept_answer_goes_on_the_page_the_pass_changed_and_not_twice() -> None
         "Answered \u201cwhat's the population of Reykjavik?\u201d: About 140,000."]
 
 
+@pytest.mark.parametrize("reply", [
+    "It was moved to Thursday at 3pm.",
+    "The fee changed to $30 last month.",
+    "It has been scheduled for Monday at 10.",
+    "Yes, the March invoice was paid on the 4th.",
+])
+def test_an_answer_that_reports_an_act_is_still_kept(reply: str) -> None:
+    [page] = topic_pass.keep_answers([], [_turn("When is the board meeting?", reply)], title="Chat", outside=False)
+    assert [x["text"] for x in page["done"]] == [f"Answered \u201cWhen is the board meeting?\u201d: {reply}"]
+
+
+@pytest.mark.parametrize("text,claims", [
+    ("Found that the invoice was paid in March", False),
+    ("It was moved to Thursday", False),
+    ("Sent Pat the lease", True),
+    ("Found a slot and booked it", True),
+    ("Done, I've booked Pine Hollow for you.", True),
+    ("Looked up the price; ordered two.", True),
+])
+def test_an_act_is_claimed_only_where_the_line_says_it_did_it(text: str, claims: bool) -> None:
+    assert topic_pass._claims_an_act(text) is claims
+
+
 @pytest.mark.parametrize("message,reply", [
     ("Which Friday do you mean?", "This one?"),
     ("can you check the lease?", "Sorry, I couldn't open it."),

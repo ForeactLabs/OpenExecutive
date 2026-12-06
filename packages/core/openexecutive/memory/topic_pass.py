@@ -232,11 +232,20 @@ def _did_something(row: sqlite3.Row) -> bool:
 # A done line that says something was done out in the world: it needs a
 # step that did it. Anything else ("Found", "Worked out", "Suggested") is
 # what the reply itself gave.
-_ACTS = re.compile(
-    r"\b(?:sent|emailed|mailed|texted|messaged|called|phoned|booked|reserved|ordered|bought|paid|"
+_ACT_VERBS = (
+    r"(?:sent|emailed|mailed|texted|messaged|called|phoned|booked|reserved|ordered|bought|paid|"
     r"scheduled|rescheduled|cancel(?:l)?ed|invited|shared|posted|published|submitted|signed|"
     r"saved|created|made|added|set up|updated|changed|moved|deleted|removed|forwarded|replied|"
-    r"accepted|declined|filed|uploaded|drafted|wrote to|told|answered|checked(?:\s+[\w']+)?\s+(?:in|into|out))\b",
+    r"accepted|declined|filed|uploaded|drafted|wrote to|told|answered|checked(?:\s+[\w']+)?\s+(?:in|into|out))\b"
+)
+# The verb claims the act only where the line says it did it: opening a
+# sentence ("Sent Pat the lease", "Done, booked it"), after "I" or "we"
+# ("I've moved it"), or after "and" ("Found a slot and booked it"). A
+# passive report ("It was moved to Thursday", "the invoice was paid") is an
+# answer, not a claim.
+_ACTS = re.compile(
+    r"(?:^|(?:[.;!:\u2014]|\s-)\s*|\b(?:done|ok(?:ay)?)[,:]?\s+|\band\s+|"
+    r"\b(?:i|we)(?:'ve|\s+have|\s+had|'d)?\s+)(?:(?:just|also|already|now)\s+)?" + _ACT_VERBS,
     re.IGNORECASE,
 )
 
