@@ -222,6 +222,11 @@ def calculate(expr: str) -> tuple[float, list[float]] | None:
     with + - * / (× and ÷ too) and brackets; None otherwise."""
     if not expr or len(expr) > 200 or not _EXPR.match(expr):
         return None
+    # A comma only as a thousands mark ("2,400"): "25,5" may be a decimal
+    # comma, which this would read as 255.
+    for number in re.findall(r"[\d.,]*,[\d.,]*", expr):
+        if not re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", number):
+            return None
     text = expr.replace("×", "*").replace("x", "*").replace("÷", "/").replace(",", "")
     try:
         tree = ast.parse(text, mode="eval")

@@ -71,7 +71,7 @@ def test_a_sum_is_done_in_code(expr: str, value: float) -> None:
     assert done is not None and done[0] == value
 
 
-@pytest.mark.parametrize("expr", ["__import__('os')", "2 ** 64", "1 / 0", "abs(-2)", ""])
+@pytest.mark.parametrize("expr", ["__import__('os')", "2 ** 64", "1 / 0", "abs(-2)", "", "25,5 * 2", "1,23 + 4"])
 def test_anything_but_a_plain_sum_is_refused(expr: str) -> None:
     assert reckon.calculate(expr) is None
 
