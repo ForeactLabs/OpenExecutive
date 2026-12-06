@@ -1989,10 +1989,11 @@ async def _run_teammate_followup(
                 )
                 if not delivery.ok:
                     raise RuntimeError(delivery.detail)
-                if action.channel != "chat":
+                if action.channel != "chat" and not held_ids:
                     # Asked for in a chat app: their phone hears of it too,
                     # as it does for one asked for in the app's chat
-                    # (``on_posted_in_chat``).
+                    # (``on_posted_in_chat``). Not while it is held for
+                    # their quiet hours: it goes when they end.
                     from openexecutive.scheduler import notices
 
                     notices.to_devices_soon(

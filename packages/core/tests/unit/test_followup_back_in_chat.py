@@ -543,20 +543,29 @@ def test_a_slow_listener_never_holds_the_post(
 # --------------------------------------------------------------------------- #
 
 
-def _fire_to_self(action_id: int, text: str) -> list[Any]:
+def _fire_to_self(action_id: int, text: str, *, held: bool = False) -> list[Any]:
     """Run ``action_id`` with the Executive saying ``text``; what reached
     ``notices.to_devices_soon``."""
     from openexecutive.scheduler import notices
 
     [action] = [a for a in episodic.claim_due_actions(datetime.now(UTC) + timedelta(hours=2)) if a.id == action_id]
+    from openexecutive.people import held_messages
+
     told: list[Any] = []
     ok = SimpleNamespace(ok=True, detail="", channel="email")
+
+    async def send(*args: Any, **kwargs: Any) -> SimpleNamespace:
+        if held:
+            # The DM handler kept it for their quiet hours.
+            held_messages._tracked.get().append(7)
+        return ok
+
     with patch("openexecutive.orchestrator.executive.Executive.chat", new=AsyncMock(return_value=text)), patch(
         "openexecutive.onboarding.profile_builder.load_or_create_profile",
         return_value=MagicMock(is_empty=lambda: True),
     ), patch("openexecutive.knowledge.retriever.retrieve", return_value=""), patch.object(
         runner, "_setter_decision", new_callable=AsyncMock, return_value=("", None),
-    ), patch.object(runner, "_send_on_plan", new=AsyncMock(return_value=ok)), patch.object(
+    ), patch.object(runner, "_send_on_plan", new=send), patch.object(
         notices, "to_devices_soon", new=lambda person, note: told.append((person.id, note)),
     ):
         asyncio.run(runner._execute_action(action, gateway=None))
@@ -602,3 +611,14 @@ def test_a_chat_that_is_gone_reaches_their_phone_and_goes_as_written(db: Path, r
     assert took == ["Your reminder: call Sam\n\nYou set it on Dec 4."]
     deliver.assert_called_once()
     assert deliver.call_args.args[1] == "Your reminder: call Sam\n\nYou set it on Dec 4."
+
+
+def test_a_follow_up_held_for_their_quiet_hours_doesnt_reach_their_phone_now(
+    db: Path, roster: SimpleNamespace,
+) -> None:
+    people_store.upsert_person(
+        full_name="Emerson Cole", email="emerson@co.example", telegram_chat_id="555", person_id=roster.emerson.id,
+    )
+    people_registry.invalidate()
+    action_id = _hourly(roster.emerson.id, channel="telegram", ref="555")
+    assert _fire_to_self(action_id, "Pat wrote back about pickup.", held=True) == []
