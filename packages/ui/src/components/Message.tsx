@@ -106,7 +106,7 @@ interface MessageProps {
   // streaming: the cards stay put from before its first words).
   cardsShownBelow?: boolean;
   // The Executive is taking a second look at this reply (`second_look`):
-  // it stays as it is, with a line saying it may change.
+  // it stays as it is, with the usual working dots under it and no label.
   secondLook?: boolean;
   // What this reply said before the second look wrote it again: the new
   // reply shows clean, a fact it got wrong crossed out next to the right one,
@@ -426,12 +426,6 @@ export default function Message({
           {executiveName}
         </div>
         {steps && onOpenSteps && !isStreaming && <StepsChip timeline={steps} onOpen={onOpenSteps} />}
-        {secondLook && (
-          <div className="mb-2 inline-flex items-center gap-2 rounded-lg bg-amber-500/10 px-2.5 py-1 text-xs text-amber-700 dark:text-amber-300" aria-live="polite">
-            <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
-            Taking a second look…
-          </div>
-        )}
         <div className="prose prose-invert prose-sm max-w-none
           prose-code:px-1.5 prose-code:py-0.5 prose-code:rounded prose-code:text-xs prose-code:bg-surface-overlay prose-code:before:content-none prose-code:after:content-none
           prose-pre:bg-surface-overlay prose-pre:text-fg prose-pre:border
@@ -477,6 +471,19 @@ export default function Message({
             <span className="inline-block w-0.5 h-4 bg-accent cursor-blink ml-0.5 align-text-bottom rounded-full" />
           )}
         </div>
+
+        {secondLook && (
+          <div className="mt-2 flex gap-1" role="status" aria-label="Still working">
+            {[0, 1, 2].map((i) => (
+              <span
+                key={i}
+                aria-hidden
+                className="h-1.5 w-1.5 rounded-full bg-fg-muted/60 animate-pulse motion-reduce:animate-none"
+                style={{ animationDelay: `${i * 200}ms` }}
+              />
+            ))}
+          </div>
+        )}
 
         {status && <div className="mt-3">{status}</div>}
 
