@@ -268,6 +268,20 @@ def _forgotten(conn: sqlite3.Connection, person_id: int, now: datetime) -> list[
         f"SELECT words, at FROM {FORGOTTEN} WHERE person_id = ? AND at >= ?", (person_id, since))]  # noqa: S608
 
 
+def forgotten_in(person_id: int, text: str, at: str, *, db_path: Path | None = None) -> bool:
+    """``text``, said at ``at``, holds what ``person_id`` asked to forget
+    since (``forget_words``), as a look-back would hold it back."""
+    try:
+        conn = _connect(db_path)
+        try:
+            return _held_back_by_forget(_forgotten(conn, person_id, _now()), text, at)
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 - a broken store hides nothing
+        logger.warning("topics.forgotten_in failed", exc_info=True)
+        return False
+
+
 def _kept_hash(word: str) -> str:
     """A forgotten word as kept: its length and hash, so a word that starts
     with it still matches, as in ``holds_words``."""

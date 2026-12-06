@@ -176,6 +176,17 @@ def test_a_past_chat_hit_on_the_ask_brings_the_answer_after_it(roster: SimpleNam
     assert "they said: Give me three" in shown and "you answered: 1. Hearthside Roast" in shown
 
 
+def test_past_chat_search_leaves_out_what_they_asked_to_forget(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    hits = [{"said_at": BEFORE, "excerpt": "What is the storage keypad code?", "answer": "The backup code is 4417."},
+            {"said_at": BEFORE, "excerpt": "The keypad code 4417 works", "answer": ""},
+            {"said_at": AFTER, "excerpt": "New keypad code 4417 again", "answer": ""}]
+    assert _forget(me, about="4417")["status"] == "ok"
+    kept = chat_search_tools._without_forgotten(me, hits)
+    assert [h["excerpt"] for h in kept] == ["What is the storage keypad code?", "New keypad code 4417 again"]
+    assert "answer" not in kept[0]
+
+
 def test_the_look_back_is_told_to_keep_what_was_found_and_drop_what_was_forgotten() -> None:
     prompt = topic_pass._SYSTEM
     assert "even for a" in prompt and "quick question" in prompt

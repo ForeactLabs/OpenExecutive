@@ -161,6 +161,22 @@ def recent_chats_block(session: Any, now: datetime | None = None) -> str:
         return ""
 
 
+def _without_forgotten(person_id: int, hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The hits less what the person asked to forget since it was said: a
+    hit that holds it goes, and an answer that holds it is left off."""
+    from openexecutive.memory import topics
+
+    kept: list[dict[str, Any]] = []
+    for hit in hits:
+        at = str(hit.get("said_at") or "")
+        if topics.forgotten_in(person_id, str(hit.get("excerpt") or ""), at):
+            continue
+        if hit.get("answer") and topics.forgotten_in(person_id, str(hit["answer"]), at):
+            hit = {k: v for k, v in hit.items() if k != "answer"}
+        kept.append(hit)
+    return kept
+
+
 def render_hits(hits: list[dict[str, Any]]) -> str:
     """The hits as one ``<past_chats>`` block, one line each."""
     from openexecutive.delegation.ghostwriter import one_line
@@ -193,6 +209,7 @@ async def handle_search_past_chats(tool_input: dict[str, Any]) -> str:
     if not query:
         return _error("Pass a few words to look for.")
     hits = search_past_messages(person.id, query, exclude_session_id=getattr(session, "session_id", None))
+    hits = await asyncio.to_thread(_without_forgotten, int(person.id), hits)
     if not hits:
         return json.dumps({"hits": 0, "result": "No earlier chat matches. Look it up in the source."})
     if any(hit["mail_private"] for hit in hits) and not _keep_private(session, person):
