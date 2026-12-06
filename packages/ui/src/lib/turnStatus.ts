@@ -8,9 +8,10 @@
 // Text that stops coming in for this long is treated as the Executive working
 // on something, not a pause between tokens.
 export const STALL_MS = 4000;
-// The elapsed-time counter appears only once a turn has taken this long: the
-// line is just what it is doing, and the time only matters on a long turn.
-export const SHOW_ELAPSED_AFTER_MS = 60_000;
+// The elapsed-time counter appears once a turn has taken this long, so a
+// quick reply isn't cluttered with "· 1s" and a longer one plainly shows it
+// is still going.
+export const SHOW_ELAPSED_AFTER_MS = 5000;
 // Before the first event the line says it is reading the message, then, past
 // this, that it is thinking it through.
 export const LABEL_WAIT_AFTER_MS = 4000;
@@ -66,7 +67,7 @@ export interface TurnStatus {
   show: boolean;
   // What it is doing right now, in plain words.
   label: string | null;
-  // e.g. "1m 12s". null until the turn has run SHOW_ELAPSED_AFTER_MS.
+  // e.g. "42s". null until the turn has run SHOW_ELAPSED_AFTER_MS.
   elapsed: string | null;
 }
 

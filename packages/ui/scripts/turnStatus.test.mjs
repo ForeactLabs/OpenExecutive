@@ -92,7 +92,7 @@ test("elapsed time appears only once the turn has run a while", () => {
     turnStatus({ ...base, msSinceTurnStart: SHOW_ELAPSED_AFTER_MS - 1 }).elapsed,
     null,
   );
-  assert.equal(turnStatus({ ...base, msSinceTurnStart: 42_300 }).elapsed, null);
+  assert.equal(turnStatus({ ...base, msSinceTurnStart: 42_300 }).elapsed, "42s");
   assert.equal(turnStatus({ ...base, msSinceTurnStart: 72_300 }).elapsed, "1m 12s");
 });
 

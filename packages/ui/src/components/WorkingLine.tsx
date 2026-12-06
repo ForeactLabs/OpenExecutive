@@ -4,8 +4,9 @@ import type { ReactNode } from "react";
 import { CouncilMark } from "./BrandMark";
 
 // The one "still working" line every kind of turn shows: the small working
-// mark and what it is doing right now, in plain grey words, with the time
-// only once a turn has run a while. A turn with steps to show makes the line
+// mark and what it is doing right now, in plain grey words, with moving dots
+// after them and the time once a turn has run a few seconds, so it plainly
+// reads as work going on. A turn with steps to show makes the line
 // itself the thing to tap ("›"). No pill, no box: the answer is what stands
 // out, not the line under it.
 export default function WorkingLine({
@@ -35,6 +36,11 @@ export default function WorkingLine({
       {icon}
       <span className="min-w-0 truncate" aria-live="polite">
         {label}
+      </span>
+      <span className="working-dots -ml-2 flex-shrink-0" aria-hidden="true">
+        <span>.</span>
+        <span>.</span>
+        <span>.</span>
       </span>
       {elapsed && <span className="flex-shrink-0 text-fg-subtle tabular-nums">· {elapsed}</span>}
       {onOpen && (
