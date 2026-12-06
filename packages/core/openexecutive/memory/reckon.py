@@ -51,6 +51,11 @@ _SPAN = re.compile(
 # "2.5 weeks from today": a part count names no day this can work out, and
 # its "today" isn't the time they named.
 _PART_SPAN = re.compile(rf"\d+[.,]\d+\s+{_UNIT}\s+(?:from\s+(?:today|now|tomorrow)|out|ago)")
+# A count that is part of a fraction or a range names no one day: "half a
+# week from now", "two to three weeks from now", "in a week or two", "one
+# or two days from now".
+_RANGE_BEFORE = re.compile(rf"(?:\bhalf(?:\s+of)?|\b{_COUNT}\s*(?:to|or|-|\u2013))\s*$")
+_RANGE_AFTER = re.compile(rf"^\s*(?:or|to|-|\u2013)\s*(?:{_COUNT}|so|more|less)\b")
 _NEXT_DAY = re.compile(r"\b(next|this|coming)\s+(" + "|".join(_WEEKDAYS) + r")\b")
 _DAY = re.compile(r"\b(day after tomorrow|tomorrow|today|tonight|yesterday)\b")
 
@@ -133,6 +138,8 @@ def _resolve(text: str, today: date) -> list[tuple[str, date]]:
         taken.append((m.start(), m.end()))
         if not m.group(1) and _NUMBERISH.search(text[: m.start()]):
             continue  # "a hundred and one days from now": a count this can't read
+        if (not m.group(1) and _RANGE_BEFORE.search(text[: m.start()])) or _RANGE_AFTER.search(text[m.end():]):
+            continue  # "two to three weeks from now", "in a week or two": no one day
         if m.group(1):
             count, unit, tail = m.group(2), m.group(3), ""
         else:

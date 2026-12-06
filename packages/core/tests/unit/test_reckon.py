@@ -48,6 +48,8 @@ def test_a_time_they_named_works_out_to_its_date(said: str, day: date) -> None:
 @pytest.mark.parametrize("said", ["it took 3 weeks", "soon", "the 3rd", "today or tomorrow", "a hundred and one days from now",
                                   "next week", "next month", "Friday next week", "the 15th of next month",
                                   "by the end of next month", "in a few days", "a couple of weeks from now", "in a couple days", "the deposit is due 5 days later",
+                                  "half a week from now", "two to three weeks from now", "one or two days from now",
+                                  "in a week or two", "in 2-3 weeks", "2 or 3 days from now", "in a week or so",
                                   "2.5 weeks from today", "1,5 weeks from now"])
 def test_a_length_or_a_vague_time_works_out_to_nothing(said: str) -> None:
     assert reckon.resolve_when(said, SUNDAY) is None
