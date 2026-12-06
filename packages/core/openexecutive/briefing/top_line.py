@@ -15,6 +15,8 @@ _HEADING = re.compile(r"^\s*(#+\s.*|\*\*[^*\n]{1,60}\*\*\s*:?\s*[—-]?\s*)$")
 _SKIPPED_PARTS = frozenset({
     "getting started", "done for you", "handled overnight", "today", "what changed",
     "new since yesterday", "from your notes", "what i found", "sleep on this",
+    # Messages held for the brief (people.held_messages): someone else's words.
+    "while you were away",
 })
 _LIST_MARK = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
 _LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")

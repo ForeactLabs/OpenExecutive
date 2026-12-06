@@ -36,6 +36,12 @@ def test_what_already_happened_is_not_a_move() -> None:
         "Approve the refund"
     )
     assert top_line("**Today** — Approved the Acme renewal") is None
+    # Messages held for the brief are someone else's words, never its move.
+    held = (
+        "**Done for you** — Sent Dana the invoice\n**New since yesterday** — Lee replied\n\n"
+        "**While you were away**\n\n- Mon 9:15 pm: Sam: can we move Friday?"
+    )
+    assert top_line(held) is None
 
 
 def test_a_quiet_brief_has_no_first_move() -> None:
