@@ -944,20 +944,52 @@ def _handover_card(person_id: int, need: str, task: str, site: str, handover_id:
     return card_id
 
 
+_CARRY_ON = " with: "
+_ALSO = "; also: "
+
+
+def _tasks_in(action: str) -> list[str]:
+    """What a hand-over card says it'll carry on with, one entry per task
+    (a card that took in earlier asks lists theirs after "; also: ")."""
+    _, sep, rest = action.partition(_CARRY_ON)
+    if not sep:
+        return []
+    return [t.strip() for t in rest.replace(_ALSO, "; ").split("; ") if t.strip()]
+
+
 def _fold_older_asks(card_id: int, person_id: int, site_tag: str) -> None:
     """One card per site: an earlier open ask of the same person for the
     same site folds into the new card (its count goes up), so the newest
-    ask is the one on Home. Never raises."""
+    ask is the one on Home. What each earlier ask was in the middle of
+    moves onto the new card, so Done carries all of it on. Never raises."""
     from openexecutive.alerts import store
     from openexecutive.browser import handover as browser_handover
 
     try:
         with store._get_conn() as conn:
             rows = conn.execute(
-                "SELECT id FROM alerts WHERE source = ? AND routed_to_person_id = ? AND status = 'unread' "
-                "AND id != ? AND topic_tags LIKE ?",
+                "SELECT id, suggested_action FROM alerts WHERE source = ? AND routed_to_person_id = ? "
+                "AND status = 'unread' AND id != ? AND topic_tags LIKE ? ORDER BY id",
                 (browser_handover.SOURCE, person_id, card_id, f'%"{site_tag}"%'),
             ).fetchall()
+            if rows:
+                kept = conn.execute(
+                    "SELECT body, suggested_action FROM alerts WHERE id = ?", (card_id,)
+                ).fetchone()
+                body, action = (kept[0] or "", kept[1] or "") if kept else ("", "")
+                tasks = _tasks_in(action)
+                more = [t for row in rows for t in _tasks_in(row[1] or "") if t not in tasks]
+                more = list(dict.fromkeys(more))
+                if kept and more:
+                    also = "; ".join(more)
+                    conn.execute(
+                        "UPDATE alerts SET body = ?, suggested_action = ? WHERE id = ?",
+                        (
+                            f"{body} Also: {also}.",
+                            f"{action}{_ALSO}{also}" if tasks else f"{action} Also carry on{_CARRY_ON}{also}",
+                            card_id,
+                        ),
+                    )
         for row in rows:
             store.mark_superseded(int(row[0]), card_id)
     except Exception:

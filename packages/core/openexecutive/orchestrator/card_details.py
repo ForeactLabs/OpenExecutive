@@ -298,7 +298,8 @@ def no_card(*tools: str) -> None:
 _WHAT_FOR = "What for"
 # A follow-up's way of reaching someone, as its line says it.
 _FOLLOWUP_VERBS: dict[str, str] = {
-    "email": "email", "slack_dm": "message on Slack", "telegram": "message on Telegram", "chat": "tell in the chat",
+    "email": "email {who}", "slack_dm": "message {who} on Slack", "telegram": "message {who} on Telegram",
+    "discord_dm": "message {who} on Discord", "chat": "tell {who} in the chat",
 }
 
 
@@ -317,6 +318,24 @@ def own_field(tool: str, key: str) -> tuple[bool, str | None]:
     return False, None
 
 
+def _followup_to(channel: str, ref: str) -> str:
+    """Who a follow-up goes to, by name: the person that address or app id
+    belongs to, else an email address as written, else "them" (an app's
+    own id never shows)."""
+    if channel not in ("email", "slack_dm", "telegram", "discord_dm"):
+        return ""
+    try:
+        from openexecutive.people import store as people
+
+        person = people.find_person_by_channel_ref(channel, ref, include_contacts=True)
+    except Exception:
+        person = None
+    if person is not None and person.full_name:
+        return person.full_name
+    address = ref.split("|", 1)[0].strip()
+    return address if channel == "email" and "@" in address else "them"
+
+
 def _followup_lines(tool_input: dict[str, Any]) -> list[dict[str, Any]]:
     """A follow-up in one sentence of what will happen, then what it says:
     "On Dec 14, 9:00 AM I'll email rufus@co.example." and the reminder.
@@ -326,19 +345,19 @@ def _followup_lines(tool_input: dict[str, Any]) -> list[dict[str, Any]]:
     at = _when_words(tool_input.get("run_at"))
     channel = str(tool_input.get("channel") or "").strip().lower()
     ref = " ".join(str(tool_input.get("channel_ref") or "").split())[:120]
-    verb = _FOLLOWUP_VERBS.get(channel, "remind")
+    verb = _FOLLOWUP_VERBS.get(channel, "remind {who}")
     who = ""
     assigned = tool_input.get("assigned_to_person_id")
     if assigned not in (None, ""):
         who = _names(assigned) or ""
-    if not who and channel in ("email", "slack_dm", "telegram") and ref:
-        who = ref
+    if not who and ref:
+        who = _followup_to(channel, ref)
     if not who and tool_input.get("department"):
         who = f"the {_department(tool_input.get('department'))} department"
     if channel == "chat":
         line = "I'll come back to it in this chat"
     else:
-        line = f"I'll {verb} {who}" if who else ("I'll remind you" if verb == "remind" else f"I'll {verb} you")
+        line = "I'll " + verb.format(who=who or "you")
     kind = str(tool_input.get("repeat") or "").strip().lower().split("@", 1)[0]
     often = {"daily": "every day", "weekly": "every week", "monthly": "every month"}.get(kind, "again" if kind else "")
     until = _when_words(tool_input.get("until")) if tool_input.get("until") else ""

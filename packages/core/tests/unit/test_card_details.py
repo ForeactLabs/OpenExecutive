@@ -610,7 +610,29 @@ def test_a_follow_up_shows_its_time_as_a_time() -> None:
     assert shown[0] == {"field": "What I'll do", "value": "On Dec 2, 8:30 AM I'll remind you."}
 
 
-def test_a_follow_up_reads_as_one_sentence_not_its_fields() -> None:
+def test_a_follow_up_names_who_it_goes_to_never_an_app_id(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from openexecutive.people import store as people
+
+    known = {("slack_dm", "U04ABC123"): SimpleNamespace(full_name="Dana Ruiz")}
+    monkeypatch.setattr(
+        people, "find_person_by_channel_ref", lambda channel, ref, **_: known.get((channel, ref)),
+    )
+
+    def said(channel: str, ref: str) -> str:
+        step = {"run_at": "2026-12-14T09:00", "channel": channel, "channel_ref": ref}
+        return str(card_details.plain("schedule_followup", step)[0]["value"])
+
+    assert said("email", "rufus@co.example|18c3f9ab2d") == "On Dec 14, 9:00 AM I'll email rufus@co.example."
+    assert said("slack_dm", "U04ABC123") == "On Dec 14, 9:00 AM I'll message Dana Ruiz on Slack."
+    assert said("telegram", "987654321") == "On Dec 14, 9:00 AM I'll message them on Telegram."
+
+
+def test_a_follow_up_reads_as_one_sentence_not_its_fields(monkeypatch) -> None:
+    from openexecutive.people import store as people
+
+    monkeypatch.setattr(people, "find_person_by_channel_ref", lambda *a, **k: None)
     shown = card_details.plain("schedule_followup", {
         "run_at": "2026-12-14T09:00", "channel": "email", "channel_ref": "dana@co.example",
         "intent": "Remind Dana the invoice is due Dec 15.", "title": "Pay the invoice",

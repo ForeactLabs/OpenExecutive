@@ -328,11 +328,14 @@ _CREDENTIALS_RE = re.compile(
 )
 _PEOPLE_RE = re.compile(
     r"\b(hire|hiring|hired|offer letter|fire|fired|firing|terminat\w*|salary|salaries|compensation|"
-    # A promotion at work, not promoting a product or a launch: "promote
-    # Dana to lead", "promoted to manager", "up for promotion".
-    r"promot(?:e|es|ed|ing)\s+(?:\w+\s+){0,3}?to\s+(?:a\s+|an\s+|the\s+)?"
-    r"(?:senior|lead|head|manager|director|vp|vice|principal|chief|staff|partner|team\s+lead)|"
-    r"promotion\s+(?:to|cycle|packet|case|decision)|(?:up\s+for|deserves?\s+a|get\s+a|got\s+a|denied\s+a)\s+promotion|"
+    # A promotion at work, not promoting a product or a launch. Any
+    # promote/promotion counts unless the next few words show it is
+    # marketing ("promoting the app after Thanksgiving", "a promotion for
+    # the launch weekend"): missing a real one sends it without asking,
+    # while a stray match only costs a card.
+    r"promot\w*(?!(?:\W+\w+){0,5}?\W+(?:launch\w*|products?|posts?|campaigns?|sales?|events?|apps?|brands?|"
+    r"features?|releases?|websites?|offers?|deals?|discounts?|coupons?|marketing|social|reddit|linkedin|twitter|"
+    r"newsletters?|ads?|adverts?|content|videos?|blogs?|holidays?|thanksgiving|christmas|black\s+friday|online)\b)|"
     r"layoffs?|laid off|resign\w*|performance review|disciplinary)\b",
     re.IGNORECASE,
 )

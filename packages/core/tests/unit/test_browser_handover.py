@@ -912,6 +912,14 @@ def test_a_new_sign_in_ask_for_the_same_site_folds_the_open_one(alerts_db: Path)
     assert alert_store.get_alert(first).status == "dismissed"  # type: ignore[arg-type,union-attr]
     newest = alert_store.get_alert(second)  # type: ignore[arg-type]
     assert newest is not None and newest.status == "unread" and newest.occurrence_count == 2
+    # Done on the card that stays carries on with both asks' work.
+    assert browser_tools._tasks_in(newest.suggested_action or "") == ["pull the reservation", "check the trip"]
+    assert "check the trip" in newest.body
+    # A third ask folds both in, with no task asked twice.
+    third = browser_tools._handover_card(7, "sign in to Vrbo", "", "vrbo.com", "h5")
+    last = alert_store.get_alert(third)  # type: ignore[arg-type]
+    assert last is not None
+    assert browser_tools._tasks_in(last.suggested_action or "") == ["pull the reservation", "check the trip"]
     # Another site, or another person's ask, is a card of its own.
     assert alert_store.get_alert(other_site).status == "unread"  # type: ignore[arg-type,union-attr]
     assert alert_store.get_alert(someone_else).status == "unread"  # type: ignore[arg-type,union-attr]
