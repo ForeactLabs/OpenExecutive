@@ -1056,15 +1056,14 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
         return _bad(tool, f"{len(notes) + len(private)} kept pieces hold those words, so nothing went. "
                           "Pass words that name only what they asked you to forget.")
     from openexecutive.audit.context import get_active_turn_id
-    from openexecutive.people.store import get_person
-
-    # One cap over everything that would go: the notes and facts count too,
-    # and the company's own page, which is theirs to change too when they do
-    # administration (company-wide memory).
     from openexecutive.memory import history_chat
+    from openexecutive.people.store import get_person
 
     # Messages of theirs still waiting for the quiet-chat pass: never noted.
     waiting = history_chat.drop_waiting_about(person_id, words)
+    # One cap over everything that would go: the notes and facts count too,
+    # and the company's own page, which is theirs to change too when they do
+    # administration (company-wide memory).
     lines = topics.forget_words(person_id, words, turn_id=str(get_active_turn_id() or ""),
                                 others=len(notes) + len(private),
                                 found_elsewhere=bool(notes or private or team or waiting or args.get("named")),
