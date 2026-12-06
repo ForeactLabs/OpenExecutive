@@ -208,7 +208,8 @@ async def handle_search_past_chats(tool_input: dict[str, Any]) -> str:
     query = str(query).strip()[:200] if isinstance(query, str) else ""
     if not query:
         return _error("Pass a few words to look for.")
-    hits = search_past_messages(person.id, query, exclude_session_id=getattr(session, "session_id", None))
+    hits = await asyncio.to_thread(
+        search_past_messages, person.id, query, exclude_session_id=getattr(session, "session_id", None))
     hits = await asyncio.to_thread(_without_forgotten, int(person.id), hits)
     if not hits:
         return json.dumps({"hits": 0, "result": "No earlier chat matches. Look it up in the source."})

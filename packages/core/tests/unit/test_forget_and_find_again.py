@@ -80,7 +80,7 @@ def test_forgetting_takes_off_the_notes_lines_and_private_facts_that_hold_it(ros
 def test_a_team_fact_that_holds_it_is_listed_to_forget_by_its_number(roster: SimpleNamespace) -> None:
     team, _ = facts.record_fact(subject="Storage keypad", statement="Backup keypad code is 4417.", source_quote="q")
     out = _forget(roster.principal, about="keypad 4417")
-    assert out["team_facts"] == [f"[fact {team.id}] Storage keypad: Backup keypad code is 4417."]
+    assert out["team_facts"] == [f"[fact {team.id}]"]
     assert facts.get_fact(team.id).status == "active"  # type: ignore[union-attr]
     assert _forget(roster.principal, fact_id=team.id)["status"] == "ok"
 
@@ -204,3 +204,17 @@ def test_pages_made_before_forgetting_get_its_table(roster: SimpleNamespace) -> 
                               known=[{"text": "Light switch by the door", "at": BEFORE}]) is not None
     assert _forget(me, about="4417")["status"] == "ok"
     assert "Keypad backup code: 4417" not in _lines(me)
+
+
+def test_a_page_named_for_it_goes_and_isnt_made_again(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    topics.save_update(me, title="Brightwater acquisition", kind="project",
+                       known=[{"text": "Year-end party: December 19", "at": BEFORE}])
+    assert _forget(me, about="Brightwater")["status"] == "ok"
+    assert topics.list_pages(me) == []
+    assert topics.save_update(me, title="Brightwater sale", kind="project", stands="Selling it.",
+                              known=[{"text": "Board meets Monday", "at": BEFORE}], as_of=BEFORE) is None
+    assert topics.list_pages(me) == []
+    # Brought up again after the ask: a page again.
+    assert topics.save_update(me, title="Brightwater sale", kind="project", stands="Talks restarted.",
+                              as_of=AFTER) is not None

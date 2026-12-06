@@ -957,7 +957,8 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
         "forgotten": {"notes": len(notes), "topic_lines": len(lines), "facts": len(private)},
     }
     if team:
-        out["team_facts"] = [f"[fact {f.id}] {f.subject}: {f.statement}" for f in team]
+        # Their numbers only: the statements would bring the detail back.
+        out["team_facts"] = [f"[fact {f.id}]" for f in team]
         out["next"] = "These team facts hold it too: forget each by its N if they asked for that."
     if not (notes or lines or private or team):
         out["note"] = "Nothing kept held those words; it won't be written back from earlier chats either."

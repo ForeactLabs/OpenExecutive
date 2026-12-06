@@ -315,11 +315,21 @@ def forget_words(person_id: int, words: list[str], *, now: datetime | None = Non
     try:
         lines = [r for r in conn.execute(f"SELECT id, page_id, text FROM {LINES} WHERE person_id = ?",  # noqa: S608
                                          (person_id,)) if holds_words(str(r["text"]), words)]
+        # A page named for it goes whole (its name is in every turn's index).
+        named = [r for r in conn.execute(f"SELECT id, title FROM {PAGES} WHERE person_id = ? "  # noqa: S608
+                                         "AND kind != 'you'", (person_id,)) if holds_words(str(r["title"]), words)]
+        named_ids = {int(r["id"]) for r in named}
+        lines = [r for r in lines if int(r["page_id"]) not in named_ids]
         pages = [r for r in conn.execute(f"SELECT id, title, stands FROM {PAGES} WHERE person_id = ?",  # noqa: S608
-                                         (person_id,)) if holds_words(str(r["stands"]), words)]
-        if len(lines) + len(pages) > FORGET_MAX:
+                                         (person_id,))
+                 if int(r["id"]) not in named_ids and holds_words(str(r["stands"]), words)]
+        if len(lines) + len(pages) + len(named) > FORGET_MAX:
             return None
         gone: list[str] = []
+        for page in named:
+            conn.execute(f"DELETE FROM {LINES} WHERE page_id = ?", (int(page["id"]),))  # noqa: S608
+            conn.execute(f"DELETE FROM {PAGES} WHERE id = ?", (int(page["id"]),))  # noqa: S608
+            gone.append(f"page {page['title']}")
         for line in lines:
             _drop_mail_twins(conn, int(line["id"]), person_id)
             conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(line["id"]),))  # noqa: S608
@@ -384,6 +394,13 @@ def save_update(
         try:
             # Their "You" page is found by kind, so it stays one page after
             # they rename it.
+            forgotten = _forgotten(conn, person_id, now or _now())
+            said_at = as_of or max((str(line.get("at") or "") for line in (known or []) + (done or [])),
+                                   default="") or when
+            if kind != "you" and _held_back_by_forget(forgotten, title, said_at):
+                # A page named for what they asked to forget, from a chat
+                # before they asked: not made, nor added to.
+                return None
             row = (conn.execute(f"SELECT * FROM {PAGES} WHERE person_id = ? AND kind = 'you' "  # noqa: S608
                                 "ORDER BY id LIMIT 1", (person_id,)).fetchone()
                    if kind == "you" else _page_row(conn, person_id, title))
@@ -409,7 +426,6 @@ def save_update(
             else:
                 page_id = int(row["id"])
             changed = False
-            forgotten = _forgotten(conn, person_id, now or _now())
             if stands is not None and _held_back_by_forget(forgotten, stands, as_of or when):
                 # Rewritten from a chat about what they asked to forget, from
                 # before they asked (``as_of``: the newest turn it covered).
