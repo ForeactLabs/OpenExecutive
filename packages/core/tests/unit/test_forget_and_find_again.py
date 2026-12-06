@@ -122,6 +122,21 @@ def test_a_teammate_forgets_their_own_fact_but_not_the_principals(roster: Simple
     assert facts.get_fact(theirs.id).status == "active"  # type: ignore[union-attr]
 
 
+def test_a_teammate_forgets_their_team_fact_until_the_principal_approves_it(roster: SimpleNamespace) -> None:
+    def told() -> facts.Fact:
+        row, _ = facts.record_fact(subject="Office", statement="The office opens at 8.", source_quote="q",
+                                   recorded_by_person_id=roster.teammate, recorded_by_role="teammate")
+        return row
+
+    open_fact = told()
+    assert _forget(roster.teammate, fact_id=open_fact.id)["status"] == "ok"
+    approved = told()
+    with facts._conn() as conn:
+        conn.execute("UPDATE facts SET approved_at = ? WHERE id = ?", (AFTER, approved.id))
+    assert _forget(roster.teammate, fact_id=approved.id)["error"].startswith("refused")
+    assert facts.get_fact(approved.id).status == "active"  # type: ignore[union-attr]
+
+
 def test_forgetting_touches_only_the_speakers_own_memory(roster: SimpleNamespace) -> None:
     _keypad_page(roster.teammate)
     _keypad_page(roster.principal)

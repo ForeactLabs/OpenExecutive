@@ -901,11 +901,19 @@ def _forget_fact(tool_input: dict[str, Any]) -> str | _Hold:
         return _bad(tool, f"no standing fact {fact_id}")
     if existing.status != "active":
         return _bad(tool, f"fact {fact_id} is not active (already replaced or forgotten)")
-    if teammate is not None and teammate.id not in (existing.private_to_person_id, existing.recorded_by_person_id):
-        # A teammate forgets what they told it; the team's other facts stay
-        # the principal's to drop (they can correct one with remember_fact).
+    own_team_fact = teammate is not None and existing.private_to_person_id is None and (
+        existing.recorded_by_role == "teammate" and existing.recorded_by_person_id == teammate.id
+        and existing.approved_at is None
+    )
+    if teammate is not None and existing.private_to_person_id != teammate.id and not own_team_fact:
+        # A teammate forgets what they told it, as on the Memory page; the
+        # team's other facts, and one the principal approved, stay the
+        # principal's to drop (they can correct one with remember_fact).
         return _gate(tool)[0] or _bad(tool, f"no standing fact {fact_id}")
     args = {"fact_id": fact_id, "rationale": rationale[:_RATIONALE_MAX]}
+    if own_team_fact:
+        # Checked again in the write, so an approval in between still holds.
+        args["teammate_id"] = teammate.id
     if held:
         summary = f"Stop using the standing fact: {existing.subject}: {existing.statement}"
         return _Hold(tool, {"tool": tool, "args": args, "provenance": {}}, summary)
@@ -959,7 +967,7 @@ def _apply_forget(args: dict[str, Any]) -> str:
     tool = "forget_fact"
     fact_id = args["fact_id"]
     existing = facts.get_fact(fact_id)
-    retired = facts.retire_fact(fact_id, reason=args["rationale"])
+    retired = facts.retire_fact(fact_id, reason=args["rationale"], teammate_id=args.get("teammate_id"))
     if retired is None or existing is None:
         return _bad(tool, f"fact {fact_id} is not active (already replaced or forgotten)")
     _audit(
