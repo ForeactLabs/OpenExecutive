@@ -432,9 +432,13 @@ def save_update(
             def forgot_any(text: str) -> bool:
                 return any(forgot(text, at) for at in covered)
 
-            if kind != "you" and forgot_any(title):
+            # A line on it from a turn after the forget (timed against the title).
+            said_after = any(not forgot(title, str(line.get("at") or when))
+                             for line in (known or []) + (done or []))
+            if kind != "you" and forgot_any(title) and not said_after:
                 # A page named for what they asked to forget, from a chat
-                # before they asked: not made, nor added to.
+                # before they asked: not made, nor added to, unless a line
+                # on it was said after (that one is news).
                 return None
             row = (conn.execute(f"SELECT * FROM {PAGES} WHERE person_id = ? AND kind = 'you' "  # noqa: S608
                                 "ORDER BY id LIMIT 1", (person_id,)).fetchone()

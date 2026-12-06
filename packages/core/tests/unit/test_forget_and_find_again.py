@@ -292,3 +292,14 @@ def test_whose_and_which_words_dont_stop_it_matching(roster: SimpleNamespace) ->
     assert topics.words_of("my keypad code") == ["keypad", "code"]
     assert _forget(me, about="my keypad code")["forgotten"]["topic_lines"] >= 1
     assert _lines(me) == ["Shelves: 6, along the back wall"]
+
+
+def test_a_line_said_after_the_forget_still_makes_its_page(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    assert _forget(me, about="Brightwater")["status"] == "ok"
+    times = {"t-1": BEFORE, "t-5": AFTER}
+    assert topics.save_update(me, title="Brightwater", kind="project", stands="Old offer to Brightwater.",
+                              known=[{"text": "Brightwater deal closed at $5M", "at": AFTER}],
+                              as_of=AFTER, turn_times=times) is not None
+    [page] = topics.list_pages(me)
+    assert page["stands"] == "" and _lines(me) == ["Brightwater deal closed at $5M"]
