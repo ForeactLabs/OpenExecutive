@@ -2480,10 +2480,9 @@ async def _run_chat_turn(
                     actor="executive",
                 )
                 # Sent back once the turn is saved, below: a tab closed
-                # during the compare must not cost the saved turn.
+                # during the compare must not cost the saved turn (the turn
+                # finished, so it is no disconnect of the turn either).
                 first_back = True
-                if await request.is_disconnected():
-                    client_disconnected = True
 
             if not turn_sources.is_empty():
                 answer_sources = turn_sources.payload()
