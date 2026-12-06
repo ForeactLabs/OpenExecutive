@@ -224,15 +224,19 @@ def test_every_question_answered_is_kept_even_when_the_pass_skipped_it() -> None
 
 def test_a_kept_answer_goes_on_the_page_the_pass_changed_and_not_twice() -> None:
     first = _at(_turn("what's the lunch budget?", "It's $30 a head."), "2026-12-01T10:00:00+00:00")
-    second = _at(_turn("how long is the drive to Ridgecrest?", "About 2 hours each way."), "2026-12-01T10:05:00+00:00")
+    second = _at(_turn("how long is the drive to the offsite?", "About 2 hours each way."), "2026-12-01T10:05:00+00:00")
+    third = _at(_turn("what's the population of Reykjavik?", "About 140,000."), "2026-12-01T10:06:00+00:00")
     kept = [{"title": "You", "kind": "you", "stands": None, "known": [], "done": [], "no_longer": [], "finished": None},
             {"title": "Offsite", "kind": "project", "stands": None, "done": [], "no_longer": [], "finished": None,
              "known": [{"text": "Lunch budget: $30 a head", "source": "", "at": first["created_at"],
                         "from_outside": False}]}]
-    pages = topic_pass.keep_answers(kept, [first, second], title="Chat", outside=False)
-    assert [p["title"] for p in pages] == ["You", "Offsite"]
+    pages = topic_pass.keep_answers(kept, [first, second, third], title="Chat", outside=False)
+    assert [p["title"] for p in pages] == ["You", "Offsite", "Chat"]
     assert [x["text"] for x in pages[1]["done"]] == [
-        "Answered \u201chow long is the drive to Ridgecrest?\u201d: About 2 hours each way."]
+        "Answered \u201chow long is the drive to the offsite?\u201d: About 2 hours each way."]
+    # One that doesn't name a page it changed goes on the chat's own page.
+    assert [x["text"] for x in pages[2]["done"]] == [
+        "Answered \u201cwhat's the population of Reykjavik?\u201d: About 140,000."]
 
 
 @pytest.mark.parametrize("message,reply", [

@@ -301,9 +301,9 @@ def keep_answers(
 ) -> list[dict[str, Any]]:
     """``pages`` with every question asked in ``turns`` that the pass kept
     nothing from added as a done line ("Answered “…”: …"), so the result of
-    quick work is on a page even when the pass judged it small. It goes on
-    the first page the pass changed that isn't "You" or "Our company", or on
-    a page for the chat (``title``)."""
+    quick work is on a page even when the pass judged it small. Each goes on
+    a page the pass changed that it names (not "You" or "Our company"), or
+    on a page for the chat (``title``)."""
     kept_at = {str(line["at"]) for p in pages for key in ("known", "done") for line in p[key]}
     added: list[dict[str, Any]] = []
     for row in turns:
@@ -326,16 +326,25 @@ def keep_answers(
     if not added:
         return pages
     # Never the company's own page: an answer is the asker's.
-    home = next((p for p in pages if p["kind"] != "you" and not topics.is_company_title(p["title"])), None)
-    if home is None:
-        name = title.strip() or "Questions answered"
-        home = next((p for p in pages if topics.title_key(p["title"]) == topics.title_key(name)), None)
+    changed = [p for p in pages if p["kind"] != "you" and not topics.is_company_title(p["title"])]
+    for line in added:
+        said = set(topics.title_key(line["text"]).split())
+        home = next((p for p in changed if _names_page(p["title"], said)), None)
         if home is None:
-            home = {"title": name, "kind": "errand", "stands": None, "known": [], "done": [],
-                    "no_longer": [], "finished": None}
-            pages = [*pages, home]
-    home["done"] = [*home["done"], *added]
+            name = title.strip() or "Questions answered"
+            home = next((p for p in pages if topics.title_key(p["title"]) == topics.title_key(name)), None)
+            if home is None:
+                home = {"title": name, "kind": "errand", "stands": None, "known": [], "done": [],
+                        "no_longer": [], "finished": None}
+                pages = [*pages, home]
+        home["done"] = [*home["done"], line]
     return pages
+
+
+def _names_page(title: str, said: set[str]) -> bool:
+    """Whether a question and its answer (their words, ``said``) name the
+    page: a word of its title that says what it's about."""
+    return any(w in said for w in topics.title_key(title).split() if len(w) > 3 and w not in _SMALL_WORDS)
 
 
 # What the person says when they mean something for everyone on the team, and
