@@ -284,3 +284,11 @@ def test_a_look_back_over_turns_from_before_and_after_holds_back_title_and_stand
                        known=[{"text": "Party on December 19", "at": AFTER}], as_of=AFTER, turn_times=times)
     [page] = topics.list_pages(me)
     assert page["title"] == "Year-end party" and page["stands"] == ""
+
+
+def test_whose_and_which_words_dont_stop_it_matching(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    _keypad_page(me)
+    assert topics.words_of("my keypad code") == ["keypad", "code"]
+    assert _forget(me, about="my keypad code")["forgotten"]["topic_lines"] >= 1
+    assert _lines(me) == ["Shelves: 6, along the back wall"]

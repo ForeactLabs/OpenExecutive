@@ -237,10 +237,19 @@ def _page_row(conn: sqlite3.Connection, person_id: int, title: str) -> sqlite3.R
     return row
 
 
+# Words that say whose or which, not what: a note or line is written about
+# the person, so "my keypad code" must find "Keypad backup code".
+_FILLER = frozenset({
+    "my", "me", "mine", "our", "ours", "we", "us", "your", "yours", "you", "his", "her", "hers", "its",
+    "their", "theirs", "they", "them", "the", "an", "and", "or", "of", "to", "in", "on", "at", "for",
+    "with", "from", "about", "that", "this", "these", "those", "it", "is", "was", "are", "be",
+})
+
+
 def words_of(text: str) -> list[str]:
     """The words of ``text`` that ``holds_words`` looks for: casefolded, two
-    characters or more, at most eight."""
-    return [w for w in title_key(text).split() if len(w) > 1][:8]
+    characters or more, not a word like "my" or "the", at most eight."""
+    return [w for w in title_key(text).split() if len(w) > 1 and w not in _FILLER][:8]
 
 
 def names_enough(words: list[str]) -> bool:
