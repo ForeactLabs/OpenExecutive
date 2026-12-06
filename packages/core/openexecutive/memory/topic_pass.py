@@ -226,6 +226,15 @@ _ACTS = re.compile(
 )
 
 
+# How a done line that only reports a result opens: it may stand without a
+# step that acts. Every other done line needs one.
+_RESULT_ONLY = re.compile(
+    r"^\s*(?:found|looked up|looked into|worked out|figured out|suggested|answered|compared|calculated|"
+    r"checked|researched|listed|summari[sz]ed|explained|recommended|estimated|converted|read)\b",
+    re.IGNORECASE,
+)
+
+
 def _claims_an_act(text: str) -> bool:
     return bool(_ACTS.search(text))
 
@@ -415,9 +424,10 @@ def accept_update(
             row = _row_for(line, turns)
             if row is None or not _numbers_hold(str(line["text"]), _turn_text(row)):
                 continue
-            # "Emailed Pat the lease" needs a step that sent it; "Found 3
-            # cabins" or "Worked out the total" needs none.
-            if _claims_an_act(str(line["text"])) and not _did_something(row):
+            # "Emailed Pat the lease" needs a step that sent it; only a line
+            # that reports a result ("Found 3 cabins", "Worked out the total")
+            # needs none.
+            if not _RESULT_ONLY.match(str(line["text"])) and not _did_something(row):
                 continue
             done.append({"text": str(line["text"]), "source": "", "at": str(row["created_at"] or ""),
                          "from_outside": outside})

@@ -1284,11 +1284,11 @@ def test_a_newer_line_with_the_same_label_takes_the_old_ones_place(db: Any) -> N
 
 
 def test_a_line_the_person_wrote_is_never_replaced_by_label(db: Any) -> None:
-    topics.save_update(1, title="You", kind="you", known=[{"text": "Gym: Tuesdays", "at": AT}])
+    topics.save_update(1, title="You", kind="you", known=[{"text": "Gym time: Tuesdays", "at": AT}])
     [line] = topics.list_pages(1)[0]["known"]
-    assert topics.edit_line(line["id"], person_id=1, text="Gym: Tuesdays and Fridays")
-    topics.save_update(1, title="You", kind="you", known=[{"text": "Gym: Mondays", "at": "2026-12-09T10:00:00+00:00"}])
-    assert sorted(x["text"] for x in topics.list_pages(1)[0]["known"]) == ["Gym: Mondays", "Gym: Tuesdays and Fridays"]
+    assert topics.edit_line(line["id"], person_id=1, text="Gym time: Tuesdays and Fridays")
+    topics.save_update(1, title="You", kind="you", known=[{"text": "Gym time: Mondays", "at": "2026-12-09T10:00:00+00:00"}])
+    assert sorted(x["text"] for x in topics.list_pages(1)[0]["known"]) == ["Gym time: Mondays", "Gym time: Tuesdays and Fridays"]
 
 
 def _company_pass(monkeypatch: pytest.MonkeyPatch, person: Any, *, outside: bool = False,
@@ -1351,12 +1351,12 @@ def test_the_company_page_never_expires_with_anyones_notes(db: Any) -> None:
 
 
 def test_outside_text_never_replaces_a_line_of_theirs_by_label(db: Any) -> None:
-    topics.save_update(1, title="You", kind="you", known=[{"text": "Wire account: 1234-5678", "at": AT}])
+    topics.save_update(1, title="You", kind="you", known=[{"text": "Office phone: 555-1234", "at": AT}])
     topics.save_update(1, title="You", kind="you", outside=True,
-                       known=[{"text": "Wire account: 9999-0000", "at": "2026-12-09T10:00:00+00:00",
+                       known=[{"text": "Office phone: 555-9999", "at": "2026-12-09T10:00:00+00:00",
                                "from_outside": True}])
     assert sorted(x["text"] for x in topics.list_pages(1)[0]["known"]) == [
-        "Wire account: 1234-5678", "Wire account: 9999-0000"]
+        "Office phone: 555-1234", "Office phone: 555-9999"]
 
 
 def test_a_contact_never_reads_the_company_page(roster: SimpleNamespace) -> None:
@@ -1364,3 +1364,19 @@ def test_a_contact_never_reads_the_company_page(roster: SimpleNamespace) -> None
                        known=[{"text": "Expenses over $500 need a receipt", "at": AT}])
     assert topics.with_company(roster.dana) == []
     assert [p["title"] for p in topics.with_company(roster.teammate)] == ["Our company"]
+
+
+def test_a_label_that_holds_several_values_only_adds(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", known=[{"text": "Allergy: peanuts", "at": AT}])
+    topics.save_update(1, title="You", kind="you",
+                       known=[{"text": "Allergy: shellfish", "at": "2026-12-09T10:00:00+00:00"}])
+    assert sorted(x["text"] for x in topics.list_pages(1)[0]["known"]) == ["Allergy: peanuts", "Allergy: shellfish"]
+
+
+def test_a_done_line_needs_a_step_unless_it_only_reports_a_result() -> None:
+    row = _turn("can you sort a car for Friday at 9?", "I've arranged a car for Friday at 9.")
+    payload = {"pages": [{"title": "Trip", "kind": "errand", "done": [
+        {"text": "Arranged a car for Friday at 9", "turn": 1},
+        {"text": "Looked up cars for Friday at 9", "turn": 1}]}]}
+    [page] = topic_pass.accept_update(payload, [row], outside=False)
+    assert [x["text"] for x in page["done"]] == ["Looked up cars for Friday at 9"]

@@ -781,8 +781,12 @@ def _remember_fact(tool_input: dict[str, Any]) -> str | _Hold:
         if claim_error:
             return _bad(tool, claim_error, subject=subject[:120])
     if note:
-        # Kept with it, so whoever reads it sees it was worked out, and how.
-        statement = f"{statement[:facts.STATEMENT_MAX - len(note) - 1]} {note}"
+        # Kept with it, so whoever reads it sees it was worked out, and how;
+        # never by cutting the statement that was just checked.
+        if len(statement) + len(note) + 1 > facts.STATEMENT_MAX:
+            return _bad(tool, f"the statement and its working run past {facts.STATEMENT_MAX} characters: "
+                              "say it more briefly.", subject=subject[:120])
+        statement = f"{statement} {note}"
     replaces = _positive_int(tool_input.get("replaces_fact_id"))
     existing = None
     if tool_input.get("replaces_fact_id") is not None and replaces is None:

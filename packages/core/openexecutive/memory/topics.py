@@ -85,10 +85,15 @@ COMPANY_TITLE = "Our company"
 # A line that starts with a label ("Team lunch budget: $30 a head") stands
 # for that detail: a newer line with the same label takes the old one's place.
 _LABEL = re.compile(r"^\s*([^:\n]{2,40}):\s*\S")
-# Labels that head many lines, not one detail: never replaced by label.
-_MANY_LABELS = frozenset({
-    "rule", "company rule", "team rule", "policy", "company policy", "note", "fact", "reminder", "tip",
-    "idea", "todo", "to do", "task", "preference", "likes", "dislikes", "contact", "kid", "child",
+# Labels that hold one value (by their last word: "team lunch budget" is a
+# budget): a newer line replaces the old. Any other label ("Allergy",
+# "Client", "Expense policy") can hold several, so lines are only added.
+_ONE_VALUE = frozenset({
+    "bookkeeper", "accountant", "lawyer", "attorney", "banker", "advisor", "adviser", "doctor", "dentist",
+    "manager", "boss", "assistant", "landlord", "budget", "limit", "cap", "price", "cost", "rate", "fee",
+    "salary", "address", "home", "office", "phone", "mobile", "cell", "email", "birthday", "anniversary",
+    "deadline", "due", "date", "time", "day", "title", "role", "employer", "timezone", "zone", "status",
+    "stage", "size", "headcount", "count", "total", "number", "hours", "renewal", "start", "end",
 })
 # How close by meaning alone a private page must be to be found.
 PRIVATE_CLOSE_AT = 0.55
@@ -628,7 +633,7 @@ def _replace_label(conn: sqlite3.Connection, page_id: int, text: str, at: str, *
     line from their mailbox doesn't replace an open one (the open page
     would lose it)."""
     label = label_of(text)
-    if not label or label in _MANY_LABELS:
+    if not label or label.split()[-1] not in _ONE_VALUE:
         return True
     same = [r for r in conn.execute(f"SELECT id, text, at, private, from_outside, by FROM {LINES} "  # noqa: S608
                                     "WHERE page_id = ? AND section = 'known'", (page_id,)).fetchall()
