@@ -691,6 +691,28 @@ def _one_value_label(text: str) -> str:
     return ""
 
 
+def _by_label(lines: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Known lines grouped by label, so only lines that share one are
+    compared (a line without a label replaces nothing)."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for line in lines:
+        if line.get("section", "known") == "known":
+            label = label_of(str(line["text"]))
+            if label:
+                groups.setdefault(label, []).append(line)
+    return groups
+
+
+def _is_replaced(line: dict[str, Any], lines: list[dict[str, Any]],
+                 groups: dict[str, list[dict[str, Any]]] | None = None) -> bool:
+    """Whether a newer known line among ``lines`` is shown in place of ``line``."""
+    label = label_of(str(line["text"]))
+    if not label:
+        return False
+    same = (groups if groups is not None else _by_label(lines)).get(label, [])
+    return any(other is not line and _replaces(other, line) for other in same)
+
+
 def _replaces(newer: dict[str, Any], older: dict[str, Any]) -> bool:
     """Whether known line ``newer`` says what ``older`` said, changed
     ("Team lunch budget: $30" over "Team lunch budget: $25"). A line the
@@ -738,9 +760,10 @@ def _drop_hidden(conn: sqlite3.Connection, page_id: int) -> None:
                         "WHERE page_id = ? AND section = 'known' ORDER BY at DESC, id DESC", (page_id,)).fetchall()
     lines = [({"text": str(r["text"]), "at": str(r["at"]), "private": bool(r["private"]),
                "from_outside": bool(r["from_outside"]), "by": str(r["by"])}, int(r["id"])) for r in rows]
+    groups = _by_label([x for x, _ in lines])
     kept: dict[str, int] = {}
     for line, line_id in lines:
-        if not any(other is not line and _replaces(other, line) for other, _ in lines):
+        if not _is_replaced(line, [x for x, _ in lines], groups):
             continue
         label = label_of(str(line["text"]))
         kept[label] = kept.get(label, 0) + 1
@@ -764,8 +787,15 @@ def _trim(conn: sqlite3.Connection, page_id: int, section: str, cap: int) -> Non
         return {"text": str(r["text"]), "at": str(r["at"]), "private": bool(r["private"]),
                 "from_outside": bool(r["from_outside"]), "by": str(r["by"])}
 
-    replaced = {int(r["id"]): [int(n["id"]) for n in rows if n is not r and _replaces(as_line(n), as_line(r))]
-                for r in rows if section == "known"}
+    by_id = {int(r["id"]): as_line(r) for r in rows}
+    groups: dict[str, list[int]] = {}
+    for line_id, line in by_id.items():
+        if label_of(str(line["text"])):
+            groups.setdefault(label_of(str(line["text"])), []).append(line_id)
+    # Only lines that share a label are compared.
+    replaced = {r_id: [n_id for n_id in groups.get(label_of(str(line["text"])), [])
+                       if n_id != r_id and _replaces(by_id[n_id], line)]
+                for r_id, line in by_id.items() if section == "known"}
     hidden = [r for r in rows if replaced.get(int(r["id"]))]
     counted = [r for r in rows if r not in twins and r not in hidden and r["by"] != "person"]
     gone = counted[cap:]
@@ -1077,8 +1107,8 @@ def _page_out(row: sqlite3.Row, lines: list[sqlite3.Row], now: datetime) -> dict
     out = [x for x in out if not (x["private"] and x["by"] != "person"
                                   and (x["section"], title_key(x["text"])) in said_openly)]
     # A detail said again changed shows once, as last said.
-    known = [x for x in out if x["section"] == "known"]
-    out = [x for x in out if x["section"] != "known" or not any(_replaces(y, x) for y in known)]
+    groups = _by_label(out)
+    out = [x for x in out if x["section"] != "known" or not _is_replaced(x, out, groups)]
     return {
         "id": int(row["id"]), "title": str(row["title"]), "kind": str(row["kind"]),
         # The company's own page, read by everyone on the team.
