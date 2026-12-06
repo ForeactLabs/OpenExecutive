@@ -683,6 +683,14 @@ def test_a_mail_search_reads_as_a_look() -> None:
     assert card_details.plain(tool, {"query": query, "page_size": 10, "include_headers": True}) == [
         {"field": "Looking for", "value": "(reddit newer_than:1d) (leaving out mail to or from 2 addresses)"},
     ]
+    # Addresses are counted, not groups: one group with three is three.
+    one_group = "invoice -{from:a@co.example to:a@co.example b@x.example c@y.example}"
+    assert card_details.plain(tool, {"query": one_group}) == [
+        {"field": "Looking for", "value": "invoice (leaving out mail to or from 3 addresses)"},
+    ]
+    assert card_details.plain(tool, {"query": "invoice -{from:a@co.example}"}) == [
+        {"field": "Looking for", "value": "invoice (leaving out mail to or from 1 address)"},
+    ]
 
 
 def test_the_asker_and_the_approver_read_who_a_step_goes_to(monkeypatch) -> None:

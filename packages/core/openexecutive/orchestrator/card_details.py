@@ -95,6 +95,7 @@ _LABELS: dict[str, str] = {
 _LOOK_PLUMBING = frozenset({"page_size", "page_token", "include_headers", "max_results", "include_spam_trash"})
 # A mail search's groups of addresses it leaves out ("-{from:a to:a}").
 _LEFT_OUT = re.compile(r"\s*-\{[^{}]*\}")
+_ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 # A Google Sheets or Docs call's own fields; another app's "range" or
 # "start_index" may mean something else (a quarter, a page offset).
@@ -797,10 +798,13 @@ def plain(tool: str, tool_input: Any) -> list[dict[str, Any]]:
         if not own and norm in _LOOK_PLUMBING:
             continue
         if not own and norm in ("query", "q") and isinstance(value, str) and _LEFT_OUT.search(value):
-            # The search itself, then how many groups of addresses it skips.
-            groups = len(_LEFT_OUT.findall(value))
+            # The search itself, then how many addresses it skips.
+            skipped = _LEFT_OUT.findall(value)
+            emails = {e.lower() for group in skipped for e in _ADDRESS.findall(group)}
+            count = len(emails) or len(skipped)
             kept = " ".join(_LEFT_OUT.sub("", value).split())
-            out.append({"field": label(key), "value": f"{kept} (leaving out mail to or from {groups} addresses)"})
+            noun = "address" if count == 1 else "addresses"
+            out.append({"field": label(key), "value": f"{kept} (leaving out mail to or from {count} {noun})"})
             seen.add(label(key))
             continue
         if norm in _SHOWN_UNLESS_DEFAULT and str(value).strip().lower() in _SHOWN_UNLESS_DEFAULT[norm]:

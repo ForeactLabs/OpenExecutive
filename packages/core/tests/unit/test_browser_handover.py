@@ -925,6 +925,20 @@ def test_a_new_sign_in_ask_for_the_same_site_folds_the_open_one(alerts_db: Path)
     assert alert_store.get_alert(someone_else).status == "unread"  # type: ignore[arg-type,union-attr]
 
 
+def test_a_folded_ask_keeps_what_it_needed_from_the_person(alerts_db: Path) -> None:
+    browser_tools._handover_card(7, "Approve the Duo push", "", "vrbo.com", "d1")
+    seat = browser_tools._handover_card(7, "Pick your seat", "book the stay", "vrbo.com", "d2")
+    card = alert_store.get_alert(seat)  # type: ignore[arg-type]
+    assert card is not None
+    assert "Approve the Duo push" in card.body and "Approve the Duo push" in (card.suggested_action or "")
+    assert browser_tools._tasks_in(card.suggested_action or "") == ["book the stay"]
+    # The same need asked twice is said once.
+    again = browser_tools._handover_card(7, "Pick your seat", "", "vrbo.com", "d3")
+    last = alert_store.get_alert(again)  # type: ignore[arg-type]
+    assert last is not None and last.body.count("Pick your seat") == 0
+    assert last.body.count("Approve the Duo push") == 1
+
+
 async def test_folding_ends_the_older_hand_over_and_spares_one_a_turn_waits_on(alerts_db: Path) -> None:
     # An older ask nobody waits on any more (its turn ended): folding it
     # ends its hand-over too, so nothing is left open on it.

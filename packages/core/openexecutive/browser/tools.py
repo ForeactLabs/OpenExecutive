@@ -931,7 +931,7 @@ def _handover_card(person_id: int, need: str, task: str, site: str, handover_id:
             + (f" Then I'll carry on: {task}." if task else "")
         ),
         suggested_action=(
-            f"I did this in my browser{where}: {need}. Look at the page again (browser_look) and carry on"
+            f"I did this in my browser{where}: {need}{_LOOK_AGAIN} (browser_look) and carry on"
             + (f" with: {task}" if task else " with what you were doing there.")
         ),
         topic_tags=[browser_handover.TAG, *([site_tag] if site_tag else [])],
@@ -946,6 +946,21 @@ def _handover_card(person_id: int, need: str, task: str, site: str, handover_id:
 
 _CARRY_ON = " with: "
 _ALSO = "; also: "
+_LOOK_AGAIN = ". Look at the page again"
+
+
+_AND = "; and "
+
+
+def _needs_in(action: str) -> list[str]:
+    """What a hand-over card asks the person to do on the page ("Approve
+    the Duo push"), its own ask first, then any it took in from earlier
+    asks (joined by "; and ")."""
+    head, sep, _ = action.partition(_LOOK_AGAIN)
+    if not sep:
+        return []
+    _, colon, needs = head.partition(": ")
+    return [n.strip() for n in needs.split(_AND) if n.strip()] if colon else []
 
 
 def _tasks_in(action: str) -> list[str]:
@@ -1000,18 +1015,28 @@ def _fold_older_asks(card_id: int, person_id: int, site_tag: str) -> None:
                     "SELECT body, suggested_action FROM alerts WHERE id = ?", (card_id,)
                 ).fetchone()
                 body, action = (kept[0] or "", kept[1] or "") if kept else ("", "")
+                # What each earlier ask needed from the person stays on the
+                # card too, so Done means all of it was done on the page.
+                have = {n.casefold() for n in _needs_in(action)}
+                needs = []
+                for row in rows:
+                    for need in _needs_in(row[1] or ""):
+                        if need.casefold() not in have:
+                            have.add(need.casefold())
+                            needs.append(need)
+                if kept and needs:
+                    body = f"{body} Also waiting on you: {_AND.join(needs)}."
+                    action = action.replace(_LOOK_AGAIN, f"{_AND}{_AND.join(needs)}{_LOOK_AGAIN}", 1)
                 tasks = _tasks_in(action)
                 more = [t for row in rows for t in _tasks_in(row[1] or "") if t not in tasks]
                 more = list(dict.fromkeys(more))
                 if kept and more:
                     also = _ALSO.join(more)
+                    body = f"{body} Also: {'; '.join(more)}."
+                    action = f"{action}{_ALSO}{also}" if tasks else f"{action} Also carry on{_CARRY_ON}{also}"
+                if kept and (needs or more):
                     conn.execute(
-                        "UPDATE alerts SET body = ?, suggested_action = ? WHERE id = ?",
-                        (
-                            f"{body} Also: {'; '.join(more)}.",
-                            f"{action}{_ALSO}{also}" if tasks else f"{action} Also carry on{_CARRY_ON}{also}",
-                            card_id,
-                        ),
+                        "UPDATE alerts SET body = ?, suggested_action = ? WHERE id = ?", (body, action, card_id)
                     )
         for row in rows:
             store.mark_superseded(int(row[0]), card_id)
