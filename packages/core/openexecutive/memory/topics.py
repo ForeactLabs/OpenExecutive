@@ -511,7 +511,11 @@ def save_update(
             for section, lines in (("known", known or []), ("done", done or [])):
                 for line in lines:
                     text = _clean(line.get("text"), LINE_MAX)
-                    if not title_key(text) or forgot(text, str(line.get("at") or when)):
+                    line_at = str(line.get("at") or when)
+                    # On a page named for what they asked to forget, a line
+                    # from before the forget goes whatever its own words.
+                    if not title_key(text) or forgot(text, line_at) or (
+                            kind != "you" and forgot(title, line_at)):
                         continue
                     there = have.get((section, title_key(text)))
                     # A line already there is skipped, unless it came from

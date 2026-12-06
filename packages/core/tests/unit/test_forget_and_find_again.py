@@ -318,7 +318,8 @@ def test_a_line_said_after_the_forget_still_makes_its_page(roster: SimpleNamespa
     assert _forget(me, about="Brightwater")["status"] == "ok"
     times = {"t-1": BEFORE, "t-5": AFTER}
     assert topics.save_update(me, title="Brightwater", kind="project", stands="Old offer to Brightwater.",
-                              known=[{"text": "Brightwater deal closed at $5M", "at": AFTER}],
+                              known=[{"text": "Budget: $40k", "at": BEFORE},
+                                     {"text": "Brightwater deal closed at $5M", "at": AFTER}],
                               as_of=AFTER, turn_times=times) is not None
     [page] = topics.list_pages(me)
     assert page["stands"] == "" and _lines(me) == ["Brightwater deal closed at $5M"]
