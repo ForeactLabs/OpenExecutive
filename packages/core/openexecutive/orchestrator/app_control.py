@@ -191,7 +191,9 @@ def _rebuild() -> None:
             "(a delete or a share waits on Balanced; raising the level or adding a Goes rule "
             "takes their tap): if the result says waiting_for_approval, say it "
             "is waiting for their OK, "
-            "never that it is done. If it is refused, say why "
+            "never that it is done. When they asked for several things, make every call "
+            "in the same round: a tap carries out only its own card, so a step you hold "
+            "back until another is approved never happens. If it is refused, say why "
             "in their words; don't retry.\n" + "\n".join(lines)
         ),
         "input_schema": {
