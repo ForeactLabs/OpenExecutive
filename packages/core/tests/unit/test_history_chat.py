@@ -381,6 +381,16 @@ def test_a_message_whose_look_back_never_ran_is_dropped_after_a_day(roster: Simp
     assert _waiting_count() == 0
 
 
+def _look_backs(session_id: str) -> list[tuple[int, str]]:
+    from openexecutive.memory.chat_review import CHAT_REVIEW_KIND
+    from openexecutive.memory.episodic import _get_conn, _resolve_db_path
+
+    with _get_conn(_resolve_db_path(None)) as conn:
+        return [(int(r[0]), str(r[1])) for r in conn.execute(
+            "SELECT id, run_at FROM scheduled_actions WHERE kind = ? AND channel_ref = ? AND status = 'pending'",
+            (CHAT_REVIEW_KIND, session_id))]
+
+
 def test_the_scheduled_look_back_takes_notes_with_the_review_off(
     roster: SimpleNamespace, model: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -388,21 +398,27 @@ def test_the_scheduled_look_back_takes_notes_with_the_review_off(
     notes before it looks at the review's own switch, and while the chat is
     still going it schedules itself again for when it will be quiet."""
     from openexecutive.memory import chat_review
+    from openexecutive.memory.episodic import mark_action_done
 
+    monkeypatch.setattr(chat_review, "enabled", lambda: False)
+    monkeypatch.setattr(chat_review, "_quiet", lambda: timedelta(minutes=30))
     h.set_person_settings(roster.teammate, by="test", reply_notes=True)
     hc._queue(roster.teammate, text=MESSAGE, channel="web", conversation_ref="s-1", context="", said_at=WHEN,
               turn_id="t-1")
-    monkeypatch.setattr(chat_review, "enabled", lambda: False)
-    monkeypatch.setattr(chat_review, "_quiet", lambda: timedelta(minutes=30))
-    again: list[datetime] = []
-    monkeypatch.setattr(chat_review, "_reschedule",
-                        lambda session_id, due, *, db_path: again.append(due) is None)
+    hc._queue(roster.teammate, text="Also, our EIN is 43-2598724 for the forms.", channel="web",
+              conversation_ref="s-1", context="", said_at=WHEN + timedelta(minutes=5), turn_id="t-2")
+    # Queuing waits a look-back for the chat; the runner marks it done, then runs it.
+    [(first, _)] = _look_backs("s-1")
+    mark_action_done(first)
     out = asyncio.run(chat_review.run_scheduled("s-1", WHEN + timedelta(minutes=10)))
-    assert out["rescheduled"] is True and again == [WHEN + timedelta(minutes=30)]
-    assert model["turns"] == [] and _waiting_count() == 1
+    [(again, run_at)] = _look_backs("s-1")
+    assert out["rescheduled"] is True
+    assert datetime.fromisoformat(run_at) == WHEN + timedelta(minutes=35)
+    assert model["turns"] == [] and _waiting_count() == 2
     model["notes"] = [{**_raw(), "message": 1}]
+    mark_action_done(again)
     out = asyncio.run(chat_review.run_scheduled("s-1", WHEN + timedelta(hours=1)))
-    assert out == {"reviewed": 0, "rescheduled": False} and len(again) == 1
+    assert out == {"reviewed": 0, "rescheduled": False} and _look_backs("s-1") == []
     assert [n.quote for n in h.list_notes(roster.teammate)] == ["I'll send the Q4 price list on Friday"]
     assert _waiting_count() == 0
 
