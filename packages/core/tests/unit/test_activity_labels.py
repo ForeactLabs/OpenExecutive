@@ -4,7 +4,7 @@ Covers:
   * one label per round, chosen by priority rank, never by concatenation
   * the one-voice invariant — a specialist round never names a specialist
   * MCP `call_tool` resolving to the underlying tool name, and its hardening
-  * the "Working…" fallback for tools with no entry in the map
+  * the plain fallback for tools with no entry in the map
   * drift: every tool the Executive can actually call has a label
 """
 from __future__ import annotations
@@ -313,3 +313,14 @@ def test_message_and_company_calendar_steps_carry_their_service(monkeypatch: pyt
         monkeypatch.setattr(config, "get_settings", lambda p=provider: types.SimpleNamespace(calendar_provider=p))
         assert _round("create_calendar_event")["site"] == site
     assert "site" not in _round("remember_fact")
+
+
+def test_the_fallback_says_what_it_is_doing() -> None:
+    """An unnamed round still reads as work being done, never a bare "Working…"."""
+    assert "Working" not in FALLBACK_LABEL
+    assert al.is_unnamed(FALLBACK_LABEL)
+    # What older servers sent still counts as unnamed.
+    assert al.is_unnamed("Working…")
+    assert al.is_unnamed("  ")
+    assert al.is_unnamed(None)
+    assert not al.is_unnamed("Checking your calendar…")

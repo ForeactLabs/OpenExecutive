@@ -8,12 +8,43 @@
 // Text that stops coming in for this long is treated as the Executive working
 // on something, not a pause between tokens.
 export const STALL_MS = 4000;
-// The elapsed-time counter appears only once a turn has taken this long, so a
-// quick reply isn't cluttered with "· 1s".
-export const SHOW_ELAPSED_AFTER_MS = 5000;
-// Before the first event, the dots show alone for this long, then get the
-// fallback label.
-export const LABEL_WAIT_AFTER_MS = 3000;
+// The elapsed-time counter appears only once a turn has taken this long: the
+// line is just what it is doing, and the time only matters on a long turn.
+export const SHOW_ELAPSED_AFTER_MS = 60_000;
+// Before the first event the line says it is reading the message, then, past
+// this, that it is thinking it through.
+export const LABEL_WAIT_AFTER_MS = 4000;
+
+// The line's own words for the moments no step names. Never a bare
+// "Working…": each says what is happening right now.
+export const READING_LABEL = "Reading your message";
+export const WRITING_LABEL = "Writing the answer";
+export const THINKING_LABEL = "Thinking it through";
+
+// A big decision's review, in the same plain words as any other moment.
+const COMMITTEE_LABELS: Record<string, string> = {
+  drafting: "Drafting the answer",
+  reviewing: "Checking it over",
+  finalizing: "Making changes",
+};
+
+// What older servers send for a step they can't name.
+const UNNAMED = new Set(["Working", "Working on it"]);
+
+// A label this long may be one the server cut short (tool_labels caps a
+// phrase at 40 characters, activity_labels a label at 60, each ending in
+// "…"); its ellipsis stays so a cut word doesn't look whole. Every whole
+// label the server names is shorter.
+export const CUT_LABEL_FROM = 38;
+
+// A label as the line shows it: one plain line, no trailing ellipsis on a
+// whole phrase, and a step nobody named reads as thinking it through.
+export function plainLabel(label: string | null | undefined, fallback: string = THINKING_LABEL): string {
+  const line = (label ?? "").replace(/\s+/g, " ").trim();
+  const bare = line.replace(/(…|\.\.\.)$/, "").trim();
+  if (!bare || UNNAMED.has(bare)) return fallback;
+  return bare.length >= CUT_LABEL_FROM ? line : bare;
+}
 
 export interface TurnStatusInput {
   isLoading: boolean;
@@ -22,8 +53,9 @@ export interface TurnStatusInput {
   // A tool round has started (`thinking`) and no text has come in since.
   isConsulting: boolean;
   activityLabel: string | null;
-  // Committee review is running; its own phase indicator takes over.
+  // Committee review is running; its phase names the line.
   inCommittee: boolean;
+  committeePhase?: string | null;
   msSinceTurnStart: number;
   msSinceLastEvent: number;
   // The label to show when work is going on but nothing has named it.
@@ -32,9 +64,9 @@ export interface TurnStatusInput {
 
 export interface TurnStatus {
   show: boolean;
-  // null means the dots show without a label.
+  // What it is doing right now, in plain words.
   label: string | null;
-  // e.g. "42s". null until the turn has run SHOW_ELAPSED_AFTER_MS.
+  // e.g. "1m 12s". null until the turn has run SHOW_ELAPSED_AFTER_MS.
   elapsed: string | null;
 }
 
@@ -47,19 +79,21 @@ export function turnStatus(input: TurnStatusInput): TurnStatus {
       ? formatElapsed(input.msSinceTurnStart)
       : null;
 
-  if (input.inCommittee) return { show: true, label: null, elapsed };
+  const fallback = plainLabel(input.fallbackLabel);
+  if (input.inCommittee) {
+    return { show: true, label: COMMITTEE_LABELS[input.committeePhase ?? ""] ?? fallback, elapsed };
+  }
   if (input.isConsulting) {
-    return { show: true, label: input.activityLabel ?? input.fallbackLabel, elapsed };
+    return { show: true, label: plainLabel(input.activityLabel, fallback), elapsed };
   }
   if (!input.hasText) {
-    const label =
-      input.msSinceTurnStart >= LABEL_WAIT_AFTER_MS ? input.fallbackLabel : null;
+    const label = input.msSinceTurnStart >= LABEL_WAIT_AFTER_MS ? fallback : READING_LABEL;
     return { show: true, label, elapsed };
   }
   // Text is on screen: stay out of the way while it flows, speak up once it
   // stalls.
   if (input.msSinceLastEvent >= STALL_MS) {
-    return { show: true, label: input.fallbackLabel, elapsed };
+    return { show: true, label: WRITING_LABEL, elapsed };
   }
   return HIDDEN;
 }
