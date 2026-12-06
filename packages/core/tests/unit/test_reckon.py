@@ -180,3 +180,13 @@ def test_a_date_read_later_must_copy_the_words_of_one_message(
     assert reckon.when_said("in three weeks", SUNDAY) == SUNDAY  # live turn: from now
     with reckon.said_at([(said, SUNDAY)]):
         assert reckon.when_said("in three weeks", SUNDAY) is None
+
+
+def test_a_phrase_said_on_two_days_counts_from_neither() -> None:
+    before = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+    after = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
+    with reckon.said_at([("The filing deadline is tomorrow.", before), ("I'll call Pat tomorrow.", after)]):
+        assert reckon.when_said("tomorrow", SUNDAY) is None
+        assert reckon.when_said("filing deadline is tomorrow", SUNDAY) == before
+    with reckon.said_at([("Due tomorrow.", before), ("Remind me tomorrow.", before + timedelta(hours=1))]):
+        assert reckon.when_said("tomorrow", SUNDAY) == before + timedelta(hours=1)

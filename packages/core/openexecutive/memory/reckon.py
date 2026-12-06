@@ -85,18 +85,18 @@ def _plain(text: str) -> str:
 
 
 def when_said(phrase: str, default: datetime) -> datetime | None:
-    """When the message holding ``phrase`` was said (the newest that holds
-    it); ``default`` in a live turn (nothing being read after the fact), and
-    None when earlier messages are being read and none holds it, so a date
-    is never counted from the wrong day."""
+    """When the message holding ``phrase`` was said; ``default`` in a live
+    turn (nothing being read after the fact), and None when earlier messages
+    are being read and none holds it, or messages said on different days
+    hold it, so a date is never counted from the wrong day."""
     said = _SAID.get()
     if not said:
         return default
     key = _plain(phrase)
-    for text, at in reversed(said):
-        if key and key in _plain(text):
-            return at
-    return None
+    holding = [at for text, at in said if key and key in _plain(text)]
+    if not holding or len({local_day(at) for at in holding}) > 1:
+        return None
+    return holding[-1]
 
 
 def local_day(said_at: datetime) -> date:
