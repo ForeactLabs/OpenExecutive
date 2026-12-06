@@ -8,9 +8,10 @@
 // Text that stops coming in for this long is treated as the Executive working
 // on something, not a pause between tokens.
 export const STALL_MS = 4000;
-// The elapsed-time counter appears only once a turn has taken this long: the
-// line is just what it is doing, and the time only matters on a long turn.
-export const SHOW_ELAPSED_AFTER_MS = 60_000;
+// The elapsed-time counter appears once a turn has taken this long, so a
+// quick reply isn't cluttered with "· 1s" and a longer one plainly shows it
+// is still going.
+export const SHOW_ELAPSED_AFTER_MS = 5000;
 // Before the first event the line says it is reading the message, then, past
 // this, that it is thinking it through.
 export const LABEL_WAIT_AFTER_MS = 4000;
@@ -31,19 +32,13 @@ const COMMITTEE_LABELS: Record<string, string> = {
 // What older servers send for a step they can't name.
 const UNNAMED = new Set(["Working", "Working on it"]);
 
-// A label this long may be one the server cut short (tool_labels caps a
-// phrase at 40 characters, activity_labels a label at 60, each ending in
-// "…"); its ellipsis stays so a cut word doesn't look whole. Every whole
-// label the server names is shorter.
-export const CUT_LABEL_FROM = 38;
-
-// A label as the line shows it: one plain line, no trailing ellipsis on a
-// whole phrase, and a step nobody named reads as thinking it through.
+// A label as the line shows it: one plain line, no trailing ellipsis (the
+// line's own moving dots follow it, and also stand for the end of a label
+// the server cut short), and a step nobody named reads as thinking it
+// through.
 export function plainLabel(label: string | null | undefined, fallback: string = THINKING_LABEL): string {
-  const line = (label ?? "").replace(/\s+/g, " ").trim();
-  const bare = line.replace(/(…|\.\.\.)$/, "").trim();
-  if (!bare || UNNAMED.has(bare)) return fallback;
-  return bare.length >= CUT_LABEL_FROM ? line : bare;
+  const text = (label ?? "").replace(/\s+/g, " ").trim().replace(/(…|\.\.\.)$/, "").trim();
+  return !text || UNNAMED.has(text) ? fallback : text;
 }
 
 export interface TurnStatusInput {
@@ -66,7 +61,7 @@ export interface TurnStatus {
   show: boolean;
   // What it is doing right now, in plain words.
   label: string | null;
-  // e.g. "1m 12s". null until the turn has run SHOW_ELAPSED_AFTER_MS.
+  // e.g. "42s". null until the turn has run SHOW_ELAPSED_AFTER_MS.
   elapsed: string | null;
 }
 
