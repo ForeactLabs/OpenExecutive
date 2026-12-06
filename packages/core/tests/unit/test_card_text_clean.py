@@ -77,3 +77,8 @@ def test_a_link_taken_out_of_the_title_stays_on_the_card(tmp_path, monkeypatch) 
 def test_a_link_inside_words_in_brackets_leaves_the_brackets_paired() -> None:
     assert store.card_title("Check the budget (see https://x.co/s) today") == "Check the budget (see) today"
     assert store.card_title("Read the plan (https://x.co/p) today") == "Read the plan today"
+
+
+def test_a_link_that_is_the_whole_subject_stays_in_the_title() -> None:
+    title = "New issue opened: https://github.com/acme/app/issues/41"
+    assert store.card_title(title) == title

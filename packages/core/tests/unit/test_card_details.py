@@ -626,7 +626,16 @@ def test_a_follow_up_names_who_it_goes_to_never_an_app_id(monkeypatch) -> None:
 
     assert said("email", "rufus@co.example|18c3f9ab2d") == "On Dec 14, 9:00 AM I'll email rufus@co.example."
     assert said("slack_dm", "U04ABC123") == "On Dec 14, 9:00 AM I'll message Dana Ruiz on Slack."
-    assert said("telegram", "987654321") == "On Dec 14, 9:00 AM I'll message them on Telegram."
+    assert said("telegram", "987654321") == "On Dec 14, 9:00 AM I'll message 987654321 on Telegram."
+    # The one it goes to, never only whom it's assigned to.
+    step = {
+        "run_at": "2026-12-14T09:00", "channel": "email", "channel_ref": "outsider@mail.example",
+        "assigned_to_person_id": 4,
+    }
+    monkeypatch.setattr(card_details, "_names", lambda ids: "Dana Ruiz")
+    assert card_details.plain("schedule_followup", step)[0]["value"] == (
+        "On Dec 14, 9:00 AM I'll email outsider@mail.example."
+    )
 
 
 def test_a_follow_up_reads_as_one_sentence_not_its_fields(monkeypatch) -> None:

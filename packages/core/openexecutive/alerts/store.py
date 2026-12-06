@@ -243,7 +243,10 @@ def card_title(headline: str, *, reader_id: int | None = None) -> str:
     if _TITLE_LINK.search(title):
         bare = " ".join(_TITLE_LINK.sub(" ", title).split())
         bare = re.sub(r"\s+([.,;:!?)])", r"\1", bare)
-        if bare:
+        # A link that is the title's whole subject ("New issue opened:
+        # https://…/41") stays: without it two different matters would read
+        # the same and be taken for one card.
+        if bare and not bare.endswith(":"):
             title = bare
     name = _first_name(reader_id)
     if name and title.lstrip().lower().startswith(name.lower() + ","):

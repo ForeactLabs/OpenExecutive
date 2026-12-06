@@ -319,9 +319,8 @@ def own_field(tool: str, key: str) -> tuple[bool, str | None]:
 
 
 def _followup_to(channel: str, ref: str) -> str:
-    """Who a follow-up goes to, by name: the person that address or app id
-    belongs to, else an email address as written, else "them" (an app's
-    own id never shows)."""
+    """Who a follow-up goes to: the person that address or app id belongs
+    to, by name, else the address or id as it is."""
     if channel not in ("email", "slack_dm", "telegram", "discord_dm"):
         return ""
     try:
@@ -332,8 +331,9 @@ def _followup_to(channel: str, ref: str) -> str:
         person = None
     if person is not None and person.full_name:
         return person.full_name
-    address = ref.split("|", 1)[0].strip()
-    return address if channel == "email" and "@" in address else "them"
+    # Not someone on People: the address or id itself, so the approver
+    # sees exactly where it goes.
+    return ref.split("|", 1)[0].strip() if channel == "email" else ref.strip()
 
 
 def _followup_lines(tool_input: dict[str, Any]) -> list[dict[str, Any]]:
@@ -346,12 +346,12 @@ def _followup_lines(tool_input: dict[str, Any]) -> list[dict[str, Any]]:
     channel = str(tool_input.get("channel") or "").strip().lower()
     ref = " ".join(str(tool_input.get("channel_ref") or "").split())[:120]
     verb = _FOLLOWUP_VERBS.get(channel, "remind {who}")
-    who = ""
+    # Who it reaches is who it's sent to (channel_ref); whom it's assigned
+    # to only names it when it goes nowhere else.
+    who = _followup_to(channel, ref) if ref else ""
     assigned = tool_input.get("assigned_to_person_id")
-    if assigned not in (None, ""):
+    if not who and assigned not in (None, ""):
         who = _names(assigned) or ""
-    if not who and ref:
-        who = _followup_to(channel, ref)
     if not who and tool_input.get("department"):
         who = f"the {_department(tool_input.get('department'))} department"
     if channel == "chat":
