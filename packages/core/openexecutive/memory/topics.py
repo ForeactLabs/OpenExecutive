@@ -258,14 +258,15 @@ def names_enough(words: list[str]) -> bool:
     return any(any(c.isdigit() for c in w) or len(w) >= 4 for w in words)
 
 
-# What may follow a word and still be that word: "keypad" holds "keypads",
-# never "Mark" "Marketing". Forgetting deletes for good, so a match is the
-# whole word or its plural only.
-_ENDINGS = ("", "s", "es")
+def stem(word: str) -> str:
+    """A word without a plain plural "s", so "codes" and "code" are one word
+    and "keypad" holds "keypads", but "Mark" never "Marketing". Forgetting
+    deletes for good, so a match is the whole word or its plural only."""
+    return word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
 
 
 def _is_word(have: str, word: str) -> bool:
-    return have.startswith(word) and have[len(word):] in _ENDINGS
+    return stem(have) == stem(word)
 
 
 def names_alone(words: list[str], written: str = "") -> bool:
@@ -318,6 +319,7 @@ def forgotten_in(person_id: int, text: str, at: str, *, turn_id: str = "",
 def _kept_hash(word: str) -> str:
     """A forgotten word as kept: its length and hash, so its plural still
     matches, as in ``holds_words``."""
+    word = stem(word)
     return f"{len(word)}:{_hashed(word)}"
 
 
@@ -328,8 +330,7 @@ def _holds_hashed(text: str, kept: list[str]) -> bool:
     def found(entry: str) -> bool:
         size, _, digest = entry.partition(":")
         n = int(size) if size.isdigit() else 0
-        return n > 0 and any(w[n:] in _ENDINGS and _hashed(w[:n]) == digest
-                             for w in have if len(w) >= n)
+        return n > 0 and any(_hashed(stem(w)) == digest for w in have)
 
     return bool(kept) and all(found(entry) for entry in kept)
 

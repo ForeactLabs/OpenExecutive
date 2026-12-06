@@ -935,7 +935,7 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
     # whole words or their starts, so no older note is cut off first. The
     # store folds case for plain letters only, so a word with any other
     # letter (Émile, Straße) is left to the second match.
-    plain = " ".join(w for w in words if w.isascii())
+    plain = " ".join(topics.stem(w) for w in words if w.isascii())
     notes = [n for n in history.list_notes(person_id, query=plain or None, limit=None)
              if topics.holds_words(
         " ".join([n.summary, n.quote, n.subject, n.counterpart, n.correction or ""]), words)]

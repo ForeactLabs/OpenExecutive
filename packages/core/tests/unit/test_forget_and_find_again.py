@@ -119,6 +119,15 @@ def test_one_common_word_matching_nothing_is_not_kept_as_forgotten(roster: Simpl
     assert topics.forgotten_in(me, "Nils called", BEFORE)
 
 
+def test_a_plural_ask_takes_the_singular_line_and_note(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    topics.save_update(me, title="Office", kind="place", known=[{"text": "Door code: 4417", "at": BEFORE}])
+    _note(me, "Said the door code is 4417", "the door code is 4417", "")
+    out = _forget(me, about="my door codes")
+    assert out["forgotten"] == {"notes": 1, "topic_lines": 1, "facts": 0}
+    assert topics.forgotten_in(me, "The door code is 4417", BEFORE)
+
+
 def test_a_team_fact_that_holds_it_is_listed_to_forget_by_its_number(roster: SimpleNamespace) -> None:
     team, _ = facts.record_fact(subject="Storage keypad", statement="Backup keypad code is 4417.", source_quote="q")
     out = _forget(roster.principal, about="keypad 4417")
