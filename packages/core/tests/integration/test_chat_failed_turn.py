@@ -251,6 +251,13 @@ def test_a_second_look_saves_the_first_reply_with_the_new_one(
             yield "Delivery is on the 18th!"
 
     monkeypatch.setattr(exec_mod, "Executive", _LooksAgain)
+    seen: list[tuple[str, str]] = []
+
+    async def _matters(first: str, second: str) -> bool:
+        seen.append((first, second))
+        return True
+
+    monkeypatch.setattr(chat_route.claim_check, "rewrite_matters", _matters)
     app = FastAPI()
     app.include_router(chat_route.router)
 
@@ -261,6 +268,45 @@ def test_a_second_look_saves_the_first_reply_with_the_new_one(
     reply = session_store.load_messages(done["session_id"], db_path=temp_db)[-1]
     assert reply["content"] == "Delivery is on the 18th!"
     assert reply["edited_from"] == "Delivery is on the 14th."
+    assert seen == [("Delivery is on the 14th.", "Delivery is on the 18th!")]
+
+
+def test_a_second_look_that_only_rewords_keeps_the_first_reply(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.orchestrator import executive as exec_mod
+
+    class _Rewords:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def stream_chat(self, **_kwargs: Any) -> AsyncIterator[Any]:
+            yield "Noted: you leave Monday. Monday looks better."
+            yield {"type": "second_look"}
+            yield {"type": "rewrite"}
+            yield "You now leave Monday. That's a better day to drive."
+
+    async def _same_facts(_first: str, _second: str) -> bool:
+        return False
+
+    monkeypatch.setattr(exec_mod, "Executive", _Rewords)
+    monkeypatch.setattr(chat_route.claim_check, "rewrite_matters", _same_facts)
+    app = FastAPI()
+    app.include_router(chat_route.router)
+
+    events = _events(TestClient(app).post("/chat", json={"message": "Leaving Monday"}).text)
+
+    first = "Noted: you leave Monday. Monday looks better."
+    # Every page ends on the first reply: it is sent back whole.
+    tail = [e for e in events if e.get("type") in ("rewrite", "chunk")][-2:]
+    assert tail[0]["type"] == "rewrite"
+    assert tail[1]["content"] == first
+    done = next(e for e in events if e.get("type") == "done")
+    reply = session_store.load_messages(done["session_id"], db_path=temp_db)[-1]
+    assert reply["content"] == first
+    assert "edited_from" not in reply
 
 
 def test_a_second_look_that_changes_nothing_is_not_edited(

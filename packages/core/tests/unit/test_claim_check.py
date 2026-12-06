@@ -445,3 +445,51 @@ def test_a_long_turn_drops_reads_before_any_change() -> None:
     assert "Dock door plan" in rendered and "Saved to Documents" in rendered
     assert sum("more calls left out" in line for line in lines) == 1
 
+
+
+# --- a second look that only rewords (rewrite_matters) -----------------------
+
+
+def test_the_judge_is_told_saying_nothing_changed_is_no_claim() -> None:
+    assert "nothing needed changing" in claim_check._SYSTEM
+    assert "Facts about the world it reports" in claim_check._SYSTEM
+
+
+def test_same_words_never_matter_and_ask_no_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def boom(*_a: Any) -> dict[str, Any]:
+        raise AssertionError("no model call")
+
+    monkeypatch.setattr(claim_check, "_call_rewrite_model", boom)
+    assert asyncio.run(claim_check.rewrite_matters("Same  answer.", "Same answer.")) is False
+
+
+@pytest.mark.parametrize("verdict, expected", [({"changed": False}, False), ({"changed": True}, True), ({}, True)])
+def test_the_verdict_decides_and_no_verdict_keeps_the_new_reply(
+    monkeypatch: pytest.MonkeyPatch, verdict: dict[str, Any], expected: bool
+) -> None:
+    seen: list[tuple[str, str]] = []
+
+    async def fake(_model: str, first: str, second: str) -> dict[str, Any]:
+        seen.append((first, second))
+        return verdict
+
+    monkeypatch.setattr(claim_check, "_call_rewrite_model", fake)
+    assert asyncio.run(claim_check.rewrite_matters("Leave at 8 AM.", "Leave around 8 AM.")) is expected
+    assert seen == [("Leave at 8 AM.", "Leave around 8 AM.")]
+
+
+def test_a_failed_compare_keeps_the_new_reply(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fails(*_a: Any) -> dict[str, Any]:
+        raise RuntimeError("provider down")
+
+    monkeypatch.setattr(claim_check, "_call_rewrite_model", fails)
+    assert asyncio.run(claim_check.rewrite_matters("It starts at 3 PM.", "It starts at 1 PM.")) is True
+
+
+def test_a_reply_too_long_to_compare_whole_keeps_the_new_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def boom(*_a: Any) -> dict[str, Any]:
+        raise AssertionError("no model call")
+
+    monkeypatch.setattr(claim_check, "_call_rewrite_model", boom)
+    long = "word " * claim_check.REWRITE_MAX_CHARS
+    assert asyncio.run(claim_check.rewrite_matters(long, long + "I did not cancel it.")) is True

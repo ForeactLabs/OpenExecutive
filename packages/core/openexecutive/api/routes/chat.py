@@ -30,7 +30,7 @@ from openexecutive.audit import log_event as audit_log
 from openexecutive.audit import principal_turn_rows, rows_for_person
 from openexecutive.integrations.attachments import build_attachment_output
 from openexecutive.memory import turns_in_flight
-from openexecutive.orchestrator import outside_content
+from openexecutive.orchestrator import claim_check, outside_content
 from openexecutive.orchestrator.action_chips import drop_replaced
 from openexecutive.orchestrator.answer_sources import TurnSources
 from openexecutive.orchestrator.debug_events import DebugCollector
@@ -2427,6 +2427,25 @@ async def _run_chat_turn(
                     chat_live.turn_event(session.session_id, live_key, kept_evt)
                 if not client_disconnected:
                     yield f"data: {json.dumps(kept_evt)}\n\n"
+            elif (
+                looked_from.strip()
+                and full_response.strip()
+                and not (stopped or timed_out or client_disconnected)
+                and full_response.strip() != looked_from.strip()
+                and not await claim_check.rewrite_matters(looked_from, full_response)
+            ):
+                # The second look only said it again in other words: the
+                # first reply, the one every page still shows, stands as it
+                # was, unmarked. It is sent back whole so a page holding the
+                # new one out of sight ends on the first.
+                full_response = looked_from
+                for kept_first in (
+                    {"type": "rewrite", "session_id": session.session_id},
+                    {"type": "chunk", "content": looked_from, "session_id": session.session_id},
+                ):
+                    if live_turn:
+                        chat_live.turn_event(session.session_id, live_key, kept_first)
+                    yield f"data: {json.dumps(kept_first)}\n\n"
 
             if not turn_sources.is_empty():
                 answer_sources = turn_sources.payload()
