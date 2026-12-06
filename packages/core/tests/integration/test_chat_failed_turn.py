@@ -359,3 +359,45 @@ def test_a_stop_while_the_rewrite_is_compared_keeps_the_new_reply(
     monkeypatch.setattr(chat_route.claim_check, "rewrite_matters", _fast)
     assert asyncio.run(chat_route._rewrite_matters_or_stop("a", "b", "", asyncio.Event())) is False
     assert asyncio.run(chat_route._rewrite_matters_or_stop("a", "b", "", None)) is False
+
+
+def test_a_kept_first_reply_is_what_the_live_session_holds(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.orchestrator import executive as exec_mod
+
+    held: dict[str, Any] = {}
+
+    class _RewordsAndKeeps:
+        _THINKING = exec_mod.Executive._THINKING
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def stream_chat(self, **kwargs: Any) -> AsyncIterator[Any]:
+            session = kwargs["session"]
+            held["session"] = session
+            yield "Leave at 8 AM, not 6."
+            yield {"type": "second_look", "claim": "not 6"}
+            yield {"type": "rewrite"}
+            yield "Leave around 8 AM rather than 6."
+            # As the Executive's own post-turn block does.
+            session.add_user_message(kwargs["user_message"])
+            session.add_assistant_message("Leave around 8 AM rather than 6.")
+
+    async def _same(_first: str, _second: str, _claim: str = "") -> bool:
+        return False
+
+    monkeypatch.setattr(exec_mod, "Executive", _RewordsAndKeeps)
+    monkeypatch.setattr(chat_route.claim_check, "rewrite_matters", _same)
+    app = FastAPI()
+    app.include_router(chat_route.router)
+
+    events = _events(TestClient(app).post("/chat", json={"message": "When?"}).text)
+
+    done = next(e for e in events if e.get("type") == "done")
+    reply = session_store.load_messages(done["session_id"], db_path=temp_db)[-1]
+    assert reply["content"] == "Leave at 8 AM, not 6."
+    history = held["session"].conversation_history
+    assert [m["role"] for m in history] == ["user", "assistant"]
+    assert history[-1]["content"] == "Leave at 8 AM, not 6."

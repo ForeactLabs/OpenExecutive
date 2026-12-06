@@ -2469,7 +2469,7 @@ async def _run_chat_turn(
                 # The live Session took the new one at the turn's end: it
                 # holds what was saved, so the next turn reads what they saw.
                 history = session.conversation_history
-                if history and history[-1].get("role") == "assistant" and history[-1].get("content") == full_response:
+                if history and history[-1].get("role") == "assistant" and isinstance(history[-1].get("content"), str):
                     history[-1] = {"role": "assistant", "content": looked_from}
                 full_response = looked_from
                 audit_log(
