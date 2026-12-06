@@ -57,6 +57,13 @@ def test_a_length_or_a_vague_time_works_out_to_nothing(said: str) -> None:
     assert reckon.resolve_when(said, SUNDAY) is None
 
 
+@pytest.mark.parametrize("said", ["three weeks and two days from today", "in 1 week and 2 days",
+                                  "in 2 weeks plus 3 days", "in a week and a half", "2 weeks, 3 days from now"])
+def test_one_piece_of_a_longer_length_works_out_to_nothing(said: str) -> None:
+    assert reckon.resolve_when(said, SUNDAY) is None
+    assert reckon.dates_in(f"The review is {said}.", SUNDAY) == []
+
+
 def test_next_weekday_later_this_week_names_no_one_day() -> None:
     thursday = datetime(2026, 12, 10, 12, tzinfo=UTC)
     assert reckon.resolve_when("next Friday", thursday) is None

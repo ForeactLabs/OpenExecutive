@@ -57,6 +57,10 @@ _PART_SPAN = re.compile(rf"\d+[.,]\d+\s+{_UNIT}\s+(?:from\s+(?:today|now|tomorro
 # or two days from now".
 _RANGE_BEFORE = re.compile(rf"(?:\bhalf(?:\s+of)?|\b{_COUNT}\s*(?:to|or|-|\u2013))\s*$")
 _RANGE_AFTER = re.compile(rf"^\s*(?:or|to|-|\u2013)\s*(?:{_COUNT}|so|more|less)\b")
+# One piece of a longer length names no one day by itself: "three weeks
+# and two days from today", "in 1 week and 2 days", "in a week and a half".
+_PIECE_BEFORE = re.compile(rf"\b{_COUNT}\s+{_UNIT}\s*(?:,|and|plus|&)?\s*$")
+_PIECE_AFTER = re.compile(rf"^\s*(?:,|and|plus|&)\s*(?:{_COUNT}\s+{_UNIT}|(?:a\s+)?half)\b")
 # A day something else is counted from ("... from today", "... after
 # tomorrow"), not the day it names.
 _COUNTED_FROM = re.compile(r"\b(?:from|after|since|before)\s+$")
@@ -195,6 +199,9 @@ def _resolve(text: str, today: date, *, wording: bool = False) -> tuple[list[tup
             continue
         if (not m.group(1) and _RANGE_BEFORE.search(text[: m.start()])) or _RANGE_AFTER.search(text[m.end():]):
             skipped = True  # "two to three weeks from now", "in a week or two": no one day
+            continue
+        if (not m.group(1) and _PIECE_BEFORE.search(text[: m.start()])) or _PIECE_AFTER.search(text[m.end():]):
+            skipped = True  # "three weeks and two days from today": a length this can't add up
             continue
         if m.group(1):
             count, unit, tail = m.group(2), m.group(3), ""
