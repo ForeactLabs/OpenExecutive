@@ -407,6 +407,18 @@ def test_the_scheduled_look_back_takes_notes_with_the_review_off(
     assert _waiting_count() == 0
 
 
+def test_a_long_quiet_wait_keeps_messages_until_the_look_back_can_read_them(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.memory import chat_review
+
+    monkeypatch.setattr(chat_review, "_quiet", lambda: timedelta(days=2))
+    hc._queue(roster.teammate, text=MESSAGE, channel="web", conversation_ref="s-1", context="", said_at=WHEN,
+              turn_id="")
+    assert hc.sweep_waiting(now=WHEN + timedelta(days=3)) == 0
+    assert hc.sweep_waiting(now=WHEN + timedelta(days=4, minutes=1)) == 1
+
+
 def test_a_failed_pass_still_takes_its_messages_off_the_wait(
     roster: SimpleNamespace, model: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
 ) -> None:

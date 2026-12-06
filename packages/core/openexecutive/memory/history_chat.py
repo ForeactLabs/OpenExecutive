@@ -654,17 +654,22 @@ def _drop_rows(ids: list[int], *, db_path: Any = None) -> None:
 
 
 def sweep_waiting(*, now: datetime, db_path: Any = None) -> int:
-    """Drop messages still waiting ``WAITING_KEPT_FOR`` after they were said
-    (their look-back never ran). Returns how many. Never raises."""
+    """Drop messages still waiting ``WAITING_KEPT_FOR`` (or twice the quiet
+    wait, when longer) after they were said (their look-back never ran). Returns how many. Never raises."""
     from openexecutive.memory.history import _connect
     from openexecutive.memory.history_schema import WAITING_TABLE
 
     try:
+        from openexecutive.memory import chat_review
+
+        # Never before the look-back could have read them, however long the
+        # quiet wait is set.
+        kept_for = max(WAITING_KEPT_FOR, 2 * chat_review._quiet())
         conn = _connect(db_path)
         try:
             gone = conn.execute(
                 f"DELETE FROM {WAITING_TABLE} WHERE said_at <= ?",  # noqa: S608
-                ((now - WAITING_KEPT_FOR).isoformat(),),
+                ((now - kept_for).isoformat(),),
             ).rowcount
             conn.commit()
         finally:
