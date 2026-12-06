@@ -894,7 +894,9 @@ def _forget_fact(tool_input: dict[str, Any]) -> str | _Hold:
         args: dict[str, Any] = {"about": words, "person_id": owner, "rationale": rationale[:_RATIONALE_MAX]}
         if held:
             return _Hold(tool, {"tool": tool, "args": args, "provenance": {}},
-                         f"Forget what holds: {' '.join(words)}")
+                         # Never the words: this goes back into the chat
+                         # and the email; they know what they asked.
+                         "Forget what your email asked me to forget")
         return _apply_forget_about(args)
     existing = facts.get_fact(fact_id)
     if existing is None or existing.kind == "profile" or not facts.readable(existing, own_chat_person(session)):
