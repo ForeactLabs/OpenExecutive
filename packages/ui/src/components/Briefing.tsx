@@ -64,6 +64,8 @@ import { RightNowItem } from "./briefing/RightNow";
 import WaitingElsewhereRow from "./briefing/WaitingElsewhere";
 import HandMeSomething from "./briefing/HandMeSomething";
 import WatchingNext from "./briefing/WatchingNext";
+import { WorkingNowHome } from "./sessions/WorkingNow";
+import { stillWorking, useWorkingNow } from "@/lib/workingNow";
 import ProposalCard from "./briefing/ProposalCard";
 import RequestGroupCard from "./briefing/RequestGroupCard";
 import { TONE_TEXT, type ContinueHandler } from "./briefing/shared";
@@ -554,7 +556,10 @@ export default function Briefing({ onContinue, onOpenChat, onAttach, showHeader 
   // "Already on my own", from Ideas' list, shown under What I'm doing.
   const [ownWork, setOwnWork] = useState<string[]>([]);
   const watchingItems = today?.watching ?? [];
-  const showDoing = doneRows.length > 0 || watchingItems.length > 0 || ownWork.length > 0;
+  // Chats still working (the side menu's Working now) are what it's doing too.
+  const workingChats = useWorkingNow().chats;
+  const showDoing =
+    stillWorking(workingChats).length > 0 || doneRows.length > 0 || watchingItems.length > 0 || ownWork.length > 0;
 
   // The Needs you queue: replies waiting first (they came in first, as their
   // own section did), then the proposals in score order, with the approvals
@@ -1083,6 +1088,7 @@ export default function Briefing({ onContinue, onOpenChat, onAttach, showHeader 
                       What I&apos;m doing
                     </h2>
                   </div>
+                  <WorkingNowHome chats={workingChats} onOpen={onOpenChat ? (id) => onOpenChat(id) : undefined} />
                   <WatchingNext items={watchingItems} onStopped={refreshToday} />
                   <DoneForYou
                     rows={doneRows}

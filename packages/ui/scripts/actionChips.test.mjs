@@ -95,15 +95,15 @@ test("a turn's held steps name their cards once each, in the order held", () => 
 test("a card shown while the turn still runs can't be approved until it ends", async () => {
   const { readFile } = await import("node:fs/promises");
   const src = (name) => readFile(new URL(`../src/components/${name}`, import.meta.url), "utf8");
-  // lockApprove turns Approve off with or without a chat handler (the live
-  // slot and a streaming reply pass none); approveDisabled alone still only
-  // stops an Approve that goes through the chat. Every yes on the card:
-  // Edit's and the button's (In training's Approve is the same button).
+  // A held step's yes can be pressed while the turn runs (with or without a
+  // chat handler): it is kept and goes once the reply ends, never during it.
+  // Every yes on the card, Edit's and the button's, goes through `yes`.
   const card = await src("ChatHeldActionCard.tsx");
-  assert.equal(
-    card.split("busy !== null || lockApprove || (onApprove !== undefined && approveDisabled)").length - 1,
-    2,
-  );
+  assert.match(card, /const mustWait = lockApprove \|\| \(onApprove !== undefined && approveDisabled\)/);
+  assert.match(card, /if \(mustWait\) \{\s+keepOk\(/);
+  assert.match(card, /const sendKept = kept && waiting && !mustWait && busy === null/);
+  assert.match(card, /onClick=\{\(\) => yes\(\)\}/);
+  assert.match(card, /onApprove=\{\(changed\) => yes\(/);
   // Every kind of card under a running turn is locked alike, and a card
   // held after the first is loaded when its id arrives.
   const cards = await src("ActionCards.tsx");
@@ -115,9 +115,9 @@ test("a card shown while the turn still runs can't be approved until it ends", a
   assert.match(cards, /checked=\{nextTime\}\s+disabled=\{busy !== null \|\| lockApprove\}/);
   assert.match(await src("ChatMeetingCard.tsx"), /busy !== null \|\| lockApprove/);
   assert.match(await src("ChatAppActionCard.tsx"), /busy !== null \|\| lockApprove/);
-  // Edit waits too: the card is put up again when the turn ends, and
-  // changes typed before that would be lost.
-  assert.match(card, /setEditing\(true\)\} disabled=\{busy !== null \|\| lockApprove\}/);
+  // Edit waits: the card is put up again when the turn ends, and changes
+  // typed before that would be lost.
+  assert.match(card, /setEditing\(true\)\} disabled=\{busy !== null \|\| lockApprove \|\| kept\}/);
   const chat = await src("Chat.tsx");
   assert.match(chat, /<ChatActionCards ids=\{heldNow\} lockApprove \/>/);
   // One place for it before and after the reply's first words, so it

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { finishedBetween, workingLine } from "../src/lib/workingNowLines.ts";
+import { finishedBetween, stillWorking, workingLine } from "../src/lib/workingNowLines.ts";
 
 const chat = (session_id, state, extra = {}) => ({ session_id, title: session_id, state, ...extra });
 
@@ -25,4 +25,10 @@ test("each state has a plain line", () => {
   assert.equal(workingLine(chat("a", "needs_you", { cards: 1 })), "Needs your OK");
   assert.equal(workingLine(chat("a", "needs_you", { cards: 3 })), "Needs your OK on 3 things");
   assert.equal(workingLine(chat("a", "done")), "Done · not opened yet");
+});
+
+test("Home's What I'm doing lists the chats still working or waiting their turn", () => {
+  const chats = [chat("a", "working"), chat("b", "needs_you"), chat("c", "waiting"), chat("d", "done")];
+  assert.deepEqual(stillWorking(chats).map((c) => c.session_id), ["a", "c"]);
+  assert.deepEqual(stillWorking([]), []);
 });

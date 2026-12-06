@@ -2,13 +2,14 @@
 
 import { CardDetailValue } from "@/components/CardDetailValue";
 import { cardDetails, type CardDetail } from "@/lib/cardDetails";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import TextDraft from "@/components/briefing/TextDraft";
 import { oneText, TEXT_TOOL } from "@/lib/textDraft";
 import HeldFieldsEdit, { heldFields } from "@/components/HeldFieldsEdit";
 import Button from "@/components/ui/Button";
 import { NO, yesWord } from "@/lib/cardWords";
+import { dropOk, hasOk, keepOk, takeOk, type OkAfterReply } from "@/lib/okAfterReply";
 import {
   approveDecision,
   approveLeadCard,
@@ -84,8 +85,10 @@ export default function ChatHeldActionCard({
   // Resolves once the chat's turn has ended (or nothing was sent).
   onApprove?: (id: number, input?: Record<string, string>, allow?: boolean) => Promise<void> | void;
   approveDisabled?: boolean;
-  // The turn that held this step is still running: no Approve yet, with or
-  // without a chat handler (``approveDisabled`` only stops one through the chat).
+  // The turn that held this step is still running: its yes can't go yet,
+  // with or without a chat handler (``approveDisabled`` only waits for one
+  // through the chat). A yes pressed now is kept (lib/okAfterReply) and goes
+  // by itself as soon as the reply ends.
   lockApprove?: boolean;
 }) {
   const [instance, setInstance] = useState<DecisionInstance | null>(null);
@@ -94,6 +97,9 @@ export default function ChatHeldActionCard({
   const [busy, setBusy] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A yes pressed while the reply was still running, waiting for it to end.
+  const [kept, setKept] = useState(() => hasOk(id));
+  const mustWait = lockApprove || (onApprove !== undefined && approveDisabled);
   const shownPayload = instance ? readPayload(instance) : null;
   // The card stays in the chat once done, so nothing to drop.
   const nextTime = useNextTimeRule(parseOffers(shownPayload?.offers), () => {}, editing);
@@ -157,8 +163,42 @@ export default function ChatHeldActionCard({
     }
   };
 
+  // The yes: now if it can go, else kept for when the reply ends.
+  const yes = (input?: Record<string, string>) => {
+    if (mustWait) {
+      keepOk(instance.id, input ? { input } : {});
+      setKept(true);
+      setEditing(false);
+      return;
+    }
+    go(input);
+  };
+  const go = (input?: Record<string, string>) => {
+    if (onApprove) {
+      void viaChat(input);
+      return;
+    }
+    void act("Doing it…", () =>
+      input || payload.allowLabel
+        ? approveLeadCard(instance.id, { ...(input ? { input } : {}), ...(payload.allowLabel ? { allow: true } : {}) })
+        : approveDecision(instance.id),
+    );
+  };
+  // The reply ended: a kept yes goes now, from whichever copy of the card
+  // can send it.
+  const sendKept = kept && waiting && !mustWait && busy === null;
+
   return (
     <article className="mt-3 rounded-2xl border border-line bg-surface-elevated p-4 sm:p-5">
+      {sendKept && (
+        <SendKept
+          id={instance.id}
+          onSend={(ok) => {
+            setKept(false);
+            if (ok) go(ok.input);
+          }}
+        />
+      )}
       <div className="text-xs font-semibold uppercase tracking-wide text-accent">Waiting for your OK</div>
       <div className="mt-1 text-base sm:text-[17px] font-semibold leading-snug text-fg break-words whitespace-pre-line">
         {payload.summary}
@@ -171,20 +211,9 @@ export default function ChatHeldActionCard({
           id={instance.id}
           fields={payload.fields}
           yes={payload.yes}
-          busy={busy !== null || lockApprove || (onApprove !== undefined && approveDisabled)}
+          busy={busy !== null || kept}
           onCancel={() => setEditing(false)}
-          onApprove={(changed) => {
-            const input = Object.keys(changed).length > 0 ? changed : undefined;
-            if (onApprove) {
-              void viaChat(input);
-              return;
-            }
-            void act("Doing it…", () =>
-              input || payload.allowLabel
-                ? approveLeadCard(instance.id, { ...(input ? { input } : {}), ...(payload.allowLabel ? { allow: true } : {}) })
-                : approveDecision(instance.id),
-            );
-          }}
+          onApprove={(changed) => yes(Object.keys(changed).length > 0 ? changed : undefined)}
         />
       ) : (
       <>
@@ -192,7 +221,7 @@ export default function ChatHeldActionCard({
         <TextDraft
           details={payload.details}
           canEdit={payload.fields.length > 0}
-          disabled={busy !== null || lockApprove}
+          disabled={busy !== null || lockApprove || kept}
           onEdit={() => setEditing(true)}
         />
       )}
@@ -211,34 +240,33 @@ export default function ChatHeldActionCard({
         // In training asks once: Approve is the OK for this kind of step.
         <p className="mt-3 text-sm leading-snug text-fg-muted">{`Approving lets me do this on my own from now on: ${payload.allowLabel}.`}</p>
       )}
+      {kept && !done && (
+        <p className="mt-3 text-sm leading-snug text-fg-muted">I&apos;ll do it as soon as I finish this reply.</p>
+      )}
       {done ? (
         <p className="mt-3 text-sm font-semibold text-emerald-700 dark:text-emerald-300">{DONE.has(instance.status) ? "✓ Done." : "✓ Approved."}</p>
       ) : (
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <Button
             variant="primary"
-            onClick={() => {
-              if (onApprove) {
-                void viaChat();
-                return;
-              }
-              void act("Doing it…", () =>
-                payload.allowLabel ? approveLeadCard(instance.id, { allow: true }) : approveDecision(instance.id),
-              );
-            }}
-            disabled={busy !== null || lockApprove || (onApprove !== undefined && approveDisabled)}
+            onClick={() => yes()}
+            disabled={busy !== null || kept}
           >
-            {busy ?? payload.yes}
+            {busy ?? (kept ? "Doing it next" : payload.yes)}
           </Button>
           {payload.fields.length > 0 && !isText && (
-            <Button variant="secondary" onClick={() => setEditing(true)} disabled={busy !== null || lockApprove}>
+            <Button variant="secondary" onClick={() => setEditing(true)} disabled={busy !== null || lockApprove || kept}>
               Edit
             </Button>
           )}
           <Button
             variant="ghost"
             className="ml-auto"
-            onClick={() => void act("Skipping…", () => rejectDecision(instance.id), false)}
+            onClick={() => {
+              dropOk(instance.id);
+              setKept(false);
+              void act("Skipping…", () => rejectDecision(instance.id), false);
+            }}
             disabled={busy !== null}
           >
             {NO}
@@ -251,4 +279,14 @@ export default function ChatHeldActionCard({
       {error && <p className="mt-2 text-sm text-red-500">{error}</p>}
     </article>
   );
+}
+
+// Sends a yes kept while the reply ran (lib/okAfterReply), once: the OK is
+// taken as it goes, so a second copy of the card gets null and sends nothing.
+function SendKept({ id, onSend }: { id: number; onSend: (ok: OkAfterReply | null) => void }) {
+  const send = useEffectEvent(onSend);
+  useEffect(() => {
+    send(takeOk(id));
+  }, [id]);
+  return null;
 }
