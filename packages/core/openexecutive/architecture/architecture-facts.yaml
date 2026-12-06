@@ -5911,6 +5911,15 @@ chat:
     watch, scheduled workflow or a job still running; the nudge asks it to
     set that up now or say plainly nothing will happen unless asked again
     (Test lab 12-03).
+    Not claims (12-06): saying nothing changed or nothing needed
+    changing, saying nothing is scheduled when a call listed them, facts
+    about the world it reports (weather, roads, prices) and its own
+    estimates. Why: on a test company 12-03..06 most retries were such
+    false alarms and only reworded the answer, which the chat then marked
+    Edited. rewrite_matters(first, second) compares a second look's new
+    reply with the one the person saw (one small call, true when in
+    doubt); the chat route keeps the first, unedited, when it only
+    rewords.
     CLAIM_CHECK_ENABLED (default true). Every call of the turn is shown,
     lines cut shorter on a long turn (render_calls, CALLS_BUDGET_CHARS;
     past 100 calls reads go first, then the middle),

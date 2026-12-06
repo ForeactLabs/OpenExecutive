@@ -30,7 +30,7 @@ from openexecutive.audit import log_event as audit_log
 from openexecutive.audit import principal_turn_rows, rows_for_person
 from openexecutive.integrations.attachments import build_attachment_output
 from openexecutive.memory import turns_in_flight
-from openexecutive.orchestrator import outside_content
+from openexecutive.orchestrator import claim_check, outside_content
 from openexecutive.orchestrator.action_chips import drop_replaced
 from openexecutive.orchestrator.answer_sources import TurnSources
 from openexecutive.orchestrator.debug_events import DebugCollector
@@ -427,6 +427,29 @@ _SSE_KEEPALIVE = ": keepalive\n\n"
 _LIVE_STEPS = frozenset({"activity", "action_taken", "phase", "rewrite", "second_look"})
 # How long a cancelled step gets to unwind before the turn ends without it.
 STEP_UNWIND_S = 10.0
+
+
+async def _rewrite_matters_or_stop(
+    first: str, second: str, claim: str, stop_event: asyncio.Event | None
+) -> bool:
+    """``claim_check.rewrite_matters``, cut short by a stop. The new reply
+    is already whole by then, so a stop skips only the compare and the new
+    reply stands, marked edited: a correction is never dropped because the
+    person pressed Stop while it was checked."""
+    compare = asyncio.ensure_future(claim_check.rewrite_matters(first, second, claim))
+    if stop_event is None:
+        return await compare
+    stop_waiter = asyncio.ensure_future(stop_event.wait())
+    try:
+        await asyncio.wait({compare, stop_waiter}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        stop_waiter.cancel()
+        # Stopped, or the turn itself cancelled: nobody will read it.
+        if not compare.done():
+            compare.cancel()
+    if stop_event.is_set() or compare.cancelled():
+        return True
+    return compare.result()
 
 
 def _stuck_step_ended(task: asyncio.Task[Any], turn_id: str) -> None:
@@ -1942,6 +1965,10 @@ async def _run_chat_turn(
         # again (``second_look``), all every page showed until the end: saved
         # with the new reply (``edited_from``) when the two differ.
         looked_from = ""
+        # The words the check caught in it, for the compare at the end.
+        looked_claim = ""
+        # The second look only reworded it: the first reply goes back out.
+        first_back = False
         # A turn that failed during the second look keeps the first reply,
         # unedited (with the failed note).
         second_look_kept = False
@@ -2327,6 +2354,7 @@ async def _run_chat_turn(
                             elif isinstance(item, dict) and item.get("type") == "second_look":
                                 if not looked_from:
                                     looked_from = full_response
+                                    looked_claim = str(item.get("claim") or "")
                             elif isinstance(item, dict) and item.get("type") == "rewrite":
                                 # The reply is written again whole: what
                                 # streamed so far is dropped here (the saved
@@ -2427,6 +2455,34 @@ async def _run_chat_turn(
                     chat_live.turn_event(session.session_id, live_key, kept_evt)
                 if not client_disconnected:
                     yield f"data: {json.dumps(kept_evt)}\n\n"
+            elif (
+                looked_from.strip()
+                and full_response.strip()
+                and not (stopped or timed_out or client_disconnected)
+                and full_response.strip() != looked_from.strip()
+                and not await _rewrite_matters_or_stop(looked_from, full_response, looked_claim, stop_event)
+            ):
+                # The second look only said it again in other words: the
+                # first reply, the one every page still shows, stands as it
+                # was, unmarked. It is sent back whole so a page holding the
+                # new one out of sight ends on the first.
+                # The live Session took the new one at the turn's end: it
+                # holds what was saved, so the next turn reads what they saw.
+                history = session.conversation_history
+                if history and history[-1].get("role") == "assistant" and isinstance(history[-1].get("content"), str):
+                    history[-1] = {"role": "assistant", "content": looked_from}
+                full_response = looked_from
+                audit_log(
+                    "claim_check",
+                    "Second look only reworded the reply; the first one was kept",
+                    session_id=session.session_id,
+                    turn_id=turn_id,
+                    actor="executive",
+                )
+                # Sent back once the turn is saved, below: a tab closed
+                # during the compare must not cost the saved turn (the turn
+                # finished, so it is no disconnect of the turn either).
+                first_back = True
 
             if not turn_sources.is_empty():
                 answer_sources = turn_sources.payload()
@@ -2467,6 +2523,17 @@ async def _run_chat_turn(
             # makes the button feel dead.
             await _persist_turn()
             settled = True
+
+            if first_back:
+                # The first reply, sent back whole, so every page holding
+                # the second look's reply out of sight ends on it.
+                for kept_first in (
+                    {"type": "rewrite", "session_id": session.session_id},
+                    {"type": "chunk", "content": full_response, "session_id": session.session_id},
+                ):
+                    if live_turn:
+                        chat_live.turn_event(session.session_id, live_key, kept_first)
+                    yield f"data: {json.dumps(kept_first)}\n\n"
 
             # Before the terminal frames, which is when the UI finishes the
             # reply. Shown under it: what it looked at, and any area missing.

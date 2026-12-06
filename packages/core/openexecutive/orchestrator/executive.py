@@ -2260,7 +2260,7 @@ class Executive:
                 elif item == {"type": "rewrite"}:
                     # The draft is written again whole: reviewers see only that.
                     draft = ""
-                elif item == {"type": "second_look"}:
+                elif isinstance(item, dict) and item.get("type") == "second_look":
                     # The draft's own retry: the person sees only the revision.
                     pass
                 else:
@@ -3216,7 +3216,9 @@ class Executive:
                 # page keeps the first reply up with a note that it is being
                 # looked at again, puts the new one in place whole when the
                 # turn ends, and marks it edited.
-                yield {"type": "second_look"}
+                # With the words the check caught, for the chat's compare of
+                # the two replies (``claim_check.rewrite_matters``).
+                yield {"type": "second_look", "claim": claim.text}
                 yield {"type": "rewrite"}
                 # The retry is checked on its own words: nothing of the
                 # first reply (a cut round's text included) carries over.
