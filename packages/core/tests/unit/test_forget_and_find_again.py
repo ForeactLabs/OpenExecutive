@@ -77,6 +77,15 @@ def test_forgetting_takes_off_the_notes_lines_and_private_facts_that_hold_it(ros
     assert facts.get_fact(private.id).status != "active"  # type: ignore[union-attr]
 
 
+def test_a_note_with_a_capital_beyond_plain_letters_is_forgotten_too(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    _note(me, "Said \u00c9mile's gate code is 4417", "\u00c9mile's gate code is 4417", "")
+    out = _forget(me, about="\u00c9mile gate")
+    assert out["status"] == "ok"
+    assert out["forgotten"]["notes"] == 1
+    assert h.list_notes(me) == []
+
+
 def test_a_team_fact_that_holds_it_is_listed_to_forget_by_its_number(roster: SimpleNamespace) -> None:
     team, _ = facts.record_fact(subject="Storage keypad", statement="Backup keypad code is 4417.", source_quote="q")
     out = _forget(roster.principal, about="keypad 4417")

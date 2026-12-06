@@ -929,8 +929,11 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
     words: list[str] = [str(w) for w in args.get("about") or []]
     person_id = int(args["person_id"])
     # Matched in the store by every word (a word inside one too), then by
-    # whole words or their starts, so no older note is cut off first.
-    notes = [n for n in history.list_notes(person_id, query=" ".join(words), limit=history.MAX_LIST)
+    # whole words or their starts, so no older note is cut off first. The
+    # store folds case for plain letters only, so a word with any other
+    # letter (Émile, Straße) is left to the second match.
+    plain = " ".join(w for w in words if w.isascii())
+    notes = [n for n in history.list_notes(person_id, query=plain or None, limit=history.MAX_LIST)
              if topics.holds_words(
         " ".join([n.summary, n.quote, n.subject, n.counterpart, n.correction or ""]), words)]
     mine = [f for f in facts.list_facts(reader=person_id, limit=100_000) if f.kind != "profile"
