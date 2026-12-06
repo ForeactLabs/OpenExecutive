@@ -53,6 +53,7 @@ export default function ProposalCard({
   onAnswer,
   onClosed,
   onRead,
+  lookOnly = false,
   busy = false,
   defaultBodyExpanded = false,
   emphasized = false,
@@ -76,6 +77,9 @@ export default function ProposalCard({
   // A card that opening reads (`view.clears_on_open`) was opened (true) or
   // closed again (false), so Home keeps it in place while it is read.
   onRead?: (p: ProposalItem, open: boolean) => void;
+  // Someone else's card, shown to read only: no buttons or answers, so
+  // nothing here answers it for them.
+  lookOnly?: boolean;
   busy?: boolean;
   // Show the whole body while closed (no clamp) — the first card in the
   // queue, so its full text reads without a click.
@@ -248,7 +252,7 @@ export default function ProposalCard({
         return [{ label: b.label, onSelect: () => void call(b) }];
     }
   }
-  const buttons = view?.buttons ?? [];
+  const buttons = lookOnly ? [] : (view?.buttons ?? []);
   const primary = buttons.filter((b) => b.place === "primary").flatMap(actionsFor)[0] ?? null;
   const menu = buttons.filter((b) => b.place === "menu").flatMap(actionsFor);
   const sideDismiss = buttons.filter((b) => b.place === "side").flatMap(actionsFor)[0] ?? null;
