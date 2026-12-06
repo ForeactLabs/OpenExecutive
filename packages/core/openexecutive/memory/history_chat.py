@@ -574,6 +574,28 @@ def _queue(person_id: int, *, text: str, channel: str, conversation_ref: str, co
     chat_review.schedule_look_back(conversation_ref, said_at, db_path=db_path)
 
 
+def drop_waiting_about(person_id: int, words: list[str], *, db_path: Any = None) -> int:
+    """Take off ``person_id``'s waiting messages that hold every one of
+    ``words`` (a forget said before the quiet-chat pass noted them), and say
+    how many went."""
+    from openexecutive.memory import topics
+    from openexecutive.memory.history import _connect
+    from openexecutive.memory.history_schema import WAITING_TABLE
+
+    conn = _connect(db_path)
+    try:
+        ids = [int(r[0]) for r in conn.execute(
+            f"SELECT id, text FROM {WAITING_TABLE} WHERE person_id = ?", (int(person_id),))  # noqa: S608
+            if topics.holds_words(str(r[1]), words)]
+        if ids:
+            conn.execute(f"DELETE FROM {WAITING_TABLE} WHERE id IN ({','.join('?' * len(ids))})",  # noqa: S608
+                         ids)
+            conn.commit()
+        return len(ids)
+    finally:
+        conn.close()
+
+
 def drop_waiting(conversation_ref: str, *, db_path: Any = None) -> None:
     """Forget what waits from a chat that was deleted. Never raises."""
     from openexecutive.memory.history import _connect

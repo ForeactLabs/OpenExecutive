@@ -1061,9 +1061,13 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
     # One cap over everything that would go: the notes and facts count too,
     # and the company's own page, which is theirs to change too when they do
     # administration (company-wide memory).
+    from openexecutive.memory import history_chat
+
+    # Messages of theirs still waiting for the quiet-chat pass: never noted.
+    waiting = history_chat.drop_waiting_about(person_id, words)
     lines = topics.forget_words(person_id, words, turn_id=str(get_active_turn_id() or ""),
                                 others=len(notes) + len(private),
-                                found_elsewhere=bool(notes or private or team or args.get("named")),
+                                found_elsewhere=bool(notes or private or team or waiting or args.get("named")),
                                 company=topics.administers(get_person(person_id)))
     if lines is None:
         return _bad(tool, "too many kept pieces hold those words, so nothing went. "
@@ -1079,14 +1083,14 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
     # How many went, never what: their words would stay in this chat.
     out: dict[str, Any] = {
         "status": "ok",
-        "forgotten": {"notes": len(notes), "topic_lines": len(lines), "facts": len(private)},
+        "forgotten": {"notes": len(notes) + waiting, "topic_lines": len(lines), "facts": len(private)},
     }
     if team:
         # Their numbers only: the statements would bring the detail back.
         out["team_facts"] = [f"[fact {f.id}]" for f in team]
         out["next"] = ("These team facts hold it too: forget each by its N if they asked for that. "
                        "One they can't take off comes back refused; then tell them who can.")
-    if not (notes or lines or private or team):
+    if not (notes or lines or private or team or waiting):
         out["note"] = (("Nothing kept held all of those words yet. This forget still counts: earlier chats "
                         "holding them won't be kept or shown again. If what they meant is kept under other "
                         "words, forget it again with fewer, more telling ones (the number or the name alone).")
