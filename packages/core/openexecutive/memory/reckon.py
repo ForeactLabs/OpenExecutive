@@ -30,13 +30,21 @@ _WORDS = {
     "thirteen": 13, "fourteen": 14, "fifteen": 15, "twenty": 20, "thirty": 30,
     "a couple of": 2, "couple of": 2, "a few": 3,
 }
+_TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+_ONES = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+# Number words this module doesn't read: a count right after one of them is
+# part of a bigger number ("a hundred and one days"), so it names no time.
+_NUMBERISH = re.compile(
+    r"(?:\d|\b(?:" + "|".join(list(_TENS) + _ONES + ["ten", "eleven", "twelve", "hundred", "thousand", "hundred and", "thousand and"]) + r"))[\s-]*$"
+)
 _WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
-_COUNT = r"(\d{1,3}|" + "|".join(sorted((re.escape(w) for w in _WORDS), key=len, reverse=True)) + r")"
+_COMPOUND = r"(?:" + "|".join(_TENS) + r")[\s-](?:" + "|".join(_ONES) + r")"
+_COUNT = r"(\d{1,3}|" + _COMPOUND + "|" + "|".join(_TENS) + "|" + "|".join(sorted((re.escape(w) for w in _WORDS), key=len, reverse=True)) + r")"
 _UNIT = r"(days?|weeks?|fortnights?|months?|years?)"
 # "in 3 weeks", "three weeks from today", "10 days from now", "two weeks out",
 # "5 days later", "a week ago". A bare "3 weeks" says how long, not when.
 _SPAN = re.compile(
-    rf"\b(?:(in)\s+{_COUNT}\s+{_UNIT}|{_COUNT}\s+{_UNIT}\s+(from\s+(?:today|now)|out|later|ago|from\s+tomorrow))\b"
+    rf"(?<![\w-])(?:(in)\s+{_COUNT}\s+{_UNIT}|{_COUNT}\s+{_UNIT}\s+(from\s+(?:today|now)|out|later|ago|from\s+tomorrow))\b"
 )
 _NEXT_DAY = re.compile(r"\b(next|this|coming)\s+(" + "|".join(_WEEKDAYS) + r")\b")
 _NEXT_SPAN = re.compile(r"\bnext\s+(week|month|year)\b")
@@ -55,7 +63,12 @@ def local_day(said_at: datetime) -> date:
 
 
 def _count(raw: str) -> int:
-    return int(raw) if raw.isdigit() else _WORDS[raw]
+    if raw.isdigit():
+        return int(raw)
+    if raw in _WORDS:
+        return _WORDS[raw]
+    tens, _, ones = raw.replace("-", " ").partition(" ")
+    return _TENS[tens] + (_ONES.index(ones) + 1 if ones else 0)
 
 
 def _add_months(day: date, months: int) -> date:
@@ -76,7 +89,11 @@ def _shift(day: date, count: int, unit: str) -> date:
 def _resolve(text: str, today: date) -> list[tuple[str, date]]:
     """Each time named in ``text`` (casefolded), with its date."""
     found: list[tuple[str, date]] = []
+    taken: list[tuple[int, int]] = []
     for m in _SPAN.finditer(text):
+        taken.append((m.start(), m.end()))
+        if not m.group(1) and _NUMBERISH.search(text[: m.start()]):
+            continue  # "a hundred and one days from now": a count this can't read
         if m.group(1):
             count, unit, tail = m.group(2), m.group(3), ""
         else:
@@ -92,7 +109,6 @@ def _resolve(text: str, today: date) -> list[tuple[str, date]]:
         found.append((m.group(0), today + timedelta(days=ahead)))
     for m in _NEXT_SPAN.finditer(text):
         found.append((m.group(0), _shift(today, 1, m.group(1))))
-    taken = [(m.start(), m.end()) for m in _SPAN.finditer(text)]
     for m in _DAY.finditer(text):
         if any(a <= m.start() < b for a, b in taken):
             continue  # the "today" of "three weeks from today"

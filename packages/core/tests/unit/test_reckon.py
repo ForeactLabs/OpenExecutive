@@ -36,13 +36,17 @@ def _utc(monkeypatch: pytest.MonkeyPatch) -> None:
         ("this Sunday", date(2026, 12, 6)),
         ("tomorrow", date(2026, 12, 7)),
         ("next month", date(2027, 1, 6)),
+        ("twenty-one days from now", date(2026, 12, 27)),
+        ("twenty five days from today", date(2026, 12, 31)),
+        ("in thirty one days", date(2027, 1, 6)),
+        ("forty-one days from now", date(2027, 1, 16)),
     ],
 )
 def test_a_time_they_named_works_out_to_its_date(said: str, day: date) -> None:
     assert reckon.resolve_when(said, SUNDAY) == day
 
 
-@pytest.mark.parametrize("said", ["it took 3 weeks", "soon", "the 3rd", "today or tomorrow"])
+@pytest.mark.parametrize("said", ["it took 3 weeks", "soon", "the 3rd", "today or tomorrow", "a hundred and one days from now"])
 def test_a_length_or_a_vague_time_works_out_to_nothing(said: str) -> None:
     assert reckon.resolve_when(said, SUNDAY) is None
 
