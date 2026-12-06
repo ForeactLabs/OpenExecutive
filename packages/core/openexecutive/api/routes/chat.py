@@ -424,6 +424,24 @@ class _StreamStep(NamedTuple):
 _SSE_KEEPALIVE = ": keepalive\n\n"
 # The steps of a reply the other pages of a shared chat follow live
 # (``chat_live.turn_event``), besides its text and the thinking pings.
+
+async def _rewrite_matters_or_stop(first: str, second: str, stop_event: asyncio.Event | None) -> bool:
+    """``claim_check.rewrite_matters``, cut short by a stop: a person who
+    presses Stop while it compares gets the first reply, the one they saw,
+    as on any stop during a second look."""
+    compare = asyncio.ensure_future(claim_check.rewrite_matters(first, second))
+    if stop_event is None:
+        return await compare
+    stop_waiter = asyncio.ensure_future(stop_event.wait())
+    try:
+        await asyncio.wait({compare, stop_waiter}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        stop_waiter.cancel()
+    if stop_event.is_set():
+        compare.cancel()
+        return False
+    return compare.result()
+
 _LIVE_STEPS = frozenset({"activity", "action_taken", "phase", "rewrite", "second_look"})
 # How long a cancelled step gets to unwind before the turn ends without it.
 STEP_UNWIND_S = 10.0
@@ -2432,9 +2450,12 @@ async def _run_chat_turn(
                 and full_response.strip()
                 and not (stopped or timed_out or client_disconnected)
                 and full_response.strip() != looked_from.strip()
-                and not await claim_check.rewrite_matters(looked_from, full_response)
+                and not await _rewrite_matters_or_stop(looked_from, full_response, stop_event)
             ):
-                # The second look only said it again in other words: the
+                # A stop during the compare keeps the first reply too.
+                stopped = stopped or bool(stop_event is not None and stop_event.is_set())
+                # The second look only said it again in other words (or the
+                # person stopped while that was checked): the
                 # first reply, the one every page still shows, stands as it
                 # was, unmarked. It is sent back whole so a page holding the
                 # new one out of sight ends on the first.

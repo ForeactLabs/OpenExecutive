@@ -336,3 +336,26 @@ def test_a_second_look_that_changes_nothing_is_not_edited(
     reply = session_store.load_messages(done["session_id"], db_path=temp_db)[-1]
     assert "edited_from" not in reply
 
+
+
+def test_a_stop_while_the_rewrite_is_compared_keeps_the_first_reply(
+    temp_db: Path, patched_deps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    stop = asyncio.Event()
+    stop.set()
+
+    async def _slow(_first: str, _second: str) -> bool:
+        await asyncio.sleep(30)
+        return True
+
+    monkeypatch.setattr(chat_route.claim_check, "rewrite_matters", _slow)
+    assert asyncio.run(chat_route._rewrite_matters_or_stop("a", "b", stop)) is False
+
+    async def _fast(_first: str, _second: str) -> bool:
+        return True
+
+    monkeypatch.setattr(chat_route.claim_check, "rewrite_matters", _fast)
+    assert asyncio.run(chat_route._rewrite_matters_or_stop("a", "b", asyncio.Event())) is True
+    assert asyncio.run(chat_route._rewrite_matters_or_stop("a", "b", None)) is True

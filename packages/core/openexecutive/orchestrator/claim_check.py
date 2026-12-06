@@ -339,7 +339,7 @@ _REWRITE_SYSTEM = (
     "changes something the person needs to know: a fact, number, date, "
     "time, name, place or amount that is different; something the first "
     "said was done, sent, set up or scheduled that the second takes back or "
-    "says differently; an answer that turned around (yes to no, go to "
+    "says differently ('sent' became 'drafted', 'booked' became 'can book'); an answer that turned around (yes to no, go to "
     "wait); or a part of the ask the first left undone that the second now "
     "answers. Not a change: rewording, reordering, tone, formatting, "
     "headings, a little more or less detail on the same points, or saying "
