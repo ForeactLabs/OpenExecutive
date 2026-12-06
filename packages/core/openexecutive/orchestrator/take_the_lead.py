@@ -328,20 +328,10 @@ _CREDENTIALS_RE = re.compile(
 )
 _PEOPLE_RE = re.compile(
     r"\b(hire|hiring|hired|offer letter|fire|fired|firing|terminat\w*|salary|salaries|compensation|"
-    # A promotion at work, not promoting a product or a launch. It fails
-    # closed: a miss sends a people decision without asking, a stray match
-    # only costs a card. Any promote/promotion with "to"/"as" later in the
-    # sentence counts. Otherwise one is left out only after "start/keep
-    # promoting", or when its very next words are a marketing thing that
-    # isn't a role ("promote the app", but not "the sales team").
-    r"promot\w*(?=[^.!?\n]*?\b(?:to|as)\b)|"
-    r"(?<!start )(?<!starting )(?<!started )(?<!begin )(?<!keep )(?<!stop )"
-    r"promot\w*(?!\s+(?:for\s+|on\s+|of\s+)?(?:the|our|a|an|this|that|its|their|your|my)\s+(?:\w+\s+)?"
-    r"(?:launch\w*|products?|posts?|campaigns?|sales?|events?|apps?|brands?|features?|releases?|websites?|"
-    r"offers?|deals?|discounts?|coupons?|newsletters?|ads?|videos?|blogs?|webinars?|podcasts?|"
-    r"weekend|holiday|book|course|channel|page|site|store|show)\b"
-    r"(?!\s+(?:lead|leads|manager|managers|director|coordinator|team|rep|reps|engineer|head|staff|associate|"
-    r"specialist|analyst|owner|executive|person|people|role|position|job)\b))|"
+    # Any promote/promotion: a stray match on promoting a product only
+    # costs a card, while a missed promotion at work would go out without
+    # asking, so no wording leaves one out.
+    r"promot\w*|"
     r"layoffs?|laid off|resign\w*|performance review|disciplinary)\b",
     re.IGNORECASE,
 )

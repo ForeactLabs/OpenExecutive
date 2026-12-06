@@ -104,40 +104,16 @@ def test_a_post_to_a_room_can_be_edited_on_its_card():
     assert [f["field"] for f in take_the_lead.editable_fields("send_department_message", step)] == ["text"]
 
 
-@pytest.mark.parametrize("text, people", [
-    ("which day of the week to start promoting Open Executive after Thanksgiving", False),
-    ("a promotion for the launch weekend", False),
-    ("we should promote Dana to team lead", True),
-    ("she was promoted to manager last week", True),
-    ("he is up for promotion", True),
-    ("Approve Dana's promotion", True),
-    ("Promote Dana", True),
-    ("Dana got promoted", True),
-    ("We promoted Dana to Engineering Manager", True),
-    ("Promote Dana to CTO", True),
-    ("promote Leo to engineering manager", True),
-    ("Dana's promotion is approved", True),
-    ("We are promoting Sam effective Monday", True),
-    ("promote the new app on LinkedIn", False),
-    ("Promote Dana to VP of Sales", True),
-    ("promote Leo to head of marketing", True),
-    ("Dana gets a promotion to Product lead", True),
-    ("We will promote Sarah after the holidays", True),
-    ("Promote Dana effective after Christmas", True),
-    ("Promote Leo once the product ships", True),
-    ("Dana gets a promotion with the new sales team", True),
-    ("Promote Priya, announce it in the newsletter", True),
-    ("promoting our launch next week", False),
-    ("Promote our sales lead Dana to VP", True),
-    ("promote the product manager to director", True),
-    ("Promoting the store manager, Leo, to regional lead", True),
-    ("promote the events coordinator to head of events", True),
-    ("promotion for the sales team", True),
-    ("Start promoting Dana to senior engineer", True),
-    ("the offer letter is ready", True),
+@pytest.mark.parametrize("text", [
+    "we should promote Dana to team lead", "she was promoted to manager last week", "he is up for promotion",
+    "Approve Dana's promotion", "Promote Dana", "Dana got promoted", "Promote Dana to VP of Sales",
+    "We will promote Sarah after the holidays", "Promote our sales lead Dana to VP", "promotion for the sales team",
+    "promote the brand ambassador", "promote the event planner", "promote the product marketing manager",
+    "start promoting the team lead", "stop promoting Dana", "the offer letter is ready",
 ])
-def test_promoting_a_product_is_not_a_people_decision(text, people):
-    assert bool(take_the_lead._PEOPLE_RE.search(text)) is people
+def test_any_promotion_is_a_people_decision(text):
+    # Fails closed: no wording leaves a promotion out.
+    assert take_the_lead._PEOPLE_RE.search(text)
 
 
 def _dept(slug, title, **rooms):
