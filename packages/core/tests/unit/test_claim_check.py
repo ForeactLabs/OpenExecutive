@@ -505,3 +505,29 @@ def test_the_flagged_claim_goes_to_the_compare(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(claim_check, "_call_rewrite_model", fake)
     asyncio.run(claim_check.rewrite_matters("I let Dana know.", "You may want to tell Dana.", "I let Dana know"))
     assert seen == ["I let Dana know"]
+
+
+def test_a_step_on_a_card_is_marked_not_done() -> None:
+    """Braden 12-06: a sheet write held on a card, and the reply said "Done.
+    40 rows written, it's waiting on your tap". The check sees the held call
+    marked NOT DONE up front, even when the write's rows fill the line, and
+    is told a reply that says it went and waits still claims it went."""
+    from openexecutive.orchestrator.levels import waiting_result
+
+    with patch("openexecutive.orchestrator.levels._card_approver_name", return_value=None):
+        held = waiting_result(108, "it's in training and this kind of step hasn't been allowed yet")
+    rows = claim_check.call_label("call_tool", {
+        "name": "google_workspace__modify_sheet_values",
+        "arguments": {"range_name": "A1:H41", "values": [["Lookout Pointe LP", "Dade County", 17544.87]] * 40},
+    })
+    calls = [("google_workspace__create_spreadsheet", "Successfully created spreadsheet")]
+    calls += [(f"read_file {{\"n\": {i}}}", "ok " * 200) for i in range(60)]
+    calls.append((rows, held))
+    lines = claim_check.render_calls(calls).splitlines()
+    assert lines[-1].startswith("- NOT DONE, waiting on a card: google_workspace__modify_sheet_values")
+    assert not any(line.startswith("- NOT DONE") for line in lines[:-1])
+    # A result that isn't a waiting one, or isn't JSON, is left as it was.
+    assert claim_check.render_calls([("save_file", '{"status": "saved"}')]) == '- save_file: {"status": "saved"}'
+    assert "NOT DONE" not in claim_check.render_calls([("save_file", "not json")])
+    assert "in the same breath that it waits" in claim_check._SYSTEM
+    assert "A call marked NOT DONE was put up for approval" in claim_check._SYSTEM

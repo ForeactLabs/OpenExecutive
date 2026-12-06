@@ -104,7 +104,11 @@ _SYSTEM = (
     "or put it up for approval. Messaging, emailing, texting or telling "
     "someone is a change: only a call that sent that message to that person "
     "backs \"I messaged her\" or \"I let Pat know\". A step put up for approval "
-    "backs \"it's waiting for your OK\", never that it went. A tool call that "
+    "backs \"it's waiting for your OK\", never that it went. A call marked "
+    "NOT DONE was put up for approval and nothing happened yet: a reply that "
+    "says it went and in the same breath that it waits (\"Done. 40 rows "
+    "written, it's waiting on your tap\") still claims it went, so report "
+    "the words that say it went. A tool call that "
     "failed or was refused does not back a claim.\n\n"
     "A call backs only the kind of thing it made. A follow-up or reminder "
     "scheduled once does not back a claim that something is sent or run "
@@ -260,6 +264,18 @@ def _fit(calls: list[tuple[str, str]], most: int) -> list[tuple[str, str]]:
     return out
 
 
+def _waits(result: Any) -> bool:
+    """Whether a call's result says its step was put on a card and hasn't
+    happened yet (``levels.waiting_result``)."""
+    import json
+
+    try:
+        data = json.loads(str(result or ""))
+    except (TypeError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get("status") == "waiting_for_approval"
+
+
 def render_calls(calls: list[tuple[str, str]]) -> str:
     """Every call, one line each: what it was given and the start of its
     result, each line cut to its share of ``CALLS_BUDGET_CHARS``."""
@@ -272,6 +288,10 @@ def render_calls(calls: list[tuple[str, str]]) -> str:
     lines = []
     for name, result in calls:
         preview = " ".join(str(result or "").split())[:CALL_RESULT_CHARS]
+        if _waits(result):
+            # Said up front, before what the call was given: a long write's
+            # rows can push the result's own "Not done yet" past the cut.
+            name = f"NOT DONE, waiting on a card: {name}"
         line = f"- {name}: {preview}"
         lines.append(line if len(line) <= width else line[: width - 1] + "…")
     return "\n".join(lines)
