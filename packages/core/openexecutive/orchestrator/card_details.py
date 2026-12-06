@@ -131,7 +131,7 @@ _MIME_KINDS: dict[str, str] = {
 # words: a plain title (``take_the_lead.summarize``) and a plain label, or
 # none, for each of its fields (``OWN_FIELDS``). A test checks both, so a
 # new step or field never shows on a card as its raw name.
-NO_CARD_TOOLS: frozenset[str] = frozenset({
+NO_CARD_TOOLS: set[str] = {
     # Reads and look-ups.
     "ask_about_person", "ask_clarifying_question", "consult_specialist", "find_alerts", "find_in_app",
     "get_artifact", "list_artifacts", "list_department_goals", "list_followups", "list_my_activity",
@@ -153,7 +153,7 @@ NO_CARD_TOOLS: frozenset[str] = frozenset({
     "propose_clusters", "raise_in_brief", "record_claim_check", "record_first_look", "record_followup_decision",
     "record_notes", "record_open_loops", "record_signature", "record_voice_profile", "record_working_style",
     "report_content_check", "report_email_check", "report_understanding", "rewrite_reply", "update_topics",
-})
+}
 
 # Each field of our own steps as its card shows it: a plain label, or None
 # to leave it off (how it's done, not what it does). Fields every step
@@ -264,6 +264,24 @@ OWN_FIELDS: dict[str, dict[str, str | None]] = {
         "response_sla_hours": "Answers within (hours)", "on_leave_until": "On leave until",
     },
 }
+def card_words(tool: str, *, title: str = "", fields: dict[str, str | None] | None = None) -> None:
+    """Give a step defined outside this package its card words: its plain
+    title and its fields' labels (None leaves a field off), added to what
+    it has. Call it where the step is defined, beside its schema."""
+    from openexecutive.orchestrator.outside_content import STEP_WORDS
+
+    if title:
+        STEP_WORDS[tool] = title
+    if fields:
+        OWN_FIELDS.setdefault(tool, {}).update({k.strip().lower(): v for k, v in fields.items()})
+
+
+def no_card(*tools: str) -> None:
+    """Mark steps defined outside this package as ones that never wait on a
+    card (``NO_CARD_TOOLS``): they read, or are a pass's own record-keeping."""
+    NO_CARD_TOOLS.update(tools)
+
+
 # What a browser step says it is doing, under its title.
 _WHAT_FOR = "What for"
 # A follow-up's way of reaching someone, as its line says it.
