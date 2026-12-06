@@ -238,6 +238,11 @@ def administers(person: Any) -> bool:
     return person is not None and getattr(person, "is_principal", False) is True
 
 
+# Where what someone said about the company that isn't for everyone goes:
+# their own page, never one named like the company's.
+OWN_COMPANY_TITLE = "My notes on the company"
+
+
 def is_company_title(title: str) -> bool:
     return title_key(title) == title_key(COMPANY_TITLE)
 

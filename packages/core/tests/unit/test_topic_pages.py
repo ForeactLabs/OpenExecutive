@@ -1362,6 +1362,7 @@ def test_what_is_no_longer_so_comes_off_the_owners_own_company_page_too(
     _run_pass(monkeypatch, owner, [_turn("We don't bank with Chase any more.", "Noted.")], {"pages": [
         {"title": "Our company", "kind": "company", "no_longer": ["Our bank: Chase"]}]})
     assert [p["known"] for p in topics.list_pages(roster.principal)] == [[]]
+    assert [p["title"] for p in topics.list_pages(roster.principal)] == [topics.OWN_COMPANY_TITLE]
     assert topics.list_pages(topics.COMPANY) == []
 
 
@@ -1387,10 +1388,10 @@ def test_a_teammates_or_a_mail_chats_company_line_stays_their_own(
         monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace, who: str, mail: bool) -> None:
     pid = getattr(roster, who)
     person = SimpleNamespace(id=pid, full_name="X", kind="team", is_principal=who == "principal")
-    assert _company_pass(monkeypatch, person, mail=mail) == ["Our company"]
+    assert _company_pass(monkeypatch, person, mail=mail) == [topics.OWN_COMPANY_TITLE]
     assert topics.list_pages(topics.COMPANY) == []
     [page] = topics.list_pages(pid)
-    assert page["title"] == "Our company" and not page["company"]
+    assert page["title"] == topics.OWN_COMPANY_TITLE and not page["company"]
 
 
 def test_only_the_principal_changes_the_company_page(

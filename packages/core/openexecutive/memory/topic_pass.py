@@ -373,8 +373,13 @@ def for_company(
     and with them where it stands, from a chat that read nothing from outside
     or from their mailbox. The
     rest of an "Our company" update, and anyone else's, stays on their own
-    page of that name."""
-    if not topics.is_company_title(page["title"]) or not topics.administers(person) or mail:
+    page, ``topics.OWN_COMPANY_TITLE``."""
+    if not topics.is_company_title(page["title"]):
+        return None, page
+    # What stays theirs goes on a page of their own named apart from the
+    # company's, so no one has two pages called that.
+    page = {**page, "title": topics.OWN_COMPANY_TITLE, "kind": "company"}
+    if not topics.administers(person) or mail:
         return None, page
     # Only what they said for everyone: anything else stays theirs alone.
     theirs = [x for x in page["known"] if x["source"] == SAID and not x["from_outside"] and x.get("for_team")]
