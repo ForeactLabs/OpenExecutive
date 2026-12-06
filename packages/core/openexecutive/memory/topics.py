@@ -664,7 +664,9 @@ def save_update(
             for section, cap in (("known", MAX_KNOWN), ("done", MAX_DONE)):
                 # The company's rules stay until someone takes one off: none
                 # goes quietly to make room for a newer one.
-                if not (section == "known" and person_id == COMPANY):
+                if section == "known" and person_id == COMPANY:
+                    _drop_hidden(conn, page_id)
+                else:
                     _trim(conn, page_id, section, cap)
             if changed:
                 conn.execute(f"UPDATE {PAGES} SET updated_at = ? WHERE id = ?", (when, page_id))  # noqa: S608
@@ -722,6 +724,28 @@ def _replace_label(conn: sqlite3.Connection, page_id: int, text: str, at: str, *
         for r in conn.execute(f"SELECT text, at, private, from_outside, by FROM {LINES} "  # noqa: S608
                               "WHERE page_id = ? AND section = 'known'", (page_id,)).fetchall()
     )
+
+
+HIDDEN_KEPT = 3
+
+
+def _drop_hidden(conn: sqlite3.Connection, page_id: int) -> None:
+    """Keep only the newest ``HIDDEN_KEPT`` older values of each label that
+    a newer line is shown in place of (one comes back when the chat that
+    changed it is forgotten), so a rule changed every week keeps a few
+    lines, not one a week."""
+    rows = conn.execute(f"SELECT id, text, at, private, from_outside, by FROM {LINES} "  # noqa: S608
+                        "WHERE page_id = ? AND section = 'known' ORDER BY at DESC, id DESC", (page_id,)).fetchall()
+    lines = [({"text": str(r["text"]), "at": str(r["at"]), "private": bool(r["private"]),
+               "from_outside": bool(r["from_outside"]), "by": str(r["by"])}, int(r["id"])) for r in rows]
+    kept: dict[str, int] = {}
+    for line, line_id in lines:
+        if not any(other is not line and _replaces(other, line) for other, _ in lines):
+            continue
+        label = label_of(str(line["text"]))
+        kept[label] = kept.get(label, 0) + 1
+        if kept[label] > HIDDEN_KEPT:
+            conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (line_id,))  # noqa: S608
 
 
 def _trim(conn: sqlite3.Connection, page_id: int, section: str, cap: int) -> None:
