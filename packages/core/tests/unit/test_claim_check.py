@@ -288,7 +288,7 @@ def test_unbacked_claim_gets_one_more_round_with_the_nudge() -> None:
     assert {"type": "rewrite"} in items
     # Said first that it is the check's retry: a chat page keeps the first
     # reply up and marks what the new one changed.
-    assert items.index({"type": "second_look"}) == items.index({"type": "rewrite"}) - 1
+    assert items.index({"type": "second_look", "claim": "Done"}) == items.index({"type": "rewrite"}) - 1
     # The break between the two replies comes from the next round's text
     # (test_reply_rounds.py); the retry itself streams nothing of its own.
     assert "\n\n" not in items
@@ -469,7 +469,7 @@ def test_the_verdict_decides_and_no_verdict_keeps_the_new_reply(
 ) -> None:
     seen: list[tuple[str, str]] = []
 
-    async def fake(_model: str, first: str, second: str) -> dict[str, Any]:
+    async def fake(_model: str, first: str, second: str, _claim: str = "") -> dict[str, Any]:
         seen.append((first, second))
         return verdict
 
@@ -493,3 +493,15 @@ def test_a_reply_too_long_to_compare_whole_keeps_the_new_one(monkeypatch: pytest
     monkeypatch.setattr(claim_check, "_call_rewrite_model", boom)
     long = "word " * claim_check.REWRITE_MAX_CHARS
     assert asyncio.run(claim_check.rewrite_matters(long, long + "I did not cancel it.")) is True
+
+
+def test_the_flagged_claim_goes_to_the_compare(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+
+    async def fake(_model: str, _first: str, _second: str, claim: str = "") -> dict[str, Any]:
+        seen.append(claim)
+        return {"changed": True}
+
+    monkeypatch.setattr(claim_check, "_call_rewrite_model", fake)
+    asyncio.run(claim_check.rewrite_matters("I let Dana know.", "You may want to tell Dana.", "I let Dana know"))
+    assert seen == ["I let Dana know"]

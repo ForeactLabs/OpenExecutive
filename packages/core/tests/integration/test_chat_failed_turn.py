@@ -243,7 +243,7 @@ def test_a_second_look_saves_the_first_reply_with_the_new_one(
 
         async def stream_chat(self, **_kwargs: Any) -> AsyncIterator[Any]:
             yield "Delivery is on the 14th."
-            yield {"type": "second_look"}
+            yield {"type": "second_look", "claim": "on the 14th"}
             yield {"type": "rewrite"}
             yield "Delivery is on the 18th."
             # A tidy-up after it is not what they saw first.
@@ -251,10 +251,10 @@ def test_a_second_look_saves_the_first_reply_with_the_new_one(
             yield "Delivery is on the 18th!"
 
     monkeypatch.setattr(exec_mod, "Executive", _LooksAgain)
-    seen: list[tuple[str, str]] = []
+    seen: list[tuple[str, str, str]] = []
 
-    async def _matters(first: str, second: str) -> bool:
-        seen.append((first, second))
+    async def _matters(first: str, second: str, claim: str = "") -> bool:
+        seen.append((first, second, claim))
         return True
 
     monkeypatch.setattr(chat_route.claim_check, "rewrite_matters", _matters)
@@ -263,12 +263,12 @@ def test_a_second_look_saves_the_first_reply_with_the_new_one(
 
     events = _events(TestClient(app).post("/chat", json={"message": "When?"}).text)
 
-    assert {"type": "second_look"} in events
+    assert {"type": "second_look", "claim": "on the 14th"} in events
     done = next(e for e in events if e.get("type") == "done")
     reply = session_store.load_messages(done["session_id"], db_path=temp_db)[-1]
     assert reply["content"] == "Delivery is on the 18th!"
     assert reply["edited_from"] == "Delivery is on the 14th."
-    assert seen == [("Delivery is on the 14th.", "Delivery is on the 18th!")]
+    assert seen == [("Delivery is on the 14th.", "Delivery is on the 18th!", "on the 14th")]
 
 
 def test_a_second_look_that_only_rewords_keeps_the_first_reply(
@@ -288,7 +288,7 @@ def test_a_second_look_that_only_rewords_keeps_the_first_reply(
             yield {"type": "rewrite"}
             yield "You now leave Monday. That's a better day to drive."
 
-    async def _same_facts(_first: str, _second: str) -> bool:
+    async def _same_facts(_first: str, _second: str, _claim: str = "") -> bool:
         return False
 
     monkeypatch.setattr(exec_mod, "Executive", _Rewords)
@@ -346,16 +346,16 @@ def test_a_stop_while_the_rewrite_is_compared_keeps_the_first_reply(
     stop = asyncio.Event()
     stop.set()
 
-    async def _slow(_first: str, _second: str) -> bool:
+    async def _slow(_first: str, _second: str, _claim: str = "") -> bool:
         await asyncio.sleep(30)
         return True
 
     monkeypatch.setattr(chat_route.claim_check, "rewrite_matters", _slow)
-    assert asyncio.run(chat_route._rewrite_matters_or_stop("a", "b", stop)) is False
+    assert asyncio.run(chat_route._rewrite_matters_or_stop("a", "b", "", stop)) is False
 
-    async def _fast(_first: str, _second: str) -> bool:
+    async def _fast(_first: str, _second: str, _claim: str = "") -> bool:
         return True
 
     monkeypatch.setattr(chat_route.claim_check, "rewrite_matters", _fast)
-    assert asyncio.run(chat_route._rewrite_matters_or_stop("a", "b", asyncio.Event())) is True
-    assert asyncio.run(chat_route._rewrite_matters_or_stop("a", "b", None)) is True
+    assert asyncio.run(chat_route._rewrite_matters_or_stop("a", "b", "", asyncio.Event())) is True
+    assert asyncio.run(chat_route._rewrite_matters_or_stop("a", "b", "", None)) is True

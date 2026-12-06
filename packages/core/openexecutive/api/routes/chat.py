@@ -425,11 +425,16 @@ _SSE_KEEPALIVE = ": keepalive\n\n"
 # The steps of a reply the other pages of a shared chat follow live
 # (``chat_live.turn_event``), besides its text and the thinking pings.
 
-async def _rewrite_matters_or_stop(first: str, second: str, stop_event: asyncio.Event | None) -> bool:
+# The steps of a reply the other pages of a shared chat follow live
+# (``chat_live.turn_event``), besides its text and the thinking pings.
+
+async def _rewrite_matters_or_stop(
+    first: str, second: str, claim: str, stop_event: asyncio.Event | None
+) -> bool:
     """``claim_check.rewrite_matters``, cut short by a stop: a person who
     presses Stop while it compares gets the first reply, the one they saw,
     as on any stop during a second look."""
-    compare = asyncio.ensure_future(claim_check.rewrite_matters(first, second))
+    compare = asyncio.ensure_future(claim_check.rewrite_matters(first, second, claim))
     if stop_event is None:
         return await compare
     stop_waiter = asyncio.ensure_future(stop_event.wait())
@@ -447,6 +452,7 @@ async def _rewrite_matters_or_stop(first: str, second: str, stop_event: asyncio.
 _LIVE_STEPS = frozenset({"activity", "action_taken", "phase", "rewrite", "second_look"})
 # How long a cancelled step gets to unwind before the turn ends without it.
 STEP_UNWIND_S = 10.0
+
 
 
 def _stuck_step_ended(task: asyncio.Task[Any], turn_id: str) -> None:
@@ -1962,6 +1968,8 @@ async def _run_chat_turn(
         # again (``second_look``), all every page showed until the end: saved
         # with the new reply (``edited_from``) when the two differ.
         looked_from = ""
+        # The words the check caught in it, for the compare at the end.
+        looked_claim = ""
         # A turn that failed during the second look keeps the first reply,
         # unedited (with the failed note).
         second_look_kept = False
@@ -2347,6 +2355,7 @@ async def _run_chat_turn(
                             elif isinstance(item, dict) and item.get("type") == "second_look":
                                 if not looked_from:
                                     looked_from = full_response
+                                    looked_claim = str(item.get("claim") or "")
                             elif isinstance(item, dict) and item.get("type") == "rewrite":
                                 # The reply is written again whole: what
                                 # streamed so far is dropped here (the saved
@@ -2452,7 +2461,7 @@ async def _run_chat_turn(
                 and full_response.strip()
                 and not (stopped or timed_out or client_disconnected)
                 and full_response.strip() != looked_from.strip()
-                and not await _rewrite_matters_or_stop(looked_from, full_response, stop_event)
+                and not await _rewrite_matters_or_stop(looked_from, full_response, looked_claim, stop_event)
             ):
                 # A stop during the compare keeps the first reply too.
                 stopped = stopped or bool(stop_event is not None and stop_event.is_set())
@@ -2462,6 +2471,14 @@ async def _run_chat_turn(
                 # was, unmarked. It is sent back whole so a page holding the
                 # new one out of sight ends on the first.
                 full_response = looked_from
+                audit_log(
+                    "claim_check",
+                    "Second look only reworded the reply; the first one was kept",
+                    session_id=session.session_id,
+                    turn_id=turn_id,
+                    actor="executive",
+                    details={"stopped": stopped},
+                )
                 for kept_first in (
                     {"type": "rewrite", "session_id": session.session_id},
                     {"type": "chunk", "content": looked_from, "session_id": session.session_id},
