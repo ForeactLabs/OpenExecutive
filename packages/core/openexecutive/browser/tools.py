@@ -954,7 +954,7 @@ def _tasks_in(action: str) -> list[str]:
     _, sep, rest = action.partition(_CARRY_ON)
     if not sep:
         return []
-    return [t.strip() for t in rest.replace(_ALSO, "; ").split("; ") if t.strip()]
+    return [t.strip() for t in rest.split(_ALSO) if t.strip()]
 
 
 def _turn_waits_on(card_id: int) -> bool:
@@ -1004,11 +1004,11 @@ def _fold_older_asks(card_id: int, person_id: int, site_tag: str) -> None:
                 more = [t for row in rows for t in _tasks_in(row[1] or "") if t not in tasks]
                 more = list(dict.fromkeys(more))
                 if kept and more:
-                    also = "; ".join(more)
+                    also = _ALSO.join(more)
                     conn.execute(
                         "UPDATE alerts SET body = ?, suggested_action = ? WHERE id = ?",
                         (
-                            f"{body} Also: {also}.",
+                            f"{body} Also: {'; '.join(more)}.",
                             f"{action}{_ALSO}{also}" if tasks else f"{action} Also carry on{_CARRY_ON}{also}",
                             card_id,
                         ),

@@ -946,3 +946,8 @@ async def test_folding_ends_the_older_hand_over_and_spares_one_a_turn_waits_on(a
     note = browser_tools._done_note(live, "pull the reservation")
     assert "check the trip" in note and note.startswith(browser_tools.HANDED_DONE)
     assert browser_tools._done_note(SimpleNamespace(card_id=third), "book the car") == browser_tools.HANDED_DONE
+
+
+def test_a_task_with_a_semicolon_stays_whole() -> None:
+    action = "Carry on with: check the trip; then pull the receipt; also: book the car"
+    assert browser_tools._tasks_in(action) == ["check the trip; then pull the receipt", "book the car"]
