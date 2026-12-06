@@ -416,7 +416,14 @@ def save_update(
             def forgot(text: str, at: str) -> bool:
                 return _held_back_by_forget(forgotten, text, at, turn_times=turn_times)
 
-            if kind != "you" and forgot(title, said_at):
+            # The title and where it stands can draw on any turn covered:
+            # held back when any of them came before the forget.
+            covered = list((turn_times or {}).values()) or [said_at]
+
+            def forgot_any(text: str) -> bool:
+                return any(forgot(text, at) for at in covered)
+
+            if kind != "you" and forgot_any(title):
                 # A page named for what they asked to forget, from a chat
                 # before they asked: not made, nor added to.
                 return None
@@ -445,9 +452,9 @@ def save_update(
             else:
                 page_id = int(row["id"])
             changed = False
-            if stands is not None and forgot(stands, as_of or when):
+            if stands is not None and forgot_any(stands):
                 # Rewritten from a chat about what they asked to forget, from
-                # before they asked (``as_of``: the newest turn it covered).
+                # before they asked.
                 stands = None
             if stands is not None and _clean(stands, STANDS_MAX):
                 conn.execute(

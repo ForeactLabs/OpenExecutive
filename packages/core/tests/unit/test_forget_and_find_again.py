@@ -270,3 +270,17 @@ def test_past_chat_search_still_leaves_it_out_long_after(roster: SimpleNamespace
     old = (NOW - timedelta(days=401)).isoformat()
     hits = [{"said_at": old, "excerpt": "The keypad code 4417 works", "answer": ""}]
     assert chat_search_tools._without_forgotten(me, hits) == []
+
+
+def test_a_look_back_over_turns_from_before_and_after_holds_back_title_and_stands(
+    roster: SimpleNamespace,
+) -> None:
+    me = roster.principal
+    assert _forget(me, about="Brightwater")["status"] == "ok"
+    times = {"t-1": BEFORE, "t-3": AFTER}
+    assert topics.save_update(me, title="Brightwater", kind="project", stands="Offering 2.4M to Brightwater.",
+                              as_of=AFTER, turn_times=times) is None
+    topics.save_update(me, title="Year-end party", kind="project", stands="Brightwater invited too.",
+                       known=[{"text": "Party on December 19", "at": AFTER}], as_of=AFTER, turn_times=times)
+    [page] = topics.list_pages(me)
+    assert page["title"] == "Year-end party" and page["stands"] == ""
