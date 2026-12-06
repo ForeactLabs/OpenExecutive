@@ -148,7 +148,7 @@ def test_the_scheduler_sends_each_teammate_their_own(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(runner, "deliver_to_person", _deliver)
     monkeypatch.setattr(teammate_brief, "record_delivered", lambda pid, brief: recorded.append(pid))
     asyncio.run(runner._send_teammate_briefs(NOW))
-    assert sent == [(5, "brief for 5", True)]
+    assert sent == [(5, "Your morning brief is ready. First up: brief for 5\n\nbrief for 5", True)]
     assert recorded == [5]
 
 

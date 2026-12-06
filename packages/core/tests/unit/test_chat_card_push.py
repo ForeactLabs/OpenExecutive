@@ -373,3 +373,37 @@ def test_a_card_that_cant_be_read_is_not_left_busy(owner: int, monkeypatch: pyte
     monkeypatch.setattr(ledger, "get_decision_instance", locked)
     assert asyncio.run(channel_cards.resolve(card, get_person(owner), approve=False)).startswith("Not done")
     assert card not in channel_cards._resolving
+
+
+def test_a_card_their_phone_already_showed_does_not_go_again(owner: int, pushed: list[Any]) -> None:
+    from openexecutive.scheduler import notices
+
+    card = _reply(owner)
+    notices.plug(reached=lambda person, note: note.ref.get("decision_id") == card)
+    try:
+        assert asyncio.run(channel_cards.push_waiting(NOW)) == 0
+        assert pushed == []
+        # Settled: a later pass doesn't send it either.
+        assert asyncio.run(channel_cards.push_waiting(NOW + timedelta(minutes=1))) == 0
+        assert pushed == []
+    finally:
+        notices.unplug()
+
+
+def test_a_card_opens_with_the_line_a_writer_gives_and_keeps_its_buttons(owner: int, pushed: list[Any]) -> None:
+    from openexecutive.scheduler import notices
+
+    async def writer(person: Any, note: notices.Notice) -> str:
+        return f"Quick one: {note.title.lower()}."
+
+    card = _reply(owner)
+    notices.plug(writer=writer, heading=lambda: "Harbor & Pine")
+    try:
+        assert asyncio.run(channel_cards.push_waiting(NOW)) == 1
+    finally:
+        notices.unplug()
+    text = channel_cards.card_text(card) or ""
+    [(_, _, shown, options)] = pushed
+    assert shown == f"Harbor & Pine\nQuick one: {text.splitlines()[0].lower()}.\n\n{text}"
+    # The buttons are the card's own, versioned by the card's words alone.
+    assert options == channel_cards.card_options(card, text)

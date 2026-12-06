@@ -98,7 +98,7 @@ def test_a_reminder_set_outside_utc_fires_at_its_own_time(
     la = ZoneInfo("America/Los_Angeles")
     reminders.add(roster.principal, "Not yet", datetime(2026, 10, 7, 22, 0, tzinfo=la), now=NOW)
     assert asyncio.run(reminders.send_due(NOW)) == 1
-    assert [text for _, text in delivered] == ["Reminder you set on Oct 7: Due"]
+    assert [text for _, text in delivered] == ["Your reminder: Due\n\nYou set it on Oct 7."]
 
 
 def test_when_is_read_in_local_time_and_kept_ahead() -> None:
@@ -173,7 +173,7 @@ def test_a_due_reminder_goes_once_to_its_person_as_stored(
     reminders.add(roster.principal, "Reply to Dana", NOW - timedelta(minutes=1), now=NOW)
     reminders.add(roster.principal, "Later", NOW + timedelta(days=1), now=NOW)
     assert asyncio.run(reminders.send_due(NOW)) == 1
-    assert delivered == [(roster.principal, "Reminder you set on Oct 7: Reply to Dana")]
+    assert delivered == [(roster.principal, "Your reminder: Reply to Dana\n\nYou set it on Oct 7.")]
     assert asyncio.run(reminders.send_due(NOW)) == 0  # claimed: never twice
     assert reminders.pending_count(roster.principal) == 1
 
@@ -200,7 +200,7 @@ def test_a_reminder_due_in_quiet_hours_waits_and_then_goes(
     assert asyncio.run(reminders.send_due(NOW)) == 0
     assert delivered == [] and reminders.pending_count(roster.principal) == 1  # unclaimed, not lost
     assert asyncio.run(reminders.send_due(NOW + timedelta(hours=13))) == 1  # leave over on Oct 8
-    assert [text for _, text in delivered] == ["Reminder you set on Oct 7: Reply to Dana"]
+    assert [text for _, text in delivered] == ["Your reminder: Reply to Dana\n\nYou set it on Oct 7."]
 
 
 def test_an_archived_person_gets_nothing(roster: SimpleNamespace, delivered: list[tuple[int, str]]) -> None:
@@ -247,7 +247,7 @@ def test_one_set_in_the_app_chat_is_posted_back_there(
     assert asyncio.run(reminders.send_due(due)) == 1
     assert delivered == []
     said = [m["content"] for m in load_messages("web-chat-1", db_path=episodic.DB_PATH)]
-    assert said == ["Reminder you set on " + f"{datetime.now(UTC):%b} {datetime.now(UTC).day}: Call Sam about the banners"]
+    assert said == [f"Your reminder: Call Sam about the banners\n\nYou set it on {datetime.now(UTC):%b} {datetime.now(UTC).day}."]
 
 
 def test_one_whose_chat_is_gone_goes_on_their_channel(
@@ -255,7 +255,7 @@ def test_one_whose_chat_is_gone_goes_on_their_channel(
 ) -> None:
     reminders.add(roster.principal, "Reply to Dana", NOW - timedelta(minutes=1), now=NOW, session_id="deleted-chat")
     assert asyncio.run(reminders.send_due(NOW)) == 1
-    assert delivered == [(roster.principal, "Reminder you set on Oct 7: Reply to Dana")]
+    assert delivered == [(roster.principal, "Your reminder: Reply to Dana\n\nYou set it on Oct 7.")]
 
 
 def test_one_set_in_a_shared_chat_goes_on_their_channel(

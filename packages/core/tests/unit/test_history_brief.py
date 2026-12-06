@@ -582,8 +582,8 @@ def test_a_reminder_says_how_many_never_what(
     _note(roster.teammate, "the venue deposit goes in", due=TODAY)
     assert asyncio.run(hr.remind_due(NOW)) == 2
     texts = dict(sends)
-    assert "2 things you said you'd do by email are due today" in texts[roster.owner]
-    assert "one thing you said you'd do by email is due today" in texts[roster.teammate]
+    assert "Two things you said you'd do by email are due today" in texts[roster.owner]
+    assert "One thing you said you'd do by email is due today" in texts[roster.teammate]
     for text in texts.values():
         assert "Dana" not in text and "price" not in text and "venue" not in text
     # Once a day.

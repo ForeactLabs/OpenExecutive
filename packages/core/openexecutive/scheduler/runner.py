@@ -881,6 +881,11 @@ async def _execute_action(
                 digest = result.get("digest") or ""
                 if digest:
                     try:
+                        from openexecutive.scheduler import notices
+
+                        digest = await notices.principal_words(
+                            notices.report("Your client digest", digest, label="Across your clients"),
+                        )
                         await _deliver_to_principal(digest, label="Across your clients")
                     except Exception:
                         logger.exception(
@@ -1809,9 +1814,11 @@ async def _tell_setter(action: ScheduledAction, person: Person, line: str) -> No
     """Tell the person who set ``action`` ``line``: in the chat it comes back
     to, else on their usual channel. Never raises."""
     try:
+        from openexecutive.scheduler import notices
+
         notice = await (
             post_in_chat(person, action.channel_ref, line) if action.channel == "chat" and action.channel_ref
-            else deliver_to_person(person, line, label="Follow-up")
+            else notices.tell(person, notices.Notice(notices.FOLLOW_UP, "Your follow-up", line, detail=line))
         )
         problem = "" if notice.ok else str(notice.detail)
     except Exception as exc:
@@ -1982,6 +1989,15 @@ async def _run_teammate_followup(
                 )
                 if not delivery.ok:
                     raise RuntimeError(delivery.detail)
+                if action.channel != "chat":
+                    # Asked for in a chat app: their phone hears of it too,
+                    # as it does for one asked for in the app's chat
+                    # (``on_posted_in_chat``).
+                    from openexecutive.scheduler import notices
+
+                    await notices.to_devices(
+                        creator, notices.Notice(notices.FOLLOW_UP, "Your follow-up", text, detail=text),
+                    )
     except Exception as exc:
         logger.exception("scheduler: action %d failed", action.id)
         new_status = mark_action_failed_or_retry(action.id, str(exc))
@@ -3081,7 +3097,13 @@ async def post_in_chat(person: Person, session_id: str, text: str, *, label: str
             "scheduler: chat %s for a follow-up is gone or shared; sending it to %s instead",
             session_id, person.id,
         )
-        return await deliver_to_person(person, text, label=label)
+        from openexecutive.scheduler import notices
+
+        # Already worded (a reminder opens with its line): it goes as written,
+        # and their phone hears of it, as it would of a chat post.
+        return await notices.tell(
+            person, notices.Notice(notices.FOLLOW_UP, f"Your {label.casefold()}", text, detail=text, label=label),
+        )
     await asyncio.to_thread(functools.partial(save_message, session_id, "assistant", text, db_path=path))
     # To the top of their chats, as any new message there is.
     await asyncio.to_thread(update_session_timestamp, session_id, path)
@@ -3367,7 +3389,16 @@ async def _run_principal_brief(action: ScheduledAction, now: datetime) -> None:
                 else _with_held_messages(kind, artifact)
             )
             try:
-                delivery = await _deliver_to_principal(delivered_text, label=workflow.title)
+                # Opened with the same line the brief's other notices say
+                # (scheduler.notices); the brief itself follows.
+                from openexecutive.scheduler import notices
+
+                note = (
+                    notices.Notice(notices.AWAY, "While you were away", detail=delivered_text)
+                    if held_only else notices.report(workflow.title, delivered_text, ref={"run_id": run_id})
+                )
+                sent_text = await notices.principal_words(note)
+                delivery = await _deliver_to_principal(sent_text, label=workflow.title)
             except BaseException:
                 _unclaim_held(held_ids)
                 raise
@@ -3544,9 +3575,12 @@ async def _send_teammate_briefs(now: datetime) -> None:
                 continue
             # A brief to its reader: its done row must not read as work
             # done, or the next brief repeats it as news.
+            from openexecutive.scheduler import notices
+
+            _, sent_text = await notices.words(person, notices.report("Morning Brief", brief.text))
             with recorded_as(BRIEF_DELIVERY_KIND):
                 delivery = await deliver_to_person(
-                    person, brief.text, label="Morning Brief", chat_only=chat_only,
+                    person, sent_text, label="Morning Brief", chat_only=chat_only,
                 )
             if delivery.ok:
                 teammate_brief.record_delivered(person.id, brief)
