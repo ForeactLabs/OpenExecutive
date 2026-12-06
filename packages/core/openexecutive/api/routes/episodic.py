@@ -26,9 +26,7 @@ from openexecutive.memory.episodic import (
 )
 from openexecutive.memory.facts import (
     Fact,
-    approve_fact,
     decision_rows,
-    decline_fact,
     get_fact,
     list_facts,
     readable,
@@ -81,9 +79,6 @@ class DecisionOut(Decision):
     can_share: bool = False
     # The caller may make it private again (a shared one they recorded).
     can_make_private: bool = False
-    # Shared by a teammate whose facts the principal approves first: not the
-    # team's yet.
-    waiting_for_approval: bool = False
 
 
 class DecisionShare(BaseModel):
@@ -124,10 +119,7 @@ def _decision_out(fact: Fact, reader: int | None, principal: bool) -> DecisionOu
         **_as_decision(fact).model_dump(),
         private=private,
         can_share=private and fact.private_to_person_id == reader and fact.status == "active",
-        can_make_private=not private and own and (
-            fact.status == "active" or (fact.status == "proposed" and fact.recorded_by_role == "teammate")
-        ),
-        waiting_for_approval=fact.status == "proposed",
+        can_make_private=not private and own and fact.status == "active",
     )
 
 
@@ -319,9 +311,6 @@ class FactsPage(BaseModel):
     # The facts this caller may retire: every active one for the principal; a
     # teammate's own attributed ones for them.
     retirable_ids: list[int] = []
-    # Whether this caller approves or declines a decision copied in from mail
-    # that waits for their OK (the principal only).
-    can_review: bool = False
     # The caller's own private decisions, which they may share with the team.
     shareable_ids: list[int] = []
     # Shared decisions the caller recorded, which they may make private again.
@@ -334,10 +323,6 @@ class FactRetire(BaseModel):
 
 class FactEdit(BaseModel):
     statement: str
-
-
-class FactReview(BaseModel):
-    reason: str = ""
 
 
 def _caller_id(request: Request) -> int | None:
@@ -454,7 +439,7 @@ def get_facts(
             for f in rows
         ]
     return FactsPage(
-        facts=rows, can_retire=principal, retirable_ids=retirable, can_review=principal,
+        facts=rows, can_retire=principal, retirable_ids=retirable,
         shareable_ids=[i for i, d in flags.items() if d.can_share],
         unshareable_ids=[i for i, d in flags.items() if d.can_make_private],
     )
@@ -542,41 +527,6 @@ def edit_standing_fact(fact_id: int, body: FactEdit, request: Request) -> Fact:
 def _require_principal(request: Request, what: str) -> None:
     if not _caller_is_principal(request):
         raise HTTPException(status_code=403, detail=f"Only the principal can {what}")
-
-
-@router.post("/memories/facts/{fact_id}/approve", response_model=Fact)
-def approve_standing_fact(fact_id: int, request: Request) -> Fact:
-    """Put a proposed fact in force: a decision copied in from mail or a chat
-    app that waits for the principal's OK (``memory.facts.approve_fact``)."""
-    _require_principal(request, "approve a fact")
-    approved = approve_fact(fact_id)
-    if approved is None:
-        raise HTTPException(status_code=409, detail="Fact is not waiting for approval")
-    fact, superseded = approved
-    _audit_fact(
-        "fact_reviewed", f"Standing fact {fact_id} approved: {fact.subject[:80]}",
-        {"fact_id": fact_id, "decision": "approved", "subject": fact.subject,
-         "statement": fact.statement, "superseded_ids": [f.id for f in superseded]},
-        actor="principal",
-    )
-    return fact
-
-
-@router.post("/memories/facts/{fact_id}/decline", response_model=Fact)
-def decline_standing_fact(fact_id: int, request: Request, body: FactReview | None = None) -> Fact:
-    """Drop a proposed fact; it is never used. Principal only."""
-    _require_principal(request, "decline a fact")
-    reason = " ".join(((body.reason if body else "") or "declined from the Memory page").split())
-    declined = decline_fact(fact_id, reason=reason[:280])
-    if declined is None:
-        raise HTTPException(status_code=409, detail="Fact is not waiting for approval")
-    _audit_fact(
-        "fact_reviewed", f"Standing fact {fact_id} declined: {declined.subject[:80]}",
-        {"fact_id": fact_id, "decision": "declined", "subject": declined.subject,
-         "statement": declined.statement},
-        actor="principal",
-    )
-    return declined
 
 
 # --- People (peer memory) ---

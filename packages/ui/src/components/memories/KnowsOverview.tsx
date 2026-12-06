@@ -30,7 +30,6 @@ import { useFolds } from "@/lib/useFolds";
 import { skillBadge, skillUseLine } from "@/lib/skillLines";
 import type { PulseData } from "./PulseHeader";
 import FirstLookMemory from "./FirstLookMemory";
-import { NewSinceCard } from "./MemoryChanges";
 import { Skeleton, formatDate } from "./shared";
 import { TopicsHome } from "./TopicsTab";
 
@@ -85,7 +84,6 @@ function shortDate(iso: string | null | undefined): string {
 
 function factDetail(f: StandingFact): string {
   const by = f.recorded_by_role === "teammate" ? ` · per ${f.recorded_by_name || "a teammate"}` : "";
-  if (f.status === "proposed") return `Waiting for your OK${by}`;
   const kind = f.decision ? (f.outcome ? `Decision · outcome: ${f.outcome}` : "Decision") : f.subject;
   return `${kind} · ${shortDate(f.created_at)}${by}`;
 }
@@ -166,16 +164,14 @@ function MoreButton({ onClick, children }: { onClick: () => void; children: Reac
 
 export default function KnowsOverview({
   pulse,
-  lastVisit,
   view = "topics",
 }: {
   pulse: PulseData;
-  lastVisit: string | null;
   /** The way in, or everything it keeps listed by kind. */
   view?: "topics" | "everything";
 }) {
   const { data } = pulse;
-  const [facts, setFacts] = useState<{ rows: StandingFact[]; toApprove: number; retirable: Set<number> } | null>(null);
+  const [facts, setFacts] = useState<{ rows: StandingFact[]; retirable: Set<number> } | null>(null);
   // undefined while loading; null when this viewer keeps none.
   const [figures, setFigures] = useState<WorkedOutFigure[] | null | undefined>(undefined);
   const [reflection, setReflection] = useState<ReflectionState | null | undefined>(undefined);
@@ -195,14 +191,13 @@ export default function KnowsOverview({
     listStandingFacts()
       .then((page) => {
         if (cancelled) return;
-        const proposed = page.can_review ? page.facts.filter((f) => f.status === "proposed") : [];
         const active = page.facts.filter((f) => f.status === "active" && f.kind !== "profile");
-        setFacts({ rows: [...proposed, ...active], toApprove: proposed.length, retirable: new Set(page.retirable_ids) });
+        setFacts({ rows: active, retirable: new Set(page.retirable_ids) });
       })
       .catch(() => {
         if (cancelled) return;
         setFailed((f) => ({ ...f, facts: true }));
-        setFacts({ rows: [], toApprove: 0, retirable: new Set() });
+        setFacts({ rows: [], retirable: new Set() });
       });
     listWorkedOut()
       .then((rows) => {
@@ -334,17 +329,6 @@ export default function KnowsOverview({
     <div className="space-y-4">
       {view === "topics" && (
         <>
-          {facts && facts.toApprove > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-2xl bg-amber-500/10 px-5 py-3.5 text-[15px] text-fg">
-              <p className="min-w-0 font-semibold">
-                {facts.toApprove === 1
-                  ? "1 fact is waiting for your OK"
-                  : `${facts.toApprove} facts are waiting for your OK`}
-              </p>
-              <MoreLink href="/memories?tab=corrections">Approve</MoreLink>
-            </div>
-          )}
-          <NewSinceCard since={lastVisit} />
           <TopicsHome topics={topics} />
           <FirstLookMemory />
         </>
@@ -383,16 +367,12 @@ export default function KnowsOverview({
                   : `Newest: ${company[0].title}`
             }
             count={company ? countLabel(company.length, "thing", "things") : undefined}
-            flag={facts && facts.toApprove > 0 ? { text: `${facts.toApprove} to approve`, tone: "amber" } : undefined}
             open={folds.isOpen("company")}
             onToggle={() => folds.toggle("company")}
           >
             <Description>
               Everything it knows about the business, in one list. Each line says where it came from. Used in every answer.
             </Description>
-            {facts && facts.toApprove > 0 && (
-              <MoreLink href="/memories?tab=corrections">Approve {facts.toApprove}</MoreLink>
-            )}
             {company === null ? (
               <Loading />
             ) : (

@@ -8,6 +8,7 @@ import { isMemoryView, pulseViewFor, type PulseView } from "@/lib/pulseView";
 import { RecentActivity } from "./CadenceSection";
 import SectionTabs, { sectionPanelProps } from "@/components/ui/SectionTabs";
 import KnowsOverview from "./KnowsOverview";
+import { NewSinceCard } from "./MemoryChanges";
 import MemoryList from "./MemorySection";
 import { HeartbeatCard, usePulseData } from "./PulseHeader";
 import { ComingUp, DoneForYou, FocusedScreen } from "./PulseOverview";
@@ -114,7 +115,7 @@ export default function PulsePage() {
           {view === "activity" && <RecentActivity />}
           {view === "value" && <ValueScreen />}
           {isMemoryView(view) && <MemoryList view={view} />}
-          {view === "everything" && <Everything lastVisit={lastVisit} />}
+          {view === "everything" && <Everything />}
         </FocusedScreen>
       )}
     </div>
@@ -122,9 +123,9 @@ export default function PulsePage() {
 }
 
 /** Everything it knows, listed by kind (the link under What it knows). */
-function Everything({ lastVisit }: { lastVisit: string | null }) {
+function Everything() {
   const pulse = usePulseData();
-  return <KnowsOverview pulse={pulse} lastVisit={lastVisit} view="everything" />;
+  return <KnowsOverview pulse={pulse} view="everything" />;
 }
 
 type Tab = "overview" | "does";
@@ -154,9 +155,11 @@ function Overview({ view, lastVisit }: { view: Tab; lastVisit: string | null }) 
       />
       <div {...sectionPanelProps(idBase, view)} className="space-y-6">
         {view === "overview" ? (
-          <KnowsOverview pulse={pulse} lastVisit={lastVisit} />
+          <KnowsOverview pulse={pulse} />
         ) : (
           <>
+            {/* What it kept since the last visit, with Undo, folded to one line. */}
+            <NewSinceCard since={lastVisit} />
             <HeartbeatCard pulse={pulse} />
             <LeftOutOfBrief />
             <div className="grid gap-6 md:grid-cols-2">

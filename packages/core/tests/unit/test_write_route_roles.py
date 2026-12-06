@@ -70,8 +70,6 @@ ADMIN: dict[tuple[str, str], dict[str, Any] | None] = {
     ("DELETE", "/memories/initiatives/{initiative_id}"): None,
     ("POST", "/memories/facts/{fact_id}/retire"): {},
     ("POST", "/memories/facts/{fact_id}/edit"): {"statement": "x"},
-    ("POST", "/memories/facts/{fact_id}/approve"): None,
-    ("POST", "/memories/facts/{fact_id}/decline"): {},
     # Company-wide settings.
     ("PUT", "/decisions/classes/meeting_scheduling"): {"mode": "propose"},
     ("POST", "/executive/resume"): None,
