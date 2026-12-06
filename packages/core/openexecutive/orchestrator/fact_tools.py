@@ -159,7 +159,7 @@ REMEMBER_FACT_TOOL: dict[str, Any] = {
                     "When the statement holds a date or figure worked out from their words, "
                     "the working, so it is done in code and kept marked as worked out: "
                     "{\"when\": \"three weeks from today\"} (their words naming a time: "
-                    "'in 10 days', 'next Friday', 'tomorrow') or {\"sum\": \"25 * 8\"} "
+                    "'in 10 days', 'this Friday', 'tomorrow') or {\"sum\": \"25 * 8\"} "
                     "(only their numbers, + - * /). Write the result it gives into the "
                     "statement; a wrong one comes back with the right one."
                 ),
@@ -740,7 +740,7 @@ def _worked_out(raw: Any, session: Any) -> tuple[list[float], list[str], list[da
             day = reckon.resolve_when(when, said)
             if day is None:
                 return (f"worked_out when '{when[:60]}' names no time that can be worked out "
-                        "('in 10 days', 'three weeks from today', 'next Friday'). Ask them for the date.")
+                        "('in 10 days', 'three weeks from today', 'this Friday'); 'next Friday' said early in a week could mean either week. Ask them for the date.")
             days.append(day)
             results.append(f"{when} = {reckon.shown(day)}")
             notes.append(f"{reckon.shown(day)} is {when}, said {reckon.local_day(said):%d %b %Y}")
