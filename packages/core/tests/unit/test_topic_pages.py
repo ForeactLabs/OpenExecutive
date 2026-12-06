@@ -1538,6 +1538,8 @@ def test_a_rule_for_everyone_with_nothing_to_drop_leaves_the_owner_no_page(
     ("Between us, I don't think the $30 lunch budget works any more.", False),
     ("I don't think the $30 lunch budget works any more.", False),
     ("Company rule for everyone: the $30 lunch budget is gone.", True),
+    # A rule for the team in one sentence, a doubt of their own in the next.
+    ("Rule for the whole team: no client calls after 6pm. Not sure the lunch budget still applies to me.", False),
 ])
 def test_a_company_line_comes_off_only_when_said_for_everyone(
         monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace, said: str, taken_off: bool) -> None:

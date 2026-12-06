@@ -440,8 +440,19 @@ def _said_for_the_team(message: str, quote: str) -> bool:
     return False
 
 
+def _named_for_the_team(line: str, team_said: list[str]) -> bool:
+    """Whether a sentence they said for everyone names this line (its label,
+    else its own longer words), so one company rule comes off only where they
+    said for the team that it no longer holds."""
+    named = topics.label_of(line) or topics.title_key(line)
+    # "Team lunch budget" is named by "the lunch budget": who it is for
+    # isn't what it is.
+    wanted = {w for w in named.split() if len(w) > 3} - {"team", "company", "staff", "office", "everyone"}
+    return bool(wanted) and any(wanted <= {w for w in topics.title_key(s).split()} for s in team_said)
+
+
 def for_company(
-    page: dict[str, Any], person: Any, *, mail: bool, outside: bool, for_team: bool = False
+    page: dict[str, Any], person: Any, *, mail: bool, outside: bool, team_said: list[str] | None = None
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """(what goes on the company's own page, what stays on the person's).
     The company page takes the own words of someone who does administration
@@ -466,9 +477,11 @@ def for_company(
     stands = None
     # What is no longer so comes off the company page on the same terms as
     # a line goes on: a chat where they said something for everyone
-    # (``for_team``) and nothing to keep it between them.
+    # (``team_said``), naming what comes off, and nothing to keep it
+    # between them.
     company = {"stands": stands, "known": [{**x, "source": SAID_FOR_EVERYONE} for x in theirs],
-               "no_longer": page["no_longer"] if for_team and not outside else []}
+               "no_longer": [] if outside else [x for x in page["no_longer"]
+                                                if _named_for_the_team(str(x), team_said or [])]}
     # What is no longer so comes off both: it may sit on either (only exact
     # lines go).
     left = {**page, "known": rest, "stands": page["stands"], "no_longer": page["no_longer"]}
@@ -746,11 +759,12 @@ async def update_pages(
             if not wanted():
                 return []
             said = [str(t["message"] or "") for t in turns]
-            for_team = any(for_the_team(m) for m in said) and not any(_NOT_FOR_TEAM.search(m) for m in said)
+            team_said = [] if any(_NOT_FOR_TEAM.search(m) for m in said) else [
+                s for m in said for s in re.split(r"(?<=[.!?;])\s+|\n+", m) if for_the_team(s)]
             pages = keep_answers(accept_update(payload, turns, outside=outside), turns,
                                  title=_chat_title(session_id, db_path=db_path), outside=outside)
             for update in pages:
-                company, page = for_company(update, person, mail=mail, outside=outside, for_team=for_team)
+                company, page = for_company(update, person, mail=mail, outside=outside, team_said=team_said)
                 if company is not None:
                     company_id = topics.save_update(
                         topics.COMPANY, title=topics.COMPANY_TITLE, kind="company", stands=company["stands"],
