@@ -343,7 +343,7 @@ def keep_answers(
         question = one_line(str(row["message"] or ""), _QUESTION_SHOWN * 2)
         if len(question) > _QUESTION_SHOWN:
             question = question[:_QUESTION_SHOWN].rsplit(" ", 1)[0] + "…"
-        added.append({"text": f"Answered \u201c{question}\u201d: {answer}", "source": "", "at": at,
+        added.append({"text": f"{topics.ANSWERED_PREFIX}{question}\u201d: {answer}", "source": "", "at": at,
                       "from_outside": outside})
     if not added:
         return pages

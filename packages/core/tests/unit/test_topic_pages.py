@@ -440,6 +440,18 @@ def test_their_own_turn_lists_the_titles_but_not_a_private_page(roster: SimpleNa
     assert topics.index_block(roster.principal, _web(roster.principal, shared_chat=True)) == ""
 
 
+def test_quick_answer_pages_never_push_a_topic_out_of_the_list(roster: SimpleNamespace) -> None:
+    topics.save_update(roster.principal, title="Acme renewal", kind="project", stands="Waiting on legal.")
+    for n in range(topics.INDEX_SHOWN):
+        topics.save_update(roster.principal, title=f"Quick question {n}", kind="errand",
+                           done=[{"text": f"{topics.ANSWERED_PREFIX}What is {n}?\u201d: It is {n}.", "at": AT}])
+    block = topics.index_block(roster.principal, _web(roster.principal))
+    assert "- Acme renewal" in block
+    assert block.index("- Acme renewal") < block.index("- Quick question")
+    assert not topics.answers_only({"kind": "errand", "stands": "", "known": [],
+                                    "done": [{"text": "Booked Pine Hollow"}]})
+
+
 # --------------------------------------------------------------------------- #
 # The Memory screen's routes
 # --------------------------------------------------------------------------- #

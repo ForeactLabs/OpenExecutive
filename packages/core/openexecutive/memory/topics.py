@@ -1245,6 +1245,17 @@ def render_page(page: dict[str, Any], *, outside_ok: bool = True) -> tuple[str, 
     return no_tags("\n".join(own)), no_tags("\n".join(outside))
 
 
+ANSWERED_PREFIX = "Answered \u201c"
+
+
+def answers_only(page: dict[str, Any]) -> bool:
+    """Whether a page holds nothing but answers to quick questions (the lines
+    the look-back keeps for a question it otherwise left alone)."""
+    lines = [*page.get("known", []), *page.get("done", [])]
+    return (page.get("kind") == "errand" and not str(page.get("stands") or "") and bool(lines)
+            and all(str(x["text"]).startswith(ANSWERED_PREFIX) for x in lines))
+
+
 def index_block(person_id: int | None, session: Any, *, db_path: Path | None = None) -> str:
     """The body of the turn's ``<topics>`` block: the titles of the
     speaker's own pages, newest first, so the Executive knows what memory
@@ -1266,7 +1277,11 @@ def index_block(person_id: int | None, session: Any, *, db_path: Path | None = N
         # keeps the turn theirs) and one named from outside text. A page with
         # only some lines from mail is listed: its title isn't from mail.
         pages = [p for p in with_company(person_id, db_path=db_path)
-                 if not p["name_private"] and not p["title_outside"]][:INDEX_SHOWN]
+                 if not p["name_private"] and not p["title_outside"]]
+        # A page that only holds answers to quick questions comes after the
+        # rest, so a week of one-off questions never pushes a real topic out
+        # of the list (recall still reads every page).
+        pages = sorted(pages, key=answers_only)[:INDEX_SHOWN]
         if not pages:
             return ""
         from openexecutive.utils.prompt_blocks import no_tags
