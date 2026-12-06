@@ -179,6 +179,17 @@ def test_a_date_worked_out_from_a_time_they_named_is_kept(monkeypatch: pytest.Mo
     assert [x["text"] for x in page["known"]] == ["Tax review starts Sunday 27 December 2026"]
 
 
+def test_a_worked_out_date_lends_its_numbers_only_to_that_date(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("openexecutive.memory.workspace_settings.get_user_timezone", lambda: UTC)
+    said = {**_turn("Lunch with Dana tomorrow", "Noted."), "created_at": "2026-12-06T15:00:00+00:00"}
+    payload = {"pages": [{"title": "Lunch with Dana", "kind": "errand", "known": [
+        {"text": "Lunch budget: $12, 7 people", "turn": 1},
+        {"text": "Lunch with Dana on Monday 7 December 2026", "turn": 1},
+    ]}]}
+    [page] = topic_pass.accept_update(payload, [said], outside=False)
+    assert [x["text"] for x in page["known"]] == ["Lunch with Dana on Monday 7 December 2026"]
+
+
 def test_a_done_line_saying_it_acted_needs_a_step_that_did_it() -> None:
     looked = _turn("where are we on the cabin?", "Still looking.", [{"tool": "recall", "result": "{}"}])
     booked = _turn("book Pine Hollow", "Booked Pine Hollow for Jan 9.", [{"tool": "call_tool", "result": "ok"}], n=2)
@@ -1283,6 +1294,16 @@ def test_a_newer_line_with_the_same_label_takes_the_old_ones_place(db: Any) -> N
         "Bookkeeper: Dana Leigh", "Home: 12 Oak Lane"]
 
 
+def test_forgetting_the_chat_that_changed_a_detail_shows_the_old_one_again(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", session_id="chat-a",
+                       known=[{"text": "Bookkeeper: Dana Lee", "at": "2026-12-01T10:00:00+00:00"}])
+    topics.save_update(1, title="You", kind="you", session_id="chat-b",
+                       known=[{"text": "Bookkeeper: Dana Leigh", "at": "2026-12-03T10:00:00+00:00"}])
+    assert [x["text"] for x in topics.list_pages(1)[0]["known"]] == ["Bookkeeper: Dana Leigh"]
+    topics.forget_session("chat-b")
+    assert [x["text"] for x in topics.list_pages(1)[0]["known"]] == ["Bookkeeper: Dana Lee"]
+
+
 def test_a_line_the_person_wrote_is_never_replaced_by_label(db: Any) -> None:
     topics.save_update(1, title="You", kind="you", known=[{"text": "Gym time: Tuesdays", "at": AT}])
     [line] = topics.list_pages(1)[0]["known"]
@@ -1340,6 +1361,20 @@ def test_only_the_principal_changes_the_company_page(
     edited = client.patch(f"/memories/topics/{page}/lines/{line}", json={"text": "Lunch budget: $35 a head"},
                           headers=me).json()
     assert [x["text"] for x in edited["known"]] == ["Lunch budget: $35 a head"]
+
+
+def test_the_company_page_keeps_its_name(
+        client: TestClient, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **kw: None)
+    page = topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                              known=[{"text": "Lunch budget: $30 a head", "at": AT}])
+    mine = topics.save_update(roster.principal, title="Cabin trip", kind="errand",
+                              known=[{"text": "Found cabins near the lake", "at": AT}])
+    me = {"x-caller-email": OWNER}
+    assert client.patch(f"/memories/topics/{page}", json={"title": "Acme rules"}, headers=me).status_code == 422
+    assert client.patch(f"/memories/topics/{mine}", json={"title": "Our company"}, headers=me).status_code == 422
+    kept = client.patch(f"/memories/topics/{page}", json={"stands": "Rules for everyone"}, headers=me)
+    assert kept.status_code == 200 and kept.json()["title"] == topics.COMPANY_TITLE
 
 
 def test_the_company_page_never_expires_with_anyones_notes(db: Any) -> None:

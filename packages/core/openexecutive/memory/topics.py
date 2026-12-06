@@ -589,8 +589,7 @@ def save_update(
                     # one, and gone again if this chat is forgotten).
                     if there is not None and not (there[1] and not private):
                         continue
-                    if section == "known" and not _replace_label(conn, page_id, text, line_at, private=private,
-                                                                from_outside=bool(line.get("from_outside"))):
+                    if section == "known" and not _replace_label(conn, page_id, text, line_at):
                         # A newer line already says it differently.
                         continue
                     conn.execute(
@@ -624,30 +623,44 @@ def save_update(
         return None
 
 
-def _replace_label(conn: sqlite3.Connection, page_id: int, text: str, at: str, *, private: bool,
-                   from_outside: bool = False) -> bool:
-    """Take off the page's older known lines with ``text``'s label ("Team
-    lunch budget: $25" for "Team lunch budget: $30"), so the page keeps one
-    line per detail. False when a line with that label is newer than ``at``
-    (then ``text`` is the stale one). A line the person wrote stays, and a
-    line from their mailbox doesn't replace an open one (the open page
-    would lose it)."""
+def _one_value_label(text: str) -> str:
+    """``text``'s label when it names a detail with one value at a time
+    (a bookkeeper, a budget, an address), else ""."""
     label = label_of(text)
-    if not label or label.split()[-1] not in _ONE_VALUE:
+    return label if label and label.split()[-1] in _ONE_VALUE else ""
+
+
+def _replaces(newer: dict[str, Any], older: dict[str, Any]) -> bool:
+    """Whether known line ``newer`` says what ``older`` said, changed
+    ("Team lunch budget: $30" over "Team lunch budget: $25"). A line the
+    person wrote is never replaced, a line from their mailbox doesn't replace
+    an open one (the open page would lose it), and outside text never takes
+    a line of theirs off."""
+    label = _one_value_label(str(newer["text"]))
+    return bool(label) and (
+        label_of(str(older["text"])) == label
+        and title_key(str(older["text"])) != title_key(str(newer["text"]))
+        and str(older["at"])[:26] < str(newer["at"])[:26]
+        and older["by"] != "person"
+        and not (newer["private"] and not older["private"])
+        and not (newer["from_outside"] and not older["from_outside"])
+    )
+
+
+def _replace_label(conn: sqlite3.Connection, page_id: int, text: str, at: str) -> bool:
+    """False when a known line with ``text``'s label is newer than ``at``
+    (then ``text`` is the stale one). An older line with that label stays
+    kept, and the page shows only the newer (``_page_out``): forgetting the
+    chat that said the newer one shows the older again."""
+    label = _one_value_label(text)
+    if not label:
         return True
-    same = [r for r in conn.execute(f"SELECT id, text, at, private, from_outside, by FROM {LINES} "  # noqa: S608
-                                    "WHERE page_id = ? AND section = 'known'", (page_id,)).fetchall()
-            if label_of(str(r["text"])) == label and title_key(str(r["text"])) != title_key(text)]
-    if any(str(r["at"])[:26] > at[:26] for r in same):
-        return False
-    for r in same:
-        # Nor does outside text take a line of theirs off (it never takes a
-        # line off a page): both stay.
-        if str(r["by"]) == "person" or (private and not r["private"]) or (
-                from_outside and not r["from_outside"]):
-            continue
-        conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(r["id"]),))  # noqa: S608
-    return True
+    return not any(
+        label_of(str(r["text"])) == label and title_key(str(r["text"])) != title_key(text)
+        and str(r["at"])[:26] > at[:26]
+        for r in conn.execute(f"SELECT text, at FROM {LINES} "  # noqa: S608
+                              "WHERE page_id = ? AND section = 'known'", (page_id,)).fetchall()
+    )
 
 
 def _trim(conn: sqlite3.Connection, page_id: int, section: str, cap: int) -> None:
@@ -942,6 +955,9 @@ def _page_out(row: sqlite3.Row, lines: list[sqlite3.Row], now: datetime) -> dict
     # (One the person wrote is never hidden that way: no copy stands in for it.)
     out = [x for x in out if not (x["private"] and x["by"] != "person"
                                   and (x["section"], title_key(x["text"])) in said_openly)]
+    # A detail said again changed shows once, as last said.
+    known = [x for x in out if x["section"] == "known"]
+    out = [x for x in out if x["section"] != "known" or not any(_replaces(y, x) for y in known)]
     return {
         "id": int(row["id"]), "title": str(row["title"]), "kind": str(row["kind"]),
         # The company's own page, read by everyone on the team.

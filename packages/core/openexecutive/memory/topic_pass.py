@@ -28,7 +28,7 @@ import json
 import logging
 import re
 import sqlite3
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -185,20 +185,34 @@ def _calls(row: sqlite3.Row) -> list[dict[str, Any]]:
 
 
 def _turn_text(row: sqlite3.Row) -> str:
-    """What a line's numbers may come from: the turn, and the dates a time
-    the person named in it works out to ("three weeks from today", counted
-    from when they said it, by ``reckon``, not by the model)."""
+    """What a line's numbers may come from: the turn and its steps' results."""
+    results = " ".join(str(c.get("result") or "") for c in _calls(row))
+    return f"{row['message']} {row['reply']} {results}"
+
+
+def _turn_dates(row: sqlite3.Row) -> list[date]:
+    """The dates a time the person named in the turn works out to ("three
+    weeks from today", counted from when they said it, by ``reckon``, not by
+    the model)."""
     from openexecutive.memory import reckon
 
-    results = " ".join(str(c.get("result") or "") for c in _calls(row))
-    worked = ""
     try:
         said_at = datetime.fromisoformat(str(row["created_at"] or ""))
-        worked = " ".join(" ".join(sorted(reckon.date_numbers(d)))
-                          for d in reckon.dates_in(str(row["message"] or ""), said_at))
     except ValueError:
-        pass
-    return f"{row['message']} {row['reply']} {results} {worked}"
+        return []
+    return reckon.dates_in(str(row["message"] or ""), said_at)
+
+
+def _line_holds(text: str, rows: list[sqlite3.Row]) -> bool:
+    """Whether every number in ``text`` is in ``rows``' turns, or is part of
+    a date written out that a time they named works out to: a worked-out
+    date's numbers count only as that date, never as any other figure."""
+    from openexecutive.memory import reckon
+
+    for row in rows:
+        for day in _turn_dates(row):
+            text = reckon.without_date(text, day)
+    return _numbers_hold(text, " ".join(_turn_text(r) for r in rows))
 
 
 def _did_something(row: sqlite3.Row) -> bool:
@@ -409,7 +423,7 @@ def accept_update(
             if row is None:
                 continue
             text = str(line["text"])
-            if not _numbers_hold(text, _turn_text(row)):
+            if not _line_holds(text, [row]):
                 continue
             quote = _norm(str(line.get("quote") or ""))
             if quote and quote not in _norm(str(row["message"])):
@@ -422,7 +436,7 @@ def accept_update(
         done: list[dict[str, Any]] = []
         for line in _lines(page, "done")[:MAX_DONE_PER_PAGE]:
             row = _row_for(line, turns)
-            if row is None or not _numbers_hold(str(line["text"]), _turn_text(row)):
+            if row is None or not _line_holds(str(line["text"]), [row]):
                 continue
             # "Emailed Pat the lease" needs a step that sent it; only a line
             # that reports a result ("Found 3 cabins", "Worked out the total")
@@ -432,7 +446,7 @@ def accept_update(
             done.append({"text": str(line["text"]), "source": "", "at": str(row["created_at"] or ""),
                          "from_outside": outside})
         stands = str(page.get("stands") or "").strip()
-        if stands and not _numbers_hold(stands, " ".join(_turn_text(r) for r in turns)):
+        if stands and not _line_holds(stands, turns):
             stands = ""
         # Outside text never takes a line off a page.
         no_longer = [] if outside else [str(x) for x in page.get("no_longer") or [] if isinstance(x, str)]

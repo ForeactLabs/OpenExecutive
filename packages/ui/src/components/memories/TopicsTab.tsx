@@ -241,7 +241,7 @@ function TopicPageView({
         <span className="grid h-12 w-12 place-items-center rounded-xl bg-surface-overlay text-2xl" aria-hidden>
           {KIND_MARK[page.kind] ?? "🧭"}
         </span>
-        {editing ? (
+        {editing && !page.company ? (
           <input
             type="text"
             value={title}
@@ -361,7 +361,8 @@ function TopicPageView({
               disabled={busy}
               onClick={() =>
                 void run(async () => {
-                  onChanged(await editTopicPage(page.id, { title, stands }));
+                  // The company's own page keeps its name: it is found by it.
+                  onChanged(await editTopicPage(page.id, page.company ? { stands } : { title, stands }));
                   setEditing(false);
                 }, "Couldn't save that change.")
               }

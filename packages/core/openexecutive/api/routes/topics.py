@@ -129,6 +129,13 @@ async def edit_topic_page(request: Request, page_id: int, body: TopicPageEdit) -
     owner = _owner(page_id, person)
     if body.title is not None and not topics.title_key(body.title):
         raise _refuse(422, "not_allowed", "Give the page a name.")
+    # The company's own page is found by its name, so it keeps it, and no
+    # other page takes it.
+    if body.title is not None and topics.title_key(body.title) != topics.title_key(topics.COMPANY_TITLE) \
+            and owner == topics.COMPANY:
+        raise _refuse(422, "not_allowed", f"The company's page keeps its name, {topics.COMPANY_TITLE}.")
+    if body.title is not None and topics.is_company_title(body.title) and owner != topics.COMPANY:
+        raise _refuse(422, "not_allowed", f"{topics.COMPANY_TITLE} is the name of the company's own page.")
     if not topics.edit_page(page_id, person_id=owner, title=body.title, stands=body.stands,
                             finished=body.finished):
         raise _refuse(409, "name_taken", "You already have a page with that name.")
