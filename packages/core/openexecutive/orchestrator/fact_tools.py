@@ -1072,6 +1072,11 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
     if lines is None:
         return _bad(tool, "too many kept pieces hold those words, so nothing went. "
                           "Pass words that name only what they asked you to forget.")
+    # Lines on the company's own page they read but don't administer: left,
+    # and said so, so they know who can take one off.
+    company_held = 0 if topics.administers(get_person(person_id)) else sum(
+        1 for page in topics.with_company(person_id) if page.get("company")
+        for line in [*page["known"], *page["done"]] if topics.holds_words(str(line["text"]), words))
     history_chat.drop_waiting_ids(waiting_ids)
     waiting = len(waiting_ids)
     for note in notes:
@@ -1092,7 +1097,11 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
         out["team_facts"] = [f"[fact {f.id}]" for f in team]
         out["next"] = ("These team facts hold it too: forget each by its N if they asked for that. "
                        "One they can't take off comes back refused; then tell them who can.")
-    if not (notes or lines or private or team or waiting):
+    if company_held:
+        out["company_page_lines"] = company_held
+        out["company_page"] = ("The company's own page holds it too, and only someone who runs the company "
+                               "(the owner) can take a line off it there: tell them so.")
+    if not (notes or lines or private or team or waiting or company_held):
         out["note"] = (("Nothing kept held all of those words yet. This forget still counts: earlier chats "
                         "holding them won't be kept or shown again. If what they meant is kept under other "
                         "words, forget it again with fewer, more telling ones (the number or the name alone).")

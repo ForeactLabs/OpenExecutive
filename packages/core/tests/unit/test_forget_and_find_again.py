@@ -255,6 +255,17 @@ def test_forgetting_touches_only_the_speakers_own_memory(roster: SimpleNamespace
     assert "Keypad backup code: 4417" not in _lines(roster.principal)
 
 
+def test_a_teammate_is_told_a_company_page_line_is_the_owners_to_take_off(roster: SimpleNamespace) -> None:
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                       known=[{"text": "Team lunch budget: $30 a head", "source": topic_pass.SAID, "at": BEFORE}])
+    out = _forget(roster.teammate, about="lunch budget")
+    assert out["company_page_lines"] == 1 and "owner" in out["company_page"] and "note" not in out
+    assert "Team lunch budget: $30 a head" in _lines(topics.COMPANY)
+    # The owner takes it off.
+    out = _forget(roster.principal, about="lunch budget")
+    assert "company_page" not in out and _lines(topics.COMPANY) == []
+
+
 # --------------------------------------------------------------------------- #
 # Finding what an earlier ask came to
 # --------------------------------------------------------------------------- #
