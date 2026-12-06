@@ -55,6 +55,9 @@ class TopicPageOut(BaseModel):
     finished: bool
     # The company's own page, which everyone on the team reads.
     company: bool
+    # Whether the caller can change it: their own page, or the company's for
+    # someone who does administration.
+    can_edit: bool
     created_at: str
     updated_at: str
     known: list[TopicLineOut]
@@ -77,9 +80,10 @@ class TopicLineEdit(BaseModel):
     text: str
 
 
-def _page(row: dict[str, Any]) -> TopicPageOut:
+def _page(row: dict[str, Any], person: Any) -> TopicPageOut:
     return TopicPageOut(
-        **{k: row[k] for k in TopicPageOut.model_fields if k not in ("known", "done")},
+        **{k: row[k] for k in TopicPageOut.model_fields if k not in ("known", "done", "can_edit")},
+        can_edit=not row["company"] or topics.administers(person),
         known=[TopicLineOut(**{k: x[k] for k in TopicLineOut.model_fields}) for x in row["known"]],
         done=[TopicLineOut(**{k: x[k] for k in TopicLineOut.model_fields}) for x in row["done"]],
     )
@@ -112,14 +116,14 @@ def _own_line(page: dict[str, Any], line_id: int) -> None:
 async def list_topic_pages(request: Request) -> TopicPagesOut:
     person = _caller(request)
     assert person.id is not None
-    return TopicPagesOut(pages=[_page(r) for r in topics.with_company(person.id)])
+    return TopicPagesOut(pages=[_page(r, person) for r in topics.with_company(person.id)])
 
 
 @router.get("/memories/topics/{page_id}", response_model=TopicPageOut)
 async def get_topic_page(request: Request, page_id: int) -> TopicPageOut:
     person = _caller(request)
     assert person.id is not None
-    return _page(_own_page(page_id, person.id, company=True))
+    return _page(_own_page(page_id, person.id, company=True), person)
 
 
 @router.patch("/memories/topics/{page_id}", response_model=TopicPageOut)
@@ -141,7 +145,7 @@ async def edit_topic_page(request: Request, page_id: int, body: TopicPageEdit) -
         raise _refuse(409, "name_taken", "You already have a page with that name.")
     _audit("topic_page_edited", f"Person {person.id} edited one of their topic pages",
            {"person_id": person.id, "page_id": page_id})
-    return _page(_own_page(page_id, owner))
+    return _page(_own_page(page_id, owner), person)
 
 
 @router.patch("/memories/topics/{page_id}/lines/{line_id}", response_model=TopicPageOut)
@@ -154,7 +158,7 @@ async def edit_topic_line(request: Request, page_id: int, line_id: int, body: To
         raise _refuse(422, "not_allowed", "Write something, or remove the line.")
     _audit("topic_line_edited", f"Person {person.id} edited a line on one of their topic pages",
            {"person_id": person.id, "page_id": page_id, "line_id": line_id})
-    return _page(_own_page(page_id, owner))
+    return _page(_own_page(page_id, owner), person)
 
 
 @router.delete("/memories/topics/{page_id}/lines/{line_id}", response_model=TopicPageOut)
@@ -166,7 +170,7 @@ async def remove_topic_line(request: Request, page_id: int, line_id: int) -> Top
     topics.remove_line(line_id, person_id=owner)
     _audit("topic_line_removed", f"Person {person.id} removed a line from one of their topic pages",
            {"person_id": person.id, "page_id": page_id, "line_id": line_id})
-    return _page(_own_page(page_id, owner))
+    return _page(_own_page(page_id, owner), person)
 
 
 @router.delete("/memories/topics/{page_id}")

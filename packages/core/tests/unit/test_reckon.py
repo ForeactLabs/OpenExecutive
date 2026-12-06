@@ -122,6 +122,9 @@ def test_working_must_use_their_words_and_numbers(principal: SimpleNamespace) ->
     sneaked = _call(fact_tools.handle_remember_fact, subject="Lunch", source_quote=said,
                     statement="Lunch costs $300.", worked_out=[{"sum": "25 * 12"}])
     assert "12" in sneaked["error"] and "not a number the speaker wrote" in sneaked["error"]
+    built = _call(fact_tools.handle_remember_fact, subject="Lunch", source_quote=said,
+                  statement="Lunch costs $625.", worked_out=[{"sum": "25 * 25"}])
+    assert "more often than the speaker wrote it" in built["error"]
     unsaid = _call(fact_tools.handle_remember_fact, subject="Lunch", source_quote=said,
                    statement="Lunch is on 20 December.", worked_out=[{"when": "in two weeks"}])
     assert "not in what the speaker wrote" in unsaid["error"]

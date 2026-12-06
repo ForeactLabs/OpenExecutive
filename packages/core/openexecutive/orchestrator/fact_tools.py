@@ -694,6 +694,7 @@ def private_owner(session: Any) -> int | None:
 
 
 _WORKED_MAX = 4
+_SUM_NUMBERS_MAX = 6
 
 
 def _worked_out(raw: Any, session: Any) -> tuple[list[float], list[str], list[date], str] | str:
@@ -731,9 +732,18 @@ def _worked_out(raw: Any, session: Any) -> tuple[list[float], list[str], list[da
             if done is None:
                 return f"worked_out sum '{expr[:60]}' must be numbers with + - * / and brackets only"
             value, used = done
+            if len(used) > _SUM_NUMBERS_MAX:
+                return f"worked_out sum may use at most {_SUM_NUMBERS_MAX} numbers"
             for n in used:
                 if not _number_in_own_words(n, session):
                     return f"worked_out sum uses {n:g}, which is not a number the speaker wrote this turn"
+            # Each number as often as they wrote it: one "2" can't be built
+            # into any figure.
+            spoken = _numbers_in(_own_words(session) or "") if words_checked() else []
+            for n in set(used):
+                if words_checked() and used.count(n) > sum(1 for said in spoken if _same(n, said)):
+                    return (f"worked_out sum uses {n:g} more often than the speaker wrote it; "
+                            "use each of their numbers once")
             allowed.append(value)
             results.append(f"{expr} = {value:g}")
             notes.append(f"{value:g} is {expr}")
@@ -1040,21 +1050,18 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
         return _bad(tool, f"{len(notes) + len(private)} kept pieces hold those words, so nothing went. "
                           "Pass words that name only what they asked you to forget.")
     from openexecutive.audit.context import get_active_turn_id
+    from openexecutive.people.store import get_person
 
-    # One cap over everything that would go: the notes and facts count too.
+    # One cap over everything that would go: the notes and facts count too,
+    # and the company's own page, which is theirs to change too when they do
+    # administration (company-wide memory).
     lines = topics.forget_words(person_id, words, turn_id=str(get_active_turn_id() or ""),
                                 others=len(notes) + len(private),
-                                found_elsewhere=bool(notes or private or team or args.get("named")))
+                                found_elsewhere=bool(notes or private or team or args.get("named")),
+                                company=topics.administers(get_person(person_id)))
     if lines is None:
         return _bad(tool, "too many kept pieces hold those words, so nothing went. "
                           "Pass words that name only what they asked you to forget.")
-    from openexecutive.people.store import get_person
-
-    speaker = get_person(person_id)
-    if topics.administers(speaker):
-        # The company's own page is theirs to change too (company-wide memory).
-        lines += topics.forget_words(topics.COMPANY, words, turn_id=str(get_active_turn_id() or ""),
-                                     found_elsewhere=True) or []
     for note in notes:
         history.forget_note(person_id, note.id)
     for fact in private:

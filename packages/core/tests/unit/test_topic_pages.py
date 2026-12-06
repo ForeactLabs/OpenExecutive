@@ -1376,7 +1376,8 @@ def test_only_the_principal_changes_the_company_page(
                               known=[{"text": "Lunch budget: $30 a head", "at": AT}])
     me, them = {"x-caller-email": OWNER}, {"x-caller-email": TEAM}
     seen = client.get("/memories/topics", headers=them).json()["pages"]
-    assert [(p["title"], p["company"]) for p in seen] == [("Our company", True)]
+    assert [(p["title"], p["company"], p["can_edit"]) for p in seen] == [("Our company", True, False)]
+    assert client.get("/memories/topics", headers=me).json()["pages"][0]["can_edit"] is True
     line = seen[0]["known"][0]["id"]
     assert client.get(f"/memories/topics/{page}", headers=them).status_code == 200
     assert client.patch(f"/memories/topics/{page}/lines/{line}", json={"text": "x"}, headers=them).status_code == 404
@@ -1398,6 +1399,19 @@ def test_the_company_page_keeps_its_name(
     assert client.patch(f"/memories/topics/{mine}", json={"title": "Our company"}, headers=me).status_code == 422
     kept = client.patch(f"/memories/topics/{page}", json={"stands": "Rules for everyone"}, headers=me)
     assert kept.status_code == 200 and kept.json()["title"] == topics.COMPANY_TITLE
+
+
+def test_a_forget_too_broad_across_their_page_and_the_companys_takes_nothing(
+        db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(topics, "FORGET_MAX", 1)
+    topics.save_update(1, title="You", kind="you", known=[{"text": "Acme pricing: $40 a seat", "at": AT}])
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                       known=[{"text": "Acme pricing is list minus 10%", "at": AT}])
+    assert topics.forget_words(1, ["acme", "pricing"], company=True) is None
+    assert len(topics.list_pages(1)[0]["known"]) == 1 and len(topics.list_pages(topics.COMPANY)[0]["known"]) == 1
+    monkeypatch.setattr(topics, "FORGET_MAX", 5)
+    assert len(topics.forget_words(1, ["acme", "pricing"], company=True) or []) == 2
+    assert topics.list_pages(topics.COMPANY) == []
 
 
 def test_the_company_page_never_expires_with_anyones_notes(db: Any) -> None:

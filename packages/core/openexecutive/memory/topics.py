@@ -375,62 +375,75 @@ def _holds_hashed(text: str, kept: list[str]) -> bool:
 
 
 def forget_words(person_id: int, words: list[str], *, turn_id: str = "", others: int = 0, now: datetime | None = None,
-                 found_elsewhere: bool = False, written: str = "", db_path: Path | None = None) -> list[str] | None:
-    """Take off ``person_id``'s pages every line holding all of ``words``,
-    and where a page stands when that does, and keep the words so a
-    look-back over an earlier chat doesn't write them back. Returns what
-    went, or None when more than ``FORGET_MAX`` lines match, counting
-    every line of a page named for them and ``others`` (the caller's own
-    matches) (too broad: nothing goes). The words are kept only when
-    something held them (here, or ``found_elsewhere`` by the caller) or
-    they name it alone (``names_alone``, over ``written``, the words as the
-    person wrote them): one common word matching nothing
-    would hide every earlier chat that uses it."""
+                 found_elsewhere: bool = False, written: str = "", company: bool = False,
+                 db_path: Path | None = None) -> list[str] | None:
+    """Take off ``person_id``'s pages (and the company's own page too, with
+    ``company``) every line holding all of ``words``, and where a page
+    stands when that does, and keep the words so a look-back over an
+    earlier chat doesn't write them back. Returns what went, or None when
+    more than ``FORGET_MAX`` lines match across them, counting every line of
+    a page named for them and ``others`` (the caller's own matches) (too
+    broad: nothing goes, anywhere). The words are kept only when something
+    held them (here, or ``found_elsewhere`` by the caller) or they name it
+    alone (``names_alone``, over ``written``, the words as the person wrote
+    them): one common word matching nothing would hide every earlier chat
+    that uses it."""
     words = [w for w in words if w][:8]
     if not names_enough(words):
         return []
     when = (now or _now()).isoformat()
+    whose = [person_id] + ([COMPANY] if company and person_id != COMPANY else [])
     conn = _connect(db_path)
     try:
         # Held from the first read to the write, so a look-back saving now
         # can't read the forgets before this one and write the line back.
         conn.execute("BEGIN IMMEDIATE")
-        lines = [r for r in conn.execute(f"SELECT id, page_id, text FROM {LINES} WHERE person_id = ?",  # noqa: S608
-                                         (person_id,)) if holds_words(str(r["text"]), words)]
-        # A page named for it goes whole (its name is in every turn's index).
-        named = [r for r in conn.execute(f"SELECT id, title FROM {PAGES} WHERE person_id = ? "  # noqa: S608
-                                         "AND kind != 'you'", (person_id,)) if holds_words(str(r["title"]), words)]
-        named_ids = {int(r["id"]) for r in named}
-        lines = [r for r in lines if int(r["page_id"]) not in named_ids]
-        pages = [r for r in conn.execute(f"SELECT id, title, stands FROM {PAGES} WHERE person_id = ?",  # noqa: S608
-                                         (person_id,))
-                 if int(r["id"]) not in named_ids and holds_words(str(r["stands"]), words)]
-        named_lines = [r for r in conn.execute(
-            f"SELECT text FROM {LINES} WHERE person_id = ? AND page_id IN ({','.join('?' * len(named_ids))})",  # noqa: S608
-            (person_id, *named_ids))] if named_ids else []
-        if len(lines) + len(pages) + len(named) + len(named_lines) + others > FORGET_MAX:
+        found = {pid: _forget_matches(conn, pid, words) for pid in whose}
+        if sum(len(m[0]) + len(m[1]) + len(m[2]) + len(m[3]) for m in found.values()) + others > FORGET_MAX:
             return None
-        gone: list[str] = [str(r["text"]) for r in named_lines]
-        for page in named:
-            conn.execute(f"DELETE FROM {LINES} WHERE page_id = ?", (int(page["id"]),))  # noqa: S608
-            conn.execute(f"DELETE FROM {PAGES} WHERE id = ?", (int(page["id"]),))  # noqa: S608
-            gone.append(f"page {page['title']}")
-        for line in lines:
-            _drop_mail_twins(conn, int(line["id"]), person_id)
-            conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(line["id"]),))  # noqa: S608
-            gone.append(str(line["text"]))
-        for page in pages:
-            conn.execute(f"UPDATE {PAGES} SET stands = '', stands_at = ? WHERE id = ?",  # noqa: S608
-                         (when, int(page["id"])))
-            gone.append(f"{page['title']}: {page['stands']}")
-        if gone or found_elsewhere or names_alone(words, written):
-            conn.execute(f"INSERT INTO {FORGOTTEN} (person_id, words, at, turn_id) VALUES (?, ?, ?, ?)",  # noqa: S608
-                         (person_id, json.dumps([_kept_hash(w) for w in words]), when, turn_id or ""))
-        _drop_emptied(conn, [int(p["id"]) for p in pages] + [int(r["page_id"]) for r in lines])
+        gone: list[str] = []
+        for pid, (lines, pages, named, named_lines) in found.items():
+            mine: list[str] = [str(r["text"]) for r in named_lines]
+            for page in named:
+                conn.execute(f"DELETE FROM {LINES} WHERE page_id = ?", (int(page["id"]),))  # noqa: S608
+                conn.execute(f"DELETE FROM {PAGES} WHERE id = ?", (int(page["id"]),))  # noqa: S608
+                mine.append(f"page {page['title']}")
+            for line in lines:
+                _drop_mail_twins(conn, int(line["id"]), pid)
+                conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(line["id"]),))  # noqa: S608
+                mine.append(str(line["text"]))
+            for page in pages:
+                conn.execute(f"UPDATE {PAGES} SET stands = '', stands_at = ? WHERE id = ?",  # noqa: S608
+                             (when, int(page["id"])))
+                mine.append(f"{page['title']}: {page['stands']}")
+            if mine or found_elsewhere or names_alone(words, written):
+                conn.execute(f"INSERT INTO {FORGOTTEN} (person_id, words, at, turn_id) VALUES (?, ?, ?, ?)",  # noqa: S608
+                             (pid, json.dumps([_kept_hash(w) for w in words]), when, turn_id or ""))
+            _drop_emptied(conn, [int(p["id"]) for p in pages] + [int(r["page_id"]) for r in lines])
+            gone += mine
         conn.commit()
         return gone
     finally:
         conn.close()
+
+
+def _forget_matches(conn: sqlite3.Connection, person_id: int, words: list[str]) -> tuple[list[Any], ...]:
+    """(lines, pages whose stand holds them, pages named for them, those
+    pages' lines) on ``person_id``'s pages holding all of ``words``."""
+    lines = [r for r in conn.execute(f"SELECT id, page_id, text FROM {LINES} WHERE person_id = ?",  # noqa: S608
+                                     (person_id,)) if holds_words(str(r["text"]), words)]
+    # A page named for it goes whole (its name is in every turn's index).
+    named = [r for r in conn.execute(f"SELECT id, title FROM {PAGES} WHERE person_id = ? "  # noqa: S608
+                                     "AND kind != 'you'", (person_id,)) if holds_words(str(r["title"]), words)]
+    named_ids = {int(r["id"]) for r in named}
+    lines = [r for r in lines if int(r["page_id"]) not in named_ids]
+    pages = [r for r in conn.execute(f"SELECT id, title, stands FROM {PAGES} WHERE person_id = ?",  # noqa: S608
+                                     (person_id,))
+             if int(r["id"]) not in named_ids and holds_words(str(r["stands"]), words)]
+    named_lines = [r for r in conn.execute(
+        f"SELECT text FROM {LINES} WHERE person_id = ? AND page_id IN ({','.join('?' * len(named_ids))})",  # noqa: S608
+        (person_id, *named_ids))] if named_ids else []
+    return lines, pages, named, named_lines
 
 
 def _held_back_by_forget(forgotten: Forgotten, text: str, at: str, *,
