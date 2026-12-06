@@ -10,8 +10,12 @@ from __future__ import annotations
 import re
 
 _HEADING = re.compile(r"^\s*(#+\s.*|\*\*[^*\n]{1,60}\*\*\s*:?\s*[—-]?\s*)$")
-# The setup steps a new company's brief opens with are not today's call.
-_SKIPPED_PARTS = frozenset({"getting started"})
+# Parts that aren't a move to make: the setup steps a new company's brief
+# opens with, and what already happened or is only news.
+_SKIPPED_PARTS = frozenset({
+    "getting started", "done for you", "handled overnight", "today", "what changed",
+    "new since yesterday", "from your notes", "what i found", "sleep on this",
+})
 _LIST_MARK = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
 _LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 # The action link a Do today item ends with ("[Approve](…)",
