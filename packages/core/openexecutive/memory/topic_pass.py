@@ -377,7 +377,7 @@ _FOR_TEAM = re.compile(
     # ("Rule for the whole team: ...", "... from now on, for everyone."),
     # not as an object ("hiring Sam for the team", "lunch for everyone").
     r"\b(?:for (?:the )?(?:whole )?(?:everyone|everybody|team|company|staff|office)(?=\s*(?::|\.|!|$))"
-    r"|(?:everyone|everybody) (?:on the team|here|in the company|should|must|needs? to|has to)"
+    r"|(?:everyone|everybody) (?:on the team|here|in the company)(?=\s*(?::|\.|!|$))"
     r"|(?:company|team|office)[- ](?:wide|rule|rules|policy|policies)"
     r"|all (?:staff|employees|teammates|of us)"
     r"|(?:let|tell) (?:the team|everyone|everybody)|our (?:company )?(?:policy|rule) is)\b",

@@ -698,16 +698,29 @@ def _replace_label(conn: sqlite3.Connection, page_id: int, text: str, at: str, *
 def _trim(conn: sqlite3.Connection, page_id: int, section: str, cap: int) -> None:
     """Keep the newest ``cap`` of the Executive's lines in a section (the
     person's own are theirs to remove). A mail copy hidden behind an open
-    line doesn't take a place, and goes with its open line."""
-    rows = conn.execute(f"SELECT id, text, private, by FROM {LINES} WHERE page_id = ? AND section = ? "  # noqa: S608
-                        "ORDER BY at DESC, id DESC", (page_id, section)).fetchall()
+    line doesn't take a place, and goes with its open line; nor does an
+    older value a newer line with the same label is shown in place of, and
+    it goes with the newer."""
+    rows = conn.execute(f"SELECT id, text, at, private, from_outside, by FROM {LINES} "  # noqa: S608
+                        "WHERE page_id = ? AND section = ? ORDER BY at DESC, id DESC", (page_id, section)).fetchall()
     open_keys = {title_key(str(r["text"])) for r in rows if not r["private"]}
     # The person's own lines are never trimmed, nor taken as a hidden copy.
     twins = [r for r in rows if r["private"] and r["by"] != "person" and title_key(str(r["text"])) in open_keys]
-    counted = [r for r in rows if r not in twins and r["by"] != "person"]
+
+    def as_line(r: sqlite3.Row) -> dict[str, Any]:
+        return {"text": str(r["text"]), "at": str(r["at"]), "private": bool(r["private"]),
+                "from_outside": bool(r["from_outside"]), "by": str(r["by"])}
+
+    replaced = {int(r["id"]): [int(n["id"]) for n in rows if n is not r and _replaces(as_line(n), as_line(r))]
+                for r in rows if section == "known"}
+    hidden = [r for r in rows if replaced.get(int(r["id"]))]
+    counted = [r for r in rows if r not in twins and r not in hidden and r["by"] != "person"]
     gone = counted[cap:]
     gone_keys = {title_key(str(r["text"])) for r in gone if not r["private"]}
     gone += [r for r in twins if title_key(str(r["text"])) in gone_keys]
+    gone_ids = {int(r["id"]) for r in gone}
+    # An older value goes once every line shown in its place has gone.
+    gone += [r for r in hidden if r not in gone and set(replaced[int(r["id"])]) <= gone_ids]
     for r in gone:
         conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(r["id"]),))  # noqa: S608
 

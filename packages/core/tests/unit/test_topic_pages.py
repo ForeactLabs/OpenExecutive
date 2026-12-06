@@ -1351,6 +1351,18 @@ def test_an_older_value_looked_back_on_late_still_comes_back_when_the_newer_is_f
     assert [x["text"] for x in topics.list_pages(1)[0]["known"]] == ["Bookkeeper: Dana Lee"]
 
 
+def test_an_older_value_kept_hidden_takes_no_place_on_a_full_page(db: Any) -> None:
+    at = [f"2026-12-01T10:{m:02d}:00+00:00" for m in range(41)]
+    known = [{"text": "Bookkeeper: Dana Lee", "at": at[0]}] + [
+        {"text": f"Detail {i}: value {i}", "at": at[i]} for i in range(1, topics.MAX_KNOWN)]
+    topics.save_update(1, title="You", kind="you", known=known)
+    topics.save_update(1, title="You", kind="you",
+                       known=[{"text": "Bookkeeper: Dana Leigh", "at": "2026-12-03T10:00:00+00:00"}])
+    shown = [x["text"] for x in topics.list_pages(1)[0]["known"]]
+    # Every detail shown before still is; the old value stays kept, hidden.
+    assert len(shown) == topics.MAX_KNOWN and "Detail 1: value 1" in shown and "Bookkeeper: Dana Leigh" in shown
+
+
 def test_removing_a_changed_detail_by_hand_doesnt_bring_the_old_one_back(db: Any) -> None:
     topics.save_update(1, title="You", kind="you",
                        known=[{"text": "Bookkeeper: Dana Lee", "at": "2026-12-01T10:00:00+00:00"},
@@ -1511,7 +1523,9 @@ def test_a_rule_for_everyone_said_in_private_stays_private() -> None:
     # A rule about privacy is still for everyone; only words that keep it
     # between the speaker and the Executive hold it back.
     assert topic_pass.for_the_team("Company rule for everyone: keep client files private.")
-    assert topic_pass.for_the_team("Everyone must keep salaries confidential.")
+    assert topic_pass.for_the_team("Team rule: everyone keeps salaries confidential.")
+    # Said about the team, not for it.
+    assert not topic_pass.for_the_team("Everyone should hear about the layoffs next month, after I talk to the board.")
     assert not topic_pass.for_the_team("Company rule for everyone, but this is confidential for now.")
     assert not topic_pass.for_the_team("Between us, the office policy is changing.")
     assert topic_pass.for_the_team("Company rule for everyone: don't share client passwords over Slack.")
