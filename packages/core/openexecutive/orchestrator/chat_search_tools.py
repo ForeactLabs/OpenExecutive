@@ -173,6 +173,9 @@ def _without_forgotten(person_id: int, hits: list[dict[str, Any]]) -> list[dict[
             continue
         if hit.get("answer") and topics.forgotten_in(person_id, str(hit["answer"]), at):
             hit = {k: v for k, v in hit.items() if k != "answer"}
+        if topics.forgotten_in(person_id, str(hit.get("title") or ""), at):
+            # Named from its first message, which may hold it.
+            hit = {**hit, "title": "an earlier chat"}
         kept.append(hit)
     return kept
 

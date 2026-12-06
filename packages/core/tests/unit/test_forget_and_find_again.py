@@ -191,6 +191,8 @@ def test_past_chat_search_leaves_out_what_they_asked_to_forget(roster: SimpleNam
     kept = chat_search_tools._without_forgotten(me, hits)
     assert [h["excerpt"] for h in kept] == ["What is the storage keypad code?", "New keypad code 4417 again"]
     assert "answer" not in kept[0]
+    titled = [{"said_at": BEFORE, "title": "Storage keypad code 4417", "excerpt": "Where do the shelves go?"}]
+    assert chat_search_tools._without_forgotten(me, titled)[0]["title"] == "an earlier chat"
 
 
 def test_the_look_back_is_told_to_keep_what_was_found_and_drop_what_was_forgotten() -> None:
