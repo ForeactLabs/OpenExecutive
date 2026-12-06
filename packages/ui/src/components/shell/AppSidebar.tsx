@@ -178,10 +178,13 @@ export default function AppSidebar({
               <div id={listId} className="space-y-1">
                 {section.items.map((d) => {
                   const isHome = d.key === "home";
+                  // The dot means something new was kept: it opens What it
+                  // does, where New since shows (and the visit is counted).
+                  const news = d.key === "pulse" && memoryNews;
                   return (
                     <NavRow
                       key={d.key}
-                      href={isHome && home ? undefined : d.href}
+                      href={isHome && home ? undefined : news ? "/memories?tab=does" : d.href}
                       onClick={isHome && home ? home.onBriefing : onClose}
                       label={d.label}
                       icon={d.icon}
@@ -189,7 +192,7 @@ export default function AppSidebar({
                       active={isActive(d)}
                       badge={d.badge}
                       beta={d.beta}
-                      dot={d.key === "pulse" && memoryNews}
+                      dot={news}
                     />
                   );
                 })}
