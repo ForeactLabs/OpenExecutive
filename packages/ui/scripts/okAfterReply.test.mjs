@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { dropAllOks, dropOk, hasOk, keepOk, takeOk } from "../src/lib/okAfterReply.ts";
+import { claimOk, dropAllOks, dropOk, hasOk, keepOk, onOkFree, releaseOk, takeOk } from "../src/lib/okAfterReply.ts";
 
 test("a yes pressed while the reply runs is kept until the reply ends", () => {
   keepOk(7);
@@ -42,4 +42,24 @@ test("only the chat's own copies of a card take or send a kept yes", async () =>
   assert.match(card, /const sendKept = kept && onApprove !== undefined && /);
   // The chat drops them when it closes.
   assert.match(await read("components/Chat.tsx"), /useEffect\(\(\) => dropAllOks, \[\]\)/);
+});
+
+test("two kept yeses go one turn at a time", () => {
+  dropAllOks();
+  keepOk(20);
+  keepOk(21);
+  let freed = 0;
+  const stop = onOkFree(() => freed++);
+  // The first goes; the second waits for its turn to end, still kept.
+  assert.deepEqual(claimOk(20), {});
+  assert.equal(claimOk(21), "wait");
+  assert.equal(hasOk(21), true);
+  // Its turn ended: the next may go.
+  releaseOk(20);
+  assert.equal(freed, 1);
+  assert.deepEqual(claimOk(21), {});
+  releaseOk(21);
+  stop();
+  // Nothing kept: nothing to claim.
+  assert.equal(claimOk(22), null);
 });

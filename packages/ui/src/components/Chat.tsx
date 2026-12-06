@@ -855,7 +855,9 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
       return;
     }
     const message = (text ?? input).trim();
-    if ((!message && pendingFiles.length === 0) || isLoading) return;
+    // The ref too: two sends in one render (two kept yeses going at once)
+    // both still see isLoading false.
+    if ((!message && pendingFiles.length === 0) || isLoading || isLoadingRef.current) return;
     setChoiceOpen(false);
     setRedoError(null);
     const restored = restoredHandoffRef.current;

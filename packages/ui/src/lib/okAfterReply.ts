@@ -13,6 +13,10 @@ export interface OkAfterReply {
 }
 
 const kept = new Map<number, OkAfterReply>();
+// The card whose kept yes is going now: its turn runs, and the chat takes
+// one turn at a time, so any other kept yes waits for it.
+let going: number | null = null;
+const freed = new Set<() => void>();
 
 export function keepOk(id: number, ok: OkAfterReply = {}): void {
   kept.set(id, ok);
@@ -34,7 +38,31 @@ export function dropOk(id: number): void {
   kept.delete(id);
 }
 
+// Takes a kept yes to send now, or "wait" while another one is going.
+export function claimOk(id: number): OkAfterReply | null | "wait" {
+  if (!kept.has(id)) return null;
+  if (going !== null && going !== id) return "wait";
+  going = id;
+  return takeOk(id);
+}
+
+// That yes's turn ended: the next kept one may go.
+export function releaseOk(id: number): void {
+  if (going !== id) return;
+  going = null;
+  for (const fn of [...freed]) fn();
+}
+
+// Hear when no kept yes is going any more.
+export function onOkFree(fn: () => void): () => void {
+  freed.add(fn);
+  return () => {
+    freed.delete(fn);
+  };
+}
+
 // The chat closed: nothing it kept goes on its own.
 export function dropAllOks(): void {
   kept.clear();
+  going = null;
 }

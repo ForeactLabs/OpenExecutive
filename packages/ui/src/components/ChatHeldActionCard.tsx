@@ -9,7 +9,7 @@ import { oneText, TEXT_TOOL } from "@/lib/textDraft";
 import HeldFieldsEdit, { heldFields } from "@/components/HeldFieldsEdit";
 import Button from "@/components/ui/Button";
 import { NO, yesWord } from "@/lib/cardWords";
-import { dropOk, hasOk, keepOk, takeOk, type OkAfterReply } from "@/lib/okAfterReply";
+import { claimOk, dropOk, hasOk, keepOk, onOkFree, releaseOk, type OkAfterReply } from "@/lib/okAfterReply";
 import {
   approveDecision,
   approveLeadCard,
@@ -198,7 +198,8 @@ export default function ChatHeldActionCard({
           id={instance.id}
           onSend={(ok) => {
             setKept(false);
-            if (ok) go(ok.input);
+            // One kept yes at a time: the next waits for this turn to end.
+            if (ok) void viaChat(ok.input).finally(() => releaseOk(instance.id));
           }}
         />
       )}
@@ -286,10 +287,19 @@ export default function ChatHeldActionCard({
 
 // Sends a yes kept while the reply ran (lib/okAfterReply), once: the OK is
 // taken as it goes, so a second copy of the card gets null and sends nothing.
+// While another card's kept yes is going (its own turn), this one waits and
+// tries again when that one is done.
 function SendKept({ id, onSend }: { id: number; onSend: (ok: OkAfterReply | null) => void }) {
   const send = useEffectEvent(onSend);
   useEffect(() => {
-    send(takeOk(id));
+    const tryNow = () => {
+      const ok = claimOk(id);
+      if (ok === "wait") return false;
+      send(ok);
+      return true;
+    };
+    if (tryNow()) return;
+    return onOkFree(() => void tryNow());
   }, [id]);
   return null;
 }
