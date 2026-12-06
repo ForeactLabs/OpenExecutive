@@ -112,7 +112,7 @@ class Notice:
     label: str = ""
     # What it is about, for a device's tap and ``reached``: ``decision_id``,
     # ``alert_id``, ``run_id``, ``session_id``.
-    ref: Mapping[str, Any] = field(default=_EMPTY)
+    ref: Mapping[str, Any] = field(default_factory=dict)
 
 
 # Words of a report's name said in lower case ("Morning Brief" reads "your
