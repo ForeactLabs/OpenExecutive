@@ -797,13 +797,14 @@ def list_notes(
     person_id: int | None,
     *,
     query: str | None = None,
-    limit: int = 50,
+    limit: int | None = 50,
     db_path: Path | None = None,
     now: datetime | None = None,
 ) -> list[Note]:
     """A person's own notes that haven't expired, newest first. ``query``
     narrows them to notes whose summary, counterpart, subject or quote
-    mention it. Empty on any read error."""
+    mention it. ``limit=None`` reads every one (for a sweep over them all,
+    never a screen). Empty on any read error."""
     if person_id is None or not _db_path(db_path).exists():
         return []
     sql = (
@@ -823,8 +824,10 @@ def list_notes(
             " OR lower(quote) LIKE ? OR lower(coalesce(correction, '')) LIKE ?)"
         )
         params.extend([like] * 5)
-    sql += " ORDER BY occurred_at DESC, id DESC LIMIT ?"
-    params.append(max(1, min(int(limit), MAX_LIST)))
+    sql += " ORDER BY occurred_at DESC, id DESC"
+    if limit is not None:
+        sql += " LIMIT ?"
+        params.append(max(1, min(int(limit), MAX_LIST)))
     try:
         conn = _connect(db_path)
         try:

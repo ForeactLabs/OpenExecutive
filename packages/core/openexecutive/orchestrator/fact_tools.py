@@ -933,7 +933,7 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
     # store folds case for plain letters only, so a word with any other
     # letter (Émile, Straße) is left to the second match.
     plain = " ".join(w for w in words if w.isascii())
-    notes = [n for n in history.list_notes(person_id, query=plain or None, limit=history.MAX_LIST)
+    notes = [n for n in history.list_notes(person_id, query=plain or None, limit=None)
              if topics.holds_words(
         " ".join([n.summary, n.quote, n.subject, n.counterpart, n.correction or ""]), words)]
     mine = [f for f in facts.list_facts(reader=person_id, limit=100_000) if f.kind != "profile"

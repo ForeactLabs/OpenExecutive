@@ -86,6 +86,16 @@ def test_a_note_with_a_capital_beyond_plain_letters_is_forgotten_too(roster: Sim
     assert h.list_notes(me) == []
 
 
+def test_an_older_note_past_the_newest_screenful_is_forgotten_too(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    _note(me, "Said \u00c9mile's gate code is 4417", "\u00c9mile's gate code is 4417", "")
+    h.add_notes(me, [h.NewNote("promised", f"Promised box {n} by Friday", f"box {n}", None)
+                     for n in range(h.MAX_LIST + 5)],
+                source=h.SOURCE_APPROVED_REPLY, channel=h.CHANNEL_EMAIL, conversation_ref="t2",
+                counterpart="", subject="", trust="high", occurred_at=NOW)
+    assert _forget(me, about="\u00c9mile")["forgotten"]["notes"] == 1
+
+
 def test_a_team_fact_that_holds_it_is_listed_to_forget_by_its_number(roster: SimpleNamespace) -> None:
     team, _ = facts.record_fact(subject="Storage keypad", statement="Backup keypad code is 4417.", source_quote="q")
     out = _forget(roster.principal, about="keypad 4417")
