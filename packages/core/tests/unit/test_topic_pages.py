@@ -1459,6 +1459,12 @@ def test_a_rule_for_everyone_said_in_private_stays_private() -> None:
     assert topic_pass.for_the_team("Company rule for everyone: invoices over $1,000 need two signatures.")
     assert not topic_pass.for_the_team("Company rule for everyone, but keep it private for now: invoices need two.")
     assert not topic_pass.for_the_team("Our accountant is Ines Duarte.")
+    # A rule about privacy is still for everyone; only words that keep it
+    # between the speaker and the Executive hold it back.
+    assert topic_pass.for_the_team("Company rule for everyone: keep client files private.")
+    assert topic_pass.for_the_team("Everyone must keep salaries confidential.")
+    assert not topic_pass.for_the_team("Company rule for everyone, but this is confidential for now.")
+    assert not topic_pass.for_the_team("Between us, the office policy is changing.")
 
 
 @pytest.mark.parametrize("who,mail", [("teammate", False), ("principal", True)])

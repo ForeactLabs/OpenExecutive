@@ -368,9 +368,15 @@ _FOR_TEAM = re.compile(
     re.IGNORECASE,
 )
 _NOT_FOR_TEAM = re.compile(
-    r"\b(?:between (?:us|you and me)|confidential|private(?:ly)?|personal(?:ly)?|secret"
-    r"|don[’']?t (?:tell|share|mention)|do not (?:tell|share|mention)|keep (?:this|it) (?:to yourself|quiet|private|between)"
-    r"|just for you|only for you|off the record)\b",
+    # Phrases that keep it between the speaker and the Executive. A bare
+    # "private" or "confidential" is left out: a company rule can be about
+    # privacy ("keep client files private") and still be for everyone.
+    r"\b(?:between (?:us|you and me|the two of us)|off the record|for your eyes only"
+    r"|(?:just|only) (?:for you|for me|between us)"
+    r"|don[’']?t (?:tell|share|mention)|do not (?:tell|share|mention)"
+    r"|keep (?:this|it|that) (?:to yourself|quiet|private|confidential|secret|between)"
+    r"|(?:this|that|it)(?: one)?(?: is|'s) (?:private|confidential|personal|secret|just for)"
+    r"|(?:a )?private note)\b",
     re.IGNORECASE,
 )
 
