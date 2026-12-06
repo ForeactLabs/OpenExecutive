@@ -72,3 +72,8 @@ def test_a_link_taken_out_of_the_title_stays_on_the_card(tmp_path, monkeypatch) 
     card = store.get_alert(alert_id)  # type: ignore[arg-type]
     assert card is not None and card.headline == "New contract to review"
     assert url in card.body and card.body.startswith("Dana shared it this morning")
+
+
+def test_a_link_inside_words_in_brackets_leaves_the_brackets_paired() -> None:
+    assert store.card_title("Check the budget (see https://x.co/s) today") == "Check the budget (see) today"
+    assert store.card_title("Read the plan (https://x.co/p) today") == "Read the plan today"

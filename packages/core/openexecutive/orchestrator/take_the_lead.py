@@ -2351,22 +2351,31 @@ def group_names(who: str) -> str:
 
 # A connected app's look-up, by the app it looks in: "Look through your
 # Gmail". Matched against the tool's name, first match wins.
-_LOOK_APPS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
-    (re.compile(p, re.IGNORECASE), words) for p, words in (
-        (r"gmail", "your Gmail"),
-        (r"(?:outlook|ms365|microsoft_365).*(?:mail|message)|(?:mail|message).*(?:outlook|ms365|microsoft_365)",
-         "your Outlook mail"),
-        (r"calendar|event", "your calendar"),
-        (r"sheet", "your Google Sheets"),
-        (r"slide|presentation", "your Google Slides"),
-        (r"doc", "your Google Docs"),
-        (r"onedrive", "your OneDrive"),
-        (r"drive|file|folder", "your Google Drive"),
-        (r"contact|people", "your contacts"),
-        (r"task", "your tasks"),
-        (r"chat|space", "Google Chat"),
-    )
-)
+_LOOK_APPS: dict[str, tuple[tuple[re.Pattern[str], str], ...]] = {
+    server: tuple((re.compile(p, re.IGNORECASE), words) for p, words in pairs)
+    for server, pairs in {
+        "google_workspace": (
+            (r"gmail", "your Gmail"),
+            (r"calendar|event", "your calendar"),
+            (r"sheet", "your Google Sheets"),
+            (r"slide|presentation", "your Google Slides"),
+            (r"doc", "your Google Docs"),
+            (r"drive|file|folder", "your Google Drive"),
+            (r"contact|people", "your contacts"),
+            (r"task", "your tasks"),
+            (r"chat|space", "Google Chat"),
+        ),
+        "microsoft_365": (
+            (r"mail|message", "your Outlook mail"),
+            (r"calendar|event", "your Outlook calendar"),
+            (r"chat|team", "Microsoft Teams"),
+            (r"file|drive|folder|onedrive", "your OneDrive"),
+            (r"contact|people", "your Outlook contacts"),
+        ),
+    }.items()
+}
+# Other names a server goes by.
+_LOOK_SERVERS = {"google": "google_workspace", "ms365": "microsoft_365"}
 
 
 def _look_label(tool: str) -> str:
@@ -2378,10 +2387,13 @@ def _look_label(tool: str) -> str:
             return ""
     except Exception:
         return ""
-    where = next((w for rx, w in _LOOK_APPS if rx.search(tool)), "")
+    app = re.split(r"__|\.", tool or "")[0] if ("__" in (tool or "") or "." in (tool or "")) else ""
+    # Only that app's own tools read by kind; another app's "files" or
+    # "docs" are never someone's Google Drive.
+    kinds = _LOOK_APPS.get(_LOOK_SERVERS.get(app.lower(), app.lower()), ())
+    where = next((w for rx, w in kinds if rx.search(tool[len(app):])), "")
     if where:
         return f"Look through {where}"
-    app = re.split(r"__|\.", tool or "")[0] if ("__" in (tool or "") or "." in (tool or "")) else ""
     name = app.replace("_", " ").replace("-", " ").strip().title()
     return f"Look something up in {name}" if name else "Look something up"
 

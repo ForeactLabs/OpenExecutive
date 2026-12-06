@@ -217,7 +217,7 @@ def _names_not_ids(text: str) -> str:
 
 # A web address in a card's title: the details carry it, the title says
 # what it is about ("a Google Sheet", not the sheet's address).
-_TITLE_LINK = re.compile(r"\s*\(?\s*<?https?://[^\s)>]+>?\s*\)?")
+_TITLE_LINK = re.compile(r"\s*(?:\(\s*<?https?://[^\s)>]+>?\s*\)|<?https?://[^\s)>]+>?)")
 
 
 def _first_name(person_id: int | None) -> str:
@@ -242,7 +242,7 @@ def card_title(headline: str, *, reader_id: int | None = None) -> str:
         return title
     if _TITLE_LINK.search(title):
         bare = " ".join(_TITLE_LINK.sub(" ", title).split())
-        bare = re.sub(r"\s+([.,;:!?])", r"\1", bare)
+        bare = re.sub(r"\s+([.,;:!?)])", r"\1", bare)
         if bare:
             title = bare
     name = _first_name(reader_id)

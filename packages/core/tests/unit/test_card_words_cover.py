@@ -178,3 +178,16 @@ def test_a_group_text_is_titled_without_guessing_a_count(monkeypatch, who, group
     monkeypatch.setattr(text_tools, "own_conversation", lambda cid: SimpleNamespace(is_group=group, who=who))
     step = {"conversation_id": "c1", "text": "Running late"}
     assert take_the_lead.summarize("send_text", step, quote=False) == title
+
+
+@pytest.mark.parametrize("tool, title", [
+    ("google_workspace__search_gmail_messages", "Look through your Gmail"),
+    ("google_workspace__list_drive_items", "Look through your Google Drive"),
+    ("github__get_file_contents", "Look something up in Github"),
+    ("confluence__search_docs", "Look something up in Confluence"),
+    ("microsoft_365__list-files", "Look through your OneDrive"),
+    ("microsoft_365__list-chats", "Look through Microsoft Teams"),
+])
+def test_a_look_up_names_its_own_app(monkeypatch, tool, title):
+    monkeypatch.setattr(take_the_lead, "mcp_tool_acts", lambda name: False)
+    assert take_the_lead._look_label(tool) == title
