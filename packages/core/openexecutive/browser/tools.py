@@ -1002,7 +1002,8 @@ def _done_note(handover: Any, task: str) -> str:
         card = store.get_alert(handover.card_id) if handover.card_id else None
     except Exception:
         card = None
-    also = [t for t in _tasks_in(card.suggested_action or "") if t != task] if card is not None else []
+    own = _plain_part(task)
+    also = [t for t in _tasks_in(card.suggested_action or "") if t != own] if card is not None else []
     return HANDED_DONE + (f" Then also carry on with: {'; '.join(also)}." if also else "")
 
 

@@ -968,6 +968,9 @@ def test_an_ask_using_the_cards_own_joins_reads_back_whole(alerts_db: Path) -> N
     assert card is not None
     assert browser_tools._needs_in(card.suggested_action or "") == ["Sign in with your passkey"]
     assert browser_tools._tasks_in(card.suggested_action or "") == ["export, also the invoices"]
+    # Done tells its turn about nothing else: the task is its own.
+    plain = SimpleNamespace(card_id=card_id)
+    assert browser_tools._done_note(plain, "export; also: the invoices") == browser_tools.HANDED_DONE
 
 
 def test_a_task_with_a_semicolon_stays_whole() -> None:
