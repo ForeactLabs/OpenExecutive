@@ -119,6 +119,9 @@ def test_a_post_to_a_room_can_be_edited_on_its_card():
     ("Dana's promotion is approved", True),
     ("We are promoting Sam effective Monday", True),
     ("promote the new app on LinkedIn", False),
+    ("Promote Dana to VP of Sales", True),
+    ("promote Leo to head of marketing", True),
+    ("Dana gets a promotion to Product lead", True),
     ("the offer letter is ready", True),
 ])
 def test_promoting_a_product_is_not_a_people_decision(text, people):

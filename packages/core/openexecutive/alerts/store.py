@@ -268,6 +268,9 @@ def body_after_title(body: str, headline: str) -> str:
     words, cut = head.split(), 0
     for word in words:
         cut = text.lower().find(word.lower(), cut) + len(word)
+    # A title cut short mid-word ("the Q3 bud…") keeps the whole text.
+    if cut < len(text) and text[cut].isalnum():
+        return text
     rest = text[cut:].lstrip(" .,:;—-…\n")
     return rest if len(rest.split()) >= 3 else text
 

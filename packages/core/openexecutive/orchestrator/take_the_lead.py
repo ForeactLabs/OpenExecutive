@@ -329,11 +329,12 @@ _CREDENTIALS_RE = re.compile(
 _PEOPLE_RE = re.compile(
     r"\b(hire|hiring|hired|offer letter|fire|fired|firing|terminat\w*|salary|salaries|compensation|"
     # A promotion at work, not promoting a product or a launch. Any
-    # promote/promotion counts unless the next few words show it is
+    # promote/promotion counts, and always with "to"/"as" after it ("to VP
+    # of Sales"); otherwise only marketing words in the next few show it is
     # marketing ("promoting the app after Thanksgiving", "a promotion for
     # the launch weekend"): missing a real one sends it without asking,
     # while a stray match only costs a card.
-    r"promot\w*(?!(?:\W+\w+){0,5}?\W+(?:launch\w*|products?|posts?|campaigns?|sales?|events?|apps?|brands?|"
+    r"promot\w*(?=(?:\W+\w+){0,3}?\W+(?:to|as)\b)|promot\w*(?!(?:\W+\w+){0,5}?\W+(?:launch\w*|products?|posts?|campaigns?|sales?|events?|apps?|brands?|"
     r"features?|releases?|websites?|offers?|deals?|discounts?|coupons?|marketing|social|reddit|linkedin|twitter|"
     r"newsletters?|ads?|adverts?|content|videos?|blogs?|holidays?|thanksgiving|christmas|black\s+friday|online)\b)|"
     r"layoffs?|laid off|resign\w*|performance review|disciplinary)\b",

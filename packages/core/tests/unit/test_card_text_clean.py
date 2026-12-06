@@ -38,6 +38,9 @@ def test_the_text_doesnt_repeat_the_title() -> None:
     assert store.body_after_title("On Nov 17 Apple Pay failed for 3 hours.", head) == (
         "On Nov 17 Apple Pay failed for 3 hours."
     )
+    # A title cut short mid-word keeps the whole text, never a word's tail.
+    whole = "Dana asked about the Q3 budget and wants numbers by Friday for the board."
+    assert store.body_after_title(whole, "Dana asked about the Q3 bud…") == whole
     # A short title is too little to go by.
     assert store.body_after_title("Lease signed. Dana sent it back.", "Lease signed") == "Lease signed. Dana sent it back."
 
