@@ -741,6 +741,12 @@ def _worked_out(raw: Any, session: Any) -> tuple[list[float], list[str], list[da
             if day is None:
                 return (f"worked_out when '{when[:60]}' names no time that can be worked out "
                         "('in 10 days', 'three weeks from today', 'this Friday'); 'next Friday' said early in a week could mean either week. Ask them for the date.")
+            # A weekday said beside it that the date doesn't fall on: they
+            # meant another day, so ask rather than keep this one.
+            if any(reckon.weekday_against(when, text, day)
+                   for text in reckon.said_texts() or [_own_words(session) or ""]):
+                return (f"worked_out when '{when[:60]}' works out to {reckon.shown(day)}, but they said a "
+                        "different weekday with it. Ask them for the date.")
             days.append(day)
             results.append(f"{when} = {reckon.shown(day)}")
             notes.append(f"{reckon.shown(day)} is {when}, said {reckon.local_day(said):%d %b %Y}")

@@ -49,6 +49,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+from openexecutive.memory import reckon
 from openexecutive.memory.history import SOURCE_CHAT_MESSAGE, NewNote
 
 logger = logging.getLogger(__name__)
@@ -410,7 +411,7 @@ def _checked(raw_notes: list[Any], said: Said) -> list[NewNote]:
 
     own = said.text
     asked = " ".join((said.context or "").split())[:MAX_CONTEXT_CHARS]
-    said_on = said.said_at.date()
+    said_on = reckon.local_day(said.said_at)
     kept = [
         n for n in (check_note(r, body=own, allowed=f"{own}\n{asked}") for r in raw_notes[:MAX_NOTES])
         # Names and dates are theirs alone: the card's are someone else's.
@@ -439,7 +440,7 @@ async def take_chat_notes_on(messages: list[Said], *, model: str | None = None) 
         return out
     try:
         turn = "\n\n".join(
-            render_message(m.text, channel=m.channel, said_on=m.said_at.date(), context=m.context, number=i)
+            render_message(m.text, channel=m.channel, said_on=reckon.local_day(m.said_at), context=m.context, number=i)
             for i, m in enumerate(messages, 1) if m.text
         )
         count = len(messages)

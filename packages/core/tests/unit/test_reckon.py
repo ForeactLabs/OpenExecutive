@@ -157,6 +157,24 @@ def test_next_weekday_said_on_saturday_is_kept_through_worked_out(
     assert out["status"] == "ok", out
 
 
+def test_a_weekday_said_beside_a_time_must_be_the_day_it_falls_on(
+    principal: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    # Three weeks from Sunday 6 Dec 2026 is Sunday 27 Dec.
+    assert reckon.resolve_when("Friday 3 weeks from today", SUNDAY) is None
+    assert reckon.resolve_when("Sunday 3 weeks from today", SUNDAY) == date(2026, 12, 27)
+    assert reckon.resolve_when("tomorrow, Tuesday", SUNDAY) is None
+    assert reckon.resolve_when("tomorrow, Monday", SUNDAY) == date(2026, 12, 7)
+    # A weekday in another sentence is not beside it.
+    assert reckon.dates_in("Lunch on Friday. The review is three weeks from today.", SUNDAY) == [date(2026, 12, 27)]
+    said = "The audit is the Friday three weeks from today."
+    principal.turn_delegation.speaker_text = said
+    monkeypatch.setattr(fact_tools, "datetime", SimpleNamespace(now=lambda tz=None: SUNDAY))
+    out = _call(fact_tools.handle_remember_fact, subject="Audit", source_quote=said,
+                statement="The audit is on Sunday 27 December 2026.", worked_out=[{"when": "three weeks from today"}])
+    assert "different weekday" in out["error"]
+
+
 def test_a_worked_out_date_lets_its_numbers_through_only_as_that_date(
     principal: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
 ) -> None:

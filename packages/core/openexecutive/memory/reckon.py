@@ -66,6 +66,11 @@ _DAY = re.compile(r"\b(day after tomorrow|tomorrow|today|tonight|yesterday)\b")
 # tomorrow", "the day before or yesterday".
 _DAY_OR = re.compile(r"^\s*(?:or|to|-|\u2013)\s")
 _OR_DAY = re.compile(r"\s(?:or|to|-|\u2013)\s*$")
+# A weekday said right beside a time ("the Friday three weeks from today",
+# "tomorrow, Tuesday"): the time must fall on it.
+_DAYS = "|".join(_WEEKDAYS)
+_DAY_BEFORE = re.compile(rf"(?<!next )(?<!this )(?<!coming )\b({_DAYS})\b[\s,]*(?:(?:on|is|which is|that's|the)\s+)?$")
+_DAY_AFTER = re.compile(rf"^[\s,(]*(?:(?:on|a|the|which is|that's|so)\s+)?({_DAYS})\b")
 
 
 # The messages being read after the fact (a conversation review) and when
@@ -113,6 +118,25 @@ def named_in(phrase: str, text: str) -> bool:
     named = {m for m, _ in _resolve(whole, anyday, wording=True)[0]}
     own = [m for m, _ in _resolve(key, anyday, wording=True)[0]]
     return bool(own) and all(m in named for m in own)
+
+
+def _day_beside(text: str, start: int, end: int) -> int | None:
+    """The weekday said right beside ``text[start:end]``, if any."""
+    m = _DAY_BEFORE.search(text[:start]) or _DAY_AFTER.search(text[end:])
+    return _WEEKDAYS.index(m.group(1)) if m else None
+
+
+def weekday_against(phrase: str, text: str, day: date) -> bool:
+    """Whether ``text`` says ``phrase`` beside a weekday ``day`` doesn't fall
+    on ("the Friday three weeks from today" when that is a Sunday)."""
+    key, whole = _plain(phrase), _plain(text)
+    at = whole.find(key) if key else -1
+    while at >= 0:
+        beside = _day_beside(whole, at, at + len(key))
+        if beside is not None and beside != day.weekday():
+            return True
+        at = whole.find(key, at + 1)
+    return False
 
 
 def said_texts() -> list[str]:
@@ -178,7 +202,12 @@ def _resolve(text: str, today: date, *, wording: bool = False) -> tuple[list[tup
             count, unit, tail = m.group(4), m.group(5), m.group(6) or ""
         start = today + timedelta(days=1) if "tomorrow" in tail else today
         n = _count(count) * (-1 if tail == "ago" else 1)
-        found.append((m.group(0), _shift(start, n, unit)))
+        day = _shift(start, n, unit)
+        beside = None if wording else _day_beside(text, m.start(), m.end())
+        if beside is not None and beside != day.weekday():
+            skipped = True  # "the Friday three weeks from today", a Sunday: they meant some other day
+            continue
+        found.append((m.group(0), day))
     for m in _NEXT_DAY.finditer(text):
         if _COUNTED_FROM.search(text[: m.start()]):
             skipped = True  # "two weeks from this Friday": counted from it, not it
@@ -204,7 +233,12 @@ def _resolve(text: str, today: date, *, wording: bool = False) -> tuple[list[tup
             skipped = True  # "tomorrow or the day after": no one day
             continue
         offset = {"today": 0, "tonight": 0, "tomorrow": 1, "day after tomorrow": 2, "yesterday": -1}[m.group(1)]
-        found.append((m.group(0), today + timedelta(days=offset)))
+        day = today + timedelta(days=offset)
+        beside = None if wording else _day_beside(text, m.start(), m.end())
+        if beside is not None and beside != day.weekday():
+            skipped = True  # "tomorrow, Friday" said on a Wednesday: one of the two is wrong
+            continue
+        found.append((m.group(0), day))
     return found, skipped
 
 
