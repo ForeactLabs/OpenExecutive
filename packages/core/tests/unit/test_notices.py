@@ -310,3 +310,13 @@ def test_their_phone_waits_in_quiet_hours(sent: list[Any], monkeypatch: pytest.M
     asyncio.run(notices.tell(DANA, note, chat_only=True))
     # Not on the phone now: the chat app copy goes (and is held there).
     assert took == [] and [s[0] for s in sent] == ["Heads up: your mailbox needs connecting again."]
+
+
+def test_a_long_brief_line_a_writer_replaced_isnt_said_twice() -> None:
+    async def writer(person: Any, note: notices.Notice) -> str:
+        return "Dana, your brief is in."
+
+    notices.plug(writer=writer)
+    brief = "**Do today**\n1. " + "Sign the Pine View lease and send it back to Sam " * 5
+    _, text = asyncio.run(notices.words(DANA, notices.report("Morning Brief", brief)))
+    assert text == f"Dana, your brief is in.\n\n{brief.strip()}"

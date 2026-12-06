@@ -260,7 +260,9 @@ async def words(person: Any, notice: Notice) -> tuple[str, str]:
     if len(own) > LINE_MAX:
         if line == _cut(own):
             shown = own
-        elif own not in _one_line(detail):
+        elif notice.kind != REPORT and own not in _one_line(detail):
+            # A report's detail is the whole brief already; its own line is
+            # only an opener, never said twice.
             detail = f"{own}\n\n{detail}".strip()
     return line, message(shown if opens else "", detail or ("" if opens else shown))
 
