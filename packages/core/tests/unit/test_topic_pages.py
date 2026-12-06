@@ -1371,18 +1371,18 @@ def test_a_newer_line_with_the_same_label_takes_the_old_ones_place(db: Any) -> N
         "Bookkeeper: Dana Leigh", "Home: 12 Oak Lane"]
 
 
-def test_the_company_page_keeps_a_few_older_values_of_a_rule_not_all(db: Any) -> None:
-    for day in range(1, 10):
-        topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
-                           known=[{"text": f"Team lunch budget: ${20 + day}", "at": f"2026-11-0{day}T10:00:00+00:00"}])
+def test_the_company_page_keeps_every_rule_that_shares_a_label(db: Any) -> None:
+    meals = "Expense limit: meals over $50 need a receipt"
+    travel = "Expense limit: travel over $1,000 needs pre-approval"
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                       known=[{"text": meals, "at": "2026-11-01T10:00:00+00:00"}])
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                       known=[{"text": travel, "at": "2026-11-08T10:00:00+00:00"}])
     [page] = topics.list_pages(topics.COMPANY)
-    assert [x["text"] for x in page["known"]] == ["Team lunch budget: $29"]
-    conn = topics._connect(None)
-    try:
-        left = conn.execute(f"SELECT COUNT(*) FROM {topics.LINES} WHERE page_id = ?", (page["id"],)).fetchone()[0]
-    finally:
-        conn.close()
-    assert left == 1 + topics.HIDDEN_KEPT
+    assert sorted(x["text"] for x in page["known"]) == sorted([meals, travel])
+    # A rule there comes off only when someone says it no longer holds.
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company", drop_known=[meals])
+    assert [x["text"] for x in topics.list_pages(topics.COMPANY)[0]["known"]] == [travel]
 
 
 def test_an_own_page_keeps_a_few_older_values_of_a_detail_not_all(db: Any) -> None:

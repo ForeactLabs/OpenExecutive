@@ -641,7 +641,11 @@ def save_update(
                     # A newer line may already say it differently: this one
                     # is kept all the same, shown only if that one goes
                     # (``_page_out``), whichever chat's look-back ran first.
-                    hidden = section == "known" and not _replace_label(
+                    # The company page keeps every rule: one comes off only when
+                    # someone says it no longer holds, never because a newer
+                    # rule shares its label ("Expense limit: meals …" and
+                    # "Expense limit: travel …" both hold).
+                    hidden = section == "known" and person_id != COMPANY and not _replace_label(
                         conn, page_id, text, line_at, private=private, from_outside=bool(line.get("from_outside")))
                     conn.execute(
                         f"INSERT INTO {LINES} (page_id, person_id, section, text, source, at, private, "  # noqa: S608
@@ -664,7 +668,7 @@ def save_update(
             for section, cap in (("known", MAX_KNOWN), ("done", MAX_DONE)):
                 # The company's rules stay until someone takes one off: none
                 # goes quietly to make room for a newer one.
-                if section == "known":
+                if section == "known" and person_id != COMPANY:
                     _drop_hidden(conn, page_id)
                 if not (section == "known" and person_id == COMPANY):
                     _trim(conn, page_id, section, cap)
@@ -1060,7 +1064,8 @@ def _drop_replaced(conn: sqlite3.Connection, line_id: int, person_id: int) -> No
 
     row = conn.execute(f"SELECT page_id, section, text, at, private, from_outside, by FROM {LINES} "  # noqa: S608
                        "WHERE id = ? AND person_id = ?", (line_id, person_id)).fetchone()
-    if row is None or str(row["section"]) != "known" or not _one_value_label(str(row["text"])):
+    if (person_id == COMPANY or row is None or str(row["section"]) != "known"
+            or not _one_value_label(str(row["text"]))):
         return
     removed = as_line(row)
     older = [int(r["id"]) for r in conn.execute(
@@ -1107,8 +1112,10 @@ def _page_out(row: sqlite3.Row, lines: list[sqlite3.Row], now: datetime) -> dict
     out = [x for x in out if not (x["private"] and x["by"] != "person"
                                   and (x["section"], title_key(x["text"])) in said_openly)]
     # A detail said again changed shows once, as last said.
-    groups = _by_label(out)
-    out = [x for x in out if x["section"] != "known" or not _is_replaced(x, out, groups)]
+    # (Not on the company page: every rule there holds until taken off.)
+    if int(row["person_id"]) != COMPANY:
+        groups = _by_label(out)
+        out = [x for x in out if x["section"] != "known" or not _is_replaced(x, out, groups)]
     return {
         "id": int(row["id"]), "title": str(row["title"]), "kind": str(row["kind"]),
         # The company's own page, read by everyone on the team.
