@@ -20,6 +20,7 @@ from openexecutive.api import caller as api_caller
 from openexecutive.api import chat_live
 from openexecutive.api.models import (
     AddChatMessageRequest,
+    AwayChatRequest,
     BackgroundChatRequest,
     BackgroundChatResponse,
     ChatRequest,
@@ -144,6 +145,11 @@ class _StopEntry(NamedTuple):
 # Single-process only — exactly like `_sessions` above. A second
 # uvicorn worker would break in-flight session continuity before it broke this.
 _active_stops: dict[str, _StopEntry] = {}
+# Server turn ids of the turns whose asker left the chat while it answered,
+# though its stream stays open (POST /chat/away: a page that moved to another
+# chat or screen). Their reply stays new to them, as for a closed stream.
+# Dropped with the turn's registry entry.
+_turns_away: set[str] = set()
 
 
 def _clean_client_turn_id(client_turn_id: str | None) -> str | None:
@@ -346,7 +352,9 @@ def _sweep_stale_stops() -> None:
     cutoff = time.monotonic() - ttl
     stale = [k for k, e in _active_stops.items() if e.started_at < cutoff]
     for key in stale:
-        _active_stops.pop(key, None)
+        gone = _active_stops.pop(key, None)
+        if gone is not None:
+            _turns_away.discard(gone.turn_id)
     if stale:
         logger.warning("chat.stop_registry_swept count=%d", len(stale))
 
@@ -395,6 +403,7 @@ def _release_stop(client_turn_id: str | None, turn_id: str | None = None) -> Non
     if turn_id is not None and entry.turn_id != turn_id:
         return
     _active_stops.pop(client_turn_id, None)
+    _turns_away.discard(entry.turn_id)
 
 
 class _StreamStep(NamedTuple):
@@ -592,6 +601,20 @@ def _request_stop(client_turn_id: str, owner: str) -> str | None:
     if entry is None or entry.owner != owner:
         return None
     entry.event.set()
+    return entry.turn_id
+
+
+def _set_away(client_turn_id: str, owner: str, away: bool) -> str | None:
+    """Note whether a turn's asker is away from its chat. Returns its server
+    `turn_id`, or None (no such live turn, or not yours: indistinguishable,
+    as for `_request_stop`)."""
+    entry = _active_stops.get(client_turn_id)
+    if entry is None or entry.owner != owner:
+        return None
+    if away:
+        _turns_away.add(entry.turn_id)
+    else:
+        _turns_away.discard(entry.turn_id)
     return entry.turn_id
 
 
@@ -2203,7 +2226,10 @@ async def _run_chat_turn(
                 # mark leaves it new and never fails the turn.
                 # Only when no reply they haven't read comes before it (a text's
                 # outcome their page never showed): one mark covers them all.
-                if not background and not client_disconnected and caller_person_id is not None:
+                # A page that left the chat but kept the stream open says so
+                # (POST /chat/away): that reply is new to them too.
+                left = client_disconnected or turn_id in _turns_away
+                if not background and not left and caller_person_id is not None:
                     try:
                         mark_one_reply_seen(
                             session.session_id, caller_person_id, persisted["assistant_message_id"]
@@ -3153,6 +3179,32 @@ async def chat_stop(body: StopChatRequest, request: Request) -> dict[str, str]:
         raise HTTPException(status_code=404, detail="No in-flight turn with that id")
     logger.info("chat.stop_requested turn_id=%s", stopped_turn_id)
     return {"status": "stopping", "turn_id": stopped_turn_id}
+
+
+@router.post("/chat/away")
+async def chat_away(body: AwayChatRequest, request: Request) -> dict[str, str]:
+    """Say the person left (``away``) or came back to the chat an in-flight
+    /chat turn of theirs is answering, while the page keeps its stream.
+
+    A reply the person watched arrive is read; one that finished while they
+    were on another chat or screen stays new, so Chats shows it, as it does
+    for a reply that finished after they closed the page. 404 as for
+    /chat/stop.
+    """
+    client_turn_id = _clean_client_turn_id(body.client_turn_id)
+    turn_id = (
+        _set_away(
+            client_turn_id,
+            _stop_owner_key(request, _resolve_caller_person_id(request)),
+            body.away,
+        )
+        if client_turn_id
+        else None
+    )
+    if turn_id is None:
+        raise HTTPException(status_code=404, detail="No in-flight turn with that id")
+    logger.info("chat.away turn_id=%s away=%s", turn_id, body.away)
+    return {"status": "away" if body.away else "back", "turn_id": turn_id}
 
 
 @router.post("/chat/hand-over")

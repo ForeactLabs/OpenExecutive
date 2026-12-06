@@ -134,6 +134,16 @@ class StopChatRequest(BaseModel):
     )
 
 
+class AwayChatRequest(BaseModel):
+    """Body of POST /chat/away: the person left (or came back to) the chat a
+    turn of theirs is still answering, while its stream stays open."""
+
+    client_turn_id: str = Field(
+        ..., min_length=8, max_length=64, pattern=r"^[A-Za-z0-9-]+$"
+    )
+    away: bool = True
+
+
 class AddChatMessageRequest(BaseModel):
     """Body of POST /chat/add — a message for a turn that is still running."""
 
