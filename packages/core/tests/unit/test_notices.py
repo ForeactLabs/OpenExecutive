@@ -126,6 +126,34 @@ def test_a_reminder_goes_to_the_phone_and_where_they_read_it(sent: list[Any]) ->
     assert [s[0] for s in sent] == ["Your reminder: call the insurer\n\nYou set it on Dec 4."]
 
 
+def test_a_long_reminder_is_cut_only_on_the_phone(sent: list[Any]) -> None:
+    from openexecutive.delegation import reminders
+
+    took: list[str] = []
+
+    async def devices(person: Any, note: notices.Notice, line: str) -> int:
+        took.append(line)
+        return 1
+
+    notices.plug(devices=devices)
+    words = "call the insurer about the roof claim " * 7 + "and ask for the adjuster's number"
+    assert len(words) > notices.LINE_MAX
+    asyncio.run(notices.tell(DANA, reminders.notice(words.strip(), "not a date")))
+    assert len(took[0]) <= notices.LINE_MAX and took[0].endswith("…")
+    assert [s[0] for s in sent] == [f"Your reminder: {words.strip()}\n\nYou set it earlier."]
+
+
+def test_a_long_line_a_writer_shortened_stays_whole_below_it() -> None:
+    async def writer(person: Any, note: notices.Notice) -> str:
+        return "Dana, a task came in."
+
+    notices.plug(writer=writer)
+    task = "Ana gave you a new task: " + "sort the vendor invoices " * 10
+    line, text = asyncio.run(notices.words(DANA, notices.Notice(notices.TASK, "New task", line=task)))
+    assert line == "Dana, a task came in."
+    assert text == f"Dana, a task came in.\n\n{task.strip()}"
+
+
 def test_a_follow_up_goes_as_written(sent: list[Any]) -> None:
     note = notices.Notice(notices.FOLLOW_UP, "Your follow-up", "Sam hasn't answered.", detail="Sam hasn't answered.")
     asyncio.run(notices.tell(DANA, note))

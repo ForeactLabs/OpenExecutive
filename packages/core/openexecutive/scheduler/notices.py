@@ -230,7 +230,17 @@ async def words(person: Any, notice: Notice) -> tuple[str, str]:
     that sends on its own path (a brief through ``_deliver_to_principal``)."""
     line = await line_for(person, notice)
     opens = _POLICY[notice.kind].opens
-    return line, message(line if opens else "", notice.detail or ("" if opens else line))
+    shown, detail = line, notice.detail
+    # A feature's own line longer than a notification holds (a long
+    # reminder, a task's words) is cut for the phone, never for the chat
+    # app or email: there it is whole, as the line or above the detail.
+    own = _one_line(notice.line)
+    if len(own) > LINE_MAX:
+        if line == _cut(own):
+            shown = own
+        elif own not in _one_line(detail):
+            detail = f"{own}\n\n{detail}".strip()
+    return line, message(shown if opens else "", detail or ("" if opens else shown))
 
 
 async def principal_words(notice: Notice) -> str:
