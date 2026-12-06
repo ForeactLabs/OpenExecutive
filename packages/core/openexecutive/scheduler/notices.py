@@ -328,12 +328,23 @@ async def reached(person: Any, notice: Notice) -> bool:
 
 
 def _quiet_now(person: Any) -> bool:
-    """Whether ``person`` is in their own quiet hours now
-    (``people.notifications``). Never raises; False when unknown."""
+    """Whether ``person`` is in their own quiet hours now, or asked for
+    these in their brief (``people.notifications``). Never raises; False
+    when unknown."""
     try:
-        from openexecutive.people.notifications import in_quiet_hours, quiet_applies
+        from openexecutive.people.notifications import (
+            get_notification_settings,
+            in_quiet_hours,
+            quiet_applies,
+        )
 
-        settings = quiet_applies(getattr(person, "id", None))
+        person_id = getattr(person, "id", None)
+        if person_id is None:
+            return False
+        # They asked for these in their brief: the held copy is the one.
+        if get_notification_settings(person_id).delivery == "digest":
+            return True
+        settings = quiet_applies(person_id)
         return settings is not None and in_quiet_hours(settings, datetime.now(UTC))
     except Exception:
         logger.warning("notices: couldn't read quiet hours", exc_info=True)

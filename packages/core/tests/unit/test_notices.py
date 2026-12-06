@@ -303,6 +303,7 @@ def test_their_phone_waits_in_quiet_hours(sent: list[Any], monkeypatch: pytest.M
         took.append(line)
         return 1
 
+    monkeypatch.setattr(notifications, "get_notification_settings", lambda person_id: notifications.NotificationSettings())
     monkeypatch.setattr(notifications, "quiet_applies", lambda person_id, urgent=False: object())
     monkeypatch.setattr(notifications, "in_quiet_hours", lambda settings, now, zone=None: True)
     notices.plug(devices=devices)
@@ -320,3 +321,21 @@ def test_a_long_brief_line_a_writer_replaced_isnt_said_twice() -> None:
     brief = "**Do today**\n1. " + "Sign the Pine View lease and send it back to Sam " * 5
     _, text = asyncio.run(notices.words(DANA, notices.report("Morning Brief", brief)))
     assert text == f"Dana, your brief is in.\n\n{brief.strip()}"
+
+
+def test_their_phone_waits_when_they_asked_for_it_in_their_brief(
+    sent: list[Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.people import notifications
+
+    took: list[str] = []
+
+    async def devices(person: Any, note: notices.Notice, line: str) -> int:
+        took.append(line)
+        return 1
+
+    digest = notifications.NotificationSettings(delivery="digest")
+    monkeypatch.setattr(notifications, "get_notification_settings", lambda person_id: digest)
+    notices.plug(devices=devices)
+    asyncio.run(notices.tell(DANA, notices.Notice(notices.NEWS, "Due today", line="Two things are due today.")))
+    assert took == [] and [s[0] for s in sent] == ["Two things are due today."]
