@@ -314,6 +314,9 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   }
   // The running turn's id, which addresses it for POST /chat/add.
   const turnIdRef = useRef<string | null>(null);
+  // The chat the running turn answers in, once the person has left it
+  // (null: a new chat with no id yet); undefined while they're in it.
+  const awayFromRef = useRef<string | null | undefined>(undefined);
   // Find-in-chat (opened from a search). `findPos` indexes `findHits`; null
   // means "the newest", so a chat opens on the match its snippet showed.
   const [find, setFind] = useState<string | null>(initialFind?.trim() || null);
@@ -516,11 +519,21 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   // already adopted locally — otherwise we'd wipe the just-streamed reply.
   useEffect(() => {
     if (initialSessionId === adoptedSessionIdRef.current) return;
+    const leaving = adoptedSessionIdRef.current;
     adoptedSessionIdRef.current = initialSessionId;
     // A yes kept in the chat left behind never goes from this one.
     dropAllOks();
-    // Moving to another chat mid-answer: the reply left behind is new.
-    if (turnIdRef.current) leaveRunningChat(turnIdRef.current);
+    // Moving to another chat mid-answer: the reply left behind is new, until
+    // they come back to that chat before it finishes.
+    if (turnIdRef.current) {
+      if (awayFromRef.current === undefined) {
+        awayFromRef.current = leaving ?? null;
+        leaveRunningChat(turnIdRef.current);
+      } else if (initialSessionId && initialSessionId === awayFromRef.current) {
+        awayFromRef.current = undefined;
+        leaveRunningChat(turnIdRef.current, false);
+      }
+    }
     setMessages(initialMessages ?? []);
     setPinned(false);
     pinScrollPendingRef.current = false;
@@ -914,6 +927,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     setCommitteePhase(null);
     const { clientTurnId, signal } = beginTurn();
     turnIdRef.current = clientTurnId;
+    awayFromRef.current = undefined;
     myTurnKeysRef.current.add(clientTurnId);
     setQueued([]);
     onTurnStart?.();
