@@ -1412,12 +1412,20 @@ def test_where_it_stands_never_reaches_the_company_page(
     assert mine["stands"] == "Cutting 3 roles in Q1; new receipt rule"
 
 
-def test_a_private_forget_doesnt_hold_back_a_later_rule_for_everyone(db: Any) -> None:
+def test_a_forget_holds_back_the_company_line_its_look_back_writes_later(db: Any) -> None:
     topics.save_update(1, title="You", kind="you", known=[{"text": "Acme side deal: 5% off", "at": AT}])
-    assert topics.forget_words(1, ["acme", "side", "deal"], company=True, found_elsewhere=True) == ["Acme side deal: 5% off"]
+    forgot_at = datetime(2026, 12, 6, 9, 5, tzinfo=UTC)
+    assert topics.forget_words(1, ["acme", "side", "deal"], company=True, found_elsewhere=True,
+                               now=forgot_at) == ["Acme side deal: 5% off"]
+    # Said before the forget, written by a look-back after it: held back.
     topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
                        known=[{"text": "Acme side deal approvals need two signatures",
-                               "at": "2026-01-01T10:00:00+00:00"}])
+                               "at": "2026-12-06T09:00:00+00:00"}])
+    assert [p["known"] for p in topics.list_pages(topics.COMPANY)] in ([], [[]])
+    # Said for everyone after the forget: kept.
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                       known=[{"text": "Acme side deal approvals need two signatures",
+                               "at": "2026-12-06T10:00:00+00:00"}])
     assert len(topics.list_pages(topics.COMPANY)[0]["known"]) == 1
 
 

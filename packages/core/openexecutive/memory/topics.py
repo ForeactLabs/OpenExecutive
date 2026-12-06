@@ -421,9 +421,10 @@ def forget_words(person_id: int, words: list[str], *, turn_id: str = "", others:
                 conn.execute(f"UPDATE {PAGES} SET stands = '', stands_at = ? WHERE id = ?",  # noqa: S608
                              (when, int(page["id"])))
                 mine.append(f"{page['title']}: {page['stands']}")
-            # The company's page keeps a forget only when it held the words:
-            # a private forget doesn't hold back a rule later said for everyone.
-            if mine or (pid != COMPANY and (found_elsewhere or names_alone(words, written))):
+            # Kept for the company's page too, even before it held them: its
+            # lines come from a look-back that may run after the forget. A rule
+            # said for everyone after the forget still goes on (by time).
+            if mine or found_elsewhere or names_alone(words, written):
                 conn.execute(f"INSERT INTO {FORGOTTEN} (person_id, words, at, turn_id) VALUES (?, ?, ?, ?)",  # noqa: S608
                              (pid, json.dumps([_kept_hash(w) for w in words]), when, turn_id or ""))
             _drop_emptied(conn, [int(p["id"]) for p in pages] + [int(r["page_id"]) for r in lines])
