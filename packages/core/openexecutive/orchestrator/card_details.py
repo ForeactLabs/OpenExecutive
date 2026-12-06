@@ -337,6 +337,26 @@ def _followup_to(channel: str, ref: str) -> str:
     return ref.split("|", 1)[0].strip() if channel == "email" else ref.strip()
 
 
+def _repeat_words(repeat: Any) -> str:
+    """How often a follow-up repeats, in words: "every day", "every 15
+    minutes", "every hour"; "again" for a repeat it can't read; "" for none."""
+    spec = str(repeat or "").strip().lower()
+    if not spec:
+        return ""
+    try:
+        from openexecutive.departments.cadence import every_minutes, every_words
+
+        step = every_minutes(spec)
+        if step is not None:
+            return every_words(step)
+    except Exception:
+        pass
+    kind = spec.split("@", 1)[0]
+    return {"daily": "every day", "weekly": "every week", "monthly": "every month", "quarterly": "every quarter"}.get(
+        kind, "again"
+    )
+
+
 def _followup_lines(tool_input: dict[str, Any]) -> list[dict[str, Any]]:
     """A follow-up in one sentence of what will happen, then what it says:
     "On Dec 14, 9:00 AM I'll email rufus@co.example." and the reminder.
@@ -359,12 +379,15 @@ def _followup_lines(tool_input: dict[str, Any]) -> list[dict[str, Any]]:
         line = "I'll come back to it in this chat"
     else:
         line = "I'll " + verb.format(who=who or "you")
-    kind = str(tool_input.get("repeat") or "").strip().lower().split("@", 1)[0]
-    often = {"daily": "every day", "weekly": "every week", "monthly": "every month"}.get(kind, "again" if kind else "")
+    often = _repeat_words(tool_input.get("repeat"))
     until = _when_words(tool_input.get("until")) if tool_input.get("until") else ""
+    # The same day as the first one: only the time it stops.
+    day, _, hour = until.partition(", ")
+    if hour and at.startswith(day + ","):
+        until = hour
     sentence = f"On {at} {line}" if at else line[:1].upper() + line[1:]
     if often:
-        sentence += f", then {often}" + (f" until {until.split(',')[0]}" if until else "")
+        sentence += f", then {often}" + (f" until {until}" if until else "")
     out: list[dict[str, Any]] = [{"field": "What I'll do", "value": sentence + "."}]
     intent = " ".join(str(tool_input.get("intent") or "").split())
     if intent:

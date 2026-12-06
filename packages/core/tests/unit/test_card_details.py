@@ -652,6 +652,21 @@ def test_a_follow_up_reads_as_one_sentence_not_its_fields(monkeypatch) -> None:
     ]
     weekly = card_details.plain("schedule_followup", {"run_at": "2026-12-14T09:00", "channel": "chat", "repeat": "weekly"})
     assert weekly[0]["value"] == "On Dec 14, 9:00 AM I'll come back to it in this chat, then every week."
+    # An interval says how often, and the stop keeps its time.
+    def often(repeat: str, until: str) -> str:
+        step = {
+            "run_at": "2026-12-14T09:00", "channel": "email", "channel_ref": "dana@co.example",
+            "repeat": repeat, "until": until,
+        }
+        return str(card_details.plain("schedule_followup", step)[0]["value"])
+
+    assert often("every@15m", "2026-12-14T17:00") == (
+        "On Dec 14, 9:00 AM I'll email dana@co.example, then every 15 minutes until 5:00 PM."
+    )
+    assert often("every@1h", "2026-12-16T17:00") == (
+        "On Dec 14, 9:00 AM I'll email dana@co.example, then every hour until Dec 16, 5:00 PM."
+    )
+    assert often("daily@09:00", "2026-12-20T09:00").endswith("then every day until Dec 20, 9:00 AM.")
 
 
 def test_a_post_to_a_department_names_its_room_and_readers(monkeypatch) -> None:
