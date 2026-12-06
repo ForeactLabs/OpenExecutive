@@ -636,7 +636,10 @@ def save_update(
                     conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(line["id"]),))  # noqa: S608
                     changed = True
             for section, cap in (("known", MAX_KNOWN), ("done", MAX_DONE)):
-                _trim(conn, page_id, section, cap)
+                # The company's rules stay until someone takes one off: none
+                # goes quietly to make room for a newer one.
+                if not (section == "known" and person_id == COMPANY):
+                    _trim(conn, page_id, section, cap)
             if changed:
                 conn.execute(f"UPDATE {PAGES} SET updated_at = ? WHERE id = ?", (when, page_id))  # noqa: S608
             conn.commit()

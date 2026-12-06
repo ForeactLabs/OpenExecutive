@@ -1363,6 +1363,13 @@ def test_an_older_value_kept_hidden_takes_no_place_on_a_full_page(db: Any) -> No
     assert len(shown) == topics.MAX_KNOWN and "Detail 1: value 1" in shown and "Bookkeeper: Dana Leigh" in shown
 
 
+def test_the_company_page_keeps_every_rule(db: Any) -> None:
+    rules = [{"text": f"Rule {i}: always step {i}", "at": f"2026-12-01T{i // 60:02d}:{i % 60:02d}:00+00:00"}
+             for i in range(topics.MAX_KNOWN + 1)]
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company", known=rules)
+    assert len(topics.list_pages(topics.COMPANY)[0]["known"]) == topics.MAX_KNOWN + 1
+
+
 def test_removing_a_changed_detail_by_hand_doesnt_bring_the_old_one_back(db: Any) -> None:
     topics.save_update(1, title="You", kind="you",
                        known=[{"text": "Bookkeeper: Dana Lee", "at": "2026-12-01T10:00:00+00:00"},
