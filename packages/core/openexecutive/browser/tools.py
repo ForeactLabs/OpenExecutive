@@ -919,6 +919,9 @@ def _handover_card(person_id: int, need: str, task: str, site: str, handover_id:
     from openexecutive.alerts.models import NEEDS_OK
     from openexecutive.browser import handover as browser_handover
 
+    # The card's own joins never appear inside what was asked, so its
+    # asks and tasks read back whole when a later ask folds it in.
+    need, task = _plain_part(need), _plain_part(task)
     where = f" on {site}" if site else ""
     site_tag = f"{browser_handover.TAG}:site:{site.lower().removeprefix('www.')}" if site else ""
     card_id = store.insert_alert(
@@ -950,6 +953,15 @@ _LOOK_AGAIN = ". Look at the page again"
 
 
 _AND = "; and "
+
+
+def _plain_part(text: str) -> str:
+    """An ask or task without the card's own joins in it ("Sign in with:
+    your passkey" reads "Sign in with your passkey")."""
+    out = str(text or "")
+    for join, plain in ((_CARRY_ON, " with "), (_ALSO, ", also "), (_AND, ", and "), (_LOOK_AGAIN, ". Look again")):
+        out = out.replace(join, plain)
+    return out
 
 
 def _needs_in(action: str) -> list[str]:

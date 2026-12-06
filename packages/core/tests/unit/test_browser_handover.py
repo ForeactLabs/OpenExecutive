@@ -962,6 +962,14 @@ async def test_folding_ends_the_older_hand_over_and_spares_one_a_turn_waits_on(a
     assert browser_tools._done_note(SimpleNamespace(card_id=third), "book the car") == browser_tools.HANDED_DONE
 
 
+def test_an_ask_using_the_cards_own_joins_reads_back_whole(alerts_db: Path) -> None:
+    card_id = browser_tools._handover_card(7, "Sign in with: your passkey", "export; also: the invoices", "x.com", "j1")
+    card = alert_store.get_alert(card_id)  # type: ignore[arg-type]
+    assert card is not None
+    assert browser_tools._needs_in(card.suggested_action or "") == ["Sign in with your passkey"]
+    assert browser_tools._tasks_in(card.suggested_action or "") == ["export, also the invoices"]
+
+
 def test_a_task_with_a_semicolon_stays_whole() -> None:
     action = "Carry on with: check the trip; then pull the receipt; also: book the car"
     assert browser_tools._tasks_in(action) == ["check the trip; then pull the receipt", "book the car"]
