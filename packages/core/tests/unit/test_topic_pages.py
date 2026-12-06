@@ -1378,7 +1378,12 @@ def test_the_owners_company_rule_goes_on_the_page_everyone_reads(
     assert page["company"] and [x["text"] for x in page["known"]] == ["Expenses over $500 need a receipt"]
     # Every teammate's turns read it: in their index and through recall.
     assert "- Our company" in topics.index_block(roster.teammate, _web(roster.teammate))
-    assert [p["title"] for p in topics.pages_for(roster.teammate, "expenses receipt")] == ["Our company"]
+    [read] = topics.pages_for(roster.teammate, "expenses receipt")
+    assert read["title"] == "Our company"
+    # Read by a teammate, the line doesn't say they said it.
+    text, _ = topics.render_page(read)
+    assert "Said for everyone in a chat" in text and "You said it" not in text
+    assert [x["source"] for x in page["known"]] == ["Said for everyone in a chat"]
 
 
 @pytest.mark.parametrize("said", [

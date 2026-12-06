@@ -66,6 +66,9 @@ _PLAIN_LABELS = frozenset({
     "plan", "where", "when", "who", "what", "next", "step", "goal", "size", "number", "account",
 })
 SAID = "You said it in a chat"
+# A line on the company's own page, read by the whole team: "you" would
+# tell each reader they said it.
+SAID_FOR_EVERYONE = "Said for everyone in a chat"
 WORKED_OUT = "Worked out in a chat"
 FROM_STEP = "Found in a chat"
 
@@ -423,7 +426,8 @@ def for_company(
     # Where it stands is the model's own summary of the whole chat, not
     # their words for everyone: it stays on their own page.
     stands = None
-    company = {"stands": stands, "known": theirs, "no_longer": [] if outside else page["no_longer"]}
+    company = {"stands": stands, "known": [{**x, "source": SAID_FOR_EVERYONE} for x in theirs],
+               "no_longer": [] if outside else page["no_longer"]}
     # What is no longer so comes off both: it may sit on either (only exact
     # lines go).
     left = {**page, "known": rest, "stands": page["stands"], "no_longer": page["no_longer"]}
