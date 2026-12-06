@@ -85,6 +85,11 @@ COMPANY_TITLE = "Our company"
 # A line that starts with a label ("Team lunch budget: $30 a head") stands
 # for that detail: a newer line with the same label takes the old one's place.
 _LABEL = re.compile(r"^\s*([^:\n]{2,40}):\s*\S")
+# Labels that head many lines, not one detail: never replaced by label.
+_MANY_LABELS = frozenset({
+    "rule", "company rule", "team rule", "policy", "company policy", "note", "fact", "reminder", "tip",
+    "idea", "todo", "to do", "task", "preference", "likes", "dislikes", "contact", "kid", "child",
+})
 # How close by meaning alone a private page must be to be found.
 PRIVATE_CLOSE_AT = 0.55
 
@@ -571,7 +576,8 @@ def save_update(
                     # one, and gone again if this chat is forgotten).
                     if there is not None and not (there[1] and not private):
                         continue
-                    if section == "known" and not _replace_label(conn, page_id, text, line_at, private=private):
+                    if section == "known" and not _replace_label(conn, page_id, text, line_at, private=private,
+                                                                from_outside=bool(line.get("from_outside"))):
                         # A newer line already says it differently.
                         continue
                     conn.execute(
@@ -605,7 +611,8 @@ def save_update(
         return None
 
 
-def _replace_label(conn: sqlite3.Connection, page_id: int, text: str, at: str, *, private: bool) -> bool:
+def _replace_label(conn: sqlite3.Connection, page_id: int, text: str, at: str, *, private: bool,
+                   from_outside: bool = False) -> bool:
     """Take off the page's older known lines with ``text``'s label ("Team
     lunch budget: $25" for "Team lunch budget: $30"), so the page keeps one
     line per detail. False when a line with that label is newer than ``at``
@@ -613,15 +620,18 @@ def _replace_label(conn: sqlite3.Connection, page_id: int, text: str, at: str, *
     line from their mailbox doesn't replace an open one (the open page
     would lose it)."""
     label = label_of(text)
-    if not label:
+    if not label or label in _MANY_LABELS:
         return True
-    same = [r for r in conn.execute(f"SELECT id, text, at, private, by FROM {LINES} "  # noqa: S608
+    same = [r for r in conn.execute(f"SELECT id, text, at, private, from_outside, by FROM {LINES} "  # noqa: S608
                                     "WHERE page_id = ? AND section = 'known'", (page_id,)).fetchall()
             if label_of(str(r["text"])) == label and title_key(str(r["text"])) != title_key(text)]
     if any(str(r["at"])[:26] > at[:26] for r in same):
         return False
     for r in same:
-        if str(r["by"]) == "person" or (private and not r["private"]):
+        # Nor does outside text take a line of theirs off (it never takes a
+        # line off a page): both stay.
+        if str(r["by"]) == "person" or (private and not r["private"]) or (
+                from_outside and not r["from_outside"]):
             continue
         conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(r["id"]),))  # noqa: S608
     return True
@@ -971,11 +981,23 @@ def with_company(person_id: int, *, db_path: Path | None = None, now: datetime |
     """The person's pages and the company's own page after their You page:
     everything their turns read."""
     own = list_pages(person_id, db_path=db_path, now=now)
-    if person_id == COMPANY:
+    if person_id == COMPANY or not _on_the_team(person_id):
         return own
     company = list_pages(COMPANY, db_path=db_path, now=now)
     you = [p for p in own if p["kind"] == "you"]
     return you + company + [p for p in own if p["kind"] != "you"]
+
+
+def _on_the_team(person_id: int) -> bool:
+    """Whether the person works here (a team member, not archived): a
+    contact never reads the company's own page."""
+    try:
+        from openexecutive.memory.history import can_keep_notes
+        from openexecutive.people.store import get_person
+
+        return can_keep_notes(get_person(person_id))
+    except Exception:
+        return False
 
 
 def get_page(page_id: int, *, person_id: int, company: bool = False,

@@ -219,6 +219,8 @@ OWN_FIELDS: dict[str, dict[str, str | None]] = {
     "remember_fact": {
         "about_me": "About you", "decision": "Decision", "department": "Department", "statement": "Remember",
         "previous_value": "Was", "source_quote": "You said",
+        # Its working is written into the statement the card shows.
+        "worked_out": None,
     },
     "remind_me": {"when": "When"},
     "remove_watchlist_entry": {"slug": "Watch", "reason": "Why"},

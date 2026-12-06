@@ -487,7 +487,10 @@ async def _keep(person_id: int, messages: list[Said], *, model: str | None = Non
     if not messages:
         return []
     try:
-        if not history.person_settings(person_id).reply_notes:
+        from openexecutive.people.store import get_person
+
+        # Still on the team (not archived) and still keeping notes when it runs.
+        if not history.can_keep_notes(get_person(person_id)) or not history.person_settings(person_id).reply_notes:
             return []
         first = messages[0]
         if history.is_excluded(person_id, history.conversation_key(first.channel, first.conversation_ref)):

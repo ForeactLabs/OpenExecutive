@@ -1344,3 +1344,19 @@ def test_the_company_page_never_expires_with_anyones_notes(db: Any) -> None:
                        now=datetime(2020, 1, 1, tzinfo=UTC))
     topics.sweep_expired(now=datetime(2026, 12, 1, tzinfo=UTC))
     assert len(topics.list_pages(topics.COMPANY)[0]["known"]) == 1
+
+
+def test_outside_text_never_replaces_a_line_of_theirs_by_label(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", known=[{"text": "Wire account: 1234-5678", "at": AT}])
+    topics.save_update(1, title="You", kind="you", outside=True,
+                       known=[{"text": "Wire account: 9999-0000", "at": "2026-12-09T10:00:00+00:00",
+                               "from_outside": True}])
+    assert sorted(x["text"] for x in topics.list_pages(1)[0]["known"]) == [
+        "Wire account: 1234-5678", "Wire account: 9999-0000"]
+
+
+def test_a_contact_never_reads_the_company_page(roster: SimpleNamespace) -> None:
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                       known=[{"text": "Expenses over $500 need a receipt", "at": AT}])
+    assert topics.with_company(roster.dana) == []
+    assert [p["title"] for p in topics.with_company(roster.teammate)] == ["Our company"]
