@@ -595,6 +595,11 @@ def _row_for(line: Any, turns: list[sqlite3.Row]) -> sqlite3.Row | None:
     return turns[turn - 1]
 
 
+# How many of the company page's rules a look-back sees in full, newest
+# first; older ones are shown when they share a word with the chat.
+COMPANY_SHOWN = 60
+
+
 def _pages_block(person_id: int, words: str, *, mail: bool, db_path: Path | None) -> tuple[str, bool]:
     """The pages as the pass sees them, and whether any of what it shows came
     from outside (then whatever the pass writes counts as outside too, since
@@ -624,9 +629,15 @@ def _pages_block(person_id: int, words: str, *, mail: bool, db_path: Path | None
     if named_outside:
         parts.append(wrap_untrusted("Page titles taken from something read: " + "; ".join(named_outside),
                                     source="topic_page"))
+    said = {w for w in topics.title_key(words).split() if len(w) > 3}
     for page in pages:
         if page["id"] not in full:
             continue
+        if page.get("company") and len(page["known"]) > COMPANY_SHOWN:
+            # A long company page: its newest rules, and every one that
+            # shares a word with this chat (every rule stays on the page).
+            page = {**page, "known": [x for i, x in enumerate(page["known"]) if i < COMPANY_SHOWN
+                                      or said & {w for w in topics.title_key(str(x["text"])).split() if len(w) > 3}]}
         own, outside_text = topics.render_page(page)
         parts.append(own)
         if outside_text:

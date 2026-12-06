@@ -1465,6 +1465,18 @@ def _company_pass(monkeypatch: pytest.MonkeyPatch, person: Any, *, outside: bool
     return changed
 
 
+def test_a_long_company_page_shows_its_newest_rules_and_those_the_chat_names(roster: SimpleNamespace) -> None:
+    rules = [{"text": f"Rule {n}: desk number {n} is kept clear", "at": f"2026-11-01T10:{n:02d}:00+00:00"}
+             for n in range(topic_pass.COMPANY_SHOWN + 5)]
+    rules[0] = {"text": "Parking passes come from reception", "at": "2026-11-01T09:00:00+00:00"}
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company", known=rules)
+    block, _ = topic_pass._pages_block(roster.teammate, "where do I get a parking pass?", mail=False, db_path=None)
+    assert "Parking passes come from reception" in block
+    assert f"Rule {topic_pass.COMPANY_SHOWN + 4}:" in block and "Rule 1:" not in block
+    block, _ = topic_pass._pages_block(roster.teammate, "hello", mail=False, db_path=None)
+    assert "Parking passes" not in block
+
+
 def test_the_owners_company_rule_goes_on_the_page_everyone_reads(
         monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
     owner = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team", is_principal=True)
