@@ -151,9 +151,13 @@ def test_a_step_defined_elsewhere_can_add_its_card_words(monkeypatch):
     monkeypatch.setattr(outside_content, "STEP_WORDS", dict(outside_content.STEP_WORDS))
     monkeypatch.setattr(card_details, "OWN_FIELDS", {k: dict(v) for k, v in card_details.OWN_FIELDS.items()})
     monkeypatch.setattr(card_details, "NO_CARD_TOOLS", set(card_details.NO_CARD_TOOLS))
-    card_details.card_words("ring_the_bell", title="Ring the bell", fields={"Loud": "How loud", "token": None})
+    monkeypatch.setattr(card_details, "_OWN_FORMATS", {})
+    card_details.card_words(
+        "ring_the_bell", title="Ring the bell", fields={"Loud": "How loud", "token": None},
+        formats={"loud": lambda v: str(v).upper()},
+    )
     assert take_the_lead.summarize("ring_the_bell", {}, quote=False) == "Ring the bell"
     assert card_details.own_field("ring_the_bell", "loud") == (True, "How loud")
-    assert card_details.plain("ring_the_bell", {"loud": "very", "token": "x"}) == [{"field": "How loud", "value": "very"}]
+    assert card_details.plain("ring_the_bell", {"loud": "very", "token": "x"}) == [{"field": "How loud", "value": "VERY"}]
     card_details.no_card("count_the_bells")
     assert "count_the_bells" in card_details.NO_CARD_TOOLS

@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+from collections.abc import Callable
 from datetime import datetime, tzinfo
 from typing import Any
 
@@ -264,16 +265,27 @@ OWN_FIELDS: dict[str, dict[str, str | None]] = {
         "response_sla_hours": "Answers within (hours)", "on_leave_until": "On leave until",
     },
 }
-def card_words(tool: str, *, title: str = "", fields: dict[str, str | None] | None = None) -> None:
+# How a field of a step defined elsewhere reads ("(407) 864-4111" for a
+# phone number), by step and field (``card_words``).
+_OWN_FORMATS: dict[str, dict[str, Callable[[Any], str]]] = {}
+
+
+def card_words(
+    tool: str, *, title: str = "", fields: dict[str, str | None] | None = None,
+    formats: dict[str, Callable[[Any], str]] | None = None,
+) -> None:
     """Give a step defined outside this package its card words: its plain
-    title and its fields' labels (None leaves a field off), added to what
-    it has. Call it where the step is defined, beside its schema."""
+    title, its fields' labels (None leaves a field off) and how a field's
+    value reads, added to what it has. Call it where the step is defined,
+    beside its schema."""
     from openexecutive.orchestrator.outside_content import STEP_WORDS
 
     if title:
         STEP_WORDS[tool] = title
     if fields:
         OWN_FIELDS.setdefault(tool, {}).update({k.strip().lower(): v for k, v in fields.items()})
+    if formats:
+        _OWN_FORMATS.setdefault(tool, {}).update({k.strip().lower(): f for k, f in formats.items()})
 
 
 def no_card(*tools: str) -> None:
@@ -799,6 +811,8 @@ def plain(tool: str, tool_input: Any) -> list[dict[str, Any]]:
             start = _CELLS.fullmatch(str(area).rpartition("!")[2].strip())
             header = start is not None and start["r1"] == "1"
             extra = {"table": rows, "header": header}
+        elif own and norm in _OWN_FORMATS.get(tool, {}):
+            field, text = label(key), _OWN_FORMATS[tool][norm](value)
         else:
             # Words are shown whole: Approve does exactly what the card shows.
             field, text = label(key), _text(value)
