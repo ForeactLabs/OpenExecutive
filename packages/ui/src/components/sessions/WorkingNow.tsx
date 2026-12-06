@@ -10,7 +10,7 @@ import Link from "next/link";
 import { createPortal } from "react-dom";
 import { chatHref } from "@/lib/approvals";
 import type { WorkingChat } from "@/lib/api";
-import { onWorkingFinished, useWorkingNow, workingLine, type Finished } from "@/lib/workingNow";
+import { onWorkingFinished, stillWorking, useWorkingNow, workingLine, type Finished } from "@/lib/workingNow";
 
 function StateMark({ state }: { state: WorkingChat["state"] }) {
   if (state === "working") {
@@ -109,6 +109,23 @@ export default function WorkingNowSection({ onOpen }: { onOpen?: (sessionId: str
         ))}
       </div>
     </section>
+  );
+}
+
+/** Working now inside Home's What I'm doing: the chats still working or
+ *  waiting their turn, the same rows as the side menu. */
+export function WorkingNowHome({ chats, onOpen }: { chats: WorkingChat[]; onOpen?: (sessionId: string) => void }) {
+  const shown = stillWorking(chats);
+  if (shown.length === 0) return null;
+  return (
+    <div className="mt-4 first:mt-0">
+      <h3 className="mb-2 text-sm font-medium text-fg-muted">Working on now</h3>
+      <div className="rounded-2xl border border-line bg-surface-elevated p-1.5">
+        {shown.map((c) => (
+          <Row key={c.session_id} chat={c} onOpen={onOpen} />
+        ))}
+      </div>
+    </div>
   );
 }
 

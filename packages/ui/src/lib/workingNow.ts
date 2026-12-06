@@ -12,7 +12,7 @@ import { useSyncExternalStore } from "react";
 import { CHATS_READ_EVENT, getWorkingNow, WORKING_CHANGED_EVENT, type WorkingChat } from "@/lib/api";
 import { finishedBetween, type Finished } from "@/lib/workingNowLines";
 
-export { finishedBetween, workingLine, type Finished } from "@/lib/workingNowLines";
+export { finishedBetween, stillWorking, workingLine, type Finished } from "@/lib/workingNowLines";
 
 // How often to read again while something is working, and otherwise.
 export const WORKING_POLL_MS = 6_000;
