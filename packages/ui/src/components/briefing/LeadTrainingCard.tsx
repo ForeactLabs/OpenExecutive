@@ -106,6 +106,12 @@ export default function LeadTrainingCard({
 
   const allowLabel = card?.allow?.label ?? null;
   const yes = card?.yes ?? YES;
+  // The card's choices spelled out: what yes does, and what no means.
+  const top = heldCardTop(proposal.view?.top) ?? card?.top ?? null;
+  // Once something was said on the card the step changed: the plain words.
+  const saidOn = Object.keys(card?.said ?? {}).length > 0;
+  const yesLine = (!saidOn && top?.yesLine) || yes;
+  const noLine = (!saidOn && top?.noLine) || "Skip";
   const fields = card?.fields ?? [];
   // What it would send or set, shown in full: the card's own fields, or a
   // connected app's email.
@@ -145,7 +151,7 @@ export default function LeadTrainingCard({
       onResolved={nextTime.resolved}
     >
       <HeldCardTop
-        top={heldCardTop(proposal.view?.top) ?? card?.top ?? null}
+        top={top}
         title={headline}
         at={proposal.created_at}
         tag={training ? "In training" : undefined}
@@ -190,16 +196,6 @@ export default function LeadTrainingCard({
               ),
             )}
           </div>
-          {fields.length > 0 && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setEditing(true)}
-              className="mt-1 text-sm text-accent hover:underline disabled:opacity-50"
-            >
-              Change the wording
-            </button>
-          )}
         </div>
       )}
 
@@ -261,7 +257,6 @@ export default function LeadTrainingCard({
         </div>
       ) : (
         <>
-          {nextTime.box}
           <StepTalk
             decisionId={decisionId}
             disabled={busy || card === null}
@@ -270,12 +265,23 @@ export default function LeadTrainingCard({
             canSay={Boolean(proposal.view?.tell_me) && Boolean(card?.mayChange) && fields.length > 0}
             options={[
               {
-                label: yes,
+                label: yesLine,
                 // In training asks once: Approve is the OK for this kind of step.
                 ...(allowLabel ? { detail: `From now on it does this on its own: ${allowLabel}. You can undo this in As me.` } : {}),
                 run: () => nextTime.withRule(() => approveLeadCard(decisionId, edits())),
               },
+              // A rule that would let this go on its own: one choice each.
+              ...nextTime.choices.map(({ i, line }) => ({
+                label: `${yesLine}, and don't ask me next time`,
+                detail: `${line} goes on its own. You can remove it in Your rules.`,
+                run: () => nextTime.withRule(() => approveLeadCard(decisionId, edits()), () => true, i),
+              })),
+              // The words, changed by hand before it goes.
+              ...(fields.length > 0 && !isText
+                ? [{ label: "Change the words first", run: async () => setEditing(true), opens: true }]
+                : []),
             ]}
+            noLabel={noLine}
             onSaid={() => {
               const noted = isText ? textChanges.before() : null;
               void reload().then((after) => noted?.(after));

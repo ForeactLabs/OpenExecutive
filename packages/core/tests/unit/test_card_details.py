@@ -385,6 +385,30 @@ def test_rows_written_as_text_outside_a_sheet_show_as_written(monkeypatch) -> No
     assert card_details._grid("[" * 400000) is None
 
 
+def test_a_cards_choices_say_what_happens() -> None:
+    assert card_details.choice_lines("Email Leo Park", "Send") == ("Email Leo Park", "Don't email Leo Park")
+    assert card_details.choice_lines("Post to the Marketing room on Slack", "Send") == (
+        "Post to the Marketing room on Slack", "Don't post to the Marketing room on Slack",
+    )
+    # A long title says the step, not its subject.
+    long = "Follow up Dec 14, 9:00 AM: Pay the phone bill of $120.50 by Dec 15 or the plan lapses"
+    assert card_details.choice_lines(long, "Do it") == ("Follow up Dec 14, 9:00 AM", "Don't follow up Dec 14, 9:00 AM")
+    # Nothing to say it with: the verb and Skip.
+    assert card_details.choice_lines("", "Send") == ("Send", "Skip")
+    assert card_details.choice_lines("x" * 80, "Do it") == ("Do it", "Skip")
+    # An acronym keeps its case; a yes-like label can't be turned into a no.
+    assert card_details.choice_lines("RSVP yes to the offsite", "Do it")[1] == "Don't RSVP yes to the offsite"
+    assert card_details.choice_lines("OK the invoice", "Do it") == ("Do it", "Skip")
+    assert card_details.choice_lines("Yes, renew", "Do it") == ("Do it", "Skip")
+    # A quoted message is cut, however short.
+    assert card_details.choice_lines("Text Leo: \u201cok, see you at 5\u201d", "Send") == ("Text Leo", "Don't text Leo")
+    # A served card carries its choices too, from its headline.
+    shown = card_details.served({"tool": "send_email", "input": {"to": "leo@acme.com"}, "headline": "Email Leo Park"})
+    assert (shown["yes_line"], shown["no_line"]) == ("Email Leo Park", "Don't email Leo Park")
+    shown = card_details.served({"tool": "send_email", "input": {"to": "leo@acme.com"}})
+    assert shown["no_line"] in ("Skip",) or shown["no_line"].startswith("Don't ")
+
+
 def test_a_held_cards_top_says_who_it_waits_on_who_started_it_and_why_it_waits(monkeypatch) -> None:
     from types import SimpleNamespace
 
@@ -398,6 +422,7 @@ def test_a_held_cards_top_says_who_it_waits_on_who_started_it_and_why_it_waits(m
         "waiting_on": "Alex", "started": "I started this",
         "waits": "It waits because it's about money. It's on Alex's list.", "title": "",
         "because": "it's about money", "stack": "", "says": "", "quick": "", "yes": "Do it",
+        "yes_line": "Do it", "no_line": "Skip",
     }
     # The yes button's words go with it, so a row says what the open card says.
     assert card_details.top({**lead, "headline": "Text Dana Ruiz"}, approver_id=12, viewer_id=12)["yes"] == "Send"

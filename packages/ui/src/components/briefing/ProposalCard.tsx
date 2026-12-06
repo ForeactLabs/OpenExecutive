@@ -263,6 +263,10 @@ export default function ProposalCard({
   const answers = buttons.filter((b) => b.place === "answer");
   const showActions = Boolean(onApprove || onDismiss || onApproveWithEdits);
   const talks = Boolean(view && (view.options.length > 0 || view.tell_me || view.turns.length > 0));
+  // The card's no shows as the last of its choices (CardTalk), not apart.
+  const noInChoices = Boolean(
+    talks && sideDismiss?.onSelect && onApprove !== undefined && view?.options.some((o) => o.action === "approve"),
+  );
 
   const review = view?.review ?? null;
   const chips = view?.chips ?? [];
@@ -509,9 +513,10 @@ export default function ProposalCard({
               )}
             />
           )}
-          {sideDismiss && (
+          {sideDismiss && !noInChoices && (
             // Dismiss is its own button, apart on the right, in the same
-            // place on every card.
+            // place on every card, unless it is the last of the card's
+            // choices (CardTalk).
             <Button variant="ghost" className="ml-auto" onClick={sideDismiss.onSelect} disabled={busy}>
               {sideDismiss.label}
             </Button>

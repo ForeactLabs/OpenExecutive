@@ -101,6 +101,16 @@ export default function HeldActionCard({
   // Its Do it sends what was said, so the step shows with it.
   const shownDetails = held && held.saidDetails.length > 0 ? held.saidDetails : held?.details ?? [];
   const seen = { ...Object.fromEntries((held?.fields ?? []).map((f) => [f.field, f.value])), ...said };
+  // The card's choices spelled out: what yes does, and what no means.
+  const top = heldCardTop(proposal.view?.top) ?? held?.top ?? null;
+  // Once something was said on the card the step changed: the plain
+  // words, not a sentence naming the step as it was held.
+  const changed = Object.keys(said).length > 0;
+  const yesLine = (!changed && top?.yesLine) || (held?.yes ?? YES);
+  const noLine = (!changed && top?.noLine) || "Skip";
+  // What its yes sends: what was said on the card goes as the edit.
+  const approve = () =>
+    Object.keys(said).length > 0 ? approveLeadCard(decisionId, { input: said }) : approveDecision(decisionId);
 
   return (
     <SwipeToSkip
@@ -114,7 +124,7 @@ export default function HeldActionCard({
       onResolved={nextTime.resolved}
     >
       <HeldCardTop
-        top={heldCardTop(proposal.view?.top) ?? held?.top ?? null}
+        top={top}
         title={proposal.headline}
         at={proposal.created_at}
         fallbackWaits={held?.reason ? `It waits because ${held.reason}.` : "It waits for an OK."}
@@ -155,33 +165,28 @@ export default function HeldActionCard({
               </div>
             ))}
           </dl>
-          {held.fields.length > 0 && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setEditing(true)}
-              className="mt-1 text-sm text-accent hover:underline disabled:opacity-50"
-            >
-              Change the wording
-            </button>
-          )}
         </div>
       )}
-      {nextTime.box}
       <StepTalk
         decisionId={decisionId}
         disabled={busy || held == null}
         seen={seen}
         turns={proposal.view?.turns ?? []}
         canSay={Boolean(proposal.view?.tell_me) && Boolean(held?.mayChange) && (held?.fields.length ?? 0) > 0}
-        options={[{
-          label: held?.yes ?? YES,
-          // What was said on the card goes as the edit.
-          run: () =>
-            nextTime.withRule(() =>
-              Object.keys(said).length > 0 ? approveLeadCard(decisionId, { input: said }) : approveDecision(decisionId),
-            ),
-        }]}
+        options={[
+          { label: yesLine, run: () => nextTime.withRule(approve) },
+          // A rule that would let this go on its own: one choice each.
+          ...nextTime.choices.map(({ i, line }) => ({
+            label: `${yesLine}, and don't ask me next time`,
+            detail: `${line} goes on its own. You can remove it in Your rules.`,
+            run: () => nextTime.withRule(approve, () => true, i),
+          })),
+          // The words, changed by hand before it goes.
+          ...(held && held.fields.length > 0 && !isText
+            ? [{ label: "Change the words first", run: async () => setEditing(true), opens: true }]
+            : []),
+        ]}
+        noLabel={noLine}
         onSaid={() => {
           const noted = isText ? textChanges.before() : null;
           void reload().then((after) => noted?.(after));

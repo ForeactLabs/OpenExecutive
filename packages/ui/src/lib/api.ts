@@ -8052,6 +8052,11 @@ export interface HeldCardTop {
   quick: boolean;
   // The yes button's words ("Send"), the same on a row as on the open card.
   yes: string;
+  // The card's choices spelled out: what yes does ("Email Leo Park") and
+  // what no means ("Don't email Leo Park"); the verb and "Skip" when the
+  // step has no short line.
+  yesLine: string;
+  noLine: string;
 }
 
 export function heldCardTop(raw: unknown): HeldCardTop | null {
@@ -8066,6 +8071,8 @@ export function heldCardTop(raw: unknown): HeldCardTop | null {
     says: String(t.says ?? ""),
     quick: t.quick === "yes",
     yes: yesWord(t.yes),
+    yesLine: String(t.yes_line ?? "") || yesWord(t.yes),
+    noLine: String(t.no_line ?? "") || "Skip",
   };
 }
 

@@ -930,7 +930,7 @@ def _handover_card(person_id: int, need: str, task: str, site: str, handover_id:
         severity="high",
         headline=f"Waiting on you: {need}",
         body=(
-            f"In your browser{where}. Do it there, then press Done here or on the bar at the top of the page."
+            f"In your browser{where}. Do it there, then tap carry on here, or press Done on the bar at the top of the page."
             + (f" Then I'll carry on: {task}." if task else "")
         ),
         suggested_action=(
@@ -1230,6 +1230,8 @@ async def _hand_over(person_id: int, given: dict[str, Any], window: str | None) 
     return json.dumps({"stopped": True, "note": HANDED_STOP})
 
 
+# The in-chat ask keeps its own Done and Stop buttons, so it says Done;
+# only the card's yes reads "I've signed in, carry on".
 ASK_DETAIL = "Do it in your browser, then press Done here or on the bar at the top of the page."
 
 
