@@ -942,9 +942,11 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
                           "Pass words that name only what they asked you to forget.")
     from openexecutive.audit.context import get_active_turn_id
 
-    lines = topics.forget_words(person_id, words, turn_id=str(get_active_turn_id() or ""))
+    # One cap over everything that would go: the notes and facts count too.
+    lines = topics.forget_words(person_id, words, turn_id=str(get_active_turn_id() or ""),
+                                others=len(notes) + len(private))
     if lines is None:
-        return _bad(tool, "too many topic-page lines hold those words, so nothing went. "
+        return _bad(tool, "too many kept pieces hold those words, so nothing went. "
                           "Pass words that name only what they asked you to forget.")
     for note in notes:
         history.forget_note(person_id, note.id)

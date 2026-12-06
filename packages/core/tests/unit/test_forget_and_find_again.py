@@ -211,6 +211,15 @@ def test_pages_made_before_forgetting_get_its_table(roster: SimpleNamespace) -> 
     assert "Keypad backup code: 4417" not in _lines(me)
 
 
+def test_a_big_page_named_for_it_is_too_broad_to_forget(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    topics.save_update(me, title="Brightwater launch", kind="project",
+                       known=[{"text": f"Launch step {n}", "at": BEFORE} for n in range(topics.FORGET_MAX + 1)])
+    out = _forget(me, about="Brightwater")
+    assert out.get("status") != "ok" and "nothing went" in json.dumps(out)
+    assert len(_lines(me)) >= topics.FORGET_MAX
+
+
 def test_a_page_named_for_it_goes_and_isnt_made_again(roster: SimpleNamespace) -> None:
     me = roster.principal
     topics.save_update(me, title="Brightwater acquisition", kind="project",

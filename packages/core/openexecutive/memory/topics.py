@@ -306,13 +306,14 @@ def _holds_hashed(text: str, kept: list[str]) -> bool:
     return bool(kept) and all(found(entry) for entry in kept)
 
 
-def forget_words(person_id: int, words: list[str], *, turn_id: str = "", now: datetime | None = None,
+def forget_words(person_id: int, words: list[str], *, turn_id: str = "", others: int = 0, now: datetime | None = None,
                  db_path: Path | None = None) -> list[str] | None:
     """Take off ``person_id``'s pages every line holding all of ``words``,
     and where a page stands when that does, and keep the words so a
     look-back over an earlier chat doesn't write them back. Returns what
-    went, or None when more than ``FORGET_MAX`` lines match (too broad:
-    nothing goes)."""
+    went, or None when more than ``FORGET_MAX`` lines match, counting
+    every line of a page named for them and ``others`` (the caller's own
+    matches) (too broad: nothing goes)."""
     words = [w for w in words if w][:8]
     if not names_enough(words):
         return []
@@ -329,9 +330,12 @@ def forget_words(person_id: int, words: list[str], *, turn_id: str = "", now: da
         pages = [r for r in conn.execute(f"SELECT id, title, stands FROM {PAGES} WHERE person_id = ?",  # noqa: S608
                                          (person_id,))
                  if int(r["id"]) not in named_ids and holds_words(str(r["stands"]), words)]
-        if len(lines) + len(pages) + len(named) > FORGET_MAX:
+        named_lines = [r for r in conn.execute(
+            f"SELECT text FROM {LINES} WHERE person_id = ? AND page_id IN ({','.join('?' * len(named_ids))})",  # noqa: S608
+            (person_id, *named_ids))] if named_ids else []
+        if len(lines) + len(pages) + len(named) + len(named_lines) + others > FORGET_MAX:
             return None
-        gone: list[str] = []
+        gone: list[str] = [str(r["text"]) for r in named_lines]
         for page in named:
             conn.execute(f"DELETE FROM {LINES} WHERE page_id = ?", (int(page["id"]),))  # noqa: S608
             conn.execute(f"DELETE FROM {PAGES} WHERE id = ?", (int(page["id"]),))  # noqa: S608
