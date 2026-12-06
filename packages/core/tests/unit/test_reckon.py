@@ -67,6 +67,11 @@ def test_next_weekday_later_this_week_names_no_one_day() -> None:
     assert reckon.resolve_when("next Friday", SUNDAY) is None
     assert reckon.resolve_when("next Monday", SUNDAY) is None
     assert reckon.resolve_when("this Friday", SUNDAY) == date(2026, 12, 11)
+    # A weekday counted from, or one of two times, names no one day.
+    saturday = datetime(2026, 12, 5, 12, tzinfo=UTC)
+    for said in ("two weeks from this Friday", "a week from next Friday", "3 days before next Monday"):
+        assert reckon.resolve_when(said, saturday) is None, said
+    assert reckon.resolve_when("next friday and tomorrow", SUNDAY) is None
 
 
 def test_a_small_or_negative_figure_is_shown_as_it_is() -> None:

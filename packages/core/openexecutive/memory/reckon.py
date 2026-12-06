@@ -138,16 +138,21 @@ def _shift(day: date, count: int, unit: str) -> date:
     return day + timedelta(days=count * _UNITS[unit])
 
 
-def _resolve(text: str, today: date) -> list[tuple[str, date]]:
-    """Each time named in ``text`` (casefolded), with its date."""
+def _resolve(text: str, today: date) -> tuple[list[tuple[str, date]], bool]:
+    """Each time named in ``text`` (casefolded), with its date, and whether
+    any time named there was left out as one this can't work out (a range,
+    a day counted from, a "next Friday" that may mean either week)."""
     found: list[tuple[str, date]] = []
+    skipped = False
     taken: list[tuple[int, int]] = [(m.start(), m.end()) for m in _PART_SPAN.finditer(text)]
     for m in _SPAN.finditer(text):
         taken.append((m.start(), m.end()))
         if not m.group(1) and _NUMBERISH.search(text[: m.start()]):
-            continue  # "a hundred and one days from now": a count this can't read
+            skipped = True  # "a hundred and one days from now": a count this can't read
+            continue
         if (not m.group(1) and _RANGE_BEFORE.search(text[: m.start()])) or _RANGE_AFTER.search(text[m.end():]):
-            continue  # "two to three weeks from now", "in a week or two": no one day
+            skipped = True  # "two to three weeks from now", "in a week or two": no one day
+            continue
         if m.group(1):
             count, unit, tail = m.group(2), m.group(3), ""
         else:
@@ -156,6 +161,9 @@ def _resolve(text: str, today: date) -> list[tuple[str, date]]:
         n = _count(count) * (-1 if tail == "ago" else 1)
         found.append((m.group(0), _shift(start, n, unit)))
     for m in _NEXT_DAY.finditer(text):
+        if _COUNTED_FROM.search(text[: m.start()]):
+            skipped = True  # "two weeks from this Friday": counted from it, not it
+            continue
         target = _WEEKDAYS.index(m.group(2))
         ahead = (target - today.weekday()) % 7
         if m.group(1) == "next" and ahead == 0:
@@ -164,30 +172,33 @@ def _resolve(text: str, today: date) -> list[tuple[str, date]]:
             # Later this same week: "next Friday" said on a Thursday may mean
             # tomorrow or the week after, so it names no one day. Said on a
             # Sunday, where many count the week from, it is the same.
+            skipped = True
             continue
         found.append((m.group(0), today + timedelta(days=ahead)))
     for m in _DAY.finditer(text):
         if any(a <= m.start() < b for a, b in taken):
             continue  # the "today" of "three weeks from today"
         if _COUNTED_FROM.search(text[: m.start()]):
-            continue  # "seventeen days from today": counted from it, a count this can't read
+            skipped = True  # "seventeen days from today": counted from it, a count this can't read
+            continue
         if _DAY_OR.search(text[m.end():]) or _OR_DAY.search(text[: m.start()]):
-            continue  # "tomorrow or the day after": no one day
+            skipped = True  # "tomorrow or the day after": no one day
+            continue
         offset = {"today": 0, "tonight": 0, "tomorrow": 1, "day after tomorrow": 2, "yesterday": -1}[m.group(1)]
         found.append((m.group(0), today + timedelta(days=offset)))
-    return found
+    return found, skipped
 
 
 def resolve_when(phrase: str, said_at: datetime) -> date | None:
     """The date ``phrase`` names, counted from the day it was said, or None
-    when it names no time this can work out."""
-    found = _resolve(" ".join(phrase.casefold().split()), local_day(said_at))
-    return found[0][1] if len(found) == 1 else None
+    when it names no time this can work out, or more than one."""
+    found, skipped = _resolve(" ".join(phrase.casefold().split()), local_day(said_at))
+    return found[0][1] if len(found) == 1 and not skipped else None
 
 
 def dates_in(text: str, said_at: datetime) -> list[date]:
     """Every date a time named in ``text`` works out to."""
-    return [d for _, d in _resolve(" ".join(text.casefold().split()), local_day(said_at))]
+    return [d for _, d in _resolve(" ".join(text.casefold().split()), local_day(said_at))[0]]
 
 
 def date_numbers(day: date) -> set[str]:
