@@ -2870,10 +2870,12 @@ memory:
         turns and Memory page, and on every email written as them
         (`render_facts_for_draft(reader=)`, matching or not; never one a background pass wrote, facts.BACKGROUND_SOURCES). A teammate retire guards ownership in
         the UPDATE (`retire_fact(teammate_id=)`: role teammate, their id, not
-        approved). `approve_fact` / `decline_fact` remain only for decisions
-        copied in from mail or a chat app (`_copy_old_decisions`), which wait
-        for the principal because a sender's words may be in them; approval stamps
-        `approved_at` (`principal_owned`: principal-only to retire).
+        approved). Nothing waits for an OK: a decision copied in from mail or a
+        chat app (`_copy_old_decisions`), where a sender's words may be, is set
+        aside (`declined`) and never rendered, and `_set_aside_waiting` does the
+        same to any row still `proposed` from before (no approve route). An
+        `approved_at` stamped earlier still makes a fact `principal_owned`
+        (principal-only to retire).
         update_company_profile stays principal-only; a teammate retires
         only their own facts, from the Memory page or with forget_fact
         (another's fact gets the principal-only refusal). forget_fact with
@@ -3071,12 +3073,11 @@ memory:
         / refused_unauthenticated / auto_reply_ignored / no_live_token); the applied change writes the
         tools' usual private rows with source_channel "email".
     SURFACE — Memory page What you taught it (`GET /memories/facts`
-    with `retirable_ids` / `can_review`; `POST /memories/facts/{id}/retire`
-    — principal any, a teammate their own; `/approve`, `/decline` —
-    principal only, for decisions copied in from mail). Other viewers get the
+    with `retirable_ids`; `POST /memories/facts/{id}/retire`
+    — principal any, a teammate their own). Other viewers get the
     active rows, with the retire reason, session_id, turn_id and
     recorded_by_person_id blanked, and the quote blanked except on their own
-    facts. Proposals show first with Approve / Decline. A subject that
+    facts. A subject that
     folds to an empty key ("???") is refused, so such subjects never
     supersede one another. `/memories?tab=corrections` opens it; the chat
     chips for the three tools link there / to /company-profile.

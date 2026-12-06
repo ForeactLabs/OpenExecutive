@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import Icon from "@/components/Icon";
+import FoldCard from "@/components/ui/FoldCard";
 import { listMemoryChanges, undoMemoryChange, type MemoryChange } from "@/lib/api";
 import { changeCounts, changeDetail, changeHref, changeKey } from "@/lib/memoryChanges";
 
@@ -146,7 +147,6 @@ export function MemoryUpdatedChip({
 }
 
 function chipCaption(c: MemoryChange): string {
-  if (c.status === "proposed") return "Waiting for your OK";
   if (c.kind === "worked_out") return c.source ? `Worked out from ${c.source}` : "Worked out from what it read";
   if (c.kind === "lesson") return "Learned from this chat";
   if (c.kind === "skill") return c.source || "Saved how I did this";
@@ -155,10 +155,12 @@ function chipCaption(c: MemoryChange): string {
 
 const PREVIEW = 3;
 
-/** Top of Memory → What it knows: what was kept since the last visit. */
+/** Memory → What it does: what was kept since the last visit, folded to
+ *  one line (the newest and how many) until it's opened. */
 export function NewSinceCard({ since }: { since: string | null }) {
   const [changes, setChanges] = useState<MemoryChange[] | null>(null);
   const [all, setAll] = useState(false);
+  const [open, setOpen] = useState(false);
   const { state, undo } = useUndo();
 
   useEffect(() => {
@@ -179,13 +181,20 @@ export function NewSinceCard({ since }: { since: string | null }) {
   if (!changes || changes.length === 0) return null;
   const shown = all ? changes : changes.slice(0, PREVIEW);
   return (
-    <section className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-5 sm:p-6 min-w-0">
-      <h2 className="text-base sm:text-lg font-semibold text-fg">New since your last visit · {changes.length}</h2>
-      <ul className="mt-2">
+    <FoldCard
+      icon="sparkles"
+      tone="emerald"
+      title="New since your last visit"
+      summary={`Newest: ${changes[0].title}`}
+      flag={{ text: `${changes.length} new`, tone: "emerald" }}
+      open={open}
+      onToggle={() => setOpen((o) => !o)}
+    >
+      <ul className="mt-1">
         {shown.map((c) => {
           const rowState = state[changeKey(c)] ?? "idle";
           return (
-            <li key={changeKey(c)} className="py-2.5 flex items-start justify-between gap-3 min-w-0">
+            <li key={changeKey(c)} className="py-2.5 flex items-start justify-between gap-3 min-w-0 border-t border-line first:border-t-0">
               <div className="min-w-0">
                 <div
                   className={`text-[15px] font-semibold break-words ${rowState === "undone" ? "text-fg-muted line-through" : "text-fg"}`}
@@ -215,6 +224,6 @@ export function NewSinceCard({ since }: { since: string | null }) {
           {!all && <Icon name="chevron-right" size="w-4 h-4" />}
         </button>
       )}
-    </section>
+    </FoldCard>
   );
 }

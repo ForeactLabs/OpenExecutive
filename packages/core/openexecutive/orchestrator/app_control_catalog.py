@@ -862,28 +862,6 @@ async def _share_decision(request: Any, item_id: str, shared: bool) -> str:
     return "Shared the decision with the team"
 
 
-async def _find_suggested_facts(request: Any) -> list[Item]:
-    from openexecutive.api.routes import episodic
-
-    page = await _call(episodic.get_facts, request, include_inactive=True, limit=200)
-    return [
-        Item(id=str(f.id), title=f"{f.subject}: {f.statement}"[:160], detail="waiting for your OK")
-        for f in page.facts if f.status == "proposed"
-    ]
-
-
-async def _review_fact(request: Any, fact_id: str, approve: bool) -> str:
-    from openexecutive.api.routes import episodic
-
-    if not fact_id.isdigit():
-        raise Refused("That isn't a fact id.")
-    if approve:
-        fact = await _call(episodic.approve_standing_fact, int(fact_id), request)
-        return f"Approved the fact {_q(fact.subject)}"
-    fact = await _call(episodic.decline_standing_fact, int(fact_id), request, None)
-    return f"Declined the fact {_q(fact.subject)}"
-
-
 # --------------------------------------------------------------------------- #
 # Departments
 # --------------------------------------------------------------------------- #
@@ -1253,7 +1231,6 @@ _KINDS = (
     Kind("workflow", "workflow", _find_workflows),
     Kind("workflow_run", "workflow run", _find_runs),
     Kind("memory", "memory (decision, initiative or advice)", _find_memories, principal_only=True),
-    Kind("suggested_fact", "suggested fact", _find_suggested_facts, principal_only=True),
     Kind("decision", "decision you made (private to you, or one you shared)", _find_decisions),
     Kind("department", "department", _find_departments),
     Kind("new_department", "new department", _nothing, no_item=True),
@@ -1357,8 +1334,6 @@ _ACTIONS = (
            _fixed(_share_decision, True), topic="share", card="Share with the team: {title}"),
     Action("unshare_decision", "decision", "Make a decision the speaker shared private to them again",
            _fixed(_share_decision, False)),
-    Action("approve_fact", "suggested_fact", "Approve a fact a teammate suggested", _fixed(_review_fact, True)),
-    Action("decline_fact", "suggested_fact", "Decline a fact a teammate suggested", _fixed(_review_fact, False)),
     # Departments
     Action("add_department", "new_department", "Add a department (use id \"new\")", _add_department,
            value="its name"),

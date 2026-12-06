@@ -1979,8 +1979,6 @@ export interface StandingFactsPage {
   can_retire: boolean;
   /** The facts this caller may retire (a teammate: their own). */
   retirable_ids: number[];
-  /** The principal: approves teammates' proposals and sets who needs approval. */
-  can_review: boolean;
   /** Your own private decisions: you can share them with the team. */
   shareable_ids?: number[];
   /** Shared decisions you recorded: you can make them private again. */
@@ -2041,19 +2039,6 @@ export async function editOwnDecision(id: number, summary: string): Promise<void
 export async function removeOwnDecision(id: number): Promise<void> {
   const res = await fetch(`${API_BASE}/memories/decisions/${id}`, { method: "DELETE" });
   if (!res.ok) throw new Error("Failed to remove the decision");
-}
-
-export async function reviewStandingFact(
-  id: number,
-  decision: "approve" | "decline",
-): Promise<StandingFact> {
-  const res = await fetch(`${API_BASE}/memories/facts/${id}/${decision}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({}),
-  });
-  if (!res.ok) throw new Error(`Failed to ${decision} standing fact`);
-  return res.json();
 }
 
 export async function listInitiatives(): Promise<Initiative[]> {
