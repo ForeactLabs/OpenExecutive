@@ -64,9 +64,9 @@ test("labels show plain: no trailing ellipsis, one line", () => {
   assert.equal(plainLabel("Working on it"), "Thinking it through");
 });
 
-test("a label the server cut short keeps its ellipsis", () => {
+test("a label the server cut short loses its ellipsis: the line's dots follow it", () => {
   const cut = "Updating the record in Salesforce for Acme Corporation Holdi…";
-  assert.equal(plainLabel(cut), cut);
+  assert.equal(plainLabel(cut), cut.slice(0, -1));
   assert.equal(plainLabel("Using a connected tool…"), "Using a connected tool");
 });
 
