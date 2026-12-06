@@ -22,7 +22,8 @@ from openexecutive.orchestrator.schedule_tools import set_session
 from .test_links import NOW, _note, _web, db, roster  # noqa: F401 - fixtures
 
 BEFORE = (NOW - timedelta(minutes=5)).isoformat()
-AFTER = (NOW + timedelta(minutes=5)).isoformat()
+# A turn after the forget, however long the run takes before it.
+AFTER = (NOW + timedelta(days=1)).isoformat()
 
 
 @pytest.fixture(autouse=True)
