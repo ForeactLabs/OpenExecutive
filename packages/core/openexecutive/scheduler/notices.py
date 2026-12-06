@@ -28,6 +28,7 @@ not-ok delivery.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -56,6 +57,8 @@ DEVICES = "devices"
 
 # How long an opening line may be; a written one is cut to this.
 LINE_MAX = 200
+# How long a send waits on the devices before it goes on without them.
+DEVICES_TIMEOUT_S = 10.0
 
 
 @dataclass(frozen=True)
@@ -250,10 +253,29 @@ async def to_devices(person: Any, notice: Notice, line: str | None = None) -> in
     if _devices is None or person is None:
         return 0
     try:
-        return int(await _devices(person, notice, line if line is not None else await line_for(person, notice)))
+        said = line if line is not None else await line_for(person, notice)
+        return int(await asyncio.wait_for(_devices(person, notice, said), timeout=DEVICES_TIMEOUT_S))
     except Exception:
         logger.warning("notices: devices failed for a %s", notice.kind, exc_info=True)
         return 0
+
+
+_soon: set[asyncio.Task[int]] = set()
+
+
+def to_devices_soon(person: Any, notice: Notice) -> None:
+    """``to_devices`` apart from the caller, for one that has already sent
+    the message and must finish now (a scheduled run marks itself done, so a
+    restart while the devices are slow never sends it twice). Never raises."""
+    if _devices is None or person is None:
+        return
+    try:
+        task = asyncio.get_running_loop().create_task(to_devices(person, notice), name="notice-devices")
+    except RuntimeError:
+        logger.warning("notices: no loop to tell the devices of a %s", notice.kind)
+        return
+    _soon.add(task)
+    task.add_done_callback(_soon.discard)
 
 
 def reached(person: Any, notice: Notice) -> bool:
@@ -319,6 +341,7 @@ __all__ = [
     "reached",
     "tell",
     "to_devices",
+    "to_devices_soon",
     "unplug",
     "words",
 ]

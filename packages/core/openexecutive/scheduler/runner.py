@@ -1995,7 +1995,7 @@ async def _run_teammate_followup(
                     # (``on_posted_in_chat``).
                     from openexecutive.scheduler import notices
 
-                    await notices.to_devices(
+                    notices.to_devices_soon(
                         creator, notices.Notice(notices.FOLLOW_UP, "Your follow-up", text, detail=text),
                     )
     except Exception as exc:

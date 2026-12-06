@@ -160,3 +160,28 @@ def test_every_feature_words_what_it_sends_through_the_one_sender() -> None:
         if calls & _SENDERS and "notices" not in path.read_text(encoding="utf-8"):
             strays.append(rel)
     assert strays == []
+
+
+def test_slow_devices_dont_hold_the_send(sent: list[Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    async def slow(person: Any, note: notices.Notice, line: str) -> int:
+        await asyncio.sleep(60)
+        return 1
+
+    monkeypatch.setattr(notices, "DEVICES_TIMEOUT_S", 0.05)
+    notices.plug(devices=slow)
+    note = notices.Notice(notices.NEWS, "Due today", line="Two things are due today.")
+    # Gave up on the devices: the chat app copy goes.
+    assert asyncio.run(notices.tell(DANA, note)).channel == "telegram"
+
+
+def test_an_alert_headline_keeps_only_links_into_the_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.alerts import dispatcher
+    from openexecutive.alerts.models import Alert
+
+    alert = Alert.model_construct(
+        id=3, headline="Invoice overdue — pay at [portal](https://evil.example/pay)", body="Due today.",
+        suggested_action=None,
+    )
+    note = dispatcher.alert_notice(alert)
+    assert "evil.example" not in note.line and "evil.example" not in note.title
+    assert "portal" in note.line

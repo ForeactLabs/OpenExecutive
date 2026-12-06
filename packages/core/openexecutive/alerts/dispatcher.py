@@ -210,9 +210,10 @@ def alert_notice(alert: Alert, *, link: str = "", words: str = "") -> Any:
         parts.append(str(alert.suggested_action).strip())
     if link:
         parts.append(f"[{words or 'Open it in the app'}]({link})")
+    headline = keep_app_links(str(alert.headline or ""))
     return notices.Notice(
-        notices.ALERT, str(alert.headline or ""), str(alert.body or ""),
-        detail=keep_app_links("\n\n".join(p for p in parts if p)), line=str(alert.headline or ""), label="Alert",
+        notices.ALERT, headline, keep_app_links(str(alert.body or "")),
+        detail=keep_app_links("\n\n".join(p for p in parts if p)), line=headline, label="Alert",
         ref={"alert_id": alert.id},
     )
 
