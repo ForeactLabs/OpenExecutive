@@ -297,6 +297,7 @@ def _turn_thread(session: Any) -> str:
 _MESSAGE = "message:"
 _OWN_MESSAGE = "message:own:"
 _WORKFLOW = "workflow:"
+_FOLLOWUP = "followup-"
 
 
 # The workflow whose run's own message is being delivered after the run
@@ -331,6 +332,30 @@ def in_run(run_id: str) -> Iterator[None]:
         yield
     finally:
         _run.reset(token)
+
+
+def _running_followup() -> str:
+    """Which follow-up this run is, the same for every run of a repeating
+    one (each run is its own scheduled row): who set it, what it is, and
+    how it reaches them. "" off a follow-up's run. Never raises."""
+    try:
+        import hashlib
+
+        from openexecutive.attunement import outcomes
+        from openexecutive.memory.episodic import get_scheduled_action
+
+        tag = outcomes.current_tag()
+        if tag is None or tag[0] != outcomes.SOURCE_FOLLOWUP or not tag[1].startswith("action:"):
+            return ""
+        action = get_scheduled_action(int(tag[1].removeprefix("action:")))
+        # A one-off is its own conversation: only repeat runs share one.
+        if action is None or not getattr(action, "repeat", None):
+            return ""
+        what = " ".join(str(action.title or action.intent_text or "").split()).lower()
+        key = f"{action.created_by_person_id}|{action.channel}|{action.channel_ref}|{what}|{action.repeat}"
+        return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def _running_workflow() -> str:
@@ -484,6 +509,13 @@ def chat_conversation(session: Any = None, *, own_words: bool = False) -> str:
         # conversation by the workflow: an hourly check's message joins the
         # card its last run left open, instead of a new card each hour.
         return f"{prefix}{_WORKFLOW}{workflow}"
+    followup = _running_followup()
+    if followup:
+        # A follow-up that repeats is a new session each time too: its runs
+        # are one conversation, as a workflow's are, so a later run on the
+        # same matter ("Vrbo check: signed out") joins the card the last run
+        # left instead of a new card each run.
+        return f"{prefix}{_WORKFLOW}{_FOLLOWUP}{followup}"
     session = session if session is not None else _session()
     if session is None:
         return ""

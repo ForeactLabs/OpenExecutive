@@ -1,5 +1,6 @@
 "use client";
 
+import { ownCardKind } from "@/lib/ownCardKind";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
@@ -53,6 +54,7 @@ export default function ProposalCard({
   onAnswer,
   onClosed,
   onRead,
+  lookOnly = false,
   busy = false,
   defaultBodyExpanded = false,
   emphasized = false,
@@ -76,6 +78,9 @@ export default function ProposalCard({
   // A card that opening reads (`view.clears_on_open`) was opened (true) or
   // closed again (false), so Home keeps it in place while it is read.
   onRead?: (p: ProposalItem, open: boolean) => void;
+  // Someone else's card, shown to read only: no buttons or answers, so
+  // nothing here answers it for them.
+  lookOnly?: boolean;
   busy?: boolean;
   // Show the whole body while closed (no clamp) — the first card in the
   // queue, so its full text reads without a click.
@@ -123,7 +128,10 @@ export default function ProposalCard({
   }, [readOpen]);
   // Cards answered on their own card. A roster request is never answered
   // through chat, so what a stranger wrote never seeds a turn.
-  if (view?.panel === "new_sender" && proposal.roster_request) {
+  // Someone else's card (lookOnly) skips these: their own buttons would
+  // answer it for them. It shows as the read-only card below instead.
+  const kind = ownCardKind(view?.panel, Boolean(proposal.roster_request), lookOnly);
+  if (kind === "roster" && proposal.roster_request) {
     return (
       <RosterRequestCard
         request={proposal.roster_request}
@@ -133,10 +141,10 @@ export default function ProposalCard({
       />
     );
   }
-  if (view?.panel === "lead") {
+  if (kind === "lead") {
     return <LeadTrainingCard proposal={proposal} emphasized={emphasized} onResolved={() => onDismiss?.(proposal)} />;
   }
-  if (view?.panel === "held") {
+  if (kind === "held") {
     return <HeldActionCard proposal={proposal} emphasized={emphasized} onResolved={() => onDismiss?.(proposal)} />;
   }
   function startEditing() {
@@ -248,7 +256,7 @@ export default function ProposalCard({
         return [{ label: b.label, onSelect: () => void call(b) }];
     }
   }
-  const buttons = view?.buttons ?? [];
+  const buttons = lookOnly ? [] : (view?.buttons ?? []);
   const primary = buttons.filter((b) => b.place === "primary").flatMap(actionsFor)[0] ?? null;
   const menu = buttons.filter((b) => b.place === "menu").flatMap(actionsFor);
   const sideDismiss = buttons.filter((b) => b.place === "side").flatMap(actionsFor)[0] ?? null;

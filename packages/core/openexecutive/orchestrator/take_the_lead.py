@@ -328,7 +328,11 @@ _CREDENTIALS_RE = re.compile(
 )
 _PEOPLE_RE = re.compile(
     r"\b(hire|hiring|hired|offer letter|fire|fired|firing|terminat\w*|salary|salaries|compensation|"
-    r"promot\w*|layoffs?|laid off|resign\w*|performance review|disciplinary)\b",
+    # Any promote/promotion: a stray match on promoting a product only
+    # costs a card, while a missed promotion at work would go out without
+    # asking, so no wording leaves one out.
+    r"promot\w*|"
+    r"layoffs?|laid off|resign\w*|performance review|disciplinary)\b",
     re.IGNORECASE,
 )
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
@@ -1767,7 +1771,7 @@ def allowance(tool: str, tool_input: dict[str, Any], *, mcp: bool = False) -> tu
 
 # What a card lets you change before approving, per tool: (field, label, long).
 _EDITABLE: dict[str, tuple[tuple[str, str, bool], ...]] = {
-    **{t: (("text", "Message", True),) for t in _DIRECT_MESSAGE_TOOLS},
+    **{t: (("text", "Message", True),) for t in (*_DIRECT_MESSAGE_TOOLS, *sorted(_BROADCAST_TOOLS))},
     "create_calendar_event": (
         ("title", "Title", False), ("start", "Starts", False), ("end", "Ends", False),
         ("description", "Description", True),
@@ -2157,8 +2161,8 @@ _TOOL_LABELS: dict[str, str] = {
     "create_instant_meeting": "Start a call",
     "message_person": "Message someone",
     "run_workflow": "Start a workflow",
-    "send_company_broadcast": "Message the whole company",
-    "send_department_message": "Message a department",
+    "send_company_broadcast": "Post to everyone",
+    "send_department_message": "Post to a department room",
     "send_discord_dm": "Send a Discord message",
     "send_slack_dm": "Send a Slack message",
     "send_telegram_message": "Send a Telegram message",
@@ -2330,6 +2334,85 @@ def _page_words(url: Any, *, path: bool = True) -> str:
     return f"{site}{page}"
 
 
+# How much of a group chat's names its card title shows.
+GROUP_TITLE_CHARS = 32
+
+
+def group_names(who: str) -> str:
+    """A group chat's names, cut at a whole name to fit a title: "Dana,
+    Leo, Sam…". Never a count: the app's own title for the group is the
+    only thing known, and its commas don't say how many people are in it."""
+    names = " ".join(who.split())
+    if len(names) <= GROUP_TITLE_CHARS:
+        return names
+    cut = names[:GROUP_TITLE_CHARS]
+    at = cut.rfind(",") if cut.rfind(",") > 0 else cut.rfind(" ")
+    return (cut[:at] if at > 0 else cut).rstrip(" ,") + "…"
+
+# A connected app's look-up, by the app it looks in: "Look through your
+# Gmail". Matched against the tool's name, first match wins.
+_LOOK_APPS: dict[str, tuple[tuple[re.Pattern[str], str], ...]] = {
+    server: tuple((re.compile(p, re.IGNORECASE), words) for p, words in pairs)
+    for server, pairs in {
+        "google_workspace": (
+            (r"gmail", "your Gmail"),
+            (r"calendar|event", "your calendar"),
+            (r"sheet", "your Google Sheets"),
+            (r"slide|presentation", "your Google Slides"),
+            (r"doc", "your Google Docs"),
+            (r"drive|file|folder", "your Google Drive"),
+            (r"contact|people", "your contacts"),
+            (r"task", "your tasks"),
+            (r"chat|space", "Google Chat"),
+        ),
+        "microsoft_365": (
+            # Teams before mail: a Teams read names "chat-messages" too.
+            (r"chat|team|channel", "Microsoft Teams"),
+            (r"mail|message", "your Outlook mail"),
+            (r"calendar|event", "your Outlook calendar"),
+            (r"file|drive|folder|onedrive", "your OneDrive"),
+            (r"contact|people", "your Outlook contacts"),
+        ),
+    }.items()
+}
+# Other names a server goes by.
+_LOOK_SERVERS = {"google": "google_workspace", "ms365": "microsoft_365"}
+
+
+def _look_label(tool: str) -> str:
+    """A connected app's look-up in plain words ("Look through your
+    Gmail", "Look something up in Notion"); "" for a step that may change
+    something (``mcp_tool_acts``)."""
+    try:
+        if mcp_tool_acts(tool):
+            return ""
+    except Exception:
+        return ""
+    app = re.split(r"__|\.", tool or "")[0] if ("__" in (tool or "") or "." in (tool or "")) else ""
+    # Only that app's own tools read by kind; another app's "files" or
+    # "docs" are never someone's Google Drive.
+    kinds = _LOOK_APPS.get(_LOOK_SERVERS.get(app.lower(), app.lower()), ())
+    where = next((w for rx, w in kinds if rx.search(tool[len(app):])), "")
+    if where:
+        return f"Look through {where}"
+    name = app.replace("_", " ").replace("-", " ").strip().title()
+    return f"Look something up in {name}" if name else "Look something up"
+
+
+def post_title(tool: str, tool_input: dict[str, Any]) -> str:
+    """A post to a team room as a person says it: "Post to the Marketing
+    room on Google Chat", "Post to everyone on Slack". Never raises."""
+    app = _CHANNEL_NAMES.get(str(tool_input.get("integration") or "").strip().lower(), "")
+    on = f" on {app}" if app else ""
+    if tool == "send_company_broadcast":
+        return f"Post to everyone{on}"
+    from openexecutive.orchestrator.card_details import department_name
+
+    slug = str(tool_input.get("department_slug") or "").strip()
+    name = department_name(slug) if slug else ""
+    return f"Post to the {name} room{on}" if name else f"Post to a department room{on}"
+
+
 def summarize(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, quote: bool = True) -> str:
     """One plain line saying what the action does; ``quote`` adds the start
     of what it says and, for a share, who it's shared with (the approval
@@ -2342,6 +2425,7 @@ def summarize(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, quote
             or _draft_label(tool, tool_input, recipient=quote)
             or _connected_label(tool, tool_input, recipient=quote)
             or _plain_step(tool)
+            or _look_label(tool)
             or bare.replace("_", " ").replace("-", " ").strip().capitalize()
         )
     # Its title only where the step is quoted (the approver's own card): the
@@ -2374,14 +2458,24 @@ def summarize(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, quote
             pass
     elif tool == "send_text":
         # Who it reaches, by name when the conversation is the person's own.
+        # A group chat says so, with its names cut short ("Text the group
+        # Dana, Leo, Sam…"): its card lists them all.
         try:
-            from openexecutive.orchestrator.text_tools import recipient_words
+            from openexecutive.orchestrator.text_tools import own_conversation, recipient_words
 
             who = recipient_words(tool_input)
-            if who:
+            conversation_id = str(tool_input.get("conversation_id") or "").strip()
+            conv = own_conversation(conversation_id) if conversation_id else None
+            if who and conv is not None and getattr(conv, "is_group", False):
+                label = f"Text the group {group_names(who)}"
+            elif who:
                 label = f"Text {who}"
         except Exception:
             pass
+    elif tool in _BROADCAST_TOOLS:
+        # Which room, and in which app: "Post to the Marketing room on
+        # Google Chat". What it says follows on the approver's card.
+        label = post_title(tool, tool_input)
     elif tool == "create_calendar_event" and tool_input.get("title"):
         label = f"Book {tool_input.get('title')}"
     elif tool == "run_python_job" and isinstance(tool_input.get("sites"), list) and tool_input["sites"]:
@@ -2424,10 +2518,10 @@ def summarize(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, quote
         # shared lists. Its own line for it, on the approver's card, comes
         # after the page and in quotes: the page is the fact, the line is
         # only what the step says of itself.
+        # The page; its own line for it shows under the title as "What
+        # for" (``card_details``), and the whole address as a link.
         page = _page_words(tool_input.get("url"), path=quote)
         label = f"Open {page or 'a page in your browser'}"
-        if quote and _own_line(tool_input):
-            label = f"{label}: “{_own_line(tool_input)}”"
     elif tool == "read_web_page":
         # Reading a page on the server (web_page_tool) says which, like an
         # open in the browser: the address is where the turn's words would go.
@@ -2452,12 +2546,11 @@ def summarize(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, quote
         if element:
             label = f"{label} ({element})"
         label = f"{label} on {host}" if host else f"{label} in your browser"
-        # The step's own line for what it is doing there ("Setting the
-        # dates") follows in quotes on the approver's card: what it acts on
-        # is the fact and comes first.
-        # Only beside what the page says it acts on: with no element named,
-        # its own line would be all the card says of the step.
-        if quote and element and _own_line(tool_input):
+        # The step's own line for what it is doing there ("Picking the 7:30
+        # time") shows under the title as "What for" (``card_details``).
+        # With nothing on the page named (a click at a spot), it is all the
+        # card can say of the step, so the approver's title quotes it too.
+        if quote and not element and _own_line(tool_input):
             label = f"{label}: “{_own_line(tool_input)}”"
     snippet = ""
     for key in ("text", "message", "body", "description", "subject"):
@@ -3076,6 +3169,47 @@ def missing_args(tool: str, tool_input: dict[str, Any]) -> list[str]:
     return [a for a in _NEEDS.get(tool, ()) if empty(tool_input.get(a))]
 
 
+def nowhere_to_go(tool: str, tool_input: dict[str, Any]) -> str:
+    """Why a post to a team room has nowhere to land, as the words that send
+    it back to be done another way: no such department, or no room in that
+    app. "" when it has a room (or isn't a post), or it can't be told. A
+    card for a post that could never be sent helps no one; the Executive
+    reaches who runs the department instead."""
+    if tool != "send_department_message":
+        return ""
+    try:
+        from openexecutive.departments.store import get_department, list_departments
+
+        slug = str(tool_input.get("department_slug") or "").strip()
+        integration = str(tool_input.get("integration") or "").strip().lower()
+        dept = get_department(slug)
+        if dept is None:
+            have = ", ".join(sorted(d.config.slug for d in list_departments())) or "none"
+            return (
+                f"send_department_message was not done: there is no {slug!r} department here "
+                f"(departments: {have}). Post to one of those, or message the person it is for "
+                "with message_person."
+            )
+        room = {
+            "slack": dept.config.slack_channel_id, "discord": dept.config.discord_channel_id,
+            "telegram": dept.config.telegram_chat_id, "google_chat": dept.config.google_chat_space,
+        }.get(integration)
+        if room:
+            return ""
+        app = _CHANNEL_NAMES.get(integration, integration or "that app")
+        head = dept.config.head_person_id
+        to = (
+            f"Message who runs it instead with message_person (person_id {head})"
+            if head else "Message the people it is for with message_person instead"
+        )
+        return (
+            f"send_department_message was not done: the {dept.config.title or slug} department has no "
+            f"{app} room. {to}, saying the same thing."
+        )
+    except Exception:
+        return ""
+
+
 _CHANNEL_NAMES = {"slack": "Slack", "discord": "Discord", "telegram": "Telegram", "google_chat": "Google Chat"}
 _DM_CHANNEL = {"send_slack_dm": "slack", "send_discord_dm": "discord", "send_telegram_message": "telegram"}
 
@@ -3656,6 +3790,11 @@ async def _gated(name: str, inner: _Handler, tool_input: dict[str, Any], *, sour
             f"{name} was not done: it needs {', '.join(missing)}. Call it again with "
             f"{'them' if len(missing) > 1 else 'it'} filled in."
         )})
+    nowhere = nowhere_to_go(name, tool_input) if hit is not None and not mcp else ""
+    if nowhere:
+        # Nor is a post with no room to land in: it goes back to be sent
+        # another way, to who runs the department.
+        return json.dumps({"error": nowhere})
     if hit is not None:
         try:
             decision_id = hold(name, tool_input, hit, source=source, mcp=mcp)
@@ -4033,7 +4172,7 @@ def asked_wait(name: str, tool_input: dict[str, Any], *, mcp: bool) -> Hit | Non
     way (a script's calls) asks it through ``_asked``."""
     if mcp and (not str(name or "").strip() or not mcp_tool_acts(name)):
         return None
-    if not mcp and (name not in ACTING_TOOLS or missing_args(name, tool_input)):
+    if not mcp and (name not in ACTING_TOOLS or missing_args(name, tool_input) or nowhere_to_go(name, tool_input)):
         # A call missing who or what goes to its tool's own check, which
         # sends it back to be fixed.
         return None
@@ -4058,6 +4197,9 @@ async def _asked(name: str, inner: _Handler, tool_input: dict[str, Any], *, mcp:
             f"{name} was not done: it needs {', '.join(missing)}. Call it again with "
             f"{'them' if len(missing) > 1 else 'it'} filled in."
         )})
+    nowhere = "" if mcp else nowhere_to_go(name, tool_input)
+    if nowhere:
+        return json.dumps({"error": nowhere})
     try:
         decision_id = hold(name, tool_input, hit, source="chat", mcp=mcp)
     except Exception:

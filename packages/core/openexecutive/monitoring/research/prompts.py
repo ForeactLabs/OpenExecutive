@@ -120,7 +120,9 @@ def shared_research_addendum() -> str:
         "medium. 'urgent' only when action is needed within 24h.\n"
         "  - suggested_audience — soft hint the Executive may override:\n"
         "      'principal' — ONLY for material, principal-only matters\n"
-        "      'department:<slug>' — preferred for most tactical items\n"
+        "      'department:<slug>' — preferred for most tactical items; "
+        "only a department the company context lists, never one it "
+        "doesn't have (no fitting department: 'principal')\n"
         "      'watchlist' — when worth ONGOING monitoring (rare)\n"
         "      'workflow:<name>' — when warranting deeper analysis\n"
         "      'noone' — log only (Executive will likely ignore)\n"
@@ -169,8 +171,9 @@ _RESEARCH_FOCUS: dict[str, str] = {
         "  - Category-leader content moves, viral threads in the space.\n"
         "  - Search-trend shifts in the company's top keywords.\n"
         "  - Ad-platform anomalies (CPM/CPC spikes that affect budget).\n"
-        "Suggested audiences typically: 'department:marketing' for "
-        "executable items, 'principal' for narrative-shaping moves."
+        "Suggested audiences typically: the marketing department, if the "
+        "company has one, for executable items, 'principal' for "
+        "narrative-shaping moves."
     ),
     "coo": (
         "\n\n## YOUR RESEARCH SCOPE (Chief Operating Officer)\n"
@@ -183,8 +186,8 @@ _RESEARCH_FOCUS: dict[str, str] = {
         "  - Supply chain / shipping disruptions for physical goods.\n"
         "  - Cloud-cost anomalies, paging-volume signals.\n"
         "Suggested audiences typically: 'principal' for active customer "
-        "impact, 'department:engineering' or 'department:operations' for "
-        "team-actionable."
+        "impact, the engineering or operations department, if the company "
+        "has one, for team-actionable."
     ),
     "chro": (
         "\n\n## YOUR RESEARCH SCOPE (Chief HR Officer)\n"
@@ -193,8 +196,9 @@ _RESEARCH_FOCUS: dict[str, str] = {
         "  - Salary-benchmark drift for the company's role bands.\n"
         "  - Visa / immigration changes for the hiring geos.\n"
         "  - Employer-review (Glassdoor) shifts on tracked employers.\n"
-        "Suggested audiences typically: 'department:people' for hiring "
-        "ops, 'principal' for comp / culture shifts."
+        "Suggested audiences typically: the people department, if the "
+        "company has one, for hiring ops, 'principal' for comp / culture "
+        "shifts."
     ),
     "cpo": (
         "\n\n## YOUR RESEARCH SCOPE (Chief Product Officer)\n"
@@ -203,9 +207,9 @@ _RESEARCH_FOCUS: dict[str, str] = {
         "  - App-store rating + review-volume moves.\n"
         "  - Framework / SDK breaking changes the product depends on.\n"
         "  - Security advisories (CVEs) on packages in the SBOM.\n"
-        "Suggested audiences typically: 'department:product' or "
-        "'department:engineering' for actionable, 'workflow:competitive_teardown' "
-        "for a major competitor ship."
+        "Suggested audiences typically: the product or engineering "
+        "department, if the company has one, for actionable, "
+        "'workflow:competitive_teardown' for a major competitor ship."
     ),
     "gc": (
         "\n\n## YOUR RESEARCH SCOPE (General Counsel)\n"
@@ -215,7 +219,8 @@ _RESEARCH_FOCUS: dict[str, str] = {
         "  - Data-breach disclosures at peer companies.\n"
         "  - Major contract / DPA template updates.\n"
         "Suggested audiences typically: 'principal' for material legal "
-        "exposure, 'department:legal' for routine, NEVER broadcast "
+        "exposure, the legal department, if the company has one, for "
+        "routine, NEVER broadcast "
         "(see persona privacy invariant)."
     ),
 }
