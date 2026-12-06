@@ -317,6 +317,8 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   const turnIdRef = useRef<string | null>(null);
   // Where the running turn answers, and whether the person left it (lib/turnAway).
   const turnPlaceRef = useRef<TurnPlace>({ turnChat: undefined, away: false });
+  // The chat the parent shows now (`initialSessionId`), for the stream's closure.
+  const shownChatRef = useRef<string | undefined>(initialSessionId);
   // Find-in-chat (opened from a search). `findPos` indexes `findHits`; null
   // means "the newest", so a chat opens on the match its snippet showed.
   const [find, setFind] = useState<string | null>(initialFind?.trim() || null);
@@ -521,6 +523,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     // Moving to another chat mid-answer: the reply left behind is new, until
     // they come back to that chat before it finishes (lib/turnAway). Before
     // the early return: the old turn's stream re-adopts its own chat.
+    shownChatRef.current = initialSessionId;
     if (turnIdRef.current) {
       const say = onChatShown(turnPlaceRef.current, initialSessionId);
       if (say) {
@@ -784,6 +787,12 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   function adoptSessionId(id: string) {
     // Only this page's own turn's stream adopts: that is where it answers.
     turnPlaceRef.current.turnChat = id;
+    // Learned the turn's chat after saying away, and it's the one shown: back.
+    const turnId = turnIdRef.current;
+    if (turnId && onChatShown(turnPlaceRef.current, shownChatRef.current) === "back") {
+      turnPlaceRef.current.away = false;
+      leaveRunningChat(turnId, false);
+    }
     if (adoptedSessionIdRef.current === id) return;
     adoptedSessionIdRef.current = id;
     setSessionId(id);
@@ -927,7 +936,8 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     setCommitteePhase(null);
     const { clientTurnId, signal } = beginTurn();
     turnIdRef.current = clientTurnId;
-    turnPlaceRef.current = { turnChat: sessionId, away: false };
+    // The ref the stream uses: `sessionId` lags for a queued follow-up.
+    turnPlaceRef.current = { turnChat: adoptedSessionIdRef.current, away: false };
     myTurnKeysRef.current.add(clientTurnId);
     setQueued([]);
     onTurnStart?.();
