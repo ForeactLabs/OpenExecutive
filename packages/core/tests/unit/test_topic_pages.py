@@ -1426,6 +1426,22 @@ def test_a_rule_for_everyone_with_nothing_to_drop_leaves_the_owner_no_page(
     assert len(topics.list_pages(topics.COMPANY)) == 1
 
 
+@pytest.mark.parametrize("said,taken_off", [
+    ("Between us, I don't think the $30 lunch budget works any more.", False),
+    ("I don't think the $30 lunch budget works any more.", False),
+    ("Company rule for everyone: the $30 lunch budget is gone.", True),
+])
+def test_a_company_line_comes_off_only_when_said_for_everyone(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace, said: str, taken_off: bool) -> None:
+    owner = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team", is_principal=True)
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                       known=[{"text": "Team lunch budget: $30 a head", "at": "2026-12-01T10:00:00+00:00"}])
+    _run_pass(monkeypatch, owner, [_turn(said, "Noted.")], {"pages": [
+        {"title": "Our company", "kind": "company", "no_longer": ["Team lunch budget: $30 a head"]}]})
+    left = [x["text"] for p in topics.list_pages(topics.COMPANY) for x in p["known"]]
+    assert left == ([] if taken_off else ["Team lunch budget: $30 a head"])
+
+
 def test_a_rule_for_everyone_doesnt_take_the_rest_of_the_message_with_it(
         monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
     owner = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team", is_principal=True)
