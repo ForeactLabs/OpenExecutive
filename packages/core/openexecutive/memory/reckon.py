@@ -134,6 +134,22 @@ def date_numbers(day: date) -> set[str]:
     return {str(day.day), f"{day.day:02d}", str(day.month), f"{day.month:02d}", str(day.year)}
 
 
+def without_date(text: str, day: date) -> str:
+    """``text`` with each way of writing ``day`` taken out ("27 December
+    2026", "Dec 27, 2026", "2026-12-27", "12/27"), so a check of its other
+    figures doesn't count the date's numbers as theirs."""
+    months = rf"(?:{calendar.month_name[day.month]}|{calendar.month_abbr[day.month]}\.?)"
+    d, m, y = rf"0?{day.day}(?:st|nd|rd|th)?", rf"0?{day.month}", rf"(?:,?\s*{day.year})?"
+    forms = [
+        rf"{day.year}-{day.month:02d}-{day.day:02d}",
+        rf"{d}\s+(?:of\s+)?{months}{y}",
+        rf"{months}\s+{d}{y}",
+        rf"{d}/{m}(?:/{day.year})?",
+        rf"{m}/{d}(?:/{day.year})?",
+    ]
+    return re.sub(rf"(?<![\w/-])(?:{'|'.join(forms)})(?![\w/-])", " ", text, flags=re.IGNORECASE)
+
+
 def shown(day: date) -> str:
     """A date as a line keeps it: "Sunday 27 December 2026"."""
     return f"{calendar.day_name[day.weekday()]} {day.day} {calendar.month_name[day.month]} {day.year}"

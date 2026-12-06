@@ -91,6 +91,23 @@ def test_a_date_worked_out_from_their_words_is_kept_marked(
     assert "three weeks from today, said 06 Dec 2026" in kept.statement
 
 
+
+def test_a_worked_out_date_lets_its_numbers_through_only_as_that_date(
+    principal: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    said = "tomorrow works, the budget is whatever the doc says"
+    principal.turn_delegation.speaker_text = said
+    monkeypatch.setattr(fact_tools, "datetime", SimpleNamespace(now=lambda tz=None: SUNDAY))
+    sneaked = _call(fact_tools.handle_remember_fact, subject="Offsite", source_quote=said,
+                    statement="Offsite budget: $12k, on Monday 7 December 2026.",
+                    worked_out=[{"when": "tomorrow"}])
+    assert "12" in sneaked["error"]
+    for written in ("Monday 7 December 2026", "Dec 7, 2026", "2026-12-07", "12/7"):
+        out = _call(fact_tools.handle_remember_fact, subject=f"Offsite {written}", source_quote=said,
+                    statement=f"The offsite is on {written}.", worked_out=[{"when": "tomorrow"}])
+        assert out["status"] == "ok", (written, out)
+
+
 def test_a_sum_over_their_numbers_is_kept(principal: SimpleNamespace) -> None:  # noqa: F811
     said = "Team lunch is $25 a head for 8 people"
     principal.turn_delegation.speaker_text = said

@@ -55,7 +55,7 @@ import re
 import unicodedata
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -543,11 +543,16 @@ def _bare(word: str) -> str:
 
 
 def _claim_error(label: str, text: str, session: Any, *,
-                 worked: tuple[list[float], list[str]] = ([], [])) -> str | None:
+                 worked: tuple[list[float], list[str], list[date]] = ([], [], [])) -> str | None:
     """None when every figure, name and date word in ``text`` (a field
     ``remember_fact`` stores and renders) is the principal's own, or one
-    ``worked`` (``_worked_out``) worked out from theirs."""
-    allowed, results = worked
+    ``worked`` (``_worked_out``) worked out from theirs: a sum's result
+    anywhere, a worked-out date only where it is written as that date."""
+    from openexecutive.memory import reckon
+
+    allowed, results, days = worked
+    for day in days:
+        text = reckon.without_date(text, day)
     for n in _numbers_in(text):
         if not _number_in_own_words(n, session) and not any(_same(n, a) for a in allowed):
             if results:
@@ -691,19 +696,20 @@ def private_owner(session: Any) -> int | None:
 _WORKED_MAX = 4
 
 
-def _worked_out(raw: Any, session: Any) -> tuple[list[float], list[str], str] | str:
+def _worked_out(raw: Any, session: Any) -> tuple[list[float], list[str], list[date], str] | str:
     """The working ``remember_fact`` was given, done in code
-    (``memory.reckon``): the figures it allows, a line per result for the
-    model, and the note kept with the statement. A string is what's wrong.
+    (``memory.reckon``): the sums' results it allows, a line per result for
+    the model, the dates worked out, and the note kept with the statement. A string is what's wrong.
     Each time named must be in the speaker's own words, and each number a
     sum uses must be one they wrote."""
     from openexecutive.memory import reckon
 
     if raw is None:
-        return [], [], ""
+        return [], [], [], ""
     if not isinstance(raw, list) or len(raw) > _WORKED_MAX:
         return f"worked_out must be a list of at most {_WORKED_MAX} items"
     allowed: list[float] = []
+    days: list[date] = []
     results: list[str] = []
     notes: list[str] = []
     now = datetime.now(UTC)
@@ -717,7 +723,7 @@ def _worked_out(raw: Any, session: Any) -> tuple[list[float], list[str], str] | 
             if day is None:
                 return (f"worked_out when '{when[:60]}' names no time that can be worked out "
                         "('in 10 days', 'three weeks from today', 'next Friday'). Ask them for the date.")
-            allowed += [float(x) for x in reckon.date_numbers(day)]
+            days.append(day)
             results.append(f"{when} = {reckon.shown(day)}")
             notes.append(f"{reckon.shown(day)} is {when}, said {reckon.local_day(now):%d %b %Y}")
         elif expr:
@@ -733,7 +739,7 @@ def _worked_out(raw: Any, session: Any) -> tuple[list[float], list[str], str] | 
             notes.append(f"{value:g} is {expr}")
         else:
             return "each worked_out item takes when (their words naming a time) or sum (a sum of their numbers)"
-    return allowed, results, ("(worked out: " + "; ".join(notes) + ")") if notes else ""
+    return allowed, results, days, ("(worked out: " + "; ".join(notes) + ")") if notes else ""
 
 
 def _remember_fact(tool_input: dict[str, Any]) -> str | _Hold:
@@ -764,7 +770,7 @@ def _remember_fact(tool_input: dict[str, Any]) -> str | _Hold:
     worked = _worked_out(tool_input.get("worked_out"), session)
     if isinstance(worked, str):
         return _bad(tool, worked, subject=subject[:120])
-    allowed, results, note = worked
+    allowed, results, days, note = worked
     # The quote shows the principal said something; what is stored must be
     # theirs too. A real quote ("that's the number from the lease doc") paired
     # with a document's figure, name or date would render into every prompt as
@@ -776,7 +782,7 @@ def _remember_fact(tool_input: dict[str, Any]) -> str | _Hold:
         # unmarked, and "(per Smith lease)" is ordinary wording for them.
         claim_error = (
             (_marker_error(label, text) if teammate is not None else None)
-            or _claim_error(label, text, session, worked=(allowed, results))
+            or _claim_error(label, text, session, worked=(allowed, results, days))
         )
         if claim_error:
             return _bad(tool, claim_error, subject=subject[:120])
