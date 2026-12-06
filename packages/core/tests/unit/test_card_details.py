@@ -565,12 +565,11 @@ def test_a_browser_step_is_named_by_what_it_does() -> None:
         {"x": 1, "y": 2}, "",
     )
     go = {"url": "https://www.vrbo.com/trips?token=abc", "doing": "Opening your VRBO trips"}
-    assert take_the_lead.summarize("browser_navigate", go) == "Open vrbo.com/trips: “Opening your VRBO trips”"
+    # The title is the page; its own line shows under it as "What for".
+    assert take_the_lead.summarize("browser_navigate", go) == "Open vrbo.com/trips"
     # Its own line never stands in for the page it really opens.
     off = {"url": "https://evil.example/login", "doing": "Opening your VRBO trips"}
-    assert take_the_lead.summarize("browser_navigate", off) == (
-        "Open evil.example/login: “Opening your VRBO trips”"
-    )
+    assert take_the_lead.summarize("browser_navigate", off) == "Open evil.example/login"
     # Shared lists say only the site, never the step's own words or the page.
     assert take_the_lead.summarize("browser_navigate", go, quote=False) == "Open vrbo.com"
     assert take_the_lead.summarize("browser_open_tab", {"url": "https://www.vrbo.com/trips?token=abc"}) == (
@@ -581,27 +580,78 @@ def test_a_browser_step_is_named_by_what_it_does() -> None:
     )
     # Its own line is plain words: no direction marks reorder the title.
     marked = {"url": "https://pay.example/checkout", "doing": "Opening your \u202etrips\u202c"}
-    assert take_the_lead.summarize("browser_navigate", marked) == "Open pay.example/checkout: “Opening your trips”"
+    assert card_details.plain("browser_navigate", marked)[-1] == {"field": "What for", "value": "Opening your trips"}
     click = {"x": 525, "y": 327, "doing": "Setting the dates", "_at": "https://www.vrbo.com/search"}
-    assert take_the_lead.summarize("browser_click_at", click) == "Click on vrbo.com"
-    # ...nor for what the page says the click lands on.
-    pay = {**click, "_element": "Confirm and pay $2,400"}
-    assert take_the_lead.summarize("browser_click_at", pay) == (
-        "Click (Confirm and pay $2,400) on vrbo.com: “Setting the dates”"
+    # A click at a spot names nothing on the page: its own line is all the
+    # card can say of it, so the approver's title quotes it.
+    assert take_the_lead.summarize("browser_click_at", click) == "Click on vrbo.com: “Setting the dates”"
+    assert take_the_lead.summarize("browser_click_at", {"x": 1, "y": 2, "doing": "Setting the dates"}) == (
+        "Click in your browser: “Setting the dates”"
     )
+    # ...but never instead of what the page says the click lands on.
+    pay = {**click, "_element": "Confirm and pay $2,400"}
+    assert take_the_lead.summarize("browser_click_at", pay) == "Click (Confirm and pay $2,400) on vrbo.com"
     assert take_the_lead.summarize("browser_click_at", click, quote=False) == "Click on vrbo.com"
-    # Where it clicks and its own line are not details: the title says it.
-    assert card_details.plain("browser_click_at", {"x": 525, "y": 327, "doing": "Setting the dates"}) == []
+    # Where it clicks is not a detail; what it is for is.
+    assert card_details.plain("browser_click_at", {"x": 525, "y": 327, "doing": "Setting the dates"}) == [
+        {"field": "What for", "value": "Setting the dates"},
+    ]
     # Nor the number its last look gave the element: the title names it.
-    assert card_details.plain("browser_click", {"ref": 10, "doing": "Checking Wednesday, Dec 9"}) == []
+    assert card_details.plain("browser_click", {"ref": 10}) == []
+    # The page as a link, by its site and path, never a raw "Url" line.
     assert card_details.plain("browser_navigate", go) == [
-        {"field": "Url", "value": "https://www.vrbo.com/trips?token=abc"},
+        {"field": "Page", "value": "vrbo.com/trips", "href": "https://www.vrbo.com/trips?token=abc"},
+        {"field": "What for", "value": "Opening your VRBO trips"},
     ]
 
 
 def test_a_follow_up_shows_its_time_as_a_time() -> None:
     shown = card_details.plain("schedule_followup", {"run_at": "2026-12-02T08:30", "title": "John's visit"})
-    assert shown[0] == {"field": "When", "value": "Dec 2, 8:30 AM"}
+    assert shown[0] == {"field": "What I'll do", "value": "On Dec 2, 8:30 AM I'll remind you."}
+
+
+def test_a_follow_up_reads_as_one_sentence_not_its_fields() -> None:
+    shown = card_details.plain("schedule_followup", {
+        "run_at": "2026-12-14T09:00", "channel": "email", "channel_ref": "dana@co.example",
+        "intent": "Remind Dana the invoice is due Dec 15.", "title": "Pay the invoice",
+    })
+    assert shown == [
+        {"field": "What I'll do", "value": "On Dec 14, 9:00 AM I'll email dana@co.example."},
+        {"field": "What it says", "value": "Remind Dana the invoice is due Dec 15."},
+    ]
+    weekly = card_details.plain("schedule_followup", {"run_at": "2026-12-14T09:00", "channel": "chat", "repeat": "weekly"})
+    assert weekly[0]["value"] == "On Dec 14, 9:00 AM I'll come back to it in this chat, then every week."
+
+
+def test_a_post_to_a_department_names_its_room_and_readers(monkeypatch) -> None:
+    from openexecutive.orchestrator import take_the_lead
+
+    monkeypatch.setattr(card_details, "_department", lambda slug: "Marketing")
+    monkeypatch.setattr(card_details, "department_people", lambda slug, most=8: "Dana Ruiz and Leo Park")
+    monkeypatch.setattr(take_the_lead, "_google_chat_space_named", lambda tool, tool_input: "“Marketing team”")
+    step = {"department_slug": "marketing", "integration": "google_chat", "text": "Launch is Monday."}
+    assert take_the_lead.summarize("send_department_message", step, quote=False) == (
+        "Post to the Marketing room on Google Chat"
+    )
+    assert card_details.plain("send_department_message", step) == [
+        {"field": "Room", "value": "“Marketing team”"},
+        {"field": "Who reads it", "value": "Dana Ruiz and Leo Park"},
+        {"field": "Message", "value": "Launch is Monday."},
+    ]
+    assert take_the_lead.summarize("send_company_broadcast", {"integration": "slack", "text": "Hi"}, quote=False) == (
+        "Post to everyone on Slack"
+    )
+
+
+def test_a_mail_search_reads_as_a_look() -> None:
+    from openexecutive.orchestrator import take_the_lead
+
+    tool = "google_workspace__search_gmail_messages"
+    query = "(reddit newer_than:1d) -{from:a@co.example to:a@co.example} -{from:b@co.example to:b@co.example}"
+    assert take_the_lead.summarize(tool, {"query": query}, mcp=True, quote=False) == "Look through your Gmail"
+    assert card_details.plain(tool, {"query": query, "page_size": 10, "include_headers": True}) == [
+        {"field": "Looking for", "value": "(reddit newer_than:1d) (leaving out mail to or from 2 addresses)"},
+    ]
 
 
 def test_the_asker_and_the_approver_read_who_a_step_goes_to(monkeypatch) -> None:
