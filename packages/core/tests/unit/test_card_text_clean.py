@@ -59,3 +59,16 @@ def test_a_saved_card_is_cleaned(tmp_path, monkeypatch: pytest.MonkeyPatch, rufu
     assert saved.headline == "Alex wants me to read a Google Sheet."
     # The link stays in the text, where the card can open it.
     assert "https://docs.google.com/x/edit" in saved.body
+
+
+def test_a_link_taken_out_of_the_title_stays_on_the_card(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(store, "DB_PATH", tmp_path / "a.db")
+    store.initialize_db()
+    url = "https://docs.google.com/d/abc"
+    alert_id = store.insert_alert(
+        source="test", external_id="x1", severity="low",
+        headline=f"New contract to review {url}", body="Dana shared it this morning",
+    )
+    card = store.get_alert(alert_id)  # type: ignore[arg-type]
+    assert card is not None and card.headline == "New contract to review"
+    assert url in card.body and card.body.startswith("Dana shared it this morning")

@@ -308,6 +308,12 @@ def insert_alert(
     # A title reads as a title, and the text doesn't say it twice.
     shown = card_title(headline, reader_id=routed_to_person_id)
     body = body_after_title(body, headline) if shown == headline else body
+    # A link taken out of the title stays on the card: in the text, unless
+    # the card already carries it.
+    kept = " ".join(str(x or "") for x in (body, suggested_action, artifact_url))
+    moved = [u for u in re.findall(r"https?://[^\s)>]+", str(headline or "")) if u not in kept and u not in shown]
+    if moved:
+        body = (str(body or "").rstrip() + "\n\n" + "\n".join(dict.fromkeys(moved))).strip()
     headline = shown
     # Made on a person's own turn: the card keeps whose ask it was, so it can
     # say why it's there (alerts.origin).
