@@ -201,7 +201,8 @@ def _add_forgotten_table(conn: sqlite3.Connection) -> None:
         "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
         "  person_id INTEGER NOT NULL,"
         "  words TEXT NOT NULL,"
-        "  at TEXT NOT NULL"
+        "  at TEXT NOT NULL,"
+        "  session_id TEXT NOT NULL DEFAULT ''"
         ")"
     )
     conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{FORGOTTEN}_person ON {FORGOTTEN}(person_id)")
@@ -261,11 +262,16 @@ def _hashed(word: str) -> str:
     return hashlib.sha256(f"topic-forgotten:{word}".encode()).hexdigest()
 
 
-def _forgotten(conn: sqlite3.Connection, person_id: int, now: datetime) -> list[tuple[list[str], str]]:
-    """Each forget of the last ``FORGOTTEN_FOR``: its word hashes, and when."""
+Forgotten = list[tuple[list[str], str, str]]
+
+
+def _forgotten(conn: sqlite3.Connection, person_id: int, now: datetime) -> Forgotten:
+    """Each forget of the last ``FORGOTTEN_FOR``: its word hashes, when, and
+    the chat it was asked in."""
     since = (now - FORGOTTEN_FOR).isoformat()
-    return [(json.loads(r["words"]), str(r["at"])) for r in conn.execute(
-        f"SELECT words, at FROM {FORGOTTEN} WHERE person_id = ? AND at >= ?", (person_id, since))]  # noqa: S608
+    return [(json.loads(r["words"]), str(r["at"]), str(r["session_id"] or "")) for r in conn.execute(
+        f"SELECT words, at, session_id FROM {FORGOTTEN} WHERE person_id = ? AND at >= ?",  # noqa: S608
+        (person_id, since))]
 
 
 def forgotten_in(person_id: int, text: str, at: str, *, db_path: Path | None = None) -> bool:
@@ -300,7 +306,7 @@ def _holds_hashed(text: str, kept: list[str]) -> bool:
     return bool(kept) and all(found(entry) for entry in kept)
 
 
-def forget_words(person_id: int, words: list[str], *, now: datetime | None = None,
+def forget_words(person_id: int, words: list[str], *, session_id: str = "", now: datetime | None = None,
                  db_path: Path | None = None) -> list[str] | None:
     """Take off ``person_id``'s pages every line holding all of ``words``,
     and where a page stands when that does, and keep the words so a
@@ -340,8 +346,8 @@ def forget_words(person_id: int, words: list[str], *, now: datetime | None = Non
             gone.append(f"{page['title']}: {page['stands']}")
         conn.execute(f"DELETE FROM {FORGOTTEN} WHERE at < ?",  # noqa: S608
                      (((now or _now()) - FORGOTTEN_FOR).isoformat(),))
-        conn.execute(f"INSERT INTO {FORGOTTEN} (person_id, words, at) VALUES (?, ?, ?)",  # noqa: S608
-                     (person_id, json.dumps([_kept_hash(w) for w in words]), when))
+        conn.execute(f"INSERT INTO {FORGOTTEN} (person_id, words, at, session_id) VALUES (?, ?, ?, ?)",  # noqa: S608
+                     (person_id, json.dumps([_kept_hash(w) for w in words]), when, session_id or ""))
         _drop_emptied(conn, [int(p["id"]) for p in pages] + [int(r["page_id"]) for r in lines])
         conn.commit()
         return gone
@@ -349,10 +355,21 @@ def forget_words(person_id: int, words: list[str], *, now: datetime | None = Non
         conn.close()
 
 
-def _held_back_by_forget(forgotten: list[tuple[list[str], str]], text: str, at: str) -> bool:
+def _held_back_by_forget(forgotten: Forgotten, text: str, at: str, *, session_id: str = "",
+                         turn_times: list[str] | None = None) -> bool:
     """A line from a turn at or before the person asked to forget what it
-    says: never written back."""
-    return any(at[:26] <= when[:26] and _holds_hashed(text, hashes) for hashes, when in forgotten)
+    says: never written back. A turn's time is when it was kept, after its
+    reply, so in the chat the forget was asked in, the turn that asked
+    (the first kept at or after it, of ``turn_times``) counts as before."""
+    def cut(when: str, asked_in: str) -> str:
+        if asked_in and asked_in == session_id:
+            later = [t[:26] for t in turn_times or [] if t[:26] >= when[:26]]
+            if later:
+                return min(later)
+        return when[:26]
+
+    return any(at[:26] <= cut(when, asked_in) and _holds_hashed(text, hashes)
+               for hashes, when, asked_in in forgotten)
 
 
 def save_update(
@@ -369,6 +386,7 @@ def save_update(
     session_id: str = "",
     finished: bool | None = None,
     as_of: str = "",
+    turn_times: list[str] | None = None,
     now: datetime | None = None,
     db_path: Path | None = None,
 ) -> int | None:
@@ -397,7 +415,10 @@ def save_update(
             forgotten = _forgotten(conn, person_id, now or _now())
             said_at = as_of or max((str(line.get("at") or "") for line in (known or []) + (done or [])),
                                    default="") or when
-            if kind != "you" and _held_back_by_forget(forgotten, title, said_at):
+            def forgot(text: str, at: str) -> bool:
+                return _held_back_by_forget(forgotten, text, at, session_id=str(session_id), turn_times=turn_times)
+
+            if kind != "you" and forgot(title, said_at):
                 # A page named for what they asked to forget, from a chat
                 # before they asked: not made, nor added to.
                 return None
@@ -426,7 +447,7 @@ def save_update(
             else:
                 page_id = int(row["id"])
             changed = False
-            if stands is not None and _held_back_by_forget(forgotten, stands, as_of or when):
+            if stands is not None and forgot(stands, as_of or when):
                 # Rewritten from a chat about what they asked to forget, from
                 # before they asked (``as_of``: the newest turn it covered).
                 stands = None
@@ -467,7 +488,7 @@ def save_update(
             for section, lines in (("known", known or []), ("done", done or [])):
                 for line in lines:
                     text = _clean(line.get("text"), LINE_MAX)
-                    if not title_key(text) or _held_back_by_forget(forgotten, text, str(line.get("at") or when)):
+                    if not title_key(text) or forgot(text, str(line.get("at") or when)):
                         continue
                     there = have.get((section, title_key(text)))
                     # A line already there is skipped, unless it came from

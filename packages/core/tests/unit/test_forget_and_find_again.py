@@ -218,3 +218,26 @@ def test_a_page_named_for_it_goes_and_isnt_made_again(roster: SimpleNamespace) -
     # Brought up again after the ask: a page again.
     assert topics.save_update(me, title="Brightwater sale", kind="project", stands="Talks restarted.",
                               as_of=AFTER) is not None
+
+
+def test_the_turn_that_asked_counts_as_before_in_its_own_chat(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    assert _forget(me, about="4417")["status"] == "ok"  # asked in chat "now"
+    # The asking turn is kept after its reply, so after the forget; a later
+    # turn in the same chat comes after that.
+    asked = (datetime.now(UTC) + timedelta(seconds=30)).isoformat()
+    later = (datetime.now(UTC) + timedelta(minutes=10)).isoformat()
+    times = [BEFORE, asked]
+    assert topics.save_update(me, title="Storage room", kind="errand", stands="Backup keypad code is 4417.",
+                              known=[{"text": "Keypad backup code: 4417", "at": asked}],
+                              session_id="now", as_of=asked, turn_times=times) is None or _lines(me) == []
+    assert all(p["stands"] == "" for p in topics.list_pages(me))
+    # Another chat's turn at that same time came after the ask: kept.
+    topics.save_update(me, title="Storage room", kind="errand",
+                       known=[{"text": "New keypad code 4417 set", "at": asked}],
+                       session_id="other", as_of=asked, turn_times=[asked])
+    assert "New keypad code 4417 set" in _lines(me)
+    # And a later turn of the same chat.
+    topics.save_update(me, title="Storage room", kind="errand", stands="Code 4417 works again.",
+                       session_id="now", as_of=later, turn_times=[BEFORE, asked, later])
+    assert topics.list_pages(me)[0]["stands"] == "Code 4417 works again."

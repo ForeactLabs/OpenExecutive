@@ -940,7 +940,10 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
     if len(notes) + len(private) > topics.FORGET_MAX:
         return _bad(tool, f"{len(notes) + len(private)} kept pieces hold those words, so nothing went. "
                           "Pass words that name only what they asked you to forget.")
-    lines = topics.forget_words(person_id, words)
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    lines = topics.forget_words(person_id, words,
+                                session_id=str(getattr(current_session.get(), "session_id", "") or ""))
     if lines is None:
         return _bad(tool, "too many topic-page lines hold those words, so nothing went. "
                           "Pass words that name only what they asked you to forget.")
