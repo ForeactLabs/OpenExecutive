@@ -31,7 +31,6 @@ def _utc(monkeypatch: pytest.MonkeyPatch) -> None:
         ("10 days from now", date(2026, 12, 16)),
         ("a week ago", date(2026, 11, 29)),
         ("in two months", date(2027, 2, 6)),
-        ("next Friday", date(2026, 12, 11)),
         ("next Sunday", date(2026, 12, 13)),
         ("this Sunday", date(2026, 12, 6)),
         ("tomorrow", date(2026, 12, 7)),
@@ -64,6 +63,10 @@ def test_next_weekday_later_this_week_names_no_one_day() -> None:
     assert reckon.resolve_when("this Friday", thursday) == date(2026, 12, 11)
     assert reckon.resolve_when("next Tuesday", thursday) == date(2026, 12, 15)
     assert reckon.resolve_when("next Thursday", thursday) == date(2026, 12, 17)
+    # Said on a Sunday, the start of the week for many: no one day either.
+    assert reckon.resolve_when("next Friday", SUNDAY) is None
+    assert reckon.resolve_when("next Monday", SUNDAY) is None
+    assert reckon.resolve_when("this Friday", SUNDAY) == date(2026, 12, 11)
 
 
 def test_a_small_or_negative_figure_is_shown_as_it_is() -> None:

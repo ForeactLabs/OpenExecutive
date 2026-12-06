@@ -160,9 +160,10 @@ def _resolve(text: str, today: date) -> list[tuple[str, date]]:
         ahead = (target - today.weekday()) % 7
         if m.group(1) == "next" and ahead == 0:
             ahead = 7
-        elif m.group(1) == "next" and today.weekday() + ahead <= 6:
+        elif m.group(1) == "next" and (today.weekday() + ahead <= 6 or today.weekday() == 6):
             # Later this same week: "next Friday" said on a Thursday may mean
-            # tomorrow or the week after, so it names no one day.
+            # tomorrow or the week after, so it names no one day. Said on a
+            # Sunday, where many count the week from, it is the same.
             continue
         found.append((m.group(0), today + timedelta(days=ahead)))
     for m in _DAY.finditer(text):
