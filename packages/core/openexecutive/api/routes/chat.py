@@ -437,8 +437,10 @@ async def _rewrite_matters_or_stop(first: str, second: str, stop_event: asyncio.
         await asyncio.wait({compare, stop_waiter}, return_when=asyncio.FIRST_COMPLETED)
     finally:
         stop_waiter.cancel()
-    if stop_event.is_set():
-        compare.cancel()
+        # Stopped, or the turn itself cancelled: nobody will read it.
+        if not compare.done():
+            compare.cancel()
+    if stop_event.is_set() or compare.cancelled():
         return False
     return compare.result()
 
