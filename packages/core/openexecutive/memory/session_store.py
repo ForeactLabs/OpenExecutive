@@ -928,6 +928,41 @@ def own_messages_since(
     return out
 
 
+# ``sender_surface`` of a message the scheduler posted into a chat (a
+# follow-up or reminder, ``scheduler.runner.post_in_chat``), not a reply to
+# a turn: ``latest_replies`` leaves it out.
+SCHEDULED_POST = "scheduled"
+
+
+def latest_replies(
+    session_id: str, *, limit: int = 3, max_chars: int = 4000, db_path: Path = DB_PATH
+) -> list[dict[str, str]]:
+    """The Executive's newest ``limit`` finished replies in ``session_id``,
+    oldest first, as ``{"at", "text"}`` with ``text`` cut to ``max_chars``.
+    A chat follow-up's run reads them: what that chat already worked out (a
+    table it pulled, a draft it wrote) is said there, not in the follow-up's
+    one line. A reply stopped part-way is left out, and so is what the
+    scheduler posted there (``SCHEDULED_POST``): a repeating follow-up's own
+    earlier messages never push out the replies that did the work."""
+    if not session_id or limit <= 0 or not db_path.exists():
+        return []
+    with _get_conn(db_path) as conn:
+        rows = conn.execute(
+            "SELECT content, created_at FROM chat_messages "
+            "WHERE session_id = ? AND role = 'assistant' AND stopped = 0 "
+            "AND COALESCE(sender_surface, '') != ? ORDER BY id DESC LIMIT ?",
+            (session_id, SCHEDULED_POST, limit),
+        ).fetchall()
+    out: list[dict[str, str]] = []
+    for row in reversed(rows):
+        text = str(row["content"] or "").strip()
+        if len(text) > max_chars:
+            text = text[: max_chars - 1].rstrip() + "…"
+        if text:
+            out.append({"at": str(row["created_at"] or ""), "text": text})
+    return out
+
+
 def own_conversation_since(
     person_id: int,
     since: str,
