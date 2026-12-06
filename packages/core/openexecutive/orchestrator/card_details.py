@@ -151,7 +151,7 @@ NO_CARD_TOOLS: set[str] = {
     "classify_email", "compose_reply", "emit_alert_decision", "emit_alert_reviews", "emit_company_draft",
     "emit_fixture", "emit_query_results", "emit_relevance", "emit_research_findings", "emit_workflow_draft",
     "grade_turns", "keep_skill", "learn_lesson", "learn_reply_style", "learn_writing_style", "note_emails",
-    "propose_clusters", "raise_in_brief", "record_claim_check", "record_first_look", "record_followup_decision",
+    "propose_clusters", "raise_in_brief", "record_claim_check", "record_first_look", "record_rewrite_check", "record_followup_decision",
     "record_notes", "record_open_loops", "record_signature", "record_voice_profile", "record_working_style",
     "report_content_check", "report_email_check", "report_understanding", "rewrite_reply", "update_topics",
 }
