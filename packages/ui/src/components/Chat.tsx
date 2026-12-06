@@ -6,6 +6,7 @@ import Link from "next/link";
 import Message from "./Message";
 import { ChatActionCards } from "@/components/ActionCards";
 import { heldCardIds } from "@/lib/actionChips";
+import { dropAllOks } from "@/lib/okAfterReply";
 import HeldStepsCard, { APPROVE_MESSAGE } from "./HeldStepsCard";
 import { APPROVED_MESSAGE } from "./ChatHeldActionCard";
 import BrowserExtensionCard, { BROWSER_GO_AHEAD } from "./browser/BrowserExtensionCard";
@@ -212,6 +213,9 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   const [streamingActions, setStreamingActions] = useState<ActionTaken[]>([]);
   // The cards this turn's held steps wait on, for the live slot.
   const heldNow = useMemo(() => heldCardIds(streamingActions), [streamingActions]);
+  // A yes pressed on a card while its reply ran goes only from this chat:
+  // closing it drops them, as does switching to another chat (lib/okAfterReply).
+  useEffect(() => dropAllOks, []);
   // An offer to do what they keep asking for on a schedule, under the reply
   // to the repeated ask (workflows/repeat_asks.py). Gone once answered or
   // when they send the next message; it stays on Workflows until answered.
@@ -510,6 +514,8 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   useEffect(() => {
     if (initialSessionId === adoptedSessionIdRef.current) return;
     adoptedSessionIdRef.current = initialSessionId;
+    // A yes kept in the chat left behind never goes from this one.
+    dropAllOks();
     setMessages(initialMessages ?? []);
     setPinned(false);
     pinScrollPendingRef.current = false;
@@ -851,7 +857,9 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
       return;
     }
     const message = (text ?? input).trim();
-    if ((!message && pendingFiles.length === 0) || isLoading) return;
+    // The ref too: two sends in one render (two kept yeses going at once)
+    // both still see isLoading false.
+    if ((!message && pendingFiles.length === 0) || isLoading || isLoadingRef.current) return;
     setChoiceOpen(false);
     setRedoError(null);
     const restored = restoredHandoffRef.current;
@@ -1179,6 +1187,9 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
           setInput(composerText("", queuedRef.current));
           setQueued([]);
         }
+        // No card comes back under a failed reply to send a yes kept during
+        // it: drop them, and the card asks again wherever it shows next.
+        dropAllOks();
         setMessages((prev) => [
           ...prev,
           { role: "assistant", content: `Something went wrong: ${detail}` },
@@ -1971,7 +1982,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
               {heldNow.length > 0 && (streamingContent || liveSlot) && (
                 // The reply has no avatar column on a phone; the progress line's mark is always there.
                 <div className={`-mt-8 mb-8 ${streamingContent ? "sm:pl-11" : "pl-11"}`}>
-                  <ChatActionCards ids={heldNow} lockApprove />
+                  <ChatActionCards ids={heldNow} lockApprove keepYes={!member} />
                 </div>
               )}
 

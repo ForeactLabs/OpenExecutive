@@ -33,3 +33,10 @@ export function workingLine(chat: WorkingChat): string {
       return "Done · not opened yet";
   }
 }
+
+/** The chats Home's What I'm doing lists: the ones still working or waiting
+ *  their turn. One that needs the person is For you's (its card is there),
+ *  and a done one is the menu's to point at. */
+export function stillWorking(chats: WorkingChat[]): WorkingChat[] {
+  return chats.filter((c) => c.state === "working" || c.state === "waiting");
+}
