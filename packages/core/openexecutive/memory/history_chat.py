@@ -31,7 +31,7 @@ the quote is found word for word in what they typed, the summary adds no
 figure, name or date word they didn't, no link or address, each against the
 message it came from. A message shorter than ``MIN_CHARS`` is never kept for
 it, nor a short question (under ``SHORT_CHARS``, ending in "?"). There is no
-daily cap: one pass per quiet chat (``MAX_PER_PASS`` messages at a time).
+per-day count: one pass per quiet chat (``MAX_PER_PASS`` messages at a time).
 
 ``schedule_chat_notes`` keeps a turn's words; ``take_waiting_notes`` reads
 them. Neither raises, and both log codes, never text.

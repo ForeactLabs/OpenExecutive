@@ -1041,7 +1041,7 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
     from openexecutive.people.store import get_person
 
     speaker = get_person(person_id)
-    if speaker is not None and speaker.is_principal:
+    if topics.administers(speaker):
         # The company's own page is theirs to change too (company-wide memory).
         lines += topics.forget_words(topics.COMPANY, words, turn_id=str(get_active_turn_id() or ""),
                                      found_elsewhere=True) or []

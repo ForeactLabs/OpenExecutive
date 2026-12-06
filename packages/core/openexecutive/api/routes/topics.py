@@ -3,8 +3,8 @@ they work on with the Executive.
 
 Each person sees, edits and removes their own pages, and nobody else's (the
 principal included). Everyone also sees the company's own page ("Our
-company", ``topics.COMPANY``); the principal edits it, as company-wide memory
-is administration. The caller is resolved as for the History notes
+company", ``topics.COMPANY``); whoever does administration edits it
+(``topics.administers``), as company-wide memory is on that list. The caller is resolved as for the History notes
 (``api.routes.history._caller``).
 
 Routes:
@@ -93,10 +93,11 @@ def _own_page(page_id: int, person_id: int, *, company: bool = False) -> dict[st
 
 
 def _owner(page_id: int, person: Any) -> int:
-    """Whose page it is to change: the caller's own, or the company's for the
-    principal. Anyone else's is not there for them (404)."""
+    """Whose page it is to change: the caller's own, or the company's for
+    someone who does administration (``topics.administers``). Anyone else's
+    is not there for them (404)."""
     assert person.id is not None
-    row = topics.get_page(page_id, person_id=person.id, company=bool(person.is_principal))
+    row = topics.get_page(page_id, person_id=person.id, company=topics.administers(person))
     if row is None:
         raise _refuse(404, "not_found", _GONE)
     return topics.COMPANY if row["company"] else int(person.id)

@@ -225,6 +225,14 @@ def title_key(title: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", " ", (title or "").casefold()).split())
 
 
+def administers(person: Any) -> bool:
+    """Whether ``person`` (a People row) does administration, which covers
+    company-wide memory and so the company's own page: the owner (the
+    principal) here. An install with more administration roles (Admin)
+    widens this one function, so every reader of it follows."""
+    return person is not None and getattr(person, "is_principal", False) is True
+
+
 def is_company_title(title: str) -> bool:
     return title_key(title) == title_key(COMPANY_TITLE)
 

@@ -316,12 +316,12 @@ def for_company(
     page: dict[str, Any], person: Any, *, mail: bool, outside: bool
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """(what goes on the company's own page, what stays on the person's).
-    The company page takes the principal's own words alone (company-wide
-    memory is administration): known lines they said, and where it stands
+    The company page takes the own words of someone who does administration
+    alone (company-wide memory is on that list, ``topics.administers``): known lines they said, and where it stands
     from a chat that read nothing from outside or from their mailbox. The
     rest of an "Our company" update, and anyone else's, stays on their own
     page of that name."""
-    if not topics.is_company_title(page["title"]) or not getattr(person, "is_principal", False) or mail:
+    if not topics.is_company_title(page["title"]) or not topics.administers(person) or mail:
         return None, page
     theirs = [x for x in page["known"] if x["source"] == SAID and not x["from_outside"]]
     rest = [x for x in page["known"] if x not in theirs]
