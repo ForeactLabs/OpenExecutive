@@ -31,11 +31,19 @@ const COMMITTEE_LABELS: Record<string, string> = {
 // What older servers send for a step they can't name.
 const UNNAMED = new Set(["Working", "Working on it"]);
 
-// A label as the line shows it: one plain line, no trailing ellipsis, and a
-// step nobody named reads as thinking it through.
+// A label this long may be one the server cut short (tool_labels caps a
+// phrase at 40 characters, activity_labels a label at 60, each ending in
+// "…"); its ellipsis stays so a cut word doesn't look whole. Every whole
+// label the server names is shorter.
+export const CUT_LABEL_FROM = 38;
+
+// A label as the line shows it: one plain line, no trailing ellipsis on a
+// whole phrase, and a step nobody named reads as thinking it through.
 export function plainLabel(label: string | null | undefined, fallback: string = THINKING_LABEL): string {
-  const text = (label ?? "").replace(/\s+/g, " ").trim().replace(/(…|\.\.\.)$/, "").trim();
-  return !text || UNNAMED.has(text) ? fallback : text;
+  const line = (label ?? "").replace(/\s+/g, " ").trim();
+  const bare = line.replace(/(…|\.\.\.)$/, "").trim();
+  if (!bare || UNNAMED.has(bare)) return fallback;
+  return bare.length >= CUT_LABEL_FROM ? line : bare;
 }
 
 export interface TurnStatusInput {

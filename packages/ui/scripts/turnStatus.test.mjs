@@ -64,6 +64,12 @@ test("labels show plain: no trailing ellipsis, one line", () => {
   assert.equal(plainLabel("Working on it"), "Thinking it through");
 });
 
+test("a label the server cut short keeps its ellipsis", () => {
+  const cut = "Updating the record in Salesforce for Acme Corporation Holdi…";
+  assert.equal(plainLabel(cut), cut);
+  assert.equal(plainLabel("Using a connected tool…"), "Using a connected tool");
+});
+
 test("flowing text hides the status; stalled text brings it back", () => {
   const flowing = turnStatus({ ...base, hasText: true, msSinceLastEvent: STALL_MS - 1 });
   assert.equal(flowing.show, false);
