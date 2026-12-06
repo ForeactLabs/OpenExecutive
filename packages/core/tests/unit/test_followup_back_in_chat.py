@@ -536,3 +536,69 @@ def test_a_slow_listener_never_holds_the_post(
         assert finished == ["slow"]
 
     asyncio.run(post())
+
+
+# --------------------------------------------------------------------------- #
+# Their phone hears of a follow-up for them, once (scheduler.notices)
+# --------------------------------------------------------------------------- #
+
+
+def _fire_to_self(action_id: int, text: str) -> list[Any]:
+    """Run ``action_id`` with the Executive saying ``text``; what reached
+    ``notices.to_devices_soon``."""
+    from openexecutive.scheduler import notices
+
+    [action] = [a for a in episodic.claim_due_actions(datetime.now(UTC) + timedelta(hours=2)) if a.id == action_id]
+    told: list[Any] = []
+    ok = SimpleNamespace(ok=True, detail="", channel="email")
+    with patch("openexecutive.orchestrator.executive.Executive.chat", new=AsyncMock(return_value=text)), patch(
+        "openexecutive.onboarding.profile_builder.load_or_create_profile",
+        return_value=MagicMock(is_empty=lambda: True),
+    ), patch("openexecutive.knowledge.retriever.retrieve", return_value=""), patch.object(
+        runner, "_setter_decision", new_callable=AsyncMock, return_value=("", None),
+    ), patch.object(runner, "_send_on_plan", new=AsyncMock(return_value=ok)), patch.object(
+        notices, "to_devices_soon", new=lambda person, note: told.append((person.id, note)),
+    ):
+        asyncio.run(runner._execute_action(action, gateway=None))
+    return told
+
+
+def test_a_follow_up_for_them_in_a_chat_app_reaches_their_phone_once(db: Path, roster: SimpleNamespace) -> None:
+    # Set by Emerson to their own Telegram: a follow-up for them.
+    people_store.upsert_person(
+        full_name="Emerson Cole", email="emerson@co.example", telegram_chat_id="555", person_id=roster.emerson.id,
+    )
+    people_registry.invalidate()
+    action_id = _hourly(roster.emerson.id, channel="telegram", ref="555")
+    told = _fire_to_self(action_id, "Pat wrote back about pickup.")
+    assert len(told) == 1
+    person_id, note = told[0]
+    assert person_id == roster.emerson.id and note.detail == "Pat wrote back about pickup."
+
+
+def test_a_follow_up_back_in_the_apps_chat_isnt_sent_to_the_phone_again(db: Path, roster: SimpleNamespace) -> None:
+    # The chat post tells the phone itself (on_posted_in_chat); not twice.
+    create_session("web-chat-7", "t", _iso(-timedelta(hours=1)), caller_person_id=roster.emerson.id, db_path=db)
+    action_id = _hourly(roster.emerson.id, channel="chat", ref="web-chat-7", session_id="web-chat-7")
+    assert _fire_to_self(action_id, "Nothing new from Pat Kim.") == []
+
+
+def test_a_chat_that_is_gone_reaches_their_phone_and_goes_as_written(db: Path, roster: SimpleNamespace) -> None:
+    from openexecutive.scheduler import notices
+
+    took: list[str] = []
+
+    async def devices(person: Any, note: Any, line: str) -> int:
+        took.append(note.detail)
+        return 1
+
+    notices.plug(devices=devices)
+    try:
+        deliver = AsyncMock(return_value=SimpleNamespace(ok=True, detail="", channel="email"))
+        with patch.object(runner, "deliver_to_person", new=deliver):
+            asyncio.run(runner.post_in_chat(roster.emerson, "deleted-chat", "Your reminder: call Sam\n\nYou set it on Dec 4."))
+    finally:
+        notices.unplug()
+    assert took == ["Your reminder: call Sam\n\nYou set it on Dec 4."]
+    deliver.assert_called_once()
+    assert deliver.call_args.args[1] == "Your reminder: call Sam\n\nYou set it on Dec 4."
