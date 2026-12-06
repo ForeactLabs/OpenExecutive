@@ -40,6 +40,10 @@ const KIND_PILL: Record<StandingFact["kind"], string> = {
   profile: "bg-emerald-500/15 text-emerald-500 border-emerald-500/30",
 };
 
+// The reason memory/facts.py gives the old decisions it set aside unasked;
+// one the owner declined by hand keeps saying Declined.
+const SET_ASIDE_REASON = "picked up from mail or a chat app, never confirmed";
+
 const HISTORY_STATUSES = new Set<StandingFact["status"]>(["superseded", "retired", "declined"]);
 
 function channelLabel(channel: string): string {
@@ -293,7 +297,7 @@ function FactRow({
       )}
       {(fact.status === "retired" || fact.status === "declined") && (
         <div className="text-sm text-fg-subtle mt-1">
-          {fact.status === "declined" ? "Set aside" : "Retired"} {fact.retired_at ? formatDate(fact.retired_at) : ""}
+          {fact.status !== "declined" ? "Retired" : fact.retired_reason === SET_ASIDE_REASON ? "Set aside" : "Declined"} {fact.retired_at ? formatDate(fact.retired_at) : ""}
           {fact.retired_reason ? ` — ${fact.retired_reason}` : ""}
         </div>
       )}

@@ -79,12 +79,14 @@ export default function PulsePage() {
   const wanted = useSearchParams().get("tab");
   const view = pulseViewFor(wanted);
   const top = useRef<HTMLDivElement>(null);
-  // The visit before this one, for "New since your last visit"; this visit
-  // becomes the next one's start (and clears the dot on Memory).
+  // The visit before this one, for "New since your last visit". New since
+  // shows on What it does, so a visit counts (and clears the dot on Memory)
+  // only once that tab is open: a look at What it knows leaves them waiting.
   const [lastVisit] = useState<string | null>(() => (typeof window === "undefined" ? null : readLastVisit()));
+  const seesNewSince = view === "does";
   useEffect(() => {
-    writeLastVisit(new Date().toISOString());
-  }, []);
+    if (seesNewSince) writeLastVisit(new Date().toISOString());
+  }, [seesNewSince]);
 
   // The People tab moved to Settings → About you; old links follow it there.
   useEffect(() => {
