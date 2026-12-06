@@ -10,7 +10,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { addCompanyLeadRule, deleteCompanyLeadRule, getPeopleViewer, type LeadRuleKind } from "@/lib/api";
-import { describeRule } from "@/lib/leadRules";
+import { describeRule, ruleAfterYes } from "@/lib/leadRules";
 
 export interface RuleOffer {
   kind: LeadRuleKind;
@@ -83,9 +83,8 @@ export function useNextTimeRule(offers: RuleOffer[], onResolved: () => void, cha
     chosen?: number,
   ): Promise<unknown> {
     const out = await approve();
-    const at = chosen ?? pick;
-    const offer = shown && at >= 0 ? offers[at] : null;
-    if (offer && (await went())) {
+    const offer = await ruleAfterYes(offers, shown, chosen, pick, went);
+    if (offer) {
       addedRef.current = true;
       try {
         const lead = await addCompanyLeadRule(offer.kind, offer.value, "go");

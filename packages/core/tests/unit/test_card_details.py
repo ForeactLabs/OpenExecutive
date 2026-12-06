@@ -400,6 +400,11 @@ def test_a_cards_choices_say_what_happens() -> None:
     assert card_details.choice_lines("RSVP yes to the offsite", "Do it")[1] == "Don't RSVP yes to the offsite"
     assert card_details.choice_lines("OK the invoice", "Do it") == ("Do it", "Skip")
     assert card_details.choice_lines("Yes, renew", "Do it") == ("Do it", "Skip")
+    # A served card carries its choices too, from its headline.
+    shown = card_details.served({"tool": "send_email", "input": {"to": "leo@acme.com"}, "headline": "Email Leo Park"})
+    assert (shown["yes_line"], shown["no_line"]) == ("Email Leo Park", "Don't email Leo Park")
+    shown = card_details.served({"tool": "send_email", "input": {"to": "leo@acme.com"}})
+    assert shown["no_line"] in ("Skip",) or shown["no_line"].startswith("Don't ")
 
 
 def test_a_held_cards_top_says_who_it_waits_on_who_started_it_and_why_it_waits(monkeypatch) -> None:
