@@ -328,6 +328,9 @@ def forget_words(person_id: int, words: list[str], *, turn_id: str = "", others:
     when = (now or _now()).isoformat()
     conn = _connect(db_path)
     try:
+        # Held from the first read to the write, so a look-back saving now
+        # can't read the forgets before this one and write the line back.
+        conn.execute("BEGIN IMMEDIATE")
         lines = [r for r in conn.execute(f"SELECT id, page_id, text FROM {LINES} WHERE person_id = ?",  # noqa: S608
                                          (person_id,)) if holds_words(str(r["text"]), words)]
         # A page named for it goes whole (its name is in every turn's index).
@@ -418,7 +421,9 @@ def save_update(
         conn = _connect(db_path)
         try:
             # Their "You" page is found by kind, so it stays one page after
-            # they rename it.
+            # they rename it. Held from reading the forgets to the write, so a
+            # forget made meanwhile can't be written past.
+            conn.execute("BEGIN IMMEDIATE")
             forgotten = _forgotten(conn, person_id)
             said_at = as_of or max((str(line.get("at") or "") for line in (known or []) + (done or [])),
                                    default="") or when
