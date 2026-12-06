@@ -58,13 +58,27 @@ def test_a_length_or_a_vague_time_works_out_to_nothing(said: str) -> None:
     assert reckon.resolve_when(said, SUNDAY) is None
 
 
+def test_next_weekday_later_this_week_names_no_one_day() -> None:
+    thursday = datetime(2026, 12, 10, 12, tzinfo=UTC)
+    assert reckon.resolve_when("next Friday", thursday) is None
+    assert reckon.resolve_when("this Friday", thursday) == date(2026, 12, 11)
+    assert reckon.resolve_when("next Tuesday", thursday) == date(2026, 12, 15)
+    assert reckon.resolve_when("next Thursday", thursday) == date(2026, 12, 17)
+
+
+def test_a_small_or_negative_figure_is_shown_as_it_is() -> None:
+    assert reckon.figure(0.003) == "0.003" and reckon.figure(-0.0000001) == "0"
+    assert reckon.figure(10 / 3) == "3.33"
+
+
 def test_the_month_end_is_kept_inside_the_month() -> None:
     assert reckon.resolve_when("in one month", datetime(2027, 1, 31, 12, tzinfo=UTC)) == date(2027, 2, 28)
 
 
 @pytest.mark.parametrize(
     ("expr", "value"),
-    [("25 * 8", 200.0), ("2,400 / 2", 1200.0), ("(30 - 25) x 8", 40.0), ("25 × 8", 200.0), ("10 / 3", 3.33)],
+    [("25 * 8", 200.0), ("2,400 / 2", 1200.0), ("(30 - 25) x 8", 40.0), ("25 × 8", 200.0), ("10 / 3", 10 / 3),
+     ("3 / 1000", 0.003)],
 )
 def test_a_sum_is_done_in_code(expr: str, value: float) -> None:
     done = reckon.calculate(expr)
@@ -132,6 +146,18 @@ def test_a_big_sum_is_shown_in_full(principal: SimpleNamespace) -> None:  # noqa
     assert "12345.67 * 10 = 123456.7" in rounded["error"]
     out = _call(fact_tools.handle_remember_fact, subject="Order total", source_quote=said,
                 statement="The order totals 123456.7.", worked_out=[{"sum": "12345.67 * 10"}])
+    assert out["status"] == "ok", out
+
+
+@pytest.mark.parametrize(("said", "statement", "expr"), [
+    ("Ads cost $3 per 1000 impressions", "Ads cost $0.003 per impression.", "3 / 1000"),
+    ("Split $10 between 3 of us", "Each share is $3.33.", "10 / 3"),
+])
+def test_a_sum_that_isnt_whole_is_kept(principal: SimpleNamespace, said: str,  # noqa: F811
+                                       statement: str, expr: str) -> None:
+    principal.turn_delegation.speaker_text = said
+    out = _call(fact_tools.handle_remember_fact, subject="Cost", source_quote=said,
+                statement=statement, worked_out=[{"sum": expr}])
     assert out["status"] == "ok", out
 
 

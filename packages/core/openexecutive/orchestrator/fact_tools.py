@@ -749,7 +749,8 @@ def _worked_out(raw: Any, session: Any) -> tuple[list[float], list[str], list[da
                 if words_checked() and used.count(n) > sum(1 for said in spoken if _same(n, said)):
                     return (f"worked_out sum uses {reckon.figure(n)} more often than the speaker wrote it; "
                             "use each of their numbers once")
-            allowed.append(value)
+            # The sum as it came out, or as written to the cent.
+            allowed.extend([value, round(value, 2)])
             results.append(f"{expr} = {reckon.figure(value)}")
             notes.append(f"{reckon.figure(value)} is {expr}")
         else:

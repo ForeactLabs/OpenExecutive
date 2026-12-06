@@ -156,6 +156,10 @@ def _resolve(text: str, today: date) -> list[tuple[str, date]]:
         ahead = (target - today.weekday()) % 7
         if m.group(1) == "next" and ahead == 0:
             ahead = 7
+        elif m.group(1) == "next" and today.weekday() + ahead <= 6:
+            # Later this same week: "next Friday" said on a Thursday may mean
+            # tomorrow or the week after, so it names no one day.
+            continue
         found.append((m.group(0), today + timedelta(days=ahead)))
     for m in _DAY.finditer(text):
         if any(a <= m.start() < b for a, b in taken):
@@ -214,7 +218,9 @@ _EXPR = re.compile(r"^[\d\s.,+\-*/x×÷()]+$")
 def figure(value: float) -> str:
     """A number written out in full, as a line keeps it: "123456.7", not
     "123457" or "1.23457e+05"."""
-    return f"{value:.2f}".rstrip("0").rstrip(".") or "0"
+    shown = f"{value:.2f}" if abs(value) >= 0.01 else f"{value:.6f}"
+    shown = shown.rstrip("0").rstrip(".")
+    return "0" if shown in {"", "-0"} else shown
 
 
 def calculate(expr: str) -> tuple[float, list[float]] | None:
@@ -250,4 +256,4 @@ def calculate(expr: str) -> tuple[float, list[float]] | None:
         value = walk(tree)
     except (ValueError, ZeroDivisionError):
         return None
-    return round(value, 2), used
+    return value, used
