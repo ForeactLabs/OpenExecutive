@@ -396,9 +396,12 @@ _FOR_TEAM = re.compile(
     r"|,\s*for " + _EVERYONE + r"(?=\s*(?:[.!]|$))"
     r"|\b(?:rules?|polic(?:y|ies)|reminder|heads[- ]up|announcement) for " + _EVERYONE + r"\b"
     r"|(?:^|[\n.!?;]\s*)(?:everyone|everybody) (?:on the team|here|in the company)\s*:"
-    r"|\b(?:company|team|office)[- ](?:wide|rules?|polic(?:y|ies))\b"
+    # A rule or policy counts as a label ("Team rule: ...", "New company
+    # policy: ..."), never as the topic ("under the company policy on ...").
+    r"|(?:^|[\n.!?;]\s*)(?:(?:a|our|one|new|the)\s+)*(?:company|team|office)(?:[- ]wide)?[- ]"
+    r"(?:rules?|polic(?:y|ies)|reminder|announcement)\s*:"
     r"|(?:^|[\n.!?;:]\s*)(?:please\s+)?(?:let|tell) (?:the (?:whole )?team|everyone|everybody)\b"
-    r"|\bour (?:company )?(?:policy|rule) is\b",
+    r"|(?:^|[\n.!?;]\s*)our (?:company )?(?:policy|rule) is\b",
     re.IGNORECASE,
 )
 _NOT_FOR_TEAM = re.compile(

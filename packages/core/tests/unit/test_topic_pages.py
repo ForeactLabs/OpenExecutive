@@ -1628,6 +1628,12 @@ def test_a_rule_for_everyone_said_in_private_stays_private() -> None:
     assert not topic_pass.for_the_team("I am thinking of letting Sam go, he is a bad fit for the team.")
     assert not topic_pass.for_the_team("My bonus is 20k, same as all of us.")
     assert topic_pass.for_the_team("For the whole team: parking is on level 2.")
+    # A policy as the topic, not a label, isn't for everyone.
+    assert not topic_pass.for_the_team("Under the company policy on remote work, Sam's remote days end in March.")
+    assert not topic_pass.for_the_team("I broke the team rules on expenses last month.")
+    assert not topic_pass.for_the_team("Thinking of changing the office policy for Dana.")
+    assert topic_pass.for_the_team("New company policy: remote days are Mondays and Fridays.")
+    assert not topic_pass.for_the_team("I'm not sure what our policy is on refunds.")
     assert topic_pass.for_the_team("Let the team know the office is closed Friday.")
     # A heading for everyone covers the list under it, up to a blank line.
     listed = ("Rules for the whole team:\n- Expenses over $500 need a receipt\n- No client calls after 6pm"
