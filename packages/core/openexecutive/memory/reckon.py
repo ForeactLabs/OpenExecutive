@@ -47,7 +47,6 @@ _SPAN = re.compile(
     rf"(?<![\w-])(?:(in)\s+{_COUNT}\s+{_UNIT}|{_COUNT}\s+{_UNIT}\s+(from\s+(?:today|now)|out|later|ago|from\s+tomorrow))\b"
 )
 _NEXT_DAY = re.compile(r"\b(next|this|coming)\s+(" + "|".join(_WEEKDAYS) + r")\b")
-_NEXT_SPAN = re.compile(r"\bnext\s+(week|month|year)\b")
 _DAY = re.compile(r"\b(day after tomorrow|tomorrow|today|tonight|yesterday)\b")
 
 
@@ -107,8 +106,6 @@ def _resolve(text: str, today: date) -> list[tuple[str, date]]:
         if m.group(1) == "next" and ahead == 0:
             ahead = 7
         found.append((m.group(0), today + timedelta(days=ahead)))
-    for m in _NEXT_SPAN.finditer(text):
-        found.append((m.group(0), _shift(today, 1, m.group(1))))
     for m in _DAY.finditer(text):
         if any(a <= m.start() < b for a, b in taken):
             continue  # the "today" of "three weeks from today"

@@ -602,7 +602,8 @@ def save_update(
                     # one, and gone again if this chat is forgotten).
                     if there is not None and not (there[1] and not private):
                         continue
-                    if section == "known" and not _replace_label(conn, page_id, text, line_at):
+                    if section == "known" and not _replace_label(conn, page_id, text, line_at, private=private,
+                                                                from_outside=bool(line.get("from_outside"))):
                         # A newer line already says it differently.
                         continue
                     conn.execute(
@@ -660,18 +661,20 @@ def _replaces(newer: dict[str, Any], older: dict[str, Any]) -> bool:
     )
 
 
-def _replace_label(conn: sqlite3.Connection, page_id: int, text: str, at: str) -> bool:
-    """False when a known line with ``text``'s label is newer than ``at``
-    (then ``text`` is the stale one). An older line with that label stays
-    kept, and the page shows only the newer (``_page_out``): forgetting the
-    chat that said the newer one shows the older again."""
-    label = _one_value_label(text)
-    if not label:
+def _replace_label(conn: sqlite3.Connection, page_id: int, text: str, at: str, *, private: bool = False,
+                   from_outside: bool = False) -> bool:
+    """False when a known line already there would show in place of
+    ``text`` (``_replaces``: newer, same label, and allowed to: outside or
+    mailbox text never stands in for their own). An older line with that
+    label stays kept, and the page shows only the newer (``_page_out``):
+    forgetting the chat that said the newer one shows the older again."""
+    if not _one_value_label(text):
         return True
+    new = {"text": text, "at": at, "private": private, "from_outside": from_outside, "by": "executive"}
     return not any(
-        label_of(str(r["text"])) == label and title_key(str(r["text"])) != title_key(text)
-        and str(r["at"])[:26] > at[:26]
-        for r in conn.execute(f"SELECT text, at FROM {LINES} "  # noqa: S608
+        _replaces({"text": str(r["text"]), "at": str(r["at"]), "private": bool(r["private"]),
+                   "from_outside": bool(r["from_outside"]), "by": str(r["by"])}, new)
+        for r in conn.execute(f"SELECT text, at, private, from_outside, by FROM {LINES} "  # noqa: S608
                               "WHERE page_id = ? AND section = 'known'", (page_id,)).fetchall()
     )
 

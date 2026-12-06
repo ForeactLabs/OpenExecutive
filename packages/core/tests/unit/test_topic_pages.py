@@ -1352,6 +1352,30 @@ def test_the_owners_words_not_said_for_everyone_stay_their_own(
     assert topics.index_block(roster.teammate, _web(roster.teammate)).find("Our company") == -1
 
 
+def test_what_is_no_longer_so_comes_off_the_owners_own_company_page_too(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
+    owner = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team", is_principal=True)
+    _run_pass(monkeypatch, owner, [_turn("Our bank is Chase.", "Noted.")], {"pages": [
+        {"title": "Our company", "kind": "company", "known": [
+            {"text": "Our bank: Chase", "turn": 1, "quote": "Our bank is Chase"}]}]})
+    assert [x["text"] for x in topics.list_pages(roster.principal)[0]["known"]] == ["Our bank: Chase"]
+    _run_pass(monkeypatch, owner, [_turn("We don't bank with Chase any more.", "Noted.")], {"pages": [
+        {"title": "Our company", "kind": "company", "no_longer": ["Our bank: Chase"]}]})
+    assert [p["known"] for p in topics.list_pages(roster.principal)] == [[]]
+    assert topics.list_pages(topics.COMPANY) == []
+
+
+def test_a_rule_for_everyone_with_nothing_to_drop_leaves_the_owner_no_page(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
+    owner = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team", is_principal=True)
+    said = "Company rule for everyone: expenses over $500 need a receipt"
+    _run_pass(monkeypatch, owner, [_turn(said, "Got it.")], {"pages": [
+        {"title": "Our company", "kind": "company", "no_longer": ["Expenses over $400 need a receipt"], "known": [
+            {"text": "Expenses over $500 need a receipt", "turn": 1, "quote": "expenses over $500 need a receipt"}]}]})
+    assert topics.list_pages(roster.principal) == []
+    assert len(topics.list_pages(topics.COMPANY)) == 1
+
+
 def test_a_rule_for_everyone_said_in_private_stays_private() -> None:
     assert topic_pass.for_the_team("Company rule for everyone: invoices over $1,000 need two signatures.")
     assert not topic_pass.for_the_team("Company rule for everyone, but keep it private for now: invoices need two.")
@@ -1429,6 +1453,14 @@ def test_outside_text_never_replaces_a_line_of_theirs_by_label(db: Any) -> None:
                                "from_outside": True}])
     assert sorted(x["text"] for x in topics.list_pages(1)[0]["known"]) == [
         "Office phone: 555-1234", "Office phone: 555-9999"]
+
+
+def test_their_own_line_is_kept_when_a_newer_outside_line_came_first(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", outside=True,
+                       known=[{"text": "Bookkeeper: Mallory", "at": "2026-12-03T10:30:00+00:00", "from_outside": True}])
+    topics.save_update(1, title="You", kind="you",
+                       known=[{"text": "Bookkeeper: Dana Lee", "at": "2026-12-03T10:00:00+00:00"}])
+    assert sorted(x["text"] for x in topics.list_pages(1)[0]["known"]) == ["Bookkeeper: Dana Lee", "Bookkeeper: Mallory"]
 
 
 def test_a_contact_never_reads_the_company_page(roster: SimpleNamespace) -> None:

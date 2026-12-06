@@ -381,8 +381,10 @@ def for_company(
     rest = [x for x in page["known"] if x not in theirs]
     stands = None if outside or not theirs else page["stands"]
     company = {"stands": stands, "known": theirs, "no_longer": [] if outside else page["no_longer"]}
+    # What is no longer so comes off both: it may sit on either (only exact
+    # lines go).
     left = {**page, "known": rest, "stands": page["stands"] if stands is None else None,
-            "no_longer": page["no_longer"] if outside else []}
+            "no_longer": page["no_longer"]}
     keep_left = bool(left["known"] or left["done"] or left["stands"] or left["no_longer"])
     keep_company = bool(theirs or stands or company["no_longer"])
     return (company if keep_company else None), (left if keep_left else None)
