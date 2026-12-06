@@ -120,6 +120,18 @@ def test_a_sum_over_their_numbers_is_kept(principal: SimpleNamespace) -> None:  
     assert out["status"] == "ok", out
 
 
+def test_a_big_sum_is_shown_in_full(principal: SimpleNamespace) -> None:  # noqa: F811
+    assert reckon.figure(2400 * 1000) == "2400000" and reckon.figure(123456.7) == "123456.7"
+    said = "The order is 12345.67 a unit for 10 units"
+    principal.turn_delegation.speaker_text = said
+    rounded = _call(fact_tools.handle_remember_fact, subject="Order total", source_quote=said,
+                    statement="The order totals 123457.", worked_out=[{"sum": "12345.67 * 10"}])
+    assert "12345.67 * 10 = 123456.7" in rounded["error"]
+    out = _call(fact_tools.handle_remember_fact, subject="Order total", source_quote=said,
+                statement="The order totals 123456.7.", worked_out=[{"sum": "12345.67 * 10"}])
+    assert out["status"] == "ok", out
+
+
 def test_working_must_use_their_words_and_numbers(principal: SimpleNamespace) -> None:  # noqa: F811
     said = "Team lunch is $25 a head for 8 people, in 10 days"
     principal.turn_delegation.speaker_text = said

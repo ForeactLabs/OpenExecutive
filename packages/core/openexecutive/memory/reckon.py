@@ -205,6 +205,12 @@ _OPS = {
 _EXPR = re.compile(r"^[\d\s.,+\-*/x×÷()]+$")
 
 
+def figure(value: float) -> str:
+    """A number written out in full, as a line keeps it: "123456.7", not
+    "123457" or "1.23457e+05"."""
+    return f"{value:.2f}".rstrip("0").rstrip(".") or "0"
+
+
 def calculate(expr: str) -> tuple[float, list[float]] | None:
     """``expr``'s value and the numbers it uses, when it is a sum of numbers
     with + - * / (× and ÷ too) and brackets; None otherwise."""

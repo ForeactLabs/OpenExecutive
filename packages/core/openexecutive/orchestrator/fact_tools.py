@@ -557,11 +557,11 @@ def _claim_error(label: str, text: str, session: Any, *,
         if not _number_in_own_words(n, session) and not any(_same(n, a) for a in allowed):
             if results:
                 return (
-                    f"the {label}'s figure {n:g} is neither a number the speaker wrote "
+                    f"the {label}'s figure {reckon.figure(n)} is neither a number the speaker wrote "
                     f"this turn nor what worked_out gives ({'; '.join(results)}). Use those."
                 )
             return (
-                f"the {label}'s figure {n:g} is not a number the speaker wrote "
+                f"the {label}'s figure {reckon.figure(n)} is not a number the speaker wrote "
                 "this turn. Use the figures they gave; if you worked it out from theirs "
                 "(a date from 'three weeks from today', a total), pass the working in "
                 "worked_out. If they did not give one (a document or someone else did), "
@@ -741,17 +741,17 @@ def _worked_out(raw: Any, session: Any) -> tuple[list[float], list[str], list[da
                 return f"worked_out sum may use at most {_SUM_NUMBERS_MAX} numbers"
             for n in used:
                 if not _number_in_own_words(n, session):
-                    return f"worked_out sum uses {n:g}, which is not a number the speaker wrote this turn"
+                    return f"worked_out sum uses {reckon.figure(n)}, which is not a number the speaker wrote this turn"
             # Each number as often as they wrote it: one "2" can't be built
             # into any figure.
             spoken = _numbers_in(_own_words(session) or "") if words_checked() else []
             for n in set(used):
                 if words_checked() and used.count(n) > sum(1 for said in spoken if _same(n, said)):
-                    return (f"worked_out sum uses {n:g} more often than the speaker wrote it; "
+                    return (f"worked_out sum uses {reckon.figure(n)} more often than the speaker wrote it; "
                             "use each of their numbers once")
             allowed.append(value)
-            results.append(f"{expr} = {value:g}")
-            notes.append(f"{value:g} is {expr}")
+            results.append(f"{expr} = {reckon.figure(value)}")
+            notes.append(f"{reckon.figure(value)} is {expr}")
         else:
             return "each worked_out item takes when (their words naming a time) or sum (a sum of their numbers)"
     return allowed, results, days, ("(worked out: " + "; ".join(notes) + ")") if notes else ""
