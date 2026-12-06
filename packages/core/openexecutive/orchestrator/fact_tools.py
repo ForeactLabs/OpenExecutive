@@ -969,8 +969,9 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
         out["team_facts"] = [f"[fact {f.id}]" for f in team]
         out["next"] = "These team facts hold it too: forget each by its N if they asked for that."
     if not (notes or lines or private or team):
-        out["note"] = ("Nothing kept held all of those words. Try again with fewer, more telling words "
-                       "(the number or the name alone) before telling them it is forgotten.")
+        out["note"] = ("Nothing kept held all of those words yet. This forget still counts: earlier chats "
+                       "holding them won't be kept or shown again. If what they meant is kept under other "
+                       "words, forget it again with fewer, more telling ones (the number or the name alone).")
     return json.dumps(out)
 
 
