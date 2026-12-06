@@ -222,14 +222,24 @@ def _names_not_ids(text: str) -> str:
 _TITLE_LINK = re.compile(r"\s*(?:\(\s*<?(https?://[^\s)>]+)>?\s*\)|<?(https?://[^\s)>]+)>?)")
 
 
+_LINK_VERBS = frozenset({"edit", "view", "preview", "open", "copy", "comments", "share", "details", "overview"})
+
+
 def _short_link(match: re.Match[str]) -> str:
     from urllib.parse import urlsplit
 
     parts = urlsplit(match.group(1) or match.group(2))
-    last = ([p for p in parts.path.split("/") if p] or [""])[-1]
-    if not re.fullmatch(r"\d{1,12}", last):
+    steps = [p for p in parts.path.split("/") if p]
+    # The page's own id, not what is done with it ("/d/1AbC/edit").
+    while steps and steps[-1].lower() in _LINK_VERBS:
+        steps.pop()
+    last = steps[-1] if steps else ""
+    # Kept when it names one thing (an issue number, a doc id, a page
+    # slug with an id): two cards about different things stay two.
+    if not re.fullmatch(r"[\w-]{1,200}", last) or not re.search(r"\d", last):
         return " "
-    short = f"{parts.netloc.lower().removeprefix('www.')}/…/{last}"
+    tail = last if len(last) <= 12 else f"…{last[-8:]}"
+    short = f"{parts.netloc.lower().removeprefix('www.')}/…/{tail}"
     return f" ({short})" if match.group(1) else f" {short}"
 
 

@@ -20,7 +20,7 @@ def rufus(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_a_title_has_no_link_and_doesnt_open_on_its_readers_name(rufus: None) -> None:
     title = "Rufus, Alex wants me to read a Google Sheet (https://docs.google.com/spreadsheets/d/1eCg/edit)."
-    assert store.card_title(title, reader_id=1) == "Alex wants me to read a Google Sheet."
+    assert store.card_title(title, reader_id=1) == "Alex wants me to read a Google Sheet (docs.google.com/…/1eCg)."
     # Someone else's name is part of what it says.
     assert store.card_title("Dana, from Northpeak, wrote back", reader_id=1) == "Dana, from Northpeak, wrote back"
     assert store.card_title("Lease signed", reader_id=None) == "Lease signed"
@@ -92,3 +92,9 @@ def test_a_link_that_is_the_whole_subject_stays_in_the_title() -> None:
     one = store.card_title("Build failed on https://github.com/acme/api/pull/41")
     two = store.card_title("Build failed on https://github.com/acme/api/pull/52")
     assert one != two and one == "Build failed on github.com/…/41"
+    # A document's id is kept too, whatever is done with it after.
+    monday = store.card_title("New doc shared: https://docs.google.com/document/d/1AbC/edit")
+    tuesday = store.card_title("New doc shared: https://docs.google.com/document/d/9XyZ/edit")
+    assert monday == "New doc shared: docs.google.com/…/1AbC" and monday != tuesday
+    long_id = store.card_title("Sheet ready: https://docs.google.com/spreadsheets/d/1eCgQ4mZ8pLx92KdA7/view")
+    assert long_id == "Sheet ready: docs.google.com/…/…Lx92KdA7"
