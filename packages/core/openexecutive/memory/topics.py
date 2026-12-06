@@ -48,6 +48,14 @@ logger = logging.getLogger(__name__)
 
 PAGES = "topic_pages"
 LINES = "topic_lines"
+# What a person asked to forget (``forget_words``): the words, and when.
+FORGOTTEN = "topic_forgotten"
+# How long a look-back over chats from before then is kept from writing it
+# back as where a page stands (a line carries its own time, so it is held
+# back for good).
+FORGOTTEN_STANDS_FOR = timedelta(days=30)
+# More lines than this match the words, and nothing goes: they name too much.
+FORGET_MAX = 20
 KINDS = ("you", "person", "company", "project", "errand")
 SECTIONS = ("known", "done")
 # Lines kept per page and section; past it the oldest go.
@@ -178,6 +186,15 @@ def _make_tables(conn: sqlite3.Connection) -> None:
         ")"
     )
     conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{LINES}_page ON {LINES}(page_id, section, at DESC)")
+    conn.execute(
+        f"CREATE TABLE IF NOT EXISTS {FORGOTTEN} ("
+        "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "  person_id INTEGER NOT NULL,"
+        "  words TEXT NOT NULL,"
+        "  at TEXT NOT NULL"
+        ")"
+    )
+    conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{FORGOTTEN}_person ON {FORGOTTEN}(person_id)")
     conn.commit()
 
 
@@ -209,6 +226,73 @@ def _page_row(conn: sqlite3.Connection, person_id: int, title: str) -> sqlite3.R
         (person_id, title_key(title)),
     ).fetchone()
     return row
+
+
+def words_of(text: str) -> list[str]:
+    """The words of ``text`` that ``holds_words`` looks for: casefolded, two
+    characters or more, at most eight."""
+    return [w for w in title_key(text).split() if len(w) > 1][:8]
+
+
+def names_enough(words: list[str]) -> bool:
+    """Whether ``words`` name something: one of them has a digit or four
+    letters or more, so "the" or "it" alone never matches a whole memory."""
+    return any(any(c.isdigit() for c in w) or len(w) >= 4 for w in words)
+
+
+def holds_words(text: str, words: list[str]) -> bool:
+    """Every one of ``words`` is in ``text``, as a word or the start of one
+    ("keypad" in "keypads")."""
+    have = title_key(text).split()
+    return bool(words) and all(any(h.startswith(w) for h in have) for w in words)
+
+
+def _forgotten(conn: sqlite3.Connection, person_id: int) -> list[tuple[list[str], str]]:
+    return [(json.loads(r["words"]), str(r["at"])) for r in conn.execute(
+        f"SELECT words, at FROM {FORGOTTEN} WHERE person_id = ?", (person_id,))]  # noqa: S608
+
+
+def forget_words(person_id: int, words: list[str], *, now: datetime | None = None,
+                 db_path: Path | None = None) -> list[str] | None:
+    """Take off ``person_id``'s pages every line holding all of ``words``,
+    and where a page stands when that does, and keep the words so a
+    look-back over an earlier chat doesn't write them back. Returns what
+    went, or None when more than ``FORGET_MAX`` lines match (too broad:
+    nothing goes)."""
+    words = [w for w in words if w][:8]
+    if not names_enough(words):
+        return []
+    when = (now or _now()).isoformat()
+    conn = _connect(db_path)
+    try:
+        lines = [r for r in conn.execute(f"SELECT id, page_id, text FROM {LINES} WHERE person_id = ?",  # noqa: S608
+                                         (person_id,)) if holds_words(str(r["text"]), words)]
+        pages = [r for r in conn.execute(f"SELECT id, title, stands FROM {PAGES} WHERE person_id = ?",  # noqa: S608
+                                         (person_id,)) if holds_words(str(r["stands"]), words)]
+        if len(lines) + len(pages) > FORGET_MAX:
+            return None
+        gone: list[str] = []
+        for line in lines:
+            _drop_mail_twins(conn, int(line["id"]), person_id)
+            conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(line["id"]),))  # noqa: S608
+            gone.append(str(line["text"]))
+        for page in pages:
+            conn.execute(f"UPDATE {PAGES} SET stands = '', stands_at = ? WHERE id = ?",  # noqa: S608
+                         (when, int(page["id"])))
+            gone.append(f"{page['title']}: {page['stands']}")
+        conn.execute(f"INSERT INTO {FORGOTTEN} (person_id, words, at) VALUES (?, ?, ?)",  # noqa: S608
+                     (person_id, json.dumps(words), when))
+        _drop_emptied(conn, [int(p["id"]) for p in pages] + [int(r["page_id"]) for r in lines])
+        conn.commit()
+        return gone
+    finally:
+        conn.close()
+
+
+def _held_back_by_forget(forgotten: list[tuple[list[str], str]], text: str, at: str) -> bool:
+    """A line from a turn at or before the person asked to forget what it
+    says: never written back."""
+    return any(at[:26] <= when[:26] and holds_words(text, words) for words, when in forgotten)
 
 
 def save_update(
@@ -274,6 +358,13 @@ def save_update(
             else:
                 page_id = int(row["id"])
             changed = False
+            forgotten = _forgotten(conn, person_id)
+            if stands is not None and any(
+                holds_words(stands, words) and datetime.fromisoformat(at) > datetime.fromisoformat(when)
+                - FORGOTTEN_STANDS_FOR for words, at in forgotten
+            ):
+                # Rewritten from a chat about what they asked to forget.
+                stands = None
             if stands is not None and _clean(stands, STANDS_MAX):
                 conn.execute(
                     f"UPDATE {PAGES} SET stands = ?, stands_private = ?, stands_outside = ?, stands_session = ?, "  # noqa: S608
@@ -311,7 +402,7 @@ def save_update(
             for section, lines in (("known", known or []), ("done", done or [])):
                 for line in lines:
                     text = _clean(line.get("text"), LINE_MAX)
-                    if not title_key(text):
+                    if not title_key(text) or _held_back_by_forget(forgotten, text, str(line.get("at") or when)):
                         continue
                     there = have.get((section, title_key(text)))
                     # A line already there is skipped, unless it came from

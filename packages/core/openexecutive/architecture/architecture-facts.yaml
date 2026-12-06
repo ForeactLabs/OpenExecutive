@@ -2874,9 +2874,13 @@ memory:
         copied in from mail or a chat app (`_copy_old_decisions`), which wait
         for the principal because a sender's words may be in them; approval stamps
         `approved_at` (`principal_owned`: principal-only to retire).
-        forget_fact and update_company_profile stay principal-only; a
-        teammate retires only their own facts, from the Memory
-        page. No field of a TEAMMATE's fact may contain `(per <anyone>` (any case; units such as
+        update_company_profile stays principal-only; a teammate retires
+        only their own facts, from the Memory page or with forget_fact
+        (another's fact gets the principal-only refusal). forget_fact with
+        about (words) drops the speaker's own notes, topic-page lines and
+        private facts holding all of them (topics.forget_words, at most
+        topics.FORGET_MAX) and keeps the words in topic_forgotten so a
+        look-back over an earlier chat can't write them back. No field of a TEAMMATE's fact may contain `(per <anyone>` (any case; units such as
         month/unit/square foot excepted, `_PER_UNITS`), `[fact N]` or a dash + `YYYY-MM-DD`
         stamp (`_marker_error`): the render adds those, so a stored one
         would be a forged second attribution. Columns added by `_migrate` on

@@ -172,7 +172,10 @@ def render_hits(hits: list[dict[str, Any]]) -> str:
         title = one_line(plain(str(hit.get("title") or "")), 80)
         who = "you said" if hit.get("role") == "assistant" else "they said"
         text = one_line(plain(str(hit.get("excerpt") or "")), 900)
-        lines.append(no_tags(f'[{when}] chat "{title}", {who}: {text}'))
+        line = f'[{when}] chat "{title}", {who}: {text}'
+        if hit.get("answer"):
+            line += f" / you answered: {one_line(plain(str(hit['answer'])), 900)}"
+        lines.append(no_tags(line))
     return "<past_chats>\n" + "\n".join(lines) + "\n</past_chats>"
 
 

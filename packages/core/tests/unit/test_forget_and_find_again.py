@@ -1,0 +1,156 @@
+# ruff: noqa: F811 - the fixtures are imported from test_links
+"""Forgetting what the person asks, everywhere it was kept, and finding the
+answer to an earlier ask again (orchestrator/fact_tools.py ``forget_fact``
+with ``about``, memory/topics.py ``forget_words``,
+memory/session_store.py ``search_past_messages``)."""
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from openexecutive.memory import facts, session_store, topic_pass, topics
+from openexecutive.memory import history as h
+from openexecutive.orchestrator import chat_search_tools, fact_tools
+from openexecutive.orchestrator.schedule_tools import set_session
+
+from .test_links import NOW, _note, _web, db, roster  # noqa: F401 - fixtures
+
+BEFORE = (NOW - timedelta(minutes=5)).isoformat()
+AFTER = (NOW + timedelta(minutes=5)).isoformat()
+
+
+@pytest.fixture(autouse=True)
+def plain_words(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    # The own-words check has its own tests; these are about what goes.
+    monkeypatch.setattr(fact_tools, "words_checked", lambda: False)
+    monkeypatch.setattr(topics, "enabled", lambda: True)
+    yield
+
+
+def _forget(person_id: int, **tool_input: Any) -> dict[str, Any]:
+    async def go() -> str:
+        with set_session(_web(person_id)):
+            return await fact_tools.handle_forget_fact(
+                {"rationale": "They asked to forget it.", "source_quote": "forget it", **tool_input})
+
+    return json.loads(asyncio.run(go()))
+
+
+def _keypad_page(person_id: int, at: str = BEFORE) -> int | None:
+    return topics.save_update(
+        person_id, title="Storage room", kind="errand", stands="Backup keypad code is 4417.",
+        known=[{"text": "Keypad backup code: 4417", "source": topic_pass.SAID, "at": at},
+               {"text": "Shelves: 6, along the back wall", "source": topic_pass.SAID, "at": at}],
+    )
+
+
+def _lines(person_id: int) -> list[str]:
+    return [line["text"] for page in topics.list_pages(person_id) for line in page["known"]]
+
+
+# --------------------------------------------------------------------------- #
+# Forgetting by what it is about
+# --------------------------------------------------------------------------- #
+
+
+def test_forgetting_takes_off_the_notes_lines_and_private_facts_that_hold_it(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    _keypad_page(me)
+    _note(me, "Said the storage room keypad backup code is 4417", "the backup code is 4417", "")
+    kept = _note(me, "Promised Dana the samples by Friday", "samples by Friday", "Dana")
+    private, _ = facts.record_fact(subject="Storage keypad", statement="Backup keypad code is 4417.",
+                                   source_quote="q", private_to_person_id=me)
+    out = _forget(me, about="4417")
+    assert out["status"] == "ok"
+    assert out["forgotten"] == {"notes": 1, "topic_lines": 2, "facts": 1}
+    assert "4417" not in json.dumps(out)
+    assert _lines(me) == ["Shelves: 6, along the back wall"]
+    assert topics.list_pages(me)[0]["stands"] == ""
+    assert [n.id for n in h.list_notes(me)] == [kept]
+    assert facts.get_fact(private.id).status != "active"  # type: ignore[union-attr]
+
+
+def test_a_team_fact_that_holds_it_is_listed_to_forget_by_its_number(roster: SimpleNamespace) -> None:
+    team, _ = facts.record_fact(subject="Storage keypad", statement="Backup keypad code is 4417.", source_quote="q")
+    out = _forget(roster.principal, about="keypad 4417")
+    assert out["team_facts"] == [f"[fact {team.id}] Storage keypad: Backup keypad code is 4417."]
+    assert facts.get_fact(team.id).status == "active"  # type: ignore[union-attr]
+    assert _forget(roster.principal, fact_id=team.id)["status"] == "ok"
+
+
+def test_words_that_name_nothing_or_too_much_take_nothing(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    _keypad_page(me)
+    assert "must name it" in _forget(me, about="it")["error"]
+    topics.save_update(me, title="Notes", kind="errand",
+                       known=[{"text": f"Shelf {n}: boxes", "at": BEFORE} for n in range(30)])
+    assert "nothing went" in _forget(me, about="shelf")["error"]
+    assert len(_lines(me)) == 32
+
+
+def test_a_look_back_over_an_earlier_chat_doesnt_write_it_back(roster: SimpleNamespace) -> None:
+    me = roster.principal
+    assert _forget(me, about="Brightwater")["status"] == "ok"
+    topics.save_update(
+        me, title="Selling the company", kind="project", stands="Thinking of selling to Brightwater Group.",
+        known=[{"text": "Possible buyer: Brightwater Group", "at": BEFORE},
+               {"text": "Year-end party: December 19", "at": BEFORE}],
+    )
+    page = topics.list_pages(me)[0]
+    assert page["stands"] == "" and _lines(me) == ["Year-end party: December 19"]
+    # Said again after they asked: kept, it's news.
+    topics.save_update(me, title="Selling the company", kind="project",
+                       known=[{"text": "Brightwater Group called back", "at": AFTER}])
+    assert "Brightwater Group called back" in _lines(me)
+
+
+def test_a_teammate_forgets_their_own_fact_but_not_the_principals(roster: SimpleNamespace) -> None:
+    mine, _ = facts.record_fact(subject="Cousin", statement="Nils is Ben's cousin, visiting in May.",
+                                source_quote="q", private_to_person_id=roster.teammate,
+                                recorded_by_person_id=roster.teammate)
+    theirs, _ = facts.record_fact(subject="Fiscal year", statement="The fiscal year starts July 1.",
+                                  source_quote="q", recorded_by_person_id=roster.principal)
+    assert _forget(roster.teammate, fact_id=mine.id)["status"] == "ok"
+    assert facts.get_fact(mine.id).status != "active"  # type: ignore[union-attr]
+    assert _forget(roster.teammate, fact_id=theirs.id)["error"].startswith("refused")
+    assert facts.get_fact(theirs.id).status == "active"  # type: ignore[union-attr]
+
+
+def test_forgetting_touches_only_the_speakers_own_memory(roster: SimpleNamespace) -> None:
+    _keypad_page(roster.teammate)
+    _keypad_page(roster.principal)
+    _forget(roster.principal, about="4417")
+    assert "Keypad backup code: 4417" in _lines(roster.teammate)
+    assert "Keypad backup code: 4417" not in _lines(roster.principal)
+
+
+# --------------------------------------------------------------------------- #
+# Finding what an earlier ask came to
+# --------------------------------------------------------------------------- #
+
+
+def test_a_past_chat_hit_on_the_ask_brings_the_answer_after_it(roster: SimpleNamespace, db: Any) -> None:
+    me = roster.principal
+    session_store.create_session("old", "Winter blend names", datetime.now(UTC).isoformat(), me)
+    session_store.save_message("old", "user", "Give me three short name ideas for our new winter coffee blend.")
+    session_store.save_message("old", "assistant", "1. Hearthside Roast 2. First Frost 3. Snowbound Blend")
+    session_store.save_message("old", "user", "thanks, the winter blend launches in January")
+    hits = session_store.search_past_messages(me, "winter blend", exclude_session_id="now", db_path=db)
+    asked = [hit for hit in hits if hit["excerpt"].startswith("Give me")]
+    assert asked and asked[0]["answer"] == "1. Hearthside Roast 2. First Frost 3. Snowbound Blend"
+    # The last thing they said has no answer after it.
+    assert all("answer" not in hit for hit in hits if hit["excerpt"].startswith("thanks"))
+    shown = chat_search_tools.render_hits(asked)
+    assert "they said: Give me three" in shown and "you answered: 1. Hearthside Roast" in shown
+
+
+def test_the_look_back_is_told_to_keep_what_was_found_and_drop_what_was_forgotten() -> None:
+    prompt = topic_pass._SYSTEM
+    assert "even for a" in prompt and "quick question" in prompt
+    assert "asked you to forget" in prompt
