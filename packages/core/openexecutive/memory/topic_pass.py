@@ -433,7 +433,7 @@ async def update_pages(
                     # finished: the mark has no private copy.
                     finished=None if mail else page["finished"],
                     as_of=str(turns[-1]["created_at"] or ""),
-                    turn_times=[str(t["created_at"] or "") for t in turns],
+                    turn_times={str(dict(t).get("turn_id")): str(t["created_at"] or "") for t in turns if dict(t).get("turn_id")},
                     db_path=db_path,
                 )
                 if page_id is not None:

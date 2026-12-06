@@ -202,7 +202,7 @@ def _add_forgotten_table(conn: sqlite3.Connection) -> None:
         "  person_id INTEGER NOT NULL,"
         "  words TEXT NOT NULL,"
         "  at TEXT NOT NULL,"
-        "  session_id TEXT NOT NULL DEFAULT ''"
+        "  turn_id TEXT NOT NULL DEFAULT ''"
         ")"
     )
     conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{FORGOTTEN}_person ON {FORGOTTEN}(person_id)")
@@ -267,10 +267,10 @@ Forgotten = list[tuple[list[str], str, str]]
 
 def _forgotten(conn: sqlite3.Connection, person_id: int, now: datetime) -> Forgotten:
     """Each forget of the last ``FORGOTTEN_FOR``: its word hashes, when, and
-    the chat it was asked in."""
+    the turn that asked for it."""
     since = (now - FORGOTTEN_FOR).isoformat()
-    return [(json.loads(r["words"]), str(r["at"]), str(r["session_id"] or "")) for r in conn.execute(
-        f"SELECT words, at, session_id FROM {FORGOTTEN} WHERE person_id = ? AND at >= ?",  # noqa: S608
+    return [(json.loads(r["words"]), str(r["at"]), str(r["turn_id"] or "")) for r in conn.execute(
+        f"SELECT words, at, turn_id FROM {FORGOTTEN} WHERE person_id = ? AND at >= ?",  # noqa: S608
         (person_id, since))]
 
 
@@ -306,7 +306,7 @@ def _holds_hashed(text: str, kept: list[str]) -> bool:
     return bool(kept) and all(found(entry) for entry in kept)
 
 
-def forget_words(person_id: int, words: list[str], *, session_id: str = "", now: datetime | None = None,
+def forget_words(person_id: int, words: list[str], *, turn_id: str = "", now: datetime | None = None,
                  db_path: Path | None = None) -> list[str] | None:
     """Take off ``person_id``'s pages every line holding all of ``words``,
     and where a page stands when that does, and keep the words so a
@@ -346,8 +346,8 @@ def forget_words(person_id: int, words: list[str], *, session_id: str = "", now:
             gone.append(f"{page['title']}: {page['stands']}")
         conn.execute(f"DELETE FROM {FORGOTTEN} WHERE at < ?",  # noqa: S608
                      (((now or _now()) - FORGOTTEN_FOR).isoformat(),))
-        conn.execute(f"INSERT INTO {FORGOTTEN} (person_id, words, at, session_id) VALUES (?, ?, ?, ?)",  # noqa: S608
-                     (person_id, json.dumps([_kept_hash(w) for w in words]), when, session_id or ""))
+        conn.execute(f"INSERT INTO {FORGOTTEN} (person_id, words, at, turn_id) VALUES (?, ?, ?, ?)",  # noqa: S608
+                     (person_id, json.dumps([_kept_hash(w) for w in words]), when, turn_id or ""))
         _drop_emptied(conn, [int(p["id"]) for p in pages] + [int(r["page_id"]) for r in lines])
         conn.commit()
         return gone
@@ -355,21 +355,18 @@ def forget_words(person_id: int, words: list[str], *, session_id: str = "", now:
         conn.close()
 
 
-def _held_back_by_forget(forgotten: Forgotten, text: str, at: str, *, session_id: str = "",
-                         turn_times: list[str] | None = None) -> bool:
+def _held_back_by_forget(forgotten: Forgotten, text: str, at: str, *,
+                         turn_times: dict[str, str] | None = None) -> bool:
     """A line from a turn at or before the person asked to forget what it
     says: never written back. A turn's time is when it was kept, after its
-    reply, so in the chat the forget was asked in, the turn that asked
-    (the first kept at or after it, of ``turn_times``) counts as before."""
-    def cut(when: str, asked_in: str) -> str:
-        if asked_in and asked_in == session_id:
-            later = [t[:26] for t in turn_times or [] if t[:26] >= when[:26]]
-            if later:
-                return min(later)
-        return when[:26]
+    reply, so the turn that asked (by id, in ``turn_times``: turn id to
+    the time it was kept) counts as before."""
+    def cut(when: str, asked_by: str) -> str:
+        kept = (turn_times or {}).get(asked_by) if asked_by else None
+        return max(when[:26], kept[:26]) if kept else when[:26]
 
-    return any(at[:26] <= cut(when, asked_in) and _holds_hashed(text, hashes)
-               for hashes, when, asked_in in forgotten)
+    return any(at[:26] <= cut(when, asked_by) and _holds_hashed(text, hashes)
+               for hashes, when, asked_by in forgotten)
 
 
 def save_update(
@@ -386,7 +383,7 @@ def save_update(
     session_id: str = "",
     finished: bool | None = None,
     as_of: str = "",
-    turn_times: list[str] | None = None,
+    turn_times: dict[str, str] | None = None,
     now: datetime | None = None,
     db_path: Path | None = None,
 ) -> int | None:
@@ -416,7 +413,7 @@ def save_update(
             said_at = as_of or max((str(line.get("at") or "") for line in (known or []) + (done or [])),
                                    default="") or when
             def forgot(text: str, at: str) -> bool:
-                return _held_back_by_forget(forgotten, text, at, session_id=str(session_id), turn_times=turn_times)
+                return _held_back_by_forget(forgotten, text, at, turn_times=turn_times)
 
             if kind != "you" and forgot(title, said_at):
                 # A page named for what they asked to forget, from a chat
