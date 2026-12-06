@@ -367,6 +367,22 @@ def _repeat_words(repeat: Any) -> str:
     )
 
 
+_CHANNEL_APPS = {"slack_dm": "Slack", "telegram": "Telegram", "discord_dm": "Discord", "chat": "this chat"}
+
+
+def _send_to(tool_input: dict[str, Any]) -> str:
+    """Who a message goes to, by name where they are on People, else the
+    address or id itself, with the app it goes through: "Dana Ruiz on
+    Slack", "investor@fund.example"."""
+    channel = str(tool_input.get("channel") or "").strip().lower()
+    ref = " ".join(str(tool_input.get("channel_ref") or "").split())[:120]
+    if not ref:
+        return ""
+    who = _followup_to(channel, ref) or ref
+    app = _CHANNEL_APPS.get(channel, "")
+    return f"{who} on {app}" if app and app != "this chat" else who
+
+
 def _followup_lines(tool_input: dict[str, Any]) -> list[dict[str, Any]]:
     """A follow-up in one sentence of what will happen, then what it says:
     "On Dec 14, 9:00 AM I'll email rufus@co.example." and the reminder.
@@ -884,6 +900,11 @@ def plain(tool: str, tool_input: Any) -> list[dict[str, Any]]:
         # The line says which characters: the bare positions go.
         out = [d for d in out if d["field"] not in ("From character", "To character")]
         out.insert(0, {"field": "Change", "value": change})
+    if own and tool == "suggest_workflow":
+        # Who the suggestion (with its link and inputs) goes to.
+        to = _send_to(tool_input)
+        if to:
+            out.insert(0, {"field": "Send to", "value": to})
     # A call that names only what it acts on (send this draft, delete this
     # message) still shows that, never an empty card.
     return out or refs

@@ -708,6 +708,25 @@ def test_a_mail_search_reads_as_a_look() -> None:
     ]
 
 
+def test_a_suggested_workflow_names_who_it_goes_to(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from openexecutive.people import store as people
+
+    known = {("slack_dm", "U04ABC123"): SimpleNamespace(full_name="Dana Ruiz")}
+    monkeypatch.setattr(
+        people, "find_person_by_channel_ref", lambda channel, ref, **_: known.get((channel, ref)),
+    )
+
+    def sent_to(channel: str, ref: str) -> str:
+        step = {"workflow_name": "board_prep", "channel": channel, "channel_ref": ref, "reason": "Board on Friday"}
+        shown = {row["field"]: row["value"] for row in card_details.plain("suggest_workflow", step)}
+        return str(shown.get("Send to"))
+
+    assert sent_to("email", "investor@fund.example") == "investor@fund.example"
+    assert sent_to("slack_dm", "U04ABC123") == "Dana Ruiz on Slack"
+
+
 def test_a_step_that_acts_on_a_search_shows_it_whole() -> None:
     tool = "google_workspace__batch_modify_gmail_message_labels"
     query = "older_than:1y -{from:a@co.example}"
