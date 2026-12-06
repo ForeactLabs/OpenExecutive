@@ -7,6 +7,7 @@ import Message from "./Message";
 import { ChatActionCards } from "@/components/ActionCards";
 import { heldCardIds } from "@/lib/actionChips";
 import { dropAllOks } from "@/lib/okAfterReply";
+import { onChatShown, type TurnPlace } from "@/lib/turnAway";
 import HeldStepsCard, { APPROVE_MESSAGE } from "./HeldStepsCard";
 import { APPROVED_MESSAGE } from "./ChatHeldActionCard";
 import BrowserExtensionCard, { BROWSER_GO_AHEAD } from "./browser/BrowserExtensionCard";
@@ -314,9 +315,8 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   }
   // The running turn's id, which addresses it for POST /chat/add.
   const turnIdRef = useRef<string | null>(null);
-  // The chat the running turn answers in, once the person has left it
-  // (null: a new chat with no id yet); undefined while they're in it.
-  const awayFromRef = useRef<string | null | undefined>(undefined);
+  // Where the running turn answers, and whether the person left it (lib/turnAway).
+  const turnPlaceRef = useRef<TurnPlace>({ turnChat: undefined, away: false });
   // Find-in-chat (opened from a search). `findPos` indexes `findHits`; null
   // means "the newest", so a chat opens on the match its snippet showed.
   const [find, setFind] = useState<string | null>(initialFind?.trim() || null);
@@ -518,22 +518,20 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   // Skip when the prop change is the parent echoing back an id this turn
   // already adopted locally — otherwise we'd wipe the just-streamed reply.
   useEffect(() => {
+    // Moving to another chat mid-answer: the reply left behind is new, until
+    // they come back to that chat before it finishes (lib/turnAway). Before
+    // the early return: the old turn's stream re-adopts its own chat.
+    if (turnIdRef.current) {
+      const say = onChatShown(turnPlaceRef.current, initialSessionId);
+      if (say) {
+        turnPlaceRef.current.away = say === "away";
+        leaveRunningChat(turnIdRef.current, say === "away");
+      }
+    }
     if (initialSessionId === adoptedSessionIdRef.current) return;
-    const leaving = adoptedSessionIdRef.current;
     adoptedSessionIdRef.current = initialSessionId;
     // A yes kept in the chat left behind never goes from this one.
     dropAllOks();
-    // Moving to another chat mid-answer: the reply left behind is new, until
-    // they come back to that chat before it finishes.
-    if (turnIdRef.current) {
-      if (awayFromRef.current === undefined) {
-        awayFromRef.current = leaving ?? null;
-        leaveRunningChat(turnIdRef.current);
-      } else if (initialSessionId && initialSessionId === awayFromRef.current) {
-        awayFromRef.current = undefined;
-        leaveRunningChat(turnIdRef.current, false);
-      }
-    }
     setMessages(initialMessages ?? []);
     setPinned(false);
     pinScrollPendingRef.current = false;
@@ -784,6 +782,8 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   // (an aborted stream) still leaves the client pointing at the right session,
   // rather than falling back to "" and orphaning the conversation.
   function adoptSessionId(id: string) {
+    // Only this page's own turn's stream adopts: that is where it answers.
+    turnPlaceRef.current.turnChat = id;
     if (adoptedSessionIdRef.current === id) return;
     adoptedSessionIdRef.current = id;
     setSessionId(id);
@@ -927,7 +927,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     setCommitteePhase(null);
     const { clientTurnId, signal } = beginTurn();
     turnIdRef.current = clientTurnId;
-    awayFromRef.current = undefined;
+    turnPlaceRef.current = { turnChat: sessionId, away: false };
     myTurnKeysRef.current.add(clientTurnId);
     setQueued([]);
     onTurnStart?.();
