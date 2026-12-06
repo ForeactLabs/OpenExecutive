@@ -279,6 +279,9 @@ def test_an_act_is_claimed_only_where_the_line_says_it_did_it(text: str, claims:
     ("Can you email Pat the lease", "Done, I've emailed Pat the lease."),
     ("Can you email Pat the lease?", "Done, I've emailed Pat the lease."),
     ("Do it", "Done, I've booked Pine Hollow for you."),
+    # Small talk, and what is so only right now.
+    ("How are you?", "Doing well, thanks for asking."),
+    ("What's on my calendar today?", "You have 3 meetings: standup, Acme call and 1:1 with Dana."),
     # An errand asked as a question, answered with a bare verb and no step.
     ("Can you book a table for 4 at Nopa at 7?", "Booked a table at Nopa for 7pm Friday."),
     ("Could you please send Pat the lease?", "Sent it to Pat this morning."),

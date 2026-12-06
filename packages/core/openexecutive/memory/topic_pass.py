@@ -306,9 +306,19 @@ _ANSWER_MAX_CHARS = 170
 _QUESTION_SHOWN = 60
 
 
+# A question whose answer doesn't last: small talk with the Executive, or
+# what is so right now ("What's on my calendar today?").
+_PASSING_ASK = re.compile(
+    r"\b(?:how are you|how'?s it going|who are you|what can you do|are you there|you there"
+    r"|today|tonight|right now|this (?:morning|afternoon|evening)|at the moment|currently)\b",
+    re.IGNORECASE,
+)
+
+
 def _asked(row: sqlite3.Row) -> bool:
     message = str(row["message"] or "").strip()
-    return bool(message) and (message.endswith("?") or bool(_ASK_STARTS.match(message)))
+    return (bool(message) and (message.endswith("?") or bool(_ASK_STARTS.match(message)))
+            and not _PASSING_ASK.search(message))
 
 
 def _answered(row: sqlite3.Row) -> str:
