@@ -44,13 +44,13 @@ _COMPOUND = r"(?:" + "|".join(_TENS) + r")[\s-](?:" + "|".join(_ONES) + r")"
 _COUNT = r"(\d{1,3}|" + _COMPOUND + "|" + "|".join(_TENS) + "|" + "|".join(sorted((re.escape(w) for w in _WORDS), key=len, reverse=True)) + r")"
 _UNIT = r"(days?|weeks?|fortnights?|months?|years?)"
 # "in 3 weeks", "three weeks from today", "10 days from now", "two weeks out",
-# "5 days later", "a week ago". A bare "3 weeks" says how long, not when.
+# "a week ago". A bare "3 weeks" says how long, not when.
 _SPAN = re.compile(
-    rf"(?<![\w.,-])(?:(in)\s+{_COUNT}\s+{_UNIT}|{_COUNT}\s+{_UNIT}\s+(from\s+(?:today|now)|out|later|ago|from\s+tomorrow))\b"
+    rf"(?<![\w.,-])(?:(in)\s+{_COUNT}\s+{_UNIT}|{_COUNT}\s+{_UNIT}\s+(from\s+(?:today|now)|out|ago|from\s+tomorrow))\b"
 )
 # "2.5 weeks from today": a part count names no day this can work out, and
 # its "today" isn't the time they named.
-_PART_SPAN = re.compile(rf"\d+[.,]\d+\s+{_UNIT}\s+(?:from\s+(?:today|now|tomorrow)|out|later|ago)")
+_PART_SPAN = re.compile(rf"\d+[.,]\d+\s+{_UNIT}\s+(?:from\s+(?:today|now|tomorrow)|out|ago)")
 _NEXT_DAY = re.compile(r"\b(next|this|coming)\s+(" + "|".join(_WEEKDAYS) + r")\b")
 _DAY = re.compile(r"\b(day after tomorrow|tomorrow|today|tonight|yesterday)\b")
 
