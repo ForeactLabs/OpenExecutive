@@ -292,3 +292,21 @@ def test_a_written_line_keeps_only_links_into_the_app() -> None:
     notices.plug(writer=writer)
     line = asyncio.run(notices.line_for(DANA, notices.Notice(notices.NEWS, "Invoice", line="An invoice is due.")))
     assert "evil.example" not in line
+
+
+def test_their_phone_waits_in_quiet_hours(sent: list[Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.people import notifications
+
+    took: list[str] = []
+
+    async def devices(person: Any, note: notices.Notice, line: str) -> int:
+        took.append(line)
+        return 1
+
+    monkeypatch.setattr(notifications, "quiet_applies", lambda person_id, urgent=False: object())
+    monkeypatch.setattr(notifications, "in_quiet_hours", lambda settings, now, zone=None: True)
+    notices.plug(devices=devices)
+    note = notices.Notice(notices.NEWS, "Your mailbox", line="Heads up: your mailbox needs connecting again.")
+    asyncio.run(notices.tell(DANA, note, chat_only=True))
+    # Not on the phone now: the chat app copy goes (and is held there).
+    assert took == [] and [s[0] for s in sent] == ["Heads up: your mailbox needs connecting again."]

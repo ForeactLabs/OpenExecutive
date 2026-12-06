@@ -32,6 +32,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Literal
 
@@ -324,6 +325,19 @@ async def reached(person: Any, notice: Notice) -> bool:
         return False
 
 
+def _quiet_now(person: Any) -> bool:
+    """Whether ``person`` is in their own quiet hours now
+    (``people.notifications``). Never raises; False when unknown."""
+    try:
+        from openexecutive.people.notifications import in_quiet_hours, quiet_applies
+
+        settings = quiet_applies(getattr(person, "id", None))
+        return settings is not None and in_quiet_hours(settings, datetime.now(UTC))
+    except Exception:
+        logger.warning("notices: couldn't read quiet hours", exc_info=True)
+        return False
+
+
 async def tell(
     person: Any, notice: Notice, *, first: str | None = None,
     chat_only: bool = False, email_only: bool = False,
@@ -341,7 +355,12 @@ async def tell(
         if policy.only_when_missed and await reached(person, notice):
             return PrincipalDelivery(True, shown, "delivered", DEVICES)
         line, text = await words(person, notice)
-        took = await to_devices(person, notice, line) if policy.devices and not email_only else 0
+        # In their quiet hours the phone waits too: the chat app copy is
+        # held until they end (people.held_messages), and that is the copy.
+        took = (
+            await to_devices(person, notice, line)
+            if policy.devices and not email_only and not _quiet_now(person) else 0
+        )
         if policy.only_when_missed and took:
             return PrincipalDelivery(True, f"{DEVICES} → person {getattr(person, 'id', None)}", "delivered", DEVICES)
         # Only what was asked for, as the feature itself would have sent it.
