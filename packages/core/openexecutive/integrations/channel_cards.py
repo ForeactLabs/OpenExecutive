@@ -73,6 +73,8 @@ _VERSION = re.compile(r"^[0-9a-f]{8}$")
 HAPPENED = "What happened"
 WILL_DO = "What I'll do"
 WHY_IT_WAITS = "Why it waits"
+# The card's part headings: never its one fact (``card_notice``).
+_PARTS = frozenset({HAPPENED, WILL_DO, WHY_IT_WAITS, "Why"})
 # A reply leaves at most this many cards (action_cards.CARDS_PER_TURN plus a meeting).
 MAX_CARDS = 4
 
@@ -976,11 +978,16 @@ def shown_at(decision_id: int, db_path: Path | None = None) -> str:
     """When card ``decision_id`` was posted to its person's chat app (an ISO
     time), so a tap on it is checked against what it showed
     (``card_drafts.asks_again``). "" when it wasn't, or can't be read."""
+    from openexecutive.scheduler.notices import DEVICES
+
     try:
         conn = _connect(db_path)
         try:
             row = conn.execute(
-                "SELECT pushed_at FROM chat_card_pushes WHERE decision_id = ? AND state = 'sent'", (decision_id,),
+                # A card only shown on their phone or browser was never
+                # posted to the chat app: no copy there to check a tap against.
+                "SELECT pushed_at FROM chat_card_pushes WHERE decision_id = ? AND state = 'sent' AND channel != ?",
+                (decision_id, DEVICES),
             ).fetchone()
         finally:
             conn.close()
@@ -1070,6 +1077,7 @@ async def push_waiting(now: datetime | None = None, *, db_path: Path | None = No
     from openexecutive.audit import log_event
     from openexecutive.people.channel import is_within_availability
     from openexecutive.people.store import find_principal_person, get_person
+    from openexecutive.scheduler import notices
 
     now = now or datetime.now(UTC)
     sent = 0
@@ -1093,10 +1101,20 @@ async def push_waiting(now: datetime | None = None, *, db_path: Path | None = No
         if channel is None or not is_within_availability(person, now=now, quiet_hours=True):
             continue
         text = card_text(card.id)
-        if not text or not _mark_pushed(card.id, person.id, channel, now, db_path):
+        if not text:
+            continue
+        note = card_notice(card.id, text)
+        if await notices.reached(person, note):
+            # Their phone or browser already showed it: one copy. Marked, so
+            # it isn't looked at again.
+            if _mark_pushed(card.id, person.id, notices.DEVICES, now, db_path):
+                _settle(card.id, True, db_path)
+            continue
+        if not _mark_pushed(card.id, person.id, channel, now, db_path):
             continue
         try:
-            await _send(channel, person, card.id, text, card_options(card.id, text))
+            shown = await _opened(person, note, text)
+            await _send(channel, person, card.id, shown, card_options(card.id, text))
         except Exception:
             logger.warning("channel_cards: couldn't send card %d to %s", card.id, channel, exc_info=True)
             _settle(card.id, False, db_path)
@@ -1113,6 +1131,32 @@ async def push_waiting(now: datetime | None = None, *, db_path: Path | None = No
         except Exception:
             logger.warning("channel_cards: couldn't audit card %d", card.id, exc_info=True)
     return sent
+
+
+# The longest message a card may go as: the smallest a chat app sends a
+# card whole (Discord cuts a card at 1900, discord_bot._MAX_CARD_TEXT). A
+# card whose opening line would push it past this goes without the line.
+MESSAGE_MAX = 1900
+
+
+def card_notice(decision_id: int, text: str) -> Any:
+    """A card as ``scheduler.notices`` takes it: its heading and first line
+    are the facts, the card itself goes under the line."""
+    from openexecutive.scheduler import notices
+
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    title = lines[0] if lines else ""
+    body = next((line for line in lines[1:] if line not in _PARTS), "")
+    return notices.Notice(notices.CARD, title, body, detail=text, ref={"decision_id": decision_id})
+
+
+async def _opened(person: Any, note: Any, text: str) -> str:
+    """The card's message, opened with its line (``scheduler.notices``),
+    or the card alone when that would make it too long."""
+    from openexecutive.scheduler import notices
+
+    _, shown = await notices.words(person, note)
+    return shown if len(shown) <= MESSAGE_MAX else text
 
 
 def _settle(decision_id: int, sent: bool, db_path: Path | None) -> None:

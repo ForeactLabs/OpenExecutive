@@ -5393,6 +5393,25 @@ people:
     pay a daily model + Honcho call for a note nobody sees.
 
 scheduler:
+  one_sender_for_notices: |
+    Everything the Executive tells a person outside a chat turn is worded
+    by scheduler/notices.py, so no two features word the same kind of
+    thing differently (a brief in a chat app had no opener, a card had a
+    fixed heading, an alert said "Suggested action:"). A feature hands over
+    a Notice: kind (report, card, alert, reminder, follow_up, news, away,
+    task), title, the one fact (body), the detail for where there is room,
+    an optional fallback line, the email label and what it is about (ref).
+    The opening line is the same in every channel: an install's writer
+    (notices.plug), else the feature's line, else title + body; a card has
+    none without a writer, a follow-up goes as written. Where it goes is
+    by kind: reports, reminders, follow-ups, tasks and held messages always
+    go where they are read; reminders, follow-ups, tasks and heads-ups also
+    go to devices an install plugs in; heads-ups, cards and alerts go to a
+    chat app only when nothing else reached the person (devices took it,
+    or reached() says a phone or browser notification showed it): one copy.
+    Sending stays in runner.deliver_to_person / _deliver_to_principal;
+    test_notices checks every module calling those takes its words from
+    notices.
   followup_already_handled: |
     A follow-up can be overtaken by events (the reply it waits for lands and
     the person deals with it in another chat). Two checks keep it current.

@@ -824,7 +824,9 @@ def test_a_private_brief_is_delivered_whole_but_kept_out_of_run_history(
 
     assert seen_flag == [True]
     assert PRINCIPAL_DELIVERY.get() is False  # reset after the run
-    assert delivered == ["PRIVATE BRIEF"]
+    # Whole, under its opening line (scheduler.notices).
+    [sent] = delivered
+    assert sent.endswith("\n\nPRIVATE BRIEF") and sent.startswith("Your ")
     runs = wf_persistence.list_runs(workflow_name="morning_brief")
     stored = wf_persistence.get_run(runs[0]["run_id"])
     assert stored is not None and stored["artifact"] == wf_persistence.PRIVATE_RUN_ARTIFACT

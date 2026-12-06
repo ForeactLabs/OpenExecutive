@@ -11,7 +11,7 @@ reminder here:
   repeat something the mail planted), at most ``MAX_TEXT`` characters;
 - goes only to the person who set it: into the app chat they set it in
   (``scheduler.runner.post_in_chat``), else through their own channel
-  (``scheduler.runner.deliver_to_person``), never to anyone else;
+  (``scheduler.notices``), never to anyone else;
 - runs nothing when it fires: no model, no tool, the text as stored;
 - is private: its own table, private audit rows, never on the activity rail.
 
@@ -28,7 +28,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from openexecutive.delegation.schema import REMINDERS_TABLE, ensure_schema
 from openexecutive.utils import db
@@ -180,14 +180,28 @@ def _held(person: Person, now: datetime) -> bool:
 
 def message(text: str, created_at: str) -> str:
     """The reminder as sent, saying when they set it, so it reads as theirs."""
+    return f"Your reminder: {text}\n\n{set_on(created_at)}"
+
+
+def set_on(created_at: str) -> str:
+    """When they set it, as a line ("You set it on Dec 4.")."""
     from openexecutive.memory.workspace_settings import get_user_timezone
 
     try:
         set_at = datetime.fromisoformat(created_at).astimezone(get_user_timezone())
-        when = f"{set_at:%b} {set_at.day}"
     except ValueError:
-        return f"Reminder you set: {text}"
-    return f"Reminder you set on {when}: {text}"
+        return "You set it earlier."
+    return f"You set it on {set_at:%b} {set_at.day}."
+
+
+def notice(text: str, created_at: str) -> Any:
+    """The reminder for ``scheduler.notices``: its own words are the line."""
+    from openexecutive.scheduler import notices
+
+    return notices.Notice(
+        notices.REMINDER, "Your reminder", text, detail=set_on(created_at),
+        line=f"Your reminder: {text}", label="Reminder",
+    )
 
 
 async def send_due(now: datetime, *, db_path: Path | None = None) -> int:
@@ -196,7 +210,8 @@ async def send_due(now: datetime, *, db_path: Path | None = None) -> int:
     from openexecutive.audit import log_event
     from openexecutive.audit.context import private_rows, rows_for_person
     from openexecutive.people.store import get_person
-    from openexecutive.scheduler.runner import deliver_to_person, post_in_chat
+    from openexecutive.scheduler import notices
+    from openexecutive.scheduler.runner import post_in_chat
 
     try:
         due = _due(now, db_path)
@@ -220,10 +235,12 @@ async def send_due(now: datetime, *, db_path: Path | None = None) -> int:
                 continue
             rows = private_rows() if person.is_principal else rows_for_person(reminder.person_id)
             with rows:
-                text = message(reminder.text, reminder.created_at)
                 delivery = (
-                    await post_in_chat(person, reminder.session_id, text, label="Reminder")
-                    if reminder.session_id else await deliver_to_person(person, text, label="Reminder")
+                    await post_in_chat(
+                        person, reminder.session_id, message(reminder.text, reminder.created_at), label="Reminder",
+                    )
+                    if reminder.session_id
+                    else await notices.tell(person, notice(reminder.text, reminder.created_at))
                 )
         except Exception:
             logger.warning("reminders: sending reminder %s failed", reminder.id, exc_info=True)
