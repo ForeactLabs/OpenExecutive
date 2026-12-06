@@ -1,5 +1,6 @@
 "use client";
 
+import { ownCardKind } from "@/lib/ownCardKind";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
@@ -127,7 +128,10 @@ export default function ProposalCard({
   }, [readOpen]);
   // Cards answered on their own card. A roster request is never answered
   // through chat, so what a stranger wrote never seeds a turn.
-  if (view?.panel === "new_sender" && proposal.roster_request) {
+  // Someone else's card (lookOnly) skips these: their own buttons would
+  // answer it for them. It shows as the read-only card below instead.
+  const kind = ownCardKind(view?.panel, Boolean(proposal.roster_request), lookOnly);
+  if (kind === "roster" && proposal.roster_request) {
     return (
       <RosterRequestCard
         request={proposal.roster_request}
@@ -137,10 +141,10 @@ export default function ProposalCard({
       />
     );
   }
-  if (view?.panel === "lead") {
+  if (kind === "lead") {
     return <LeadTrainingCard proposal={proposal} emphasized={emphasized} onResolved={() => onDismiss?.(proposal)} />;
   }
-  if (view?.panel === "held") {
+  if (kind === "held") {
     return <HeldActionCard proposal={proposal} emphasized={emphasized} onResolved={() => onDismiss?.(proposal)} />;
   }
   function startEditing() {
