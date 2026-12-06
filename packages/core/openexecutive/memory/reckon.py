@@ -30,7 +30,8 @@ _UNITS = {"day": 1, "week": 7, "fortnight": 14}
 _WORDS = {
     "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
     "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
-    "thirteen": 13, "fourteen": 14, "fifteen": 15, "twenty": 20, "thirty": 30,
+    "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18,
+    "nineteen": 19, "twenty": 20, "thirty": 30,
 }
 _TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
 _ONES = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
@@ -56,6 +57,9 @@ _PART_SPAN = re.compile(rf"\d+[.,]\d+\s+{_UNIT}\s+(?:from\s+(?:today|now|tomorro
 # or two days from now".
 _RANGE_BEFORE = re.compile(rf"(?:\bhalf(?:\s+of)?|\b{_COUNT}\s*(?:to|or|-|\u2013))\s*$")
 _RANGE_AFTER = re.compile(rf"^\s*(?:or|to|-|\u2013)\s*(?:{_COUNT}|so|more|less)\b")
+# A day something else is counted from ("... from today", "... after
+# tomorrow"), not the day it names.
+_COUNTED_FROM = re.compile(r"\b(?:from|after|since|before)\s+$")
 _NEXT_DAY = re.compile(r"\b(next|this|coming)\s+(" + "|".join(_WEEKDAYS) + r")\b")
 _DAY = re.compile(r"\b(day after tomorrow|tomorrow|today|tonight|yesterday)\b")
 
@@ -156,6 +160,8 @@ def _resolve(text: str, today: date) -> list[tuple[str, date]]:
     for m in _DAY.finditer(text):
         if any(a <= m.start() < b for a, b in taken):
             continue  # the "today" of "three weeks from today"
+        if _COUNTED_FROM.search(text[: m.start()]):
+            continue  # "seventeen days from today": counted from it, a count this can't read
         offset = {"today": 0, "tonight": 0, "tomorrow": 1, "day after tomorrow": 2, "yesterday": -1}[m.group(1)]
         found.append((m.group(0), today + timedelta(days=offset)))
     return found

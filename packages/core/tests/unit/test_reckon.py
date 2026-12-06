@@ -39,6 +39,7 @@ def _utc(monkeypatch: pytest.MonkeyPatch) -> None:
         ("twenty five days from today", date(2026, 12, 31)),
         ("in thirty one days", date(2027, 1, 6)),
         ("forty-one days from now", date(2027, 1, 16)),
+        ("seventeen days from today", date(2026, 12, 23)),
     ],
 )
 def test_a_time_they_named_works_out_to_its_date(said: str, day: date) -> None:
@@ -50,6 +51,8 @@ def test_a_time_they_named_works_out_to_its_date(said: str, day: date) -> None:
                                   "by the end of next month", "in a few days", "a couple of weeks from now", "in a couple days", "the deposit is due 5 days later",
                                   "half a week from now", "two to three weeks from now", "one or two days from now",
                                   "in a week or two", "in 2-3 weeks", "2 or 3 days from now", "in a week or so",
+                                  "eighteen hundred days from today", "1000 days from today", "a few days from today",
+                                  "a hundred days from tomorrow",
                                   "2.5 weeks from today", "1,5 weeks from now"])
 def test_a_length_or_a_vague_time_works_out_to_nothing(said: str) -> None:
     assert reckon.resolve_when(said, SUNDAY) is None
