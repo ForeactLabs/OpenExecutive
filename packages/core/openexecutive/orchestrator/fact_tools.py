@@ -1059,18 +1059,21 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
     from openexecutive.memory import history_chat
     from openexecutive.people.store import get_person
 
-    # Messages of theirs still waiting for the quiet-chat pass: never noted.
-    waiting = history_chat.drop_waiting_about(person_id, words)
-    # One cap over everything that would go: the notes and facts count too,
-    # and the company's own page, which is theirs to change too when they do
-    # administration (company-wide memory).
+    # Messages of theirs still waiting for the quiet-chat pass: taken off
+    # with the rest, never before the forget is allowed to go.
+    waiting_ids = history_chat.waiting_about(person_id, words) if topics.names_enough(words) else []
+    # One cap over everything that would go: the notes, facts and waiting
+    # messages count too, and the company's own page, which is theirs to
+    # change too when they do administration (company-wide memory).
     lines = topics.forget_words(person_id, words, turn_id=str(get_active_turn_id() or ""),
-                                others=len(notes) + len(private),
-                                found_elsewhere=bool(notes or private or team or waiting or args.get("named")),
+                                others=len(notes) + len(private) + len(waiting_ids),
+                                found_elsewhere=bool(notes or private or team or waiting_ids or args.get("named")),
                                 company=topics.administers(get_person(person_id)))
     if lines is None:
         return _bad(tool, "too many kept pieces hold those words, so nothing went. "
                           "Pass words that name only what they asked you to forget.")
+    history_chat.drop_waiting_ids(waiting_ids)
+    waiting = len(waiting_ids)
     for note in notes:
         history.forget_note(person_id, note.id)
     for fact in private:

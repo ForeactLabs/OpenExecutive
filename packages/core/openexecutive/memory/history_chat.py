@@ -574,26 +574,44 @@ def _queue(person_id: int, *, text: str, channel: str, conversation_ref: str, co
     chat_review.schedule_look_back(conversation_ref, said_at, db_path=db_path)
 
 
-def drop_waiting_about(person_id: int, words: list[str], *, db_path: Any = None) -> int:
-    """Take off ``person_id``'s waiting messages that hold every one of
-    ``words`` (a forget said before the quiet-chat pass noted them), and say
-    how many went."""
+def waiting_about(person_id: int, words: list[str], *, db_path: Any = None) -> list[int]:
+    """The ids of ``person_id``'s waiting messages that hold every one of
+    ``words``. Never raises: none when they can't be read."""
     from openexecutive.memory import topics
     from openexecutive.memory.history import _connect
     from openexecutive.memory.history_schema import WAITING_TABLE
 
-    conn = _connect(db_path)
     try:
-        ids = [int(r[0]) for r in conn.execute(
-            f"SELECT id, text FROM {WAITING_TABLE} WHERE person_id = ?", (int(person_id),))  # noqa: S608
-            if topics.holds_words(str(r[1]), words)]
-        if ids:
+        conn = _connect(db_path)
+        try:
+            return [int(r[0]) for r in conn.execute(
+                f"SELECT id, text FROM {WAITING_TABLE} WHERE person_id = ?", (int(person_id),))  # noqa: S608
+                if topics.holds_words(str(r[1]), words)]
+        finally:
+            conn.close()
+    except Exception:
+        logger.warning("history: couldn't read the waiting messages for a forget", exc_info=True)
+        return []
+
+
+def drop_waiting_ids(ids: list[int], *, db_path: Any = None) -> None:
+    """Take off the waiting messages ``ids`` (a forget said before the
+    quiet-chat pass noted them). Never raises."""
+    from openexecutive.memory.history import _connect
+    from openexecutive.memory.history_schema import WAITING_TABLE
+
+    if not ids:
+        return
+    try:
+        conn = _connect(db_path)
+        try:
             conn.execute(f"DELETE FROM {WAITING_TABLE} WHERE id IN ({','.join('?' * len(ids))})",  # noqa: S608
-                         ids)
+                         [int(i) for i in ids])
             conn.commit()
-        return len(ids)
-    finally:
-        conn.close()
+        finally:
+            conn.close()
+    except Exception:
+        logger.warning("history: couldn't drop the waiting messages a forget named", exc_info=True)
 
 
 def drop_waiting(conversation_ref: str, *, db_path: Any = None) -> None:

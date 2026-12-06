@@ -138,6 +138,23 @@ def test_a_forget_takes_what_still_waits_to_be_noted(
     assert left == ["Lunch with Pat on Friday."]
 
 
+def test_a_forget_too_broad_leaves_what_waits(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.memory import chat_review
+    from openexecutive.memory import history_chat as hc
+
+    me = roster.principal
+    monkeypatch.setattr(chat_review, "schedule_look_back", lambda *a, **k: None)
+    monkeypatch.setattr(topics, "FORGET_MAX", 1)
+    for i, text in enumerate(["The Acme renewal is due in March.", "Acme wants a new quote."]):
+        hc._queue(me, text=text, channel="web", conversation_ref="s-1", context="", said_at=NOW, turn_id=f"t-{i}")
+    assert "error" in _forget(me, about="Acme")
+    assert len(hc.waiting_about(me, topics.words_of("Acme"))) == 2
+    # One short word names nothing: what waits stays too.
+    assert hc.waiting_about(me, topics.words_of("due"))
+    _forget(me, about="due")
+    assert len(hc.waiting_about(me, topics.words_of("Acme"))) == 2
+
+
 def test_one_common_word_matching_nothing_is_not_kept_as_forgotten(roster: SimpleNamespace) -> None:
     me = roster.principal
     out = _forget(me, about="plan")
