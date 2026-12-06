@@ -95,12 +95,12 @@ test("a turn's held steps name their cards once each, in the order held", () => 
 test("a card shown while the turn still runs can't be approved until it ends", async () => {
   const { readFile } = await import("node:fs/promises");
   const src = (name) => readFile(new URL(`../src/components/${name}`, import.meta.url), "utf8");
-  // A held step's yes can be pressed while the turn runs (with or without a
-  // chat handler): it is kept and goes once the reply ends, never during it.
+  // A held step's yes can be pressed while the turn runs where the chat can
+  // send it later: it is kept and goes once the reply ends, never during it.
   // Every yes on the card, Edit's and the button's, goes through `yes`.
   const card = await src("ChatHeldActionCard.tsx");
   assert.match(card, /const mustWait = lockApprove \|\| \(onApprove !== undefined && approveDisabled\)/);
-  assert.match(card, /if \(mustWait\) \{\s+keepOk\(/);
+  assert.match(card, /if \(mustWait\) \{[^}]*if \(!inChat\) return;\s+keepOk\(/);
   assert.match(card, /const sendKept = kept && onApprove !== undefined && waiting && !mustWait && busy === null/);
   assert.match(card, /onClick=\{\(\) => yes\(\)\}/);
   assert.match(card, /onApprove=\{\(changed\) => yes\(/);
@@ -119,7 +119,7 @@ test("a card shown while the turn still runs can't be approved until it ends", a
   // typed before that would be lost.
   assert.match(card, /setEditing\(true\)\} disabled=\{busy !== null \|\| lockApprove \|\| kept\}/);
   const chat = await src("Chat.tsx");
-  assert.match(chat, /<ChatActionCards ids=\{heldNow\} lockApprove \/>/);
+  assert.match(chat, /<ChatActionCards ids=\{heldNow\} lockApprove keepYes=\{!member\} \/>/);
   // One place for it before and after the reply's first words, so it
   // isn't taken down and loaded again when they arrive.
   assert.equal(chat.split("ids={heldNow}").length - 1, 1);

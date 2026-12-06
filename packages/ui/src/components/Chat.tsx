@@ -1979,7 +1979,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
               {heldNow.length > 0 && (streamingContent || liveSlot) && (
                 // The reply has no avatar column on a phone; the progress line's mark is always there.
                 <div className={`-mt-8 mb-8 ${streamingContent ? "sm:pl-11" : "pl-11"}`}>
-                  <ChatActionCards ids={heldNow} lockApprove />
+                  <ChatActionCards ids={heldNow} lockApprove keepYes={!member} />
                 </div>
               )}
 

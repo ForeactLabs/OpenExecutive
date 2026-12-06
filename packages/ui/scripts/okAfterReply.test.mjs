@@ -37,7 +37,10 @@ test("only the chat's own copies of a card take or send a kept yes", async () =>
   const card = await read("components/ChatHeldActionCard.tsx");
   // Home shows the same card with neither lockApprove nor onApprove: it
   // never starts out kept and never sends one.
-  assert.match(card, /const inChat = lockApprove \|\| onApprove !== undefined;/);
+  // Under a running turn only where the finished reply's copy can send it
+  // (not a shared chat's member): there the yes still waits for the reply.
+  assert.match(card, /const inChat = \(lockApprove && keepYes\) \|\| onApprove !== undefined;/);
+  assert.match(card, /disabled=\{busy !== null \|\| kept \|\| \(mustWait && !inChat\)\}/);
   assert.match(card, /useState\(\(\) => inChat && hasOk\(id\)\)/);
   assert.match(card, /const sendKept = kept && onApprove !== undefined && /);
   // The chat drops them when it closes.

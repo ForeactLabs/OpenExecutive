@@ -80,6 +80,7 @@ export default function ChatHeldActionCard({
   onApprove,
   approveDisabled = false,
   lockApprove = false,
+  keepYes = false,
 }: {
   id: number;
   // Resolves once the chat's turn has ended (or nothing was sent).
@@ -90,6 +91,10 @@ export default function ChatHeldActionCard({
   // through the chat). A yes pressed now is kept (lib/okAfterReply) and goes
   // by itself as soon as the reply ends.
   lockApprove?: boolean;
+  // Under a running turn, whether a yes pressed now is kept for the end of
+  // the reply: only where the card under the finished reply has the chat's
+  // Approve to send it (not in someone else's shared chat).
+  keepYes?: boolean;
 }) {
   const [instance, setInstance] = useState<DecisionInstance | null>(null);
   // Approve went to the chat, which carries on from it.
@@ -100,7 +105,7 @@ export default function ChatHeldActionCard({
   // A yes pressed while the reply was still running, waiting for it to end.
   // Only the chat's own copies of the card know of it: the same card shown
   // anywhere else (Home) never sends it.
-  const inChat = lockApprove || onApprove !== undefined;
+  const inChat = (lockApprove && keepYes) || onApprove !== undefined;
   const [kept, setKept] = useState(() => inChat && hasOk(id));
   const mustWait = lockApprove || (onApprove !== undefined && approveDisabled);
   const shownPayload = instance ? readPayload(instance) : null;
@@ -171,6 +176,8 @@ export default function ChatHeldActionCard({
   // The yes: now if it can go, else kept for when the reply ends.
   const yes = (input?: Record<string, string>) => {
     if (mustWait) {
+      // Nothing here could send it later: the yes waits for the reply.
+      if (!inChat) return;
       keepOk(instance.id, input ? { input } : {});
       setKept(true);
       setEditing(false);
@@ -256,7 +263,7 @@ export default function ChatHeldActionCard({
           <Button
             variant="primary"
             onClick={() => yes()}
-            disabled={busy !== null || kept}
+            disabled={busy !== null || kept || (mustWait && !inChat)}
           >
             {busy ?? (kept ? "Doing it next" : payload.yes)}
           </Button>
