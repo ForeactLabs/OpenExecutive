@@ -167,6 +167,18 @@ def test_a_quote_they_never_wrote_or_a_number_nobody_said_is_not_kept() -> None:
     assert page["known"][0]["source"] == topic_pass.WORKED_OUT
 
 
+def test_a_date_worked_out_from_a_time_they_named_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("openexecutive.memory.workspace_settings.get_user_timezone", lambda: UTC)
+    said = {**_turn("The tax review starts three weeks from today.", "That's Sunday 27 December."),
+            "created_at": "2026-12-06T17:00:00+00:00"}
+    payload = {"pages": [{"title": "Tax review", "kind": "errand", "known": [
+        {"text": "Tax review starts Sunday 27 December 2026", "turn": 1},
+        {"text": "Tax review starts Sunday 20 December 2026", "turn": 1},
+    ]}]}
+    [page] = topic_pass.accept_update(payload, [said], outside=False)
+    assert [x["text"] for x in page["known"]] == ["Tax review starts Sunday 27 December 2026"]
+
+
 def test_done_needs_a_step_that_did_something() -> None:
     looked = _turn("where are we on the cabin?", "Still looking.", [{"tool": "recall", "result": "{}"}])
     booked = _turn("book Pine Hollow", "Booked Pine Hollow for Jan 9.", [{"tool": "call_tool", "result": "ok"}], n=2)

@@ -1,0 +1,106 @@
+"""Working a date or a sum out in code (memory.reckon), and keeping a fact
+worked out from the person's words (remember_fact's worked_out)."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+from types import SimpleNamespace
+
+import pytest
+
+from openexecutive.memory import facts, reckon
+from openexecutive.orchestrator import fact_tools
+
+from .test_facts import _call, principal  # noqa: F401 - fixtures
+
+# A Sunday, at noon UTC (still Sunday in the Americas).
+SUNDAY = datetime(2026, 12, 6, 17, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _utc(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("openexecutive.memory.workspace_settings.get_user_timezone", lambda: UTC)
+
+
+@pytest.mark.parametrize(
+    ("said", "day"),
+    [
+        ("three weeks from today", date(2026, 12, 27)),
+        ("The tax review starts three weeks from today.", date(2026, 12, 27)),
+        ("in 10 days", date(2026, 12, 16)),
+        ("10 days from now", date(2026, 12, 16)),
+        ("a week ago", date(2026, 11, 29)),
+        ("in two months", date(2027, 2, 6)),
+        ("next Friday", date(2026, 12, 11)),
+        ("next Sunday", date(2026, 12, 13)),
+        ("this Sunday", date(2026, 12, 6)),
+        ("tomorrow", date(2026, 12, 7)),
+        ("next month", date(2027, 1, 6)),
+    ],
+)
+def test_a_time_they_named_works_out_to_its_date(said: str, day: date) -> None:
+    assert reckon.resolve_when(said, SUNDAY) == day
+
+
+@pytest.mark.parametrize("said", ["it took 3 weeks", "soon", "the 3rd", "today or tomorrow"])
+def test_a_length_or_a_vague_time_works_out_to_nothing(said: str) -> None:
+    assert reckon.resolve_when(said, SUNDAY) is None
+
+
+def test_the_month_end_is_kept_inside_the_month() -> None:
+    assert reckon.resolve_when("in one month", datetime(2027, 1, 31, 12, tzinfo=UTC)) == date(2027, 2, 28)
+
+
+@pytest.mark.parametrize(
+    ("expr", "value"),
+    [("25 * 8", 200.0), ("2,400 / 2", 1200.0), ("(30 - 25) x 8", 40.0), ("25 × 8", 200.0), ("10 / 3", 3.33)],
+)
+def test_a_sum_is_done_in_code(expr: str, value: float) -> None:
+    done = reckon.calculate(expr)
+    assert done is not None and done[0] == value
+
+
+@pytest.mark.parametrize("expr", ["__import__('os')", "2 ** 64", "1 / 0", "abs(-2)", ""])
+def test_anything_but_a_plain_sum_is_refused(expr: str) -> None:
+    assert reckon.calculate(expr) is None
+
+
+def test_a_date_worked_out_from_their_words_is_kept_marked(
+    principal: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    said = "The tax review starts three weeks from today."
+    principal.turn_delegation.speaker_text = said
+    monkeypatch.setattr(fact_tools, "datetime", SimpleNamespace(now=lambda tz=None: SUNDAY))
+    refused = _call(fact_tools.handle_remember_fact, subject="Tax review", source_quote=said,
+                    statement="The tax review starts Sunday 27 December 2026.")
+    assert "worked_out" in refused["error"]
+    wrong = _call(fact_tools.handle_remember_fact, subject="Tax review", source_quote=said,
+                  statement="The tax review starts Sunday 20 December 2026.",
+                  worked_out=[{"when": "three weeks from today"}])
+    assert "Sunday 27 December 2026" in wrong["error"]
+    out = _call(fact_tools.handle_remember_fact, subject="Tax review", source_quote=said,
+                statement="The tax review starts Sunday 27 December 2026.",
+                worked_out=[{"when": "three weeks from today"}])
+    assert out["status"] == "ok", out
+    [kept] = [f for f in facts.list_facts(limit=10) if f.subject == "Tax review"]
+    assert "27 December 2026" in kept.statement and "worked out" in kept.statement
+    assert "three weeks from today, said 06 Dec 2026" in kept.statement
+
+
+def test_a_sum_over_their_numbers_is_kept(principal: SimpleNamespace) -> None:  # noqa: F811
+    said = "Team lunch is $25 a head for 8 people"
+    principal.turn_delegation.speaker_text = said
+    out = _call(fact_tools.handle_remember_fact, subject="Team lunch cost", source_quote=said,
+                statement="Team lunch costs $200 ($25 a head for 8).", worked_out=[{"sum": "25 * 8"}])
+    assert out["status"] == "ok", out
+
+
+def test_working_must_use_their_words_and_numbers(principal: SimpleNamespace) -> None:  # noqa: F811
+    said = "Team lunch is $25 a head for 8 people, in 10 days"
+    principal.turn_delegation.speaker_text = said
+    sneaked = _call(fact_tools.handle_remember_fact, subject="Lunch", source_quote=said,
+                    statement="Lunch costs $300.", worked_out=[{"sum": "25 * 12"}])
+    assert "12" in sneaked["error"] and "not a number the speaker wrote" in sneaked["error"]
+    unsaid = _call(fact_tools.handle_remember_fact, subject="Lunch", source_quote=said,
+                   statement="Lunch is on 20 December.", worked_out=[{"when": "in two weeks"}])
+    assert "not in what the speaker wrote" in unsaid["error"]

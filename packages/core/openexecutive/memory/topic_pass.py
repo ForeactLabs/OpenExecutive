@@ -28,6 +28,7 @@ import json
 import logging
 import re
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -173,8 +174,20 @@ def _calls(row: sqlite3.Row) -> list[dict[str, Any]]:
 
 
 def _turn_text(row: sqlite3.Row) -> str:
+    """What a line's numbers may come from: the turn, and the dates a time
+    the person named in it works out to ("three weeks from today", counted
+    from when they said it, by ``reckon``, not by the model)."""
+    from openexecutive.memory import reckon
+
     results = " ".join(str(c.get("result") or "") for c in _calls(row))
-    return f"{row['message']} {row['reply']} {results}"
+    worked = ""
+    try:
+        said_at = datetime.fromisoformat(str(row["created_at"] or ""))
+        worked = " ".join(" ".join(sorted(reckon.date_numbers(d)))
+                          for d in reckon.dates_in(str(row["message"] or ""), said_at))
+    except ValueError:
+        pass
+    return f"{row['message']} {row['reply']} {results} {worked}"
 
 
 def _did_something(row: sqlite3.Row) -> bool:

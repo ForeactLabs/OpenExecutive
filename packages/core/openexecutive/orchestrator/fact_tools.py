@@ -55,6 +55,7 @@ import re
 import unicodedata
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -85,7 +86,9 @@ REMEMBER_FACT_TOOL: dict[str, Any] = {
         "at once. source_quote must be the "
         "speaker's exact words from this message, and every figure, name and "
         "date you store must be one they wrote: never your own inference, a "
-        "document's figure or a third party's words. For a company-profile field "
+        "document's figure or a third party's words. A date or figure worked out "
+        "from theirs ('three weeks from today', '$25 a head for 8') goes in with "
+        "worked_out, which does the working. For a company-profile field "
         "(industry, headcount, ARR, burn, runway, priorities, ...) use "
         "update_company_profile instead (open_tools group memory). A standing rule "
         "for what must wait ('check with me before you email anyone at acme.com', "
@@ -148,6 +151,21 @@ REMEMBER_FACT_TOOL: dict[str, Any] = {
             "source_quote": {
                 "type": "string",
                 "description": "The speaker's exact words from this message that state the fact.",
+            },
+            "worked_out": {
+                "type": "array",
+                "description": (
+                    "When the statement holds a date or figure worked out from their words, "
+                    "the working, so it is done in code and kept marked as worked out: "
+                    "{\"when\": \"three weeks from today\"} (their words naming a time: "
+                    "'in 10 days', 'next Friday', 'tomorrow') or {\"sum\": \"25 * 8\"} "
+                    "(only their numbers, + - * /). Write the result it gives into the "
+                    "statement; a wrong one comes back with the right one."
+                ),
+                "items": {
+                    "type": "object",
+                    "properties": {"when": {"type": "string"}, "sum": {"type": "string"}},
+                },
             },
         },
         "required": ["subject", "statement", "source_quote"],
@@ -524,15 +542,25 @@ def _bare(word: str) -> str:
     return re.sub(r"['’]s$", "", word).strip("'’-")
 
 
-def _claim_error(label: str, text: str, session: Any) -> str | None:
+def _claim_error(label: str, text: str, session: Any, *,
+                 worked: tuple[list[float], list[str]] = ([], [])) -> str | None:
     """None when every figure, name and date word in ``text`` (a field
-    ``remember_fact`` stores and renders) is the principal's own."""
+    ``remember_fact`` stores and renders) is the principal's own, or one
+    ``worked`` (``_worked_out``) worked out from theirs."""
+    allowed, results = worked
     for n in _numbers_in(text):
-        if not _number_in_own_words(n, session):
+        if not _number_in_own_words(n, session) and not any(_same(n, a) for a in allowed):
+            if results:
+                return (
+                    f"the {label}'s figure {n:g} is neither a number the speaker wrote "
+                    f"this turn nor what worked_out gives ({'; '.join(results)}). Use those."
+                )
             return (
                 f"the {label}'s figure {n:g} is not a number the speaker wrote "
-                "this turn. Use the figures they gave, or — if they did not give one "
-                "(a document or someone else did) — ask them."
+                "this turn. Use the figures they gave; if you worked it out from theirs "
+                "(a date from 'three weeks from today', a total), pass the working in "
+                "worked_out. If they did not give one (a document or someone else did), "
+                "ask them."
                 + (_PREVIOUS_HINT if label == "previous_value" else "")
             )
     # Names and dates are not checked against their words: a short answer
@@ -660,6 +688,54 @@ def private_owner(session: Any) -> int | None:
     return own_chat_person(session)
 
 
+_WORKED_MAX = 4
+
+
+def _worked_out(raw: Any, session: Any) -> tuple[list[float], list[str], str] | str:
+    """The working ``remember_fact`` was given, done in code
+    (``memory.reckon``): the figures it allows, a line per result for the
+    model, and the note kept with the statement. A string is what's wrong.
+    Each time named must be in the speaker's own words, and each number a
+    sum uses must be one they wrote."""
+    from openexecutive.memory import reckon
+
+    if raw is None:
+        return [], [], ""
+    if not isinstance(raw, list) or len(raw) > _WORKED_MAX:
+        return f"worked_out must be a list of at most {_WORKED_MAX} items"
+    allowed: list[float] = []
+    results: list[str] = []
+    notes: list[str] = []
+    now = datetime.now(UTC)
+    for item in raw:
+        when = " ".join(str(item.get("when") or "").split()) if isinstance(item, dict) else ""
+        expr = " ".join(str(item.get("sum") or "").split()) if isinstance(item, dict) else ""
+        if when:
+            if not _in_own_words(when, session):
+                return f"worked_out when '{when[:60]}' is not in what the speaker wrote this turn. Copy their words."
+            day = reckon.resolve_when(when, now)
+            if day is None:
+                return (f"worked_out when '{when[:60]}' names no time that can be worked out "
+                        "('in 10 days', 'three weeks from today', 'next Friday'). Ask them for the date.")
+            allowed += [float(x) for x in reckon.date_numbers(day)]
+            results.append(f"{when} = {reckon.shown(day)}")
+            notes.append(f"{reckon.shown(day)} is {when}, said {reckon.local_day(now):%d %b %Y}")
+        elif expr:
+            done = reckon.calculate(expr)
+            if done is None:
+                return f"worked_out sum '{expr[:60]}' must be numbers with + - * / and brackets only"
+            value, used = done
+            for n in used:
+                if not _number_in_own_words(n, session):
+                    return f"worked_out sum uses {n:g}, which is not a number the speaker wrote this turn"
+            allowed.append(value)
+            results.append(f"{expr} = {value:g}")
+            notes.append(f"{value:g} is {expr}")
+        else:
+            return "each worked_out item takes when (their words naming a time) or sum (a sum of their numbers)"
+    return allowed, results, ("(worked out: " + "; ".join(notes) + ")") if notes else ""
+
+
 def _remember_fact(tool_input: dict[str, Any]) -> str | _Hold:
     from openexecutive.memory import facts
 
@@ -685,6 +761,10 @@ def _remember_fact(tool_input: dict[str, Any]) -> str | _Hold:
     quote_error = _quote_error(quote, session)
     if quote_error:
         return _bad(tool, quote_error, subject=subject[:120])
+    worked = _worked_out(tool_input.get("worked_out"), session)
+    if isinstance(worked, str):
+        return _bad(tool, worked, subject=subject[:120])
+    allowed, results, note = worked
     # The quote shows the principal said something; what is stored must be
     # theirs too. A real quote ("that's the number from the lease doc") paired
     # with a document's figure, name or date would render into every prompt as
@@ -696,10 +776,13 @@ def _remember_fact(tool_input: dict[str, Any]) -> str | _Hold:
         # unmarked, and "(per Smith lease)" is ordinary wording for them.
         claim_error = (
             (_marker_error(label, text) if teammate is not None else None)
-            or _claim_error(label, text, session)
+            or _claim_error(label, text, session, worked=(allowed, results))
         )
         if claim_error:
             return _bad(tool, claim_error, subject=subject[:120])
+    if note:
+        # Kept with it, so whoever reads it sees it was worked out, and how.
+        statement = f"{statement[:facts.STATEMENT_MAX - len(note) - 1]} {note}"
     replaces = _positive_int(tool_input.get("replaces_fact_id"))
     existing = None
     if tool_input.get("replaces_fact_id") is not None and replaces is None:
