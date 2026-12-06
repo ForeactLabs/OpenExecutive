@@ -527,6 +527,18 @@ export async function stopChat(clientTurnId: string): Promise<boolean> {
   }
 }
 
+/** The person left the chat a turn of theirs is still answering, while the
+ * page keeps its stream: the reply that finishes stays new (the Chats badge).
+ * `keepalive` lets it go out while the page is leaving. Best effort. */
+export function leaveRunningChat(clientTurnId: string): void {
+  void fetch(`${API_BASE}/chat/away`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ client_turn_id: clientTurnId }),
+    keepalive: true,
+  }).catch(() => {});
+}
+
 // Done or Stop on the chat's ask (lib/handOverAsk.ts). The turn waiting on it
 // carries on or stops; false when it had already finished.
 export async function answerHandOver(id: string, outcome: "done" | "stop"): Promise<boolean> {

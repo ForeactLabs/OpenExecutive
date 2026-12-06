@@ -87,7 +87,7 @@ ADMIN: dict[tuple[str, str], dict[str, Any] | None] = {
 
 EVERYONE: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/agents/{agent_id}/test"),
-    ("POST", "/chat"), ("POST", "/chat/background"), ("POST", "/chat/stop"),
+    ("POST", "/chat"), ("POST", "/chat/background"), ("POST", "/chat/stop"), ("POST", "/chat/away"),
     ("POST", "/chat/hand-over"), ("POST", "/chat/add"), ("POST", "/chat/upload"),
     ("POST", "/chat/transcribe"),
     # Each person's own work folder; the company's is the team's.

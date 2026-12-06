@@ -56,6 +56,7 @@ import {
   getSessionMessages,
   getSessionPeople,
   getSuggestedPrompts,
+  leaveRunningChat,
   leaveSharedChat,
   rewindSession,
   sendTyping,
@@ -504,6 +505,8 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
       followupCtrlRef.current?.abort();
       branchCtrlRef.current?.abort();
       focusOfferCtrlRef.current?.abort();
+      // Leaving the page mid-answer: the turn goes on, and its reply is new.
+      if (turnIdRef.current) leaveRunningChat(turnIdRef.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -514,6 +517,8 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   useEffect(() => {
     if (initialSessionId === adoptedSessionIdRef.current) return;
     adoptedSessionIdRef.current = initialSessionId;
+    // Moving to another chat mid-answer: the reply left behind is new.
+    if (turnIdRef.current) leaveRunningChat(turnIdRef.current);
     // A yes kept in the chat left behind never goes from this one.
     dropAllOks();
     setMessages(initialMessages ?? []);
