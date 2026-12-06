@@ -85,16 +85,16 @@ COMPANY_TITLE = "Our company"
 # A line that starts with a label ("Team lunch budget: $30 a head") stands
 # for that detail: a newer line with the same label takes the old one's place.
 _LABEL = re.compile(r"^\s*([^:\n]{2,40}):\s*\S")
-# Labels that hold one value at a time (by their last word: "team lunch
-# budget" is a budget): who fills a role, and a single amount or date. A
-# newer line replaces the old. Any other label ("Allergy", "Phone",
-# "Office", "Expense policy") can hold several, so lines are only added.
+# Labels that hold one value at a time (by their last word): who fills a
+# role for them, and their own one-of details. A newer line replaces the
+# old. An amount ("budget", "price") does too, but only named for what it is
+# ("Team lunch budget"): a bare "Price:" or "Due:" can be about several
+# things. Any other label ("Allergy", "Phone", "Office") only adds.
 _ONE_VALUE = frozenset({
-    "bookkeeper", "accountant", "lawyer", "attorney", "banker", "advisor", "adviser", "doctor", "dentist",
-    "manager", "boss", "assistant", "landlord", "budget", "limit", "cap", "price", "cost", "rate", "fee",
-    "salary", "birthday", "anniversary", "deadline", "due", "title", "role", "employer", "timezone",
-    "headcount", "renewal",
+    "bookkeeper", "accountant", "lawyer", "attorney", "banker", "dentist", "manager", "boss", "assistant",
+    "landlord", "salary", "birthday", "anniversary", "title", "role", "employer", "timezone", "headcount",
 })
+_ONE_AMOUNT = frozenset({"budget", "limit", "cap", "price", "cost", "rate", "fee"})
 # How close by meaning alone a private page must be to be found.
 PRIVATE_CLOSE_AT = 0.55
 
@@ -649,7 +649,12 @@ def _one_value_label(text: str) -> str:
     """``text``'s label when it names a detail with one value at a time
     (a bookkeeper, a budget, an address), else ""."""
     label = label_of(text)
-    return label if label and label.split()[-1] in _ONE_VALUE else ""
+    words = label.split()
+    if not words:
+        return ""
+    if words[-1] in _ONE_VALUE or (words[-1] in _ONE_AMOUNT and len(words) > 1):
+        return label
+    return ""
 
 
 def _replaces(newer: dict[str, Any], older: dict[str, Any]) -> bool:

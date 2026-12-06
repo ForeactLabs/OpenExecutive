@@ -147,3 +147,19 @@ def test_a_date_read_later_counts_from_when_they_said_it(
     assert out["status"] == "ok", out
     [kept] = [f for f in facts.list_facts(limit=10) if f.subject == "Audit"]
     assert "said 06 Dec 2026" in kept.statement
+
+
+def test_a_date_read_later_must_copy_the_words_of_one_message(
+    principal: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    said = "The board pack is due in 3 weeks\u2019 time."
+    principal.turn_delegation.speaker_text = said
+    monkeypatch.setattr(fact_tools, "datetime", SimpleNamespace(now=lambda tz=None: SUNDAY))
+    with reckon.said_at([(said, SUNDAY)]):
+        straight = _call(fact_tools.handle_remember_fact, subject="Board pack", source_quote="due in 3 weeks",
+                         statement="The board pack is due Sunday 27 December 2026.",
+                         worked_out=[{"when": "in 3 weeks' time"}])
+        assert straight["status"] == "ok", straight
+    assert reckon.when_said("in three weeks", SUNDAY) == SUNDAY  # live turn: from now
+    with reckon.said_at([(said, SUNDAY)]):
+        assert reckon.when_said("in three weeks", SUNDAY) is None

@@ -72,14 +72,23 @@ def said_at(messages: list[tuple[str, datetime]]) -> Iterator[None]:
         _SAID.reset(token)
 
 
-def when_said(phrase: str, default: datetime) -> datetime:
+def _plain(text: str) -> str:
+    return " ".join(text.casefold().replace("\u2019", "'").replace("\u2018", "'").split())
+
+
+def when_said(phrase: str, default: datetime) -> datetime | None:
     """When the message holding ``phrase`` was said (the newest that holds
-    it), or ``default`` when none being read does (a live turn)."""
-    key = " ".join(phrase.casefold().split())
-    for text, at in reversed(_SAID.get()):
-        if key and key in " ".join(text.casefold().split()):
+    it); ``default`` in a live turn (nothing being read after the fact), and
+    None when earlier messages are being read and none holds it, so a date
+    is never counted from the wrong day."""
+    said = _SAID.get()
+    if not said:
+        return default
+    key = _plain(phrase)
+    for text, at in reversed(said):
+        if key and key in _plain(text):
             return at
-    return default
+    return None
 
 
 def local_day(said_at: datetime) -> date:

@@ -722,6 +722,9 @@ def _worked_out(raw: Any, session: Any) -> tuple[list[float], list[str], list[da
                 return f"worked_out when '{when[:60]}' is not in what the speaker wrote this turn. Copy their words."
             # Counted from when they said it (a review reads earlier turns).
             said = reckon.when_said(when, now)
+            if said is None:
+                return (f"worked_out when '{when[:60]}' must be their words exactly as one message "
+                        "says them. Copy them from it.")
             day = reckon.resolve_when(when, said)
             if day is None:
                 return (f"worked_out when '{when[:60]}' names no time that can be worked out "

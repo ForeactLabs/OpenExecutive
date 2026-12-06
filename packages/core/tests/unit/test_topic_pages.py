@@ -1528,6 +1528,19 @@ def test_a_phone_or_an_office_can_have_several(db: Any) -> None:
     assert len(topics.list_pages(1)[0]["known"]) == 4
 
 
+def test_a_bare_due_or_price_can_be_about_several_things(db: Any) -> None:
+    topics.save_update(1, title="Launch", kind="project", known=[{"text": "Due: press kit by 3 March", "at": AT},
+                                                                 {"text": "Price: Basic plan $10", "at": AT},
+                                                                 {"text": "Team lunch budget: $25", "at": AT}])
+    topics.save_update(1, title="Launch", kind="project",
+                       known=[{"text": "Due: site copy by 10 March", "at": "2026-12-09T10:00:00+00:00"},
+                              {"text": "Price: Pro plan $20", "at": "2026-12-09T10:00:00+00:00"},
+                              {"text": "Team lunch budget: $30", "at": "2026-12-09T10:00:00+00:00"}])
+    assert sorted(x["text"] for x in topics.list_pages(1)[0]["known"]) == [
+        "Due: press kit by 3 March", "Due: site copy by 10 March", "Price: Basic plan $10", "Price: Pro plan $20",
+        "Team lunch budget: $30"]
+
+
 def test_a_contact_never_reads_the_company_page(roster: SimpleNamespace) -> None:
     topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
                        known=[{"text": "Expenses over $500 need a receipt", "at": AT}])
