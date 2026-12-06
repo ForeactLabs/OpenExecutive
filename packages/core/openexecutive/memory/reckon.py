@@ -96,11 +96,28 @@ def when_said(phrase: str, default: datetime) -> datetime | None:
     said = _SAID.get()
     if not said:
         return default
-    key = _plain(phrase)
-    holding = [at for text, at in said if key and key in _plain(text)]
+    holding = [at for text, at in said if named_in(phrase, text)]
     if not holding or len({local_day(at) for at in holding}) > 1:
         return None
     return holding[-1]
+
+
+def named_in(phrase: str, text: str) -> bool:
+    """Whether ``phrase`` is in ``text`` and each time it names is a whole
+    time ``text`` names ("13 weeks from today", never the "3 weeks from
+    today" inside it; "day after tomorrow", never its "tomorrow")."""
+    key, whole = _plain(phrase), _plain(text)
+    if not key or key not in whole:
+        return False
+    anyday = date(2000, 1, 3)
+    named = {m for m, _ in _resolve(whole, anyday)[0]}
+    own = [m for m, _ in _resolve(key, anyday)[0]]
+    return bool(own) and all(m in named for m in own)
+
+
+def said_texts() -> list[str]:
+    """The earlier messages being read, when a review reads them; [] live."""
+    return [text for text, _ in _SAID.get()]
 
 
 def local_day(said_at: datetime) -> date:

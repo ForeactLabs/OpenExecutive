@@ -726,6 +726,12 @@ def _worked_out(raw: Any, session: Any) -> tuple[list[float], list[str], list[da
         if when:
             if not _in_own_words(when, session):
                 return f"worked_out when '{when[:60]}' is not in what the speaker wrote this turn. Copy their words."
+            # One whole time they named, not a piece of a longer one ("3
+            # weeks from today" inside "13 weeks from today").
+            if words_checked() and not any(reckon.named_in(when, text)
+                                           for text in reckon.said_texts() or [_own_words(session) or ""]):
+                return (f"worked_out when '{when[:60]}' must be one whole time they named, word for word "
+                        "('13 weeks from today', 'day after tomorrow'), not part of one.")
             # Counted from when they said it (a review reads earlier turns).
             said = reckon.when_said(when, now)
             if said is None:

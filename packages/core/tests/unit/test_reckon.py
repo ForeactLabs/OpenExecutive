@@ -126,6 +126,22 @@ def test_a_date_worked_out_from_their_words_is_kept_marked(
 
 
 
+def test_a_worked_out_time_must_be_a_whole_one_they_named(
+    principal: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    said = "The lease review is 13 weeks from today, and the inspection is the day after tomorrow."
+    principal.turn_delegation.speaker_text = said
+    monkeypatch.setattr(fact_tools, "datetime", SimpleNamespace(now=lambda tz=None: SUNDAY))
+    for part in ("3 weeks from today", "tomorrow"):
+        out = _call(fact_tools.handle_remember_fact, subject="Lease review", source_quote=said,
+                    statement="The lease review is on Sunday 27 December 2026.", worked_out=[{"when": part}])
+        assert "whole time" in out["error"], part
+    out = _call(fact_tools.handle_remember_fact, subject="Lease review", source_quote=said,
+                statement="The lease review is on Sunday 7 March 2027.", worked_out=[{"when": "13 weeks from today"}])
+    assert out["status"] == "ok", out
+    assert not reckon.named_in("tomorrow", said) and reckon.named_in("day after tomorrow", said)
+
+
 def test_a_worked_out_date_lets_its_numbers_through_only_as_that_date(
     principal: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
 ) -> None:
