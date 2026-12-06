@@ -348,10 +348,11 @@ def _running_followup() -> str:
         if tag is None or tag[0] != outcomes.SOURCE_FOLLOWUP or not tag[1].startswith("action:"):
             return ""
         action = get_scheduled_action(int(tag[1].removeprefix("action:")))
-        if action is None:
+        # A one-off is its own conversation: only repeat runs share one.
+        if action is None or not getattr(action, "repeat", None):
             return ""
         what = " ".join(str(action.title or action.intent_text or "").split()).lower()
-        key = f"{action.created_by_person_id}|{action.channel}|{action.channel_ref}|{what}"
+        key = f"{action.created_by_person_id}|{action.channel}|{action.channel_ref}|{what}|{action.repeat}"
         return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
     except Exception:  # noqa: BLE001
         return ""

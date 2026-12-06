@@ -1022,8 +1022,16 @@ def _fold_older_asks(card_id: int, person_id: int, site_tag: str) -> None:
                 "AND status = 'unread' AND id < ? AND topic_tags LIKE ? ORDER BY id",
                 (browser_handover.SOURCE, person_id, card_id, f'%"{site_tag}"%'),
             ).fetchall()
-            rows = [row for row in rows if not _turn_waits_on(int(row[0]))]
-            if rows:
+        rows = [row for row in rows if not _turn_waits_on(int(row[0]))]
+        # Only an ask that really folded moves onto the new card: one
+        # answered from Home meanwhile is done already.
+        rows = [row for row in rows if store.mark_superseded(int(row[0]), card_id)]
+        for row in rows:
+            # Its hand-over ends with it: the bar comes down, and nothing
+            # waits on it any more (a turn still waiting was left out above).
+            browser_handover.card_closed(int(row[0]))
+        if rows:
+            with store._get_conn() as conn:
                 kept = conn.execute(
                     "SELECT body, suggested_action FROM alerts WHERE id = ?", (card_id,)
                 ).fetchone()
@@ -1051,11 +1059,6 @@ def _fold_older_asks(card_id: int, person_id: int, site_tag: str) -> None:
                     conn.execute(
                         "UPDATE alerts SET body = ?, suggested_action = ? WHERE id = ?", (body, action, card_id)
                     )
-        for row in rows:
-            store.mark_superseded(int(row[0]), card_id)
-            # Its hand-over ends with it: the bar comes down, and nothing
-            # waits on it any more (a turn still waiting was left out above).
-            browser_handover.card_closed(int(row[0]))
     except Exception:
         logger.warning("browser hand-over: couldn't fold earlier asks for the site", exc_info=True)
 
