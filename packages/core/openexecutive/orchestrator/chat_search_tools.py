@@ -166,6 +166,20 @@ def recent_chats_block(session: Any, now: datetime | None = None) -> str:
         return ""
 
 
+# A chat turn is saved when its reply ends, so the message that asked to
+# forget (and the reply to it) is stamped after the forget it made. A hit is
+# timed this much earlier, so the turn that asked counts as before it.
+_TURN_GRACE = timedelta(minutes=15)
+
+
+def _before_its_turn(said_at: str) -> str:
+    try:
+        when = datetime.fromisoformat(said_at)
+    except ValueError:
+        return said_at
+    return (when - _TURN_GRACE).isoformat()
+
+
 def _without_forgotten(person_id: int, hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The hits less what the person asked to forget since it was said: a
     hit that holds it goes, and an answer that holds it is left off."""
@@ -173,7 +187,7 @@ def _without_forgotten(person_id: int, hits: list[dict[str, Any]]) -> list[dict[
 
     kept: list[dict[str, Any]] = []
     for hit in hits:
-        at = str(hit.get("said_at") or "")
+        at = _before_its_turn(str(hit.get("said_at") or ""))
         if topics.forgotten_in(person_id, str(hit.get("excerpt") or ""), at):
             continue
         if hit.get("answer") and topics.forgotten_in(person_id, str(hit["answer"]), at):

@@ -228,6 +228,16 @@ def test_past_chat_search_leaves_out_what_they_asked_to_forget(roster: SimpleNam
     assert chat_search_tools._without_forgotten(me, titled)[0]["title"] == "an earlier chat"
 
 
+def test_past_chat_search_leaves_out_the_message_that_asked(roster: SimpleNamespace) -> None:
+    # The turn is saved when its reply ends, a few seconds after the forget.
+    me = roster.principal
+    assert _forget(me, about="4417")["status"] == "ok"
+    saved = (datetime.now(UTC) + timedelta(seconds=5)).isoformat()
+    hits = [{"said_at": saved, "role": "user", "excerpt": "Forget my keypad code 4417, it changed."},
+            {"said_at": saved, "role": "assistant", "excerpt": "Done, 4417 is gone."}]
+    assert chat_search_tools._without_forgotten(me, hits) == []
+
+
 def test_the_look_back_is_told_to_keep_what_was_found_and_drop_what_was_forgotten() -> None:
     prompt = topic_pass._SYSTEM
     assert "even for a" in prompt and "quick question" in prompt
