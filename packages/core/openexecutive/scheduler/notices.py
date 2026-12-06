@@ -112,17 +112,20 @@ class Notice:
     ref: Mapping[str, Any] = field(default=_EMPTY)
 
 
-def report(name: str, text: str, *, label: str = "", ref: Mapping[str, Any] | None = None) -> Notice:
+def report(
+    name: str, text: str, *, label: str = "", ref: Mapping[str, Any] | None = None, first_up: bool = True,
+) -> Notice:
     """A brief, digest or summary called ``name`` ("Morning Brief"), whose
     whole ``text`` goes under the line: "Your morning brief is ready. First
-    up: <its first move>" (``briefing.top_line``)."""
+    up: <its first move>" (``briefing.top_line``). ``first_up=False`` for a
+    report without moves to make (a month's counts): "<name> is ready."."""
     from openexecutive.briefing.top_line import top_line
 
     name = _one_line(name) or "Update"
     # "Morning Brief" reads "Your morning brief"; a word in capitals stays.
     said = " ".join(w if w.isupper() and len(w) > 1 else w.lower() for w in name.split())
     title = said[0].upper() + said[1:] if said.startswith("your ") else f"Your {said}"
-    top = top_line(text)
+    top = top_line(text) if first_up else ""
     body = f"First up: {top}" if top else ""
     line = f"{title} is ready.{f' {body}' if body else ''}"
     return Notice(REPORT, title, body, detail=text, line=line, label=label or name, ref=ref or _EMPTY)

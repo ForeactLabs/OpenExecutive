@@ -884,7 +884,7 @@ async def _execute_action(
                         from openexecutive.scheduler import notices
 
                         digest = await notices.principal_words(
-                            notices.report("Your client digest", digest, label="Across your clients"),
+                            notices.report("Your client digest", digest, label="Across your clients", first_up=False),
                         )
                         await _deliver_to_principal(digest, label="Across your clients")
                     except Exception:

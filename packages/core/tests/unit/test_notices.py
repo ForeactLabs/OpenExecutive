@@ -154,6 +154,25 @@ def test_a_long_line_a_writer_shortened_stays_whole_below_it() -> None:
     assert text == f"Dana, a task came in.\n\n{task.strip()}"
 
 
+def test_a_long_task_keeps_its_lines_and_due_date(sent: list[Any]) -> None:
+    task = "Ana gave you a new task: " + "sort the vendor invoices " * 7 + "\nIt's due Dec 9.\nReply here when it's done."
+    note = notices.Notice(notices.TASK, "New task", task, detail=task, line=task)
+    asyncio.run(notices.tell(DANA, note))
+    assert [s[0] for s in sent] == [task]
+
+
+def test_a_long_single_point_isnt_cut_in_the_chat_app(sent: list[Any]) -> None:
+    point = "Sam moved the Pine View closing " * 8
+    note = notices.Notice(notices.NEWS, "Something new on Home", point, line=f"Something new on Home: {point}")
+    asyncio.run(notices.tell(DANA, note, chat_only=True))
+    assert [s[0] for s in sent] == [f"Something new on Home: {point.strip()}"]
+
+
+def test_a_report_without_moves_doesnt_say_first_up() -> None:
+    note = notices.report("Your month in review", "**Your month**\n- Emails drafted: 12", first_up=False)
+    assert note.line == "Your month in review is ready." and note.body == ""
+
+
 def test_a_follow_up_goes_as_written(sent: list[Any]) -> None:
     note = notices.Notice(notices.FOLLOW_UP, "Your follow-up", "Sam hasn't answered.", detail="Sam hasn't answered.")
     asyncio.run(notices.tell(DANA, note))

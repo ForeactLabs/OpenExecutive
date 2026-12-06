@@ -480,7 +480,7 @@ async def send_monthly(now: datetime) -> bool:
         text = render_message(summary, link=value_link())
         from openexecutive.scheduler import notices
 
-        text = await notices.principal_words(notices.report("Your month in review", text, label="Your month"))
+        text = await notices.principal_words(notices.report("Your month in review", text, label="Your month", first_up=False))
         with private_rows():
             delivery = await _deliver_to_principal(text, label="Your month")
     except Exception:

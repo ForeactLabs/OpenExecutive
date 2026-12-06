@@ -186,7 +186,7 @@ async def _notify(
     # same one hold_for just gave, so nothing is held twice.
     with tag_proactive(SOURCE_TASK_ASSIGNED, ref), rows_for_person(owner.id):
         delivery = await notices.tell(
-            owner, notices.Notice(notices.TASK, LABEL, text, line=text, label=LABEL, ref={"loop_id": loop_id}),
+            owner, notices.Notice(notices.TASK, LABEL, text, detail=text, line=text, label=LABEL, ref={"loop_id": loop_id}),
         )
     if delivery.ok:
         return NoticeResult("sent", channel=delivery.channel)
