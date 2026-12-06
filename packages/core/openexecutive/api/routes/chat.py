@@ -424,9 +424,10 @@ class _StreamStep(NamedTuple):
 _SSE_KEEPALIVE = ": keepalive\n\n"
 # The steps of a reply the other pages of a shared chat follow live
 # (``chat_live.turn_event``), besides its text and the thinking pings.
+_LIVE_STEPS = frozenset({"activity", "action_taken", "phase", "rewrite", "second_look"})
+# How long a cancelled step gets to unwind before the turn ends without it.
+STEP_UNWIND_S = 10.0
 
-# The steps of a reply the other pages of a shared chat follow live
-# (``chat_live.turn_event``), besides its text and the thinking pings.
 
 async def _rewrite_matters_or_stop(
     first: str, second: str, claim: str, stop_event: asyncio.Event | None
@@ -448,11 +449,6 @@ async def _rewrite_matters_or_stop(
     if stop_event.is_set() or compare.cancelled():
         return False
     return compare.result()
-
-_LIVE_STEPS = frozenset({"activity", "action_taken", "phase", "rewrite", "second_look"})
-# How long a cancelled step gets to unwind before the turn ends without it.
-STEP_UNWIND_S = 10.0
-
 
 
 def _stuck_step_ended(task: asyncio.Task[Any], turn_id: str) -> None:
