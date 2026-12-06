@@ -348,6 +348,41 @@ def test_a_deleted_chat_leaves_nothing_waiting(roster: SimpleNamespace, model: d
     assert model["turns"] == []
 
 
+def _waiting_count() -> int:
+    from openexecutive.memory.history import _connect
+    from openexecutive.memory.history_schema import WAITING_TABLE
+
+    conn = _connect(None)
+    try:
+        return int(conn.execute(f"SELECT COUNT(*) FROM {WAITING_TABLE}").fetchone()[0])  # noqa: S608
+    finally:
+        conn.close()
+
+
+def test_a_message_whose_look_back_never_ran_is_dropped_after_a_day(roster: SimpleNamespace) -> None:
+    h.set_person_settings(roster.teammate, by="test", reply_notes=True)
+    hc._queue(roster.teammate, text=MESSAGE, channel="web", conversation_ref="s-1", context="", said_at=WHEN,
+              turn_id="")
+    assert hc.sweep_waiting(now=WHEN + timedelta(hours=12)) == 0
+    assert hc.sweep_waiting(now=WHEN + timedelta(days=1, minutes=1)) == 1
+    assert _waiting_count() == 0
+
+
+def test_a_failed_pass_still_takes_its_messages_off_the_wait(
+    roster: SimpleNamespace, model: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    h.set_person_settings(roster.teammate, by="test", reply_notes=True)
+    hc._queue(roster.teammate, text=MESSAGE, channel="web", conversation_ref="s-1", context="", said_at=WHEN,
+              turn_id="")
+
+    async def broken(*_a: Any, **_k: Any) -> list[int]:
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(hc, "_keep", broken)
+    assert asyncio.run(hc.take_waiting_notes("s-1", WHEN + timedelta(hours=1), quiet=timedelta(minutes=30))) is None
+    assert _waiting_count() == 0
+
+
 # --------------------------------------------------------------------------- #
 # Scheduling from a turn
 # --------------------------------------------------------------------------- #
@@ -526,3 +561,15 @@ def test_no_note_brings_back_what_they_asked_to_forget(roster: SimpleNamespace, 
     assert note("t-ask", later) == []
     # A later turn that says it again: kept, it's news.
     assert len(note("t-later", later)) == 1
+
+
+def test_with_the_scheduler_off_notes_are_taken_right_away(
+    roster: SimpleNamespace, scheduled: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No look-back would ever come, so nothing waits for one."""
+    monkeypatch.setenv("SCHEDULER_ENABLED", "false")
+    taken: list[tuple[int, str]] = []
+    monkeypatch.setattr(hc, "_take_now", lambda person_id, said: taken.append((person_id, said.text)))
+    session = Session(session_id="slack:dm:UBEN", origin_channel="slack", caller_person_id=roster.teammate)
+    _schedule(MESSAGE, session, roster.teammate)
+    assert taken == [(roster.teammate, MESSAGE)] and scheduled == []

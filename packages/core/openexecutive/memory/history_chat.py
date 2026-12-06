@@ -38,9 +38,12 @@ them. Neither raises, and both log codes, never text.
 """
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import logging
 import re
 import sqlite3
+import threading
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
@@ -56,6 +59,10 @@ MIN_CHARS = 12
 SHORT_CHARS = 40
 # Messages one pass reads; a longer chat takes a pass per part.
 MAX_PER_PASS = 20
+# A message waits for its chat to go quiet; one still waiting this long after
+# it was said (its look-back was cancelled or failed) is dropped unread.
+WAITING_KEPT_FOR = timedelta(days=1)
+_TASKS: set[asyncio.Task[Any]] = set()
 # How a short reply that holds nothing to keep starts: thanks, a yes or no,
 # a go-ahead. Without a figure in it, it takes no pass.
 _ACK_WORDS = frozenset({
@@ -583,6 +590,70 @@ def drop_waiting(conversation_ref: str, *, db_path: Any = None) -> None:
         logger.warning("history: couldn't drop a deleted chat's waiting messages", exc_info=True)
 
 
+def _said_at(row: sqlite3.Row) -> datetime:
+    try:
+        return datetime.fromisoformat(str(row["said_at"]))
+    except ValueError:
+        return datetime.min.replace(tzinfo=UTC)  # unreadable: as if long quiet
+
+
+def _drop_rows(ids: list[int], *, db_path: Any = None) -> None:
+    from openexecutive.memory.history import _connect
+    from openexecutive.memory.history_schema import WAITING_TABLE
+
+    if not ids:
+        return
+    conn = _connect(db_path)
+    try:
+        conn.execute(f"DELETE FROM {WAITING_TABLE} WHERE id IN ({','.join('?' * len(ids))})",  # noqa: S608
+                     tuple(ids))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def sweep_waiting(*, now: datetime, db_path: Any = None) -> int:
+    """Drop messages still waiting ``WAITING_KEPT_FOR`` after they were said
+    (their look-back never ran). Returns how many. Never raises."""
+    from openexecutive.memory.history import _connect
+    from openexecutive.memory.history_schema import WAITING_TABLE
+
+    try:
+        conn = _connect(db_path)
+        try:
+            gone = conn.execute(
+                f"DELETE FROM {WAITING_TABLE} WHERE said_at <= ?",  # noqa: S608
+                ((now - WAITING_KEPT_FOR).isoformat(),),
+            ).rowcount
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        logger.warning("history: sweeping waiting messages failed", exc_info=True)
+        return 0
+    return int(gone or 0)
+
+
+def _take_now(person_id: int, said: Said) -> None:
+    """Take notes on one message right away, off the turn: for an install
+    whose scheduler is off, so no look-back would ever come."""
+    from openexecutive.audit.context import set_turn
+
+    async def _run() -> None:
+        with set_turn(session_id=said.conversation_ref, turn_id=said.turn_id or None):
+            await _keep(person_id, [said])
+
+    try:
+        task = asyncio.get_running_loop().create_task(_run())
+        _TASKS.add(task)
+        task.add_done_callback(_TASKS.discard)
+    except RuntimeError:
+        # No loop here (a sync caller): run it on a thread, in this context so
+        # it writes to the same company's notes.
+        ctx = contextvars.copy_context()
+        threading.Thread(target=lambda: ctx.run(asyncio.run, _run()), daemon=True).start()
+
+
 async def take_waiting_notes(
     conversation_ref: str, now: datetime, *, quiet: timedelta, db_path: Any = None,
 ) -> datetime | None:
@@ -606,7 +677,7 @@ async def take_waiting_notes(
             conn.close()
         if not rows:
             return None
-        latest = max(datetime.fromisoformat(str(r["said_at"])) for r in rows)
+        latest = max(_said_at(r) for r in rows)
         if latest + quiet > now:
             return latest + quiet
         by_person: dict[int, list[sqlite3.Row]] = {}
@@ -615,20 +686,18 @@ async def take_waiting_notes(
         for person_id, theirs in by_person.items():
             for start in range(0, len(theirs), MAX_PER_PASS):
                 part = theirs[start:start + MAX_PER_PASS]
-                said = [Said(text=str(r["text"]), channel=str(r["channel"]), conversation_ref=str(conversation_ref),
-                             said_at=datetime.fromisoformat(str(r["said_at"])), context=str(r["context"] or ""),
-                             turn_id=str(r["turn_id"] or "")) for r in part]
-                with set_turn(session_id=str(conversation_ref), turn_id=said[-1].turn_id or None):
-                    await _keep(person_id, said)
-                # Read once, kept or not: a failed pass isn't run again on them.
-                conn = _connect(db_path)
                 try:
-                    marks = ",".join("?" * len(part))
-                    conn.execute(f"DELETE FROM {WAITING_TABLE} WHERE id IN ({marks})",  # noqa: S608
-                                 tuple(int(r["id"]) for r in part))
-                    conn.commit()
+                    said = [Said(text=str(r["text"]), channel=str(r["channel"]),
+                                 conversation_ref=str(conversation_ref),
+                                 said_at=datetime.fromisoformat(str(r["said_at"])),
+                                 context=str(r["context"] or ""), turn_id=str(r["turn_id"] or "")) for r in part]
+                    with set_turn(session_id=str(conversation_ref), turn_id=said[-1].turn_id or None):
+                        await _keep(person_id, said)
+                except Exception:
+                    logger.warning("history: notes on a quiet chat's messages failed", exc_info=True)
                 finally:
-                    conn.close()
+                    # Read once, kept or not: a failed pass isn't run again on them.
+                    _drop_rows([int(r["id"]) for r in part], db_path=db_path)
     except Exception:
         logger.warning("history: taking notes on a quiet chat failed", exc_info=True)
     return None
@@ -692,8 +761,15 @@ def schedule_chat_notes(
         # Nothing of theirs is kept while their switch is off.
         if not person_settings(person_id).reply_notes:
             return
+        from openexecutive.config import get_settings
+
         _, audit_tid = get_active_ids()
+        now = datetime.now(UTC)
+        if not get_settings().scheduler_enabled:
+            _take_now(person_id, Said(text=words.strip(), channel=channel, conversation_ref=conversation_ref,
+                                      said_at=now, context=context, turn_id=str(audit_tid or "")))
+            return
         _queue(person_id, text=words.strip(), channel=channel, conversation_ref=conversation_ref, context=context,
-               said_at=datetime.now(UTC), turn_id=str(audit_tid or ""))
+               said_at=now, turn_id=str(audit_tid or ""))
     except Exception:
         logger.warning("history: couldn't keep a message for its notes", exc_info=True)
