@@ -951,7 +951,8 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
     for note in notes:
         history.forget_note(person_id, note.id)
     for fact in private:
-        facts.retire_fact(fact.id, reason=args["rationale"])
+        # A fixed reason: theirs could repeat what they asked to forget.
+        facts.retire_fact(fact.id, reason="They asked to forget it.")
     # Counts only: the words are what they asked not to keep.
     _audit(tool, True, f"forget_fact about: {len(notes)} notes, {len(lines)} lines, {len(private)} facts",
            {"notes": len(notes), "lines": len(lines), "facts": len(private)})
@@ -1239,7 +1240,9 @@ async def _run(check: Callable[[dict[str, Any]], str | _Hold], tool_input: dict[
     if problem is not None:
         return await asyncio.to_thread(_bad, outcome.tool, problem)
     _audit(outcome.tool, True, f"{outcome.tool} held for email confirmation",
-           {"held": True, "summary": outcome.summary[:300]})
+           # A forget by words keeps them out of the audit, as from chat.
+           {"held": True, "summary": "Forget by words" if "about" in (outcome.action.get("args") or {})
+            else outcome.summary[:300]})
     return json.dumps({
         "status": "awaiting_confirmation",
         "summary": outcome.summary,
