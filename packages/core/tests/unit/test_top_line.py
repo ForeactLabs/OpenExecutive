@@ -42,6 +42,9 @@ def test_what_already_happened_is_not_a_move() -> None:
         "**While you were away**\n\n- Mon 9:15 pm: Sam: can we move Friday?"
     )
     assert top_line(held) is None
+    # Old waits already told are not a move either.
+    still = "**New since yesterday**\n- Lee replied.\n\n**Still open:** Pine View II buyout (8 days)."
+    assert top_line(still) is None
 
 
 def test_a_quiet_brief_has_no_first_move() -> None:
