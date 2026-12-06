@@ -406,6 +406,11 @@ def forget_words(person_id: int, words: list[str], *, turn_id: str = "", others:
         found = {pid: _forget_matches(conn, pid, words) for pid in whose}
         if sum(len(m[0]) + len(m[1]) + len(m[2]) + len(m[3]) for m in found.values()) + others > FORGET_MAX:
             return None
+        # Kept for every page owner when anything held them on any of their
+        # pages: the company's page too, even before it held them, as its
+        # lines come from a look-back that may run after the forget. A rule
+        # said for everyone after the forget still goes on (by time).
+        keep = found_elsewhere or names_alone(words, written) or any(any(m) for m in found.values())
         gone: list[str] = []
         for pid, (lines, pages, named, named_lines) in found.items():
             mine: list[str] = [str(r["text"]) for r in named_lines]
@@ -421,10 +426,7 @@ def forget_words(person_id: int, words: list[str], *, turn_id: str = "", others:
                 conn.execute(f"UPDATE {PAGES} SET stands = '', stands_at = ? WHERE id = ?",  # noqa: S608
                              (when, int(page["id"])))
                 mine.append(f"{page['title']}: {page['stands']}")
-            # Kept for the company's page too, even before it held them: its
-            # lines come from a look-back that may run after the forget. A rule
-            # said for everyone after the forget still goes on (by time).
-            if mine or found_elsewhere or names_alone(words, written):
+            if keep:
                 conn.execute(f"INSERT INTO {FORGOTTEN} (person_id, words, at, turn_id) VALUES (?, ?, ?, ?)",  # noqa: S608
                              (pid, json.dumps([_kept_hash(w) for w in words]), when, turn_id or ""))
             _drop_emptied(conn, [int(p["id"]) for p in pages] + [int(r["page_id"]) for r in lines])

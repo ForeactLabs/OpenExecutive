@@ -1488,7 +1488,9 @@ def test_where_it_stands_never_reaches_the_company_page(
 def test_a_forget_holds_back_the_company_line_its_look_back_writes_later(db: Any) -> None:
     topics.save_update(1, title="You", kind="you", known=[{"text": "Acme side deal: 5% off", "at": AT}])
     forgot_at = datetime(2026, 12, 6, 9, 5, tzinfo=UTC)
-    assert topics.forget_words(1, ["acme", "side", "deal"], company=True, found_elsewhere=True,
+    # One word that names nothing alone: kept for the company page because it
+    # held something on their own.
+    assert topics.forget_words(1, ["acme"], company=True,
                                now=forgot_at) == ["Acme side deal: 5% off"]
     # Said before the forget, written by a look-back after it: held back.
     topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
