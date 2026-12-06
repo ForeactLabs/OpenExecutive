@@ -216,7 +216,11 @@ async def line_for(person: Any, notice: Notice) -> str:
     ``fallback``. Never raises."""
     if _writer is not None:
         try:
-            written = _cut(_one_line(await asyncio.wait_for(_writer(person, notice), timeout=WRITER_TIMEOUT_S)))
+            from openexecutive.alerts.card_refs import keep_app_links
+
+            # A written line can quote outside mail: only app links stay.
+            said = await asyncio.wait_for(_writer(person, notice), timeout=WRITER_TIMEOUT_S)
+            written = _cut(_one_line(keep_app_links(said)))
             if written:
                 return written
         except Exception:

@@ -399,7 +399,9 @@ def keep_app_links(text: str) -> str:
     def keep(m: re.Match[str]) -> str:
         if m.group("md") is not None:
             if not ours(m.group("md_url")):
-                return m.group("md_text")
+                # Its text is cleaned too: an address shown as the text
+                # would still be a link once the chat app sees it.
+                return _ANY_LINK.sub(keep, m.group("md_text"))
             # An app link keeps its address; its text is cleaned too, so an
             # address shown as the text doesn't ride along.
             text = m.group("md_text")

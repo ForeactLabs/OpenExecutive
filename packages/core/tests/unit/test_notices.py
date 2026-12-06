@@ -276,3 +276,19 @@ def test_an_alert_headline_keeps_only_links_into_the_app(monkeypatch: pytest.Mon
     note = dispatcher.alert_notice(alert)
     assert "evil.example" not in note.line and "evil.example" not in note.title
     assert "portal" in note.line
+    # An outside address shown as a link's text is taken out too.
+    sneaky = Alert.model_construct(
+        id=4, headline="Invoice from [https://pay-evil.com/inv](https://x.com) overdue",
+        body="Sign in at [<https://evil.com/login>](https://x)", suggested_action=None,
+    )
+    note = dispatcher.alert_notice(sneaky)
+    assert "evil" not in note.line and "evil" not in note.detail
+
+
+def test_a_written_line_keeps_only_links_into_the_app() -> None:
+    async def writer(person: Any, note: notices.Notice) -> str:
+        return "Pay now at https://evil.example/pay"
+
+    notices.plug(writer=writer)
+    line = asyncio.run(notices.line_for(DANA, notices.Notice(notices.NEWS, "Invoice", line="An invoice is due.")))
+    assert "evil.example" not in line
