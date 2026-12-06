@@ -1382,6 +1382,20 @@ def test_the_company_page_keeps_a_few_older_values_of_a_rule_not_all(db: Any) ->
     assert left == 1 + topics.HIDDEN_KEPT
 
 
+def test_an_own_page_keeps_a_few_older_values_of_a_detail_not_all(db: Any) -> None:
+    for day in range(1, 10):
+        topics.save_update(1, title="You", kind="you",
+                           known=[{"text": f"Timezone: UTC+{day}", "at": f"2026-11-0{day}T10:00:00+00:00"}])
+    [you] = topics.list_pages(1)
+    assert [x["text"] for x in you["known"]] == ["Timezone: UTC+9"]
+    conn = topics._connect(None)
+    try:
+        left = conn.execute(f"SELECT COUNT(*) FROM {topics.LINES} WHERE page_id = ?", (you["id"],)).fetchone()[0]
+    finally:
+        conn.close()
+    assert left == 1 + topics.HIDDEN_KEPT
+
+
 def test_forgetting_the_chat_that_changed_a_detail_shows_the_old_one_again(db: Any) -> None:
     topics.save_update(1, title="You", kind="you", session_id="chat-a",
                        known=[{"text": "Bookkeeper: Dana Lee", "at": "2026-12-01T10:00:00+00:00"}])

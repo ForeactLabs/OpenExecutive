@@ -62,6 +62,10 @@ _RANGE_AFTER = re.compile(rf"^\s*(?:or|to|-|\u2013)\s*(?:{_COUNT}|so|more|less)\
 _COUNTED_FROM = re.compile(r"\b(?:from|after|since|before)\s+$")
 _NEXT_DAY = re.compile(r"\b(next|this|coming)\s+(" + "|".join(_WEEKDAYS) + r")\b")
 _DAY = re.compile(r"\b(day after tomorrow|tomorrow|today|tonight|yesterday)\b")
+# A day named as one of two: "tomorrow or the day after", "today or
+# tomorrow", "the day before or yesterday".
+_DAY_OR = re.compile(r"^\s*(?:or|to|-|\u2013)\s")
+_OR_DAY = re.compile(r"\s(?:or|to|-|\u2013)\s*$")
 
 
 # The messages being read after the fact (a conversation review) and when
@@ -166,6 +170,8 @@ def _resolve(text: str, today: date) -> list[tuple[str, date]]:
             continue  # the "today" of "three weeks from today"
         if _COUNTED_FROM.search(text[: m.start()]):
             continue  # "seventeen days from today": counted from it, a count this can't read
+        if _DAY_OR.search(text[m.end():]) or _OR_DAY.search(text[: m.start()]):
+            continue  # "tomorrow or the day after": no one day
         offset = {"today": 0, "tonight": 0, "tomorrow": 1, "day after tomorrow": 2, "yesterday": -1}[m.group(1)]
         found.append((m.group(0), today + timedelta(days=offset)))
     return found
