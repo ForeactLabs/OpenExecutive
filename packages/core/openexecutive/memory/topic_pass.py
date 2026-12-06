@@ -381,9 +381,9 @@ def for_company(
     """(what goes on the company's own page, what stays on the person's).
     The company page takes the own words of someone who does administration
     alone (company-wide memory is on that list, ``topics.administers``): known
-    lines they said in a turn that says it is for everyone (``for_the_team``),
-    and with them where it stands, from a chat that read nothing from outside
-    or from their mailbox. The
+    lines they said in a sentence that says it is for everyone
+    (``for_the_team``), from a chat that read nothing from their mailbox.
+    Where it stands, a summary, always stays on their own page. The
     rest of an "Our company" update, and anyone else's, stays on their own
     page, ``topics.OWN_COMPANY_TITLE``."""
     if not topics.is_company_title(page["title"]):
@@ -396,12 +396,13 @@ def for_company(
     # Only what they said for everyone: anything else stays theirs alone.
     theirs = [x for x in page["known"] if x["source"] == SAID and not x["from_outside"] and x.get("for_team")]
     rest = [x for x in page["known"] if x not in theirs]
-    stands = None if outside or not theirs else page["stands"]
+    # Where it stands is the model's own summary of the whole chat, not
+    # their words for everyone: it stays on their own page.
+    stands = None
     company = {"stands": stands, "known": theirs, "no_longer": [] if outside else page["no_longer"]}
     # What is no longer so comes off both: it may sit on either (only exact
     # lines go).
-    left = {**page, "known": rest, "stands": page["stands"] if stands is None else None,
-            "no_longer": page["no_longer"]}
+    left = {**page, "known": rest, "stands": page["stands"], "no_longer": page["no_longer"]}
     keep_left = bool(left["known"] or left["done"] or left["stands"] or left["no_longer"])
     keep_company = bool(theirs or stands or company["no_longer"])
     return (company if keep_company else None), (left if keep_left else None)

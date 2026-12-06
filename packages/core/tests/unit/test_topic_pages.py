@@ -1392,6 +1392,22 @@ def test_a_rule_for_everyone_doesnt_take_the_rest_of_the_message_with_it(
     assert [x["text"] for x in mine["known"]] == ["Dana's raise to $140k starts in March"]
 
 
+def test_where_it_stands_never_reaches_the_company_page(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
+    owner = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team", is_principal=True)
+    turns = [_turn("Company rule for everyone: expenses over $500 need a receipt.", "Got it."),
+             _turn("Between us, we're cutting 3 roles in Q1.", "Understood.", n=2)]
+    _run_pass(monkeypatch, owner, turns, {"pages": [
+        {"title": "Our company", "kind": "company", "stands": "Cutting 3 roles in Q1; new receipt rule",
+         "known": [{"text": "Expenses over $500 need a receipt", "turn": 1,
+                    "quote": "expenses over $500 need a receipt"}]}]})
+    [company] = topics.list_pages(topics.COMPANY)
+    assert company["stands"] == "" and [x["text"] for x in company["known"]] == ["Expenses over $500 need a receipt"]
+    assert "roles" not in topics.index_block(roster.teammate, _web(roster.teammate))
+    [mine] = topics.list_pages(roster.principal)
+    assert mine["stands"] == "Cutting 3 roles in Q1; new receipt rule"
+
+
 def test_a_private_forget_doesnt_hold_back_a_later_rule_for_everyone(db: Any) -> None:
     topics.save_update(1, title="You", kind="you", known=[{"text": "Acme side deal: 5% off", "at": AT}])
     assert topics.forget_words(1, ["acme", "side", "deal"], company=True, found_elsewhere=True) == ["Acme side deal: 5% off"]
