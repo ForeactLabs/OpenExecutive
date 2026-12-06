@@ -902,3 +902,16 @@ def test_open_it_in_my_browser_brings_up_only_their_own_open_hand_over(
     assert got["ok"] is False and got["error"]
     assert "hand_over_show" in browser_relay.ACTIONS
     assert not any(name.removeprefix("browser_") == "hand_over_show" for name in browser_tools.TOOLS)
+
+
+def test_a_new_sign_in_ask_for_the_same_site_folds_the_open_one(alerts_db: Path) -> None:
+    first = browser_tools._handover_card(7, "sign in to Vrbo", "check the trip", "www.vrbo.com", "h1")
+    other_site = browser_tools._handover_card(7, "sign in to Disney", "", "disney.go.com", "h2")
+    someone_else = browser_tools._handover_card(8, "sign in to Vrbo", "", "www.vrbo.com", "h3")
+    second = browser_tools._handover_card(7, "sign in to Vrbo", "pull the reservation", "vrbo.com", "h4")
+    assert alert_store.get_alert(first).status == "dismissed"  # type: ignore[arg-type,union-attr]
+    newest = alert_store.get_alert(second)  # type: ignore[arg-type]
+    assert newest is not None and newest.status == "unread" and newest.occurrence_count == 2
+    # Another site, or another person's ask, is a card of its own.
+    assert alert_store.get_alert(other_site).status == "unread"  # type: ignore[arg-type,union-attr]
+    assert alert_store.get_alert(someone_else).status == "unread"  # type: ignore[arg-type,union-attr]

@@ -920,7 +920,8 @@ def _handover_card(person_id: int, need: str, task: str, site: str, handover_id:
     from openexecutive.browser import handover as browser_handover
 
     where = f" on {site}" if site else ""
-    return store.insert_alert(
+    site_tag = f"{browser_handover.TAG}:site:{site.lower().removeprefix('www.')}" if site else ""
+    card_id = store.insert_alert(
         source=browser_handover.SOURCE,
         external_id=f"{browser_handover.SOURCE}:{handover_id}",
         severity="high",
@@ -933,11 +934,34 @@ def _handover_card(person_id: int, need: str, task: str, site: str, handover_id:
             f"I did this in my browser{where}: {need}. Look at the page again (browser_look) and carry on"
             + (f" with: {task}" if task else " with what you were doing there.")
         ),
-        topic_tags=[browser_handover.TAG],
+        topic_tags=[browser_handover.TAG, *([site_tag] if site_tag else [])],
         dedup_key=f"{browser_handover.SOURCE}:{handover_id}",
         routed_to_person_id=person_id,
         needs=NEEDS_OK,
     )
+    if card_id is not None and site_tag:
+        _fold_older_asks(card_id, person_id, site_tag)
+    return card_id
+
+
+def _fold_older_asks(card_id: int, person_id: int, site_tag: str) -> None:
+    """One card per site: an earlier open ask of the same person for the
+    same site folds into the new card (its count goes up), so the newest
+    ask is the one on Home. Never raises."""
+    from openexecutive.alerts import store
+    from openexecutive.browser import handover as browser_handover
+
+    try:
+        with store._get_conn() as conn:
+            rows = conn.execute(
+                "SELECT id FROM alerts WHERE source = ? AND routed_to_person_id = ? AND status = 'unread' "
+                "AND id != ? AND topic_tags LIKE ?",
+                (browser_handover.SOURCE, person_id, card_id, f'%"{site_tag}"%'),
+            ).fetchall()
+        for row in rows:
+            store.mark_superseded(int(row[0]), card_id)
+    except Exception:
+        logger.warning("browser hand-over: couldn't fold earlier asks for the site", exc_info=True)
 
 
 async def _card_when_due(

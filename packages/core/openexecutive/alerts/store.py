@@ -215,6 +215,63 @@ def _names_not_ids(text: str) -> str:
     return _PERSON_ID.sub(name, text)
 
 
+# A web address in a card's title: the details carry it, the title says
+# what it is about ("a Google Sheet", not the sheet's address).
+_TITLE_LINK = re.compile(r"\s*\(?\s*<?https?://[^\s)>]+>?\s*\)?")
+
+
+def _first_name(person_id: int | None) -> str:
+    if person_id is None:
+        return ""
+    try:
+        from openexecutive.people.registry import get_person
+
+        person = get_person(int(person_id), include_contacts=True)
+    except Exception:
+        return ""
+    return ((person.full_name or "").split() or [""])[0] if person is not None else ""
+
+
+def card_title(headline: str, *, reader_id: int | None = None) -> str:
+    """A card's title as a title: no web address in it (the body keeps
+    it), and not opening on its reader's name ("Rufus, Alex wants…" reads
+    "Alex wants…"): the card is already theirs. Never empty when
+    ``headline`` isn't."""
+    title = str(headline or "")
+    if not title.strip():
+        return title
+    if _TITLE_LINK.search(title):
+        bare = " ".join(_TITLE_LINK.sub(" ", title).split())
+        bare = re.sub(r"\s+([.,;:!?])", r"\1", bare)
+        if bare:
+            title = bare
+    name = _first_name(reader_id)
+    if name and title.lstrip().lower().startswith(name.lower() + ","):
+        rest = title.lstrip()[len(name) + 1:].strip()
+        if rest:
+            title = rest[:1].upper() + rest[1:]
+    return title
+
+
+def body_after_title(body: str, headline: str) -> str:
+    """A card's text without its title said again at the top: "What
+    happened" says only what the title doesn't. The whole text when it
+    says nothing more, or doesn't start with the title."""
+    text = str(body or "")
+    head = " ".join(str(headline or "").split()).rstrip("….")
+    if len(head) < 20:
+        return text
+    flat = " ".join(text.split())
+    if not flat.lower().startswith(head.lower()):
+        return text
+    # Cut where the title's words end in the original text.
+    words, cut = head.split(), 0
+    for word in words:
+        cut = text.lower().find(word.lower(), cut) + len(word)
+    rest = text[cut:].lstrip(" .,:;—-…\n")
+    return rest if len(rest.split()) >= 3 else text
+
+
 def insert_alert(
     *,
     source: str,
@@ -245,6 +302,10 @@ def insert_alert(
     # Only the words the card shows. Its plan (``suggested_action``) is what
     # Approve carries out, and keeps the id that says exactly who.
     headline, body, question = _names_not_ids(headline), _names_not_ids(body), _names_not_ids(question)
+    # A title reads as a title, and the text doesn't say it twice.
+    shown = card_title(headline, reader_id=routed_to_person_id)
+    body = body_after_title(body, headline) if shown == headline else body
+    headline = shown
     # Made on a person's own turn: the card keeps whose ask it was, so it can
     # say why it's there (alerts.origin).
     from openexecutive.alerts.origin import from_turn

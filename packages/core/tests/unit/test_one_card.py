@@ -1010,3 +1010,28 @@ def test_a_restated_card_drops_the_answers_written_for_the_older_run() -> None:
     assert _get(first).question == "Which dates?"
     talk = card_talk.read([_get(first)])[first]
     assert talk.happened == "" and talk.options == []
+
+
+def test_a_repeating_follow_ups_runs_are_one_conversation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each run of a repeating follow-up is its own scheduled row and
+    session; its messages are one conversation, as a workflow's are, so a
+    signed-out check is one card, not one a run."""
+    from types import SimpleNamespace
+
+    from openexecutive.attunement import outcomes
+
+    rows = {
+        1: SimpleNamespace(created_by_person_id=1, channel="chat", channel_ref="", title="Vrbo check", intent_text="x"),
+        2: SimpleNamespace(created_by_person_id=1, channel="chat", channel_ref="", title="Vrbo check", intent_text="y"),
+        3: SimpleNamespace(created_by_person_id=1, channel="chat", channel_ref="", title="Lease watch", intent_text="x"),
+    }
+    monkeypatch.setattr("openexecutive.memory.episodic.get_scheduled_action", lambda i: rows.get(i))
+
+    def thread_of(action_id: int) -> str:
+        with outcomes.tag_proactive(outcomes.SOURCE_FOLLOWUP, f"action:{action_id}"):
+            return one_card.chat_conversation()
+
+    assert thread_of(1) == thread_of(2) != thread_of(3)
+    assert thread_of(1).startswith("message:workflow:followup-")
+    # Off a follow-up it is the session's, as before.
+    assert one_card.chat_conversation(Session(session_id="s-9")) == "message:s-9"

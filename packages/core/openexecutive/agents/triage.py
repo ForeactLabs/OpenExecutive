@@ -81,7 +81,9 @@ TRIAGE_TOOL: dict[str, Any] = {
                 "description": (
                     "The yes button's words: suggested_action in 2-5 words, a verb "
                     "first, naming who or what (\"Reply to Dana\", \"Book the Leo call\", "
-                    "\"Check Stripe's pricing\"). Empty when suggested_action is empty."
+                    "\"Check Stripe's pricing\"), in everyday words: spell out an "
+                    "abbreviation (\"Check Stripe's terms\", not \"Verify Stripe SSA\"). "
+                    "Empty when suggested_action is empty."
                 ),
             },
             "topic_tags": {
