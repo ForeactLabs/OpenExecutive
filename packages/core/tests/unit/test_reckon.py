@@ -3,7 +3,7 @@ worked out from the person's words (remember_fact's worked_out)."""
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -47,7 +47,8 @@ def test_a_time_they_named_works_out_to_its_date(said: str, day: date) -> None:
 
 @pytest.mark.parametrize("said", ["it took 3 weeks", "soon", "the 3rd", "today or tomorrow", "a hundred and one days from now",
                                   "next week", "next month", "Friday next week", "the 15th of next month",
-                                  "by the end of next month"])
+                                  "by the end of next month",
+                                  "2.5 weeks from today", "1,5 weeks from now"])
 def test_a_length_or_a_vague_time_works_out_to_nothing(said: str) -> None:
     assert reckon.resolve_when(said, SUNDAY) is None
 
@@ -129,3 +130,20 @@ def test_working_must_use_their_words_and_numbers(principal: SimpleNamespace) ->
     unsaid = _call(fact_tools.handle_remember_fact, subject="Lunch", source_quote=said,
                    statement="Lunch is on 20 December.", worked_out=[{"when": "in two weeks"}])
     assert "not in what the speaker wrote" in unsaid["error"]
+
+
+def test_a_date_read_later_counts_from_when_they_said_it(
+    principal: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    """A review after midnight reads a turn said the day before."""
+    said = "The audit is due three weeks from today."
+    principal.turn_delegation.speaker_text = said
+    late = datetime(2026, 12, 6, 23, 50, tzinfo=UTC)
+    monkeypatch.setattr(fact_tools, "datetime", SimpleNamespace(now=lambda tz=None: late + timedelta(minutes=30)))
+    with reckon.said_at([(said, late)]):
+        out = _call(fact_tools.handle_remember_fact, subject="Audit", source_quote=said,
+                    statement="The audit is due Sunday 27 December 2026.",
+                    worked_out=[{"when": "three weeks from today"}])
+    assert out["status"] == "ok", out
+    [kept] = [f for f in facts.list_facts(limit=10) if f.subject == "Audit"]
+    assert "said 06 Dec 2026" in kept.statement

@@ -1075,6 +1075,17 @@ def _since_block(session_id: str, person: Any, turns: list[sqlite3.Row]) -> str:
     return "\n".join(lines)
 
 
+def _said_times(turns: list[sqlite3.Row]) -> list[tuple[str, datetime]]:
+    """Each turn's message with when it was said."""
+    out: list[tuple[str, datetime]] = []
+    for row in turns:
+        try:
+            out.append((str(row["message"] or ""), datetime.fromisoformat(str(row["created_at"]))))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 async def _review_person(
     session_id: str, person_id: int, turns: list[sqlite3.Row], *, db_path: Path | None = None
 ) -> None:
@@ -1096,9 +1107,11 @@ async def _review_person(
         words = "\n\n".join(str(r["message"]) for r in turns)
         mail = mail_private_turns(turns, db_path=db_path)
         with set_turn(session_id=session_id, turn_id=f"chat-review-{turns[-1]['id']}"), _own_rows(mail, person_id):
+            from openexecutive.memory import reckon
             from openexecutive.orchestrator.schedule_tools import set_session
 
-            with set_session(session):
+            # A time they named counts from when they said it, not from now.
+            with set_session(session), reckon.said_at(_said_times(turns)):
                 from openexecutive.delegation.settings import pin_turn_delegation
 
                 pin_turn_delegation(session, words)

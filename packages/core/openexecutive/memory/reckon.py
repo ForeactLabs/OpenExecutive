@@ -21,6 +21,9 @@ import ast
 import calendar
 import operator
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date, datetime, timedelta
 
 _UNITS = {"day": 1, "week": 7, "fortnight": 14}
@@ -44,10 +47,39 @@ _UNIT = r"(days?|weeks?|fortnights?|months?|years?)"
 # "in 3 weeks", "three weeks from today", "10 days from now", "two weeks out",
 # "5 days later", "a week ago". A bare "3 weeks" says how long, not when.
 _SPAN = re.compile(
-    rf"(?<![\w-])(?:(in)\s+{_COUNT}\s+{_UNIT}|{_COUNT}\s+{_UNIT}\s+(from\s+(?:today|now)|out|later|ago|from\s+tomorrow))\b"
+    rf"(?<![\w.,-])(?:(in)\s+{_COUNT}\s+{_UNIT}|{_COUNT}\s+{_UNIT}\s+(from\s+(?:today|now)|out|later|ago|from\s+tomorrow))\b"
 )
+# "2.5 weeks from today": a part count names no day this can work out, and
+# its "today" isn't the time they named.
+_PART_SPAN = re.compile(rf"\d+[.,]\d+\s+{_UNIT}\s+(?:from\s+(?:today|now|tomorrow)|out|later|ago)")
 _NEXT_DAY = re.compile(r"\b(next|this|coming)\s+(" + "|".join(_WEEKDAYS) + r")\b")
 _DAY = re.compile(r"\b(day after tomorrow|tomorrow|today|tonight|yesterday)\b")
+
+
+# The messages being read after the fact (a conversation review) and when
+# each was said, so a time they named counts from when they said it, not
+# from when the review runs. Empty in a live turn: it counts from now.
+_SAID: ContextVar[tuple[tuple[str, datetime], ...]] = ContextVar("reckon_said", default=())
+
+
+@contextmanager
+def said_at(messages: list[tuple[str, datetime]]) -> Iterator[None]:
+    """While reading these earlier messages, count from when each was said."""
+    token = _SAID.set(tuple(messages))
+    try:
+        yield
+    finally:
+        _SAID.reset(token)
+
+
+def when_said(phrase: str, default: datetime) -> datetime:
+    """When the message holding ``phrase`` was said (the newest that holds
+    it), or ``default`` when none being read does (a live turn)."""
+    key = " ".join(phrase.casefold().split())
+    for text, at in reversed(_SAID.get()):
+        if key and key in " ".join(text.casefold().split()):
+            return at
+    return default
 
 
 def local_day(said_at: datetime) -> date:
@@ -88,7 +120,7 @@ def _shift(day: date, count: int, unit: str) -> date:
 def _resolve(text: str, today: date) -> list[tuple[str, date]]:
     """Each time named in ``text`` (casefolded), with its date."""
     found: list[tuple[str, date]] = []
-    taken: list[tuple[int, int]] = []
+    taken: list[tuple[int, int]] = [(m.start(), m.end()) for m in _PART_SPAN.finditer(text)]
     for m in _SPAN.finditer(text):
         taken.append((m.start(), m.end()))
         if not m.group(1) and _NUMBERISH.search(text[: m.start()]):

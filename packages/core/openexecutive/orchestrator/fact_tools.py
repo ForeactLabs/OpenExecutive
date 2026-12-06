@@ -720,13 +720,15 @@ def _worked_out(raw: Any, session: Any) -> tuple[list[float], list[str], list[da
         if when:
             if not _in_own_words(when, session):
                 return f"worked_out when '{when[:60]}' is not in what the speaker wrote this turn. Copy their words."
-            day = reckon.resolve_when(when, now)
+            # Counted from when they said it (a review reads earlier turns).
+            said = reckon.when_said(when, now)
+            day = reckon.resolve_when(when, said)
             if day is None:
                 return (f"worked_out when '{when[:60]}' names no time that can be worked out "
                         "('in 10 days', 'three weeks from today', 'next Friday'). Ask them for the date.")
             days.append(day)
             results.append(f"{when} = {reckon.shown(day)}")
-            notes.append(f"{reckon.shown(day)} is {when}, said {reckon.local_day(now):%d %b %Y}")
+            notes.append(f"{reckon.shown(day)} is {when}, said {reckon.local_day(said):%d %b %Y}")
         elif expr:
             done = reckon.calculate(expr)
             if done is None:
