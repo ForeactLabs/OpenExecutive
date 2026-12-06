@@ -98,7 +98,10 @@ export default function ChatHeldActionCard({
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A yes pressed while the reply was still running, waiting for it to end.
-  const [kept, setKept] = useState(() => hasOk(id));
+  // Only the chat's own copies of the card know of it: the same card shown
+  // anywhere else (Home) never sends it.
+  const inChat = lockApprove || onApprove !== undefined;
+  const [kept, setKept] = useState(() => inChat && hasOk(id));
   const mustWait = lockApprove || (onApprove !== undefined && approveDisabled);
   const shownPayload = instance ? readPayload(instance) : null;
   // The card stays in the chat once done, so nothing to drop.
@@ -186,7 +189,7 @@ export default function ChatHeldActionCard({
   };
   // The reply ended: a kept yes goes now, from whichever copy of the card
   // can send it.
-  const sendKept = kept && waiting && !mustWait && busy === null;
+  const sendKept = kept && onApprove !== undefined && waiting && !mustWait && busy === null;
 
   return (
     <article className="mt-3 rounded-2xl border border-line bg-surface-elevated p-4 sm:p-5">

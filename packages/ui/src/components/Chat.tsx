@@ -6,6 +6,7 @@ import Link from "next/link";
 import Message from "./Message";
 import { ChatActionCards } from "@/components/ActionCards";
 import { heldCardIds } from "@/lib/actionChips";
+import { dropAllOks } from "@/lib/okAfterReply";
 import HeldStepsCard, { APPROVE_MESSAGE } from "./HeldStepsCard";
 import { APPROVED_MESSAGE } from "./ChatHeldActionCard";
 import BrowserExtensionCard, { BROWSER_GO_AHEAD } from "./browser/BrowserExtensionCard";
@@ -212,6 +213,9 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   const [streamingActions, setStreamingActions] = useState<ActionTaken[]>([]);
   // The cards this turn's held steps wait on, for the live slot.
   const heldNow = useMemo(() => heldCardIds(streamingActions), [streamingActions]);
+  // A yes pressed on a card while its reply ran goes only from this chat:
+  // leaving it drops them (lib/okAfterReply).
+  useEffect(() => dropAllOks, []);
   // An offer to do what they keep asking for on a schedule, under the reply
   // to the repeated ask (workflows/repeat_asks.py). Gone once answered or
   // when they send the next message; it stays on Workflows until answered.

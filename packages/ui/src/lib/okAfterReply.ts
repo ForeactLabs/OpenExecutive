@@ -2,9 +2,11 @@
 // written. The OK goes through the chat as a turn of its own, so it can only
 // go once that reply ends: until then it is kept here, by card id, and the
 // card says it will go then. The card is shown again under the finished
-// reply (a new copy of it), which takes the OK from here and sends it.
+// reply (a new copy of it), which takes the OK from here and sends it
+// through the chat. Only a copy with the chat's Approve takes it.
 //
-// In memory only: leaving the chat drops it, and the card asks again.
+// In memory only: the chat drops every kept OK when it closes (Chat's
+// cleanup), and the card asks again.
 
 export interface OkAfterReply {
   input?: Record<string, string>;
@@ -30,4 +32,9 @@ export function takeOk(id: number): OkAfterReply | null {
 
 export function dropOk(id: number): void {
   kept.delete(id);
+}
+
+// The chat closed: nothing it kept goes on its own.
+export function dropAllOks(): void {
+  kept.clear();
 }

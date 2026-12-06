@@ -101,7 +101,7 @@ test("a card shown while the turn still runs can't be approved until it ends", a
   const card = await src("ChatHeldActionCard.tsx");
   assert.match(card, /const mustWait = lockApprove \|\| \(onApprove !== undefined && approveDisabled\)/);
   assert.match(card, /if \(mustWait\) \{\s+keepOk\(/);
-  assert.match(card, /const sendKept = kept && waiting && !mustWait && busy === null/);
+  assert.match(card, /const sendKept = kept && onApprove !== undefined && waiting && !mustWait && busy === null/);
   assert.match(card, /onClick=\{\(\) => yes\(\)\}/);
   assert.match(card, /onApprove=\{\(changed\) => yes\(/);
   // Every kind of card under a running turn is locked alike, and a card
