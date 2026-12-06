@@ -122,6 +122,12 @@ def test_a_post_to_a_room_can_be_edited_on_its_card():
     ("Promote Dana to VP of Sales", True),
     ("promote Leo to head of marketing", True),
     ("Dana gets a promotion to Product lead", True),
+    ("We will promote Sarah after the holidays", True),
+    ("Promote Dana effective after Christmas", True),
+    ("Promote Leo once the product ships", True),
+    ("Dana gets a promotion with the new sales team", True),
+    ("Promote Priya, announce it in the newsletter", True),
+    ("promoting our launch next week", False),
     ("the offer letter is ready", True),
 ])
 def test_promoting_a_product_is_not_a_people_decision(text, people):
@@ -173,3 +179,20 @@ def test_a_step_defined_elsewhere_can_add_its_card_words(monkeypatch):
     assert card_details.plain("ring_the_bell", {"loud": "very", "token": "x"}) == [{"field": "How loud", "value": "VERY"}]
     card_details.no_card("count_the_bells")
     assert "count_the_bells" in card_details.NO_CARD_TOOLS
+
+
+@pytest.mark.parametrize("who, group, title", [
+    ("Dana, Leo and Sam", True, "Text the group Dana, Leo and Sam"),
+    ("Ana, Ben, Cy, Dee, Eve, Fay and Gus", True, "Text the group Ana, Ben, Cy, Dee, Eve…"),
+    ("Ruiz, Dana", False, "Text Ruiz, Dana"),
+    ("Acme, Inc., Support", False, "Text Acme, Inc., Support"),
+])
+def test_a_group_text_is_titled_without_guessing_a_count(monkeypatch, who, group, title):
+    from types import SimpleNamespace
+
+    from openexecutive.orchestrator import text_tools
+
+    monkeypatch.setattr(text_tools, "recipient_words", lambda tool_input: who)
+    monkeypatch.setattr(text_tools, "own_conversation", lambda cid: SimpleNamespace(is_group=group, who=who))
+    step = {"conversation_id": "c1", "text": "Running late"}
+    assert take_the_lead.summarize("send_text", step, quote=False) == title

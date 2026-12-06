@@ -923,3 +923,26 @@ def test_a_new_sign_in_ask_for_the_same_site_folds_the_open_one(alerts_db: Path)
     # Another site, or another person's ask, is a card of its own.
     assert alert_store.get_alert(other_site).status == "unread"  # type: ignore[arg-type,union-attr]
     assert alert_store.get_alert(someone_else).status == "unread"  # type: ignore[arg-type,union-attr]
+
+
+async def test_folding_ends_the_older_hand_over_and_spares_one_a_turn_waits_on(alerts_db: Path) -> None:
+    # An older ask nobody waits on any more (its turn ended): folding it
+    # ends its hand-over too, so nothing is left open on it.
+    stale = browser_handover.start(7, "sign in to Vrbo")
+    stale_card = browser_tools._handover_card(7, "sign in to Vrbo", "check the trip", "vrbo.com", stale.id)
+    browser_handover.place_card(stale, stale_card)
+    # A newer ask its turn is still waiting on stays a card of its own.
+    live = browser_handover.start(7, "sign in to Vrbo")
+    live_future = browser_handover.arm(live)
+    live_card = browser_tools._handover_card(7, "sign in to Vrbo", "pull the reservation", "vrbo.com", live.id)
+    browser_handover.place_card(live, live_card)
+    assert browser_handover.get(stale.id) is None
+    assert alert_store.get_alert(stale_card).status == "dismissed"  # type: ignore[arg-type,union-attr]
+    # Then a third ask: the live one's turn waits, so its card stays.
+    third = browser_tools._handover_card(7, "sign in to Vrbo", "book the car", "vrbo.com", "h9")
+    assert alert_store.get_alert(live_card).status == "unread"  # type: ignore[arg-type,union-attr]
+    assert not live_future.done()
+    # Done on the live card tells its turn about the folded work too.
+    note = browser_tools._done_note(live, "pull the reservation")
+    assert "check the trip" in note and note.startswith(browser_tools.HANDED_DONE)
+    assert browser_tools._done_note(SimpleNamespace(card_id=third), "book the car") == browser_tools.HANDED_DONE

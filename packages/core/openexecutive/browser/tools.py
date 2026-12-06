@@ -957,6 +957,28 @@ def _tasks_in(action: str) -> list[str]:
     return [t.strip() for t in rest.replace(_ALSO, "; ").split("; ") if t.strip()]
 
 
+def _turn_waits_on(card_id: int) -> bool:
+    """Whether a chat turn is still waiting on that card's hand-over: its
+    own Done carries that turn on, so the card isn't folded away."""
+    from openexecutive.browser import handover as browser_handover
+
+    handover = browser_handover.by_card(card_id)
+    return handover is not None and browser_handover.waited_on(handover)
+
+
+def _done_note(handover: Any, task: str) -> str:
+    """What a waiting turn is told on Done: carry on, and with the work of
+    any earlier ask for the site that was folded onto its card."""
+    from openexecutive.alerts import store
+
+    try:
+        card = store.get_alert(handover.card_id) if handover.card_id else None
+    except Exception:
+        card = None
+    also = [t for t in _tasks_in(card.suggested_action or "") if t != task] if card is not None else []
+    return HANDED_DONE + (f" Then also carry on with: {'; '.join(also)}." if also else "")
+
+
 def _fold_older_asks(card_id: int, person_id: int, site_tag: str) -> None:
     """One card per site: an earlier open ask of the same person for the
     same site folds into the new card (its count goes up), so the newest
@@ -972,6 +994,7 @@ def _fold_older_asks(card_id: int, person_id: int, site_tag: str) -> None:
                 "AND status = 'unread' AND id != ? AND topic_tags LIKE ? ORDER BY id",
                 (browser_handover.SOURCE, person_id, card_id, f'%"{site_tag}"%'),
             ).fetchall()
+            rows = [row for row in rows if not _turn_waits_on(int(row[0]))]
             if rows:
                 kept = conn.execute(
                     "SELECT body, suggested_action FROM alerts WHERE id = ?", (card_id,)
@@ -992,6 +1015,9 @@ def _fold_older_asks(card_id: int, person_id: int, site_tag: str) -> None:
                     )
         for row in rows:
             store.mark_superseded(int(row[0]), card_id)
+            # Its hand-over ends with it: the bar comes down, and nothing
+            # waits on it any more (a turn still waiting was left out above).
+            browser_handover.card_closed(int(row[0]))
     except Exception:
         logger.warning("browser hand-over: couldn't fold earlier asks for the site", exc_info=True)
 
@@ -1159,7 +1185,7 @@ async def _hand_over(person_id: int, given: dict[str, Any], window: str | None) 
         return json.dumps({"waiting": True, "note": HANDED_WAITING})
     card.cancel()
     if outcome == "done":
-        return json.dumps({"done": True, "note": HANDED_DONE})
+        return json.dumps({"done": True, "note": _done_note(handover, task)})
     return json.dumps({"stopped": True, "note": HANDED_STOP})
 
 

@@ -329,14 +329,16 @@ _CREDENTIALS_RE = re.compile(
 _PEOPLE_RE = re.compile(
     r"\b(hire|hiring|hired|offer letter|fire|fired|firing|terminat\w*|salary|salaries|compensation|"
     # A promotion at work, not promoting a product or a launch. Any
-    # promote/promotion counts, and always with "to"/"as" after it ("to VP
-    # of Sales"); otherwise only marketing words in the next few show it is
-    # marketing ("promoting the app after Thanksgiving", "a promotion for
-    # the launch weekend"): missing a real one sends it without asking,
-    # while a stray match only costs a card.
-    r"promot\w*(?=(?:\W+\w+){0,3}?\W+(?:to|as)\b)|promot\w*(?!(?:\W+\w+){0,5}?\W+(?:launch\w*|products?|posts?|campaigns?|sales?|events?|apps?|brands?|"
-    r"features?|releases?|websites?|offers?|deals?|discounts?|coupons?|marketing|social|reddit|linkedin|twitter|"
-    r"newsletters?|ads?|adverts?|content|videos?|blogs?|holidays?|thanksgiving|christmas|black\s+friday|online)\b)|"
+    # promote/promotion counts, except "start/begin/keep promoting ..." and
+    # one whose very next words are a marketing thing ("promote the app",
+    # "a promotion for the launch weekend", "promoting our new post"):
+    # missing a real one sends it without asking, a stray match only costs
+    # a card, so nothing further along the sentence counts.
+    r"(?<!start )(?<!starting )(?<!started )(?<!begin )(?<!keep )(?<!stop )"
+    r"promot\w*(?!\s+(?:for\s+|on\s+|of\s+)?(?:the|our|a|an|this|that|its|their|your|my)\s+(?:\w+\s+)?"
+    r"(?:launch\w*|products?|posts?|campaigns?|sales?|events?|apps?|brands?|features?|releases?|websites?|"
+    r"offers?|deals?|discounts?|coupons?|newsletters?|ads?|videos?|blogs?|webinars?|podcasts?|"
+    r"weekend|holiday|book|course|channel|page|site|store|show)\b)|"
     r"layoffs?|laid off|resign\w*|performance review|disciplinary)\b",
     re.IGNORECASE,
 )
@@ -2339,9 +2341,20 @@ def _page_words(url: Any, *, path: bool = True) -> str:
     return f"{site}{page}"
 
 
-# A text to this many people or more is titled by how many ("Text 7
-# people"); its card lists who.
-GROUP_TEXT_NAMES = 3
+# How much of a group chat's names its card title shows.
+GROUP_TITLE_CHARS = 32
+
+
+def group_names(who: str) -> str:
+    """A group chat's names, cut at a whole name to fit a title: "Dana,
+    Leo, Sam…". Never a count: the app's own title for the group is the
+    only thing known, and its commas don't say how many people are in it."""
+    names = " ".join(who.split())
+    if len(names) <= GROUP_TITLE_CHARS:
+        return names
+    cut = names[:GROUP_TITLE_CHARS]
+    at = cut.rfind(",") if cut.rfind(",") > 0 else cut.rfind(" ")
+    return (cut[:at] if at > 0 else cut).rstrip(" ,") + "…"
 
 # A connected app's look-up, by the app it looks in: "Look through your
 # Gmail". Matched against the tool's name, first match wins.
@@ -2439,14 +2452,16 @@ def summarize(tool: str, tool_input: dict[str, Any], *, mcp: bool = False, quote
             pass
     elif tool == "send_text":
         # Who it reaches, by name when the conversation is the person's own.
-        # A group says how many ("Text 7 people"): its card lists them.
+        # A group chat says so, with its names cut short ("Text the group
+        # Dana, Leo, Sam…"): its card lists them all.
         try:
-            from openexecutive.orchestrator.text_tools import recipient_words
+            from openexecutive.orchestrator.text_tools import own_conversation, recipient_words
 
             who = recipient_words(tool_input)
-            many = [w for w in who.split(",") if w.strip()] if who else []
-            if len(many) >= GROUP_TEXT_NAMES:
-                label = f"Text {len(many)} people"
+            conversation_id = str(tool_input.get("conversation_id") or "").strip()
+            conv = own_conversation(conversation_id) if conversation_id else None
+            if who and conv is not None and getattr(conv, "is_group", False):
+                label = f"Text the group {group_names(who)}"
             elif who:
                 label = f"Text {who}"
         except Exception:
