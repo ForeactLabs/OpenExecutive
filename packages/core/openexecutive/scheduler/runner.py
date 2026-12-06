@@ -3154,7 +3154,11 @@ async def post_in_chat(person: Person, session_id: str, text: str, *, label: str
     shared with a teammate, it goes to them on their usual channel instead,
     so it is never lost and never seen by someone else."""
     from openexecutive.memory.episodic import _resolve_db_path
-    from openexecutive.memory.session_store import save_message, update_session_timestamp
+    from openexecutive.memory.session_store import (
+        SCHEDULED_POST,
+        save_message,
+        update_session_timestamp,
+    )
 
     path = _resolve_db_path(None)
     theirs = await asyncio.to_thread(own_private_chat, person, session_id, path)
@@ -3170,7 +3174,9 @@ async def post_in_chat(person: Person, session_id: str, text: str, *, label: str
         return await notices.tell(
             person, notices.Notice(notices.FOLLOW_UP, f"Your {label.casefold()}", text, detail=text, label=label),
         )
-    await asyncio.to_thread(functools.partial(save_message, session_id, "assistant", text, db_path=path))
+    await asyncio.to_thread(functools.partial(
+        save_message, session_id, "assistant", text, db_path=path, sender_surface=SCHEDULED_POST,
+    ))
     # To the top of their chats, as any new message there is.
     await asyncio.to_thread(update_session_timestamp, session_id, path)
     _start_listeners(ChatPost(person_id=person.id, session_id=session_id, text=text, label=label))

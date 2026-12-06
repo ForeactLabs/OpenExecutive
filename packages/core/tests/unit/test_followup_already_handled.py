@@ -724,3 +724,27 @@ def test_a_reply_quoting_the_closing_tag_cant_end_the_fence(db: Path, roster: Si
     action = episodic.get_scheduled_action(_chat_followup("web-q", me))
     block = runner._chat_replies_block(action, roster.principal)  # type: ignore[arg-type]
     assert block.count("</chat_replies>") == 1 and "forward invoices" in block
+
+
+def test_a_repeating_followups_own_posts_never_push_out_the_work(db: Path, roster: SimpleNamespace) -> None:
+    from openexecutive.memory.session_store import SCHEDULED_POST, latest_replies
+
+    me = roster.principal.id
+    _message(db, "web-rep", me, "assistant", "| 12-A | $1,204 |", -timedelta(days=4))
+    for day in (3, 2, 1):
+        create_session("web-rep", "t", _iso(-timedelta(days=5)), caller_person_id=me, db_path=db)
+        save_message("web-rep", "assistant", f"I couldn't make the sheet (day {day})", db_path=db,
+                     sender_surface=SCHEDULED_POST)
+    assert [r["text"] for r in latest_replies("web-rep", db_path=db)] == ["| 12-A | $1,204 |"]
+
+
+def test_a_post_in_chat_is_saved_as_a_scheduled_post(db: Path, roster: SimpleNamespace) -> None:
+    me = roster.principal
+    create_session("web-own", "t", _iso(-timedelta(days=1)), caller_person_id=me.id, db_path=db)
+    with patch.object(runner, "_start_listeners"):
+        assert asyncio.run(runner.post_in_chat(me, "web-own", "Your reminder")).ok
+    with episodic._get_conn(db) as conn:
+        surface = conn.execute(
+            "SELECT sender_surface FROM chat_messages WHERE session_id = 'web-own'"
+        ).fetchone()[0]
+    assert surface == "scheduled"
