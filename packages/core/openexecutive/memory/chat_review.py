@@ -436,8 +436,10 @@ def forget_session(session_id: str, *, db_path: Path | None = None) -> None:
         return
     # Its questions go first, on their own tables, whatever happens to the turns.
     knowledge_gaps.forget_session(session_id, db_path=db_path)
-    # What the topic pages kept from it goes too.
-    from openexecutive.memory import topics
+    # What the topic pages kept from it goes too, and what waits for notes.
+    from openexecutive.memory import history_chat, topics
+
+    history_chat.drop_waiting(session_id, db_path=db_path)
 
     topics.forget_session(session_id, db_path=db_path)
     try:
@@ -469,6 +471,12 @@ def _schedule(session_id: str, run_at: datetime, *, db_path: Path | None) -> int
         kind=CHAT_REVIEW_KIND,
         db_path=db_path,
     )
+
+
+def schedule_look_back(session_id: str, said_at: datetime, *, db_path: Path | None = None) -> None:
+    """Make sure a look-back waits for this chat (the notes pass runs in it
+    too, so a chat with no turn kept for review still gets one)."""
+    _schedule(session_id, said_at + _quiet(), db_path=db_path)
 
 
 def _unreviewed(session_id: str, *, db_path: Path | None) -> list[sqlite3.Row]:
@@ -547,6 +555,13 @@ async def run_scheduled(session_id: str, now: datetime, *, db_path: Path | None 
     quiet long enough, else schedule again for when it will have been.
     Never raises."""
     result: dict[str, Any] = {"reviewed": 0, "rescheduled": False}
+    # What they typed is noted first, whatever the review then does: notes
+    # follow their own switch, not the review's.
+    from openexecutive.memory import history_chat
+
+    notes_due = await history_chat.take_waiting_notes(session_id, now, quiet=_quiet(), db_path=db_path)
+    if notes_due is not None:
+        result["rescheduled"] = _reschedule(session_id, notes_due, db_path=db_path)
     try:
         if not enabled():
             return result

@@ -3140,10 +3140,12 @@ memory:
     - Paced: messages under MIN_CHARS (12) are skipped, so are questions under
       SHORT_CHARS (40) and so are short thanks or yes replies with no figure and
       the browser card's own go-ahead (history_chat.worth_a_pass, APP_SAYS,
-      checked against the UI constant by a test), and each person gets at
-      most MAX_PASSES_PER_DAY (40) passes a day, counted in the company DB
-      (history_chat_passes, history.take_pass) so the cap holds across
-      workers and restarts. CHAT_PROMPT says requests to the assistant, questions and
+      checked against the UI constant by a test). The rest waits in
+      history_chat_waiting until the chat goes quiet, and one pass in the
+      chat_review scheduled run reads it all (take_waiting_notes, up to
+      MAX_PER_PASS 20 messages, each note naming its message). No daily cap:
+      a per-turn pass capped at 40 a day dropped a busy person's notes
+      (memory test 2026-12-06). CHAT_PROMPT says requests to the assistant, questions and
       small talk are not notes; check_note runs with the message as body and
       allowed words. Shared threads are noted too, but read back only in a
       private chat.

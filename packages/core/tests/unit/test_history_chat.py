@@ -56,7 +56,7 @@ def roster() -> SimpleNamespace:
 def model(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     state: dict[str, Any] = {"notes": [], "turns": []}
 
-    async def fake(model: str, turn: str) -> dict[str, Any]:
+    async def fake(model: str, turn: str, count: int = 1) -> dict[str, Any]:
         state["turns"].append(turn)
         if isinstance(state["notes"], Exception):
             raise state["notes"]
@@ -303,21 +303,49 @@ def test_a_model_failure_stores_nothing(roster: SimpleNamespace, model: dict[str
     assert _note(roster.teammate) == []
 
 
-def test_passes_are_capped_per_person_per_day(
-    roster: SimpleNamespace, model: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+def test_a_quiet_chat_takes_one_pass_for_all_they_typed(
+    roster: SimpleNamespace, model: dict[str, Any]
 ) -> None:
-    monkeypatch.setattr(hc, "MAX_PASSES_PER_DAY", 2)
+    """No daily cap: what waits is read once the chat goes quiet, one pass
+    per person, and each note is checked against its own message."""
+    me = roster.teammate
+    h.set_person_settings(me, by="test", reply_notes=True)
+    quiet = timedelta(minutes=30)
+    for i, text in enumerate([MESSAGE, "Also, our EIN is 43-2598724 for the forms."]):
+        hc._queue(me, text=text, channel="web", conversation_ref="s-1", context="",
+                  said_at=WHEN + timedelta(minutes=i), turn_id=f"t-{i}")
+    # Still going: nothing read yet, and it says when to look again.
+    assert asyncio.run(hc.take_waiting_notes("s-1", WHEN + timedelta(minutes=10), quiet=quiet)) == (
+        WHEN + timedelta(minutes=31))
+    assert model["turns"] == []
+    model["notes"] = [
+        {**_raw(), "message": 1},
+        {"message": 2, "kind": "shared", "summary": "Shared the EIN for the forms: 43-2598724.",
+         "quote": "our EIN is 43-2598724 for the forms"},
+        # A quote from the other message than the one it names: dropped.
+        {**_raw(), "message": 2},
+    ]
+    assert asyncio.run(hc.take_waiting_notes("s-1", WHEN + timedelta(hours=1), quiet=quiet)) is None
+    [turn] = model["turns"]
+    assert "Message: 1" in turn and "Message: 2" in turn and turn.count("<chat_message>") == 2
+    notes = h.list_notes(me)
+    assert sorted(n.quote for n in notes) == ["I'll send the Q4 price list on Friday",
+                                                 "our EIN is 43-2598724 for the forms"]
+    assert {n.occurred_at[:16] for n in notes} == {"2026-10-01T09:00", "2026-10-01T09:01"}
+    # Read once: nothing waits any more.
+    asyncio.run(hc.take_waiting_notes("s-1", WHEN + timedelta(hours=2), quiet=quiet))
+    assert len(model["turns"]) == 1
+
+
+def test_a_deleted_chat_leaves_nothing_waiting(roster: SimpleNamespace, model: dict[str, Any]) -> None:
+    from openexecutive.memory import chat_review
+
     h.set_person_settings(roster.teammate, by="test", reply_notes=True)
-    h.set_person_settings(roster.principal, by="test", reply_notes=True)
-    for _ in range(3):
-        _note(roster.teammate)
-    assert len(model["turns"]) == 2
-    _note(roster.principal)
-    assert len(model["turns"]) == 3
-    # Counted in the company DB, so another worker sees the same count.
-    assert h.take_pass(roster.teammate, "2026-10-01", 2) is False
-    # A new day starts over.
-    assert hc._take_pass(roster.teammate, date(2026, 10, 2))
+    hc._queue(roster.teammate, text=MESSAGE, channel="web", conversation_ref="s-1", context="", said_at=WHEN,
+              turn_id="")
+    chat_review.forget_session("s-1")
+    assert asyncio.run(hc.take_waiting_notes("s-1", WHEN + timedelta(days=1), quiet=timedelta(minutes=30))) is None
+    assert model["turns"] == []
 
 
 # --------------------------------------------------------------------------- #
@@ -326,23 +354,20 @@ def test_passes_are_capped_per_person_per_day(
 
 
 @pytest.fixture
-def scheduled(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+def scheduled(monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> list[dict[str, Any]]:
     calls: list[dict[str, Any]] = []
 
-    async def fake(person_id: int, **kw: Any) -> list[int]:
+    def fake(person_id: int, **kw: Any) -> None:
         calls.append({"person_id": person_id, **kw})
-        return []
 
-    monkeypatch.setattr(hc, "note_chat_message", fake)
+    monkeypatch.setattr(hc, "_queue", fake)
+    for who in (roster.teammate, roster.principal, roster.contact):
+        h.set_person_settings(who, by="test", reply_notes=True)
     return calls
 
 
 def _schedule(text: str, session: Session, person_id: int | None, added: tuple[str, ...] = ()) -> None:
-    async def go() -> None:
-        hc.schedule_chat_notes(text, session=session, person_id=person_id, added=added)
-        await asyncio.gather(*list(hc._TASKS))
-
-    asyncio.run(go())
+    hc.schedule_chat_notes(text, session=session, person_id=person_id, added=added)
 
 
 def test_a_verified_turn_is_scheduled_with_its_own_words(
