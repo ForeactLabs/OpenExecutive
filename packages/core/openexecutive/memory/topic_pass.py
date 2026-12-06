@@ -236,7 +236,7 @@ _ACTS = re.compile(
     r"\b(?:sent|emailed|mailed|texted|messaged|called|phoned|booked|reserved|ordered|bought|paid|"
     r"scheduled|rescheduled|cancel(?:l)?ed|invited|shared|posted|published|submitted|signed|"
     r"saved|created|made|added|set up|updated|changed|moved|deleted|removed|forwarded|replied|"
-    r"accepted|declined|filed|uploaded|drafted|wrote to|told)\b",
+    r"accepted|declined|filed|uploaded|drafted|wrote to|told|answered|checked(?:\s+[\w']+)?\s+(?:in|into|out))\b",
     re.IGNORECASE,
 )
 
@@ -244,8 +244,8 @@ _ACTS = re.compile(
 # How a done line that only reports a result opens: it may stand without a
 # step that acts. Every other done line needs one.
 _RESULT_ONLY = re.compile(
-    r"^\s*(?:found|looked up|looked into|worked out|figured out|suggested|answered|compared|calculated|"
-    r"checked|researched|listed|summari[sz]ed|explained|recommended|estimated|converted|read)\b",
+    r"^\s*(?:found|looked up|looked into|worked out|figured out|suggested|compared|calculated|"
+    r"checked(?!\s+(?:in|into|out)\b)|researched|listed|summari[sz]ed|explained|recommended|estimated|converted|read)\b",
     re.IGNORECASE,
 )
 

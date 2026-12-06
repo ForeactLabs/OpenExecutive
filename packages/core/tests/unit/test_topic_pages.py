@@ -198,6 +198,9 @@ def test_a_done_line_saying_it_acted_needs_a_step_that_did_it() -> None:
         {"text": "Found cabins near the lake", "turn": 1},
         # A result that goes on to claim an act needs the step too.
         {"text": "Found Pine Hollow and booked it", "turn": 1},
+        {"text": "Answered Dana's email about the lease", "turn": 1},
+        {"text": "Checked in for the BA flight", "turn": 1},
+        {"text": "Checked Pat into the Hilton", "turn": 1},
     ]}]}
     [page] = topic_pass.accept_update(payload, [looked, booked], outside=True)
     # The booking claimed on the turn that only looked is dropped; what was
