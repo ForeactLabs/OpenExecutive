@@ -452,6 +452,17 @@ def test_an_old_own_page_called_our_company_takes_the_new_name(roster: SimpleNam
     finally:
         conn.close()
     assert [p["title"] for p in topics.list_pages(roster.principal)] == [topics.OWN_COMPANY_TITLE]
+    # Already a page by the new name: the old one takes a numbered name.
+    topics.save_update(roster.principal, title="Cabin trip", kind="errand", stands="Booked.")
+    conn = topics._connect(None)
+    try:
+        conn.execute(f"UPDATE {topics.PAGES} SET title = 'Our company', title_key = 'our company' "
+                     "WHERE title = 'Cabin trip'")
+        conn.commit()
+    finally:
+        conn.close()
+    assert sorted(p["title"] for p in topics.list_pages(roster.principal)) == [
+        topics.OWN_COMPANY_TITLE, f"{topics.OWN_COMPANY_TITLE} (2)"]
 
 
 def test_quick_answer_pages_never_push_a_topic_out_of_the_list(roster: SimpleNamespace) -> None:

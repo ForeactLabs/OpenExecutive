@@ -157,11 +157,18 @@ def _rename_own_company_pages(conn: sqlite3.Connection) -> None:
     if conn.execute(f"SELECT 1 FROM {PAGES} WHERE person_id != ? AND title_key = ? LIMIT 1",  # noqa: S608
                     where).fetchone() is None:
         return
-    conn.execute(
-        f"UPDATE OR IGNORE {PAGES} SET title = ?, title_key = ? "  # noqa: S608
-        "WHERE person_id != ? AND title_key = ?",
-        (OWN_COMPANY_TITLE, title_key(OWN_COMPANY_TITLE), *where),
-    )
+    # Where they already have a page by the new name, the old one takes a
+    # numbered name, so none is left called "Our company".
+    for n in range(1, 100):
+        name = OWN_COMPANY_TITLE if n == 1 else f"{OWN_COMPANY_TITLE} ({n})"
+        conn.execute(
+            f"UPDATE OR IGNORE {PAGES} SET title = ?, title_key = ? "  # noqa: S608
+            "WHERE person_id != ? AND title_key = ?",
+            (name, title_key(name), *where),
+        )
+        if conn.execute(f"SELECT 1 FROM {PAGES} WHERE person_id != ? AND title_key = ? LIMIT 1",  # noqa: S608
+                        where).fetchone() is None:
+            break
     conn.commit()
 
 
