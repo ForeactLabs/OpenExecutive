@@ -610,10 +610,11 @@ def save_update(
                     # one, and gone again if this chat is forgotten).
                     if there is not None and not (there[1] and not private):
                         continue
-                    if section == "known" and not _replace_label(conn, page_id, text, line_at, private=private,
-                                                                from_outside=bool(line.get("from_outside"))):
-                        # A newer line already says it differently.
-                        continue
+                    # A newer line may already say it differently: this one
+                    # is kept all the same, shown only if that one goes
+                    # (``_page_out``), whichever chat's look-back ran first.
+                    hidden = section == "known" and not _replace_label(
+                        conn, page_id, text, line_at, private=private, from_outside=bool(line.get("from_outside")))
                     conn.execute(
                         f"INSERT INTO {LINES} (page_id, person_id, section, text, source, at, private, "  # noqa: S608
                         "from_outside, session_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -622,7 +623,7 @@ def save_update(
                          1 if line.get("from_outside") else 0, session_id, when),
                     )
                     have[(section, title_key(text))] = (0, bool(private))
-                    changed = True
+                    changed = changed or not hidden
             # Matched as the look-back saw them ("- Home: … (You said it in a
             # chat, 2026-12-01)"), by their words. A line the person wrote
             # themselves goes only when they remove it.

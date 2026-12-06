@@ -1341,6 +1341,16 @@ def test_forgetting_the_chat_that_changed_a_detail_shows_the_old_one_again(db: A
     assert [x["text"] for x in topics.list_pages(1)[0]["known"]] == ["Bookkeeper: Dana Lee"]
 
 
+def test_an_older_value_looked_back_on_late_still_comes_back_when_the_newer_is_forgotten(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", session_id="chat-b",
+                       known=[{"text": "Bookkeeper: Dana Leigh", "at": "2026-12-03T12:00:00+00:00"}])
+    topics.save_update(1, title="You", kind="you", session_id="chat-a",
+                       known=[{"text": "Bookkeeper: Dana Lee", "at": "2026-12-03T09:00:00+00:00"}])
+    assert [x["text"] for x in topics.list_pages(1)[0]["known"]] == ["Bookkeeper: Dana Leigh"]
+    topics.forget_session("chat-b")
+    assert [x["text"] for x in topics.list_pages(1)[0]["known"]] == ["Bookkeeper: Dana Lee"]
+
+
 def test_removing_a_changed_detail_by_hand_doesnt_bring_the_old_one_back(db: Any) -> None:
     topics.save_update(1, title="You", kind="you",
                        known=[{"text": "Bookkeeper: Dana Lee", "at": "2026-12-01T10:00:00+00:00"},
