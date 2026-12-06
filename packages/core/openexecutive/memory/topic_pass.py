@@ -376,7 +376,11 @@ _NOT_FOR_TEAM = re.compile(
     # privacy ("keep client files private") and still be for everyone.
     r"\b(?:between (?:us|you and me|the two of us)|off the record|for your eyes only"
     r"|(?:just|only) (?:for you|for me|between us)"
-    r"|don[’']?t (?:tell|share|mention)|do not (?:tell|share|mention)"
+    # "Don't share client passwords" is a rule; "don't share this" or
+    # "don't tell the team" keeps it from the team.
+    r"|(?:don[’']?t|do not) (?:tell|share|mention|pass on) (?:this|that|it)\b"
+    r"|(?:don[’']?t|do not) (?:tell|share (?:this|it) with|mention (?:this|it) to) "
+    r"(?:the (?:team|others|rest)|my team|anyone else|the staff)"
     r"|keep (?:this|it|that) (?:to yourself|quiet|private|confidential|secret|between)"
     r"|(?:this|that|it)(?: one)?(?: is|'s) (?:private|confidential|personal|secret|just for)"
     r"|(?:a )?private note)\b",
