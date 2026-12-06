@@ -703,11 +703,12 @@ def _answer_after(session_id: str, message_id: int, db_path: Path) -> str:
 
     with _get_conn(db_path) as conn:
         row = conn.execute(
-            "SELECT role, content FROM chat_messages WHERE session_id = ? AND id > ? "
+            "SELECT role, content, stopped FROM chat_messages WHERE session_id = ? AND id > ? "
             "AND role IN ('assistant', 'user') ORDER BY id LIMIT 1",
             (session_id, message_id),
         ).fetchone()
-    if row is None or row["role"] != "assistant":
+    if row is None or row["role"] != "assistant" or row["stopped"]:
+        # A reply the person stopped isn't what it concluded.
         return ""
     return " ".join(unwrapped(str(row["content"] or "")).split())
 

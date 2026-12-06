@@ -175,6 +175,11 @@ def test_a_past_chat_hit_on_the_ask_brings_the_answer_after_it(roster: SimpleNam
     assert all("answer" not in hit for hit in hits if hit["excerpt"].startswith("thanks"))
     shown = chat_search_tools.render_hits(asked)
     assert "they said: Give me three" in shown and "you answered: 1. Hearthside Roast" in shown
+    # A reply they stopped isn't brought as the answer.
+    with session_store._get_conn(db) as conn:
+        conn.execute("UPDATE chat_messages SET stopped = 1 WHERE session_id = 'old' AND role = 'assistant'")
+    again = session_store.search_past_messages(me, "winter blend", exclude_session_id="now", db_path=db)
+    assert all("answer" not in hit for hit in again)
 
 
 def test_past_chat_search_leaves_out_what_they_asked_to_forget(roster: SimpleNamespace) -> None:
