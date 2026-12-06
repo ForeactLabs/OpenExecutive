@@ -221,6 +221,17 @@ def test_slow_devices_dont_hold_the_send(sent: list[Any], monkeypatch: pytest.Mo
     assert asyncio.run(notices.tell(DANA, note)).channel == "telegram"
 
 
+def test_a_slow_writer_falls_back_to_the_facts(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def writer(person: Any, note: notices.Notice) -> str:
+        await asyncio.sleep(5)
+        return "never"
+
+    monkeypatch.setattr(notices, "WRITER_TIMEOUT_S", 0.01)
+    notices.plug(writer=writer)
+    note = notices.Notice(notices.NEWS, "Your mailbox", line="Heads up: your mailbox needs connecting again.")
+    assert asyncio.run(notices.line_for(DANA, note)) == "Heads up: your mailbox needs connecting again."
+
+
 def test_an_alert_headline_keeps_only_links_into_the_app(monkeypatch: pytest.MonkeyPatch) -> None:
     from openexecutive.alerts import dispatcher
     from openexecutive.alerts.models import Alert

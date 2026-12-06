@@ -59,6 +59,9 @@ DEVICES = "devices"
 LINE_MAX = 200
 # How long a send waits on the devices before it goes on without them.
 DEVICES_TIMEOUT_S = 10.0
+# How long a plugged-in writer may take before the line is put together
+# from the facts instead.
+WRITER_TIMEOUT_S = 15.0
 
 
 @dataclass(frozen=True)
@@ -202,7 +205,7 @@ async def line_for(person: Any, notice: Notice) -> str:
     ``fallback``. Never raises."""
     if _writer is not None:
         try:
-            written = _cut(_one_line(await _writer(person, notice)))
+            written = _cut(_one_line(await asyncio.wait_for(_writer(person, notice), timeout=WRITER_TIMEOUT_S)))
             if written:
                 return written
         except Exception:
