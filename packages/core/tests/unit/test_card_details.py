@@ -385,6 +385,19 @@ def test_rows_written_as_text_outside_a_sheet_show_as_written(monkeypatch) -> No
     assert card_details._grid("[" * 400000) is None
 
 
+def test_a_cards_choices_say_what_happens() -> None:
+    assert card_details.choice_lines("Email Leo Park", "Send") == ("Email Leo Park", "Don't email Leo Park")
+    assert card_details.choice_lines("Post to the Marketing room on Slack", "Send") == (
+        "Post to the Marketing room on Slack", "Don't post to the Marketing room on Slack",
+    )
+    # A long title says the step, not its subject.
+    long = "Follow up Dec 14, 9:00 AM: Pay the phone bill of $120.50 by Dec 15 or the plan lapses"
+    assert card_details.choice_lines(long, "Do it") == ("Follow up Dec 14, 9:00 AM", "Don't follow up Dec 14, 9:00 AM")
+    # Nothing to say it with: the verb and Skip.
+    assert card_details.choice_lines("", "Send") == ("Send", "Skip")
+    assert card_details.choice_lines("x" * 80, "Do it") == ("Do it", "Skip")
+
+
 def test_a_held_cards_top_says_who_it_waits_on_who_started_it_and_why_it_waits(monkeypatch) -> None:
     from types import SimpleNamespace
 
@@ -398,6 +411,7 @@ def test_a_held_cards_top_says_who_it_waits_on_who_started_it_and_why_it_waits(m
         "waiting_on": "Alex", "started": "I started this",
         "waits": "It waits because it's about money. It's on Alex's list.", "title": "",
         "because": "it's about money", "stack": "", "says": "", "quick": "", "yes": "Do it",
+        "yes_line": "Do it", "no_line": "Skip",
     }
     # The yes button's words go with it, so a row says what the open card says.
     assert card_details.top({**lead, "headline": "Text Dana Ruiz"}, approver_id=12, viewer_id=12)["yes"] == "Send"

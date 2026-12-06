@@ -489,6 +489,22 @@ export default function CardTalk({
             )}
           </button>
         ))}
+        {/* The no-choice last, saying what not doing it means ("Don't
+            reply to Dana"), on the card: the panel has its own below. */}
+        {where === "card" && onSkip && options.some((o) => o.action === "approve") && (
+          <button
+            type="button"
+            disabled={disabled || sending !== null || working}
+            onClick={onSkip.onSelect}
+            className={buttonClass(
+              "ghost",
+              "md",
+              "h-auto min-h-11 w-full justify-start whitespace-normal border border-line py-2 text-left",
+            )}
+          >
+            {onSkip.label}
+          </button>
+        )}
       </div>
     ) : null;
 

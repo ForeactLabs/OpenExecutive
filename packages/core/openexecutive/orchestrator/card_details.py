@@ -1101,6 +1101,25 @@ def yes_word(line: str, *, steps: int = 1, tool: str = "") -> str:
     return word
 
 
+# A choice longer than this reads as a paragraph, not a button: the card's
+# own verb says it instead.
+CHOICE_MAX = 60
+
+
+def choice_lines(title: str, yes: str) -> tuple[str, str]:
+    """The card's two plain choices as sentences: what pressing yes does
+    (its title: "Email Leo Park", "Post to the Marketing room on Slack")
+    and what not doing it means ("Don't email Leo Park"). A title too long
+    for a button, or none, keeps the verb (``yes``) and "Skip"."""
+    line = " ".join((title or "").split()).rstrip(".")
+    if ": " in line and len(line) > CHOICE_MAX:
+        # "Follow up Dec 14, 9:00 AM: Pay the bill": the step, not its subject.
+        line = line.split(": ", 1)[0]
+    if not line or len(line) > CHOICE_MAX or line.lower().startswith(("waiting on you", "don't ")):
+        return yes, NO
+    return line, f"Don't {line[:1].lower()}{line[1:]}"
+
+
 def yes_for(count: int) -> str:
     """The yes button of a card that does ``count`` things at once (a card of
     actions): "Do it", "Do all 3"."""
@@ -1158,6 +1177,8 @@ def served(payload: dict[str, Any], *, reader_id: int | None = None, waiting: bo
     out["yes"] = yes_word(
         str(payload.get("headline") or payload.get("summary") or ""), steps=len(steps), tool=str(payload.get("tool") or ""),
     )
+    # Its choices spelled out: what yes does, and what no means.
+    out["yes_line"], out["no_line"] = choice_lines(str(out.get("headline") or out.get("summary") or ""), out["yes"])
 
     def short(step: dict[str, Any]) -> dict[str, Any]:
         return {k: ("" if isinstance(v, str) and len(v) > SERVED_MAX else v) for k, v in step.items()}
@@ -1274,10 +1295,12 @@ def top(payload: dict[str, Any], *, approver_id: int | None, viewer_id: int | No
         str(payload.get("headline") or payload.get("summary") or ""), steps=len(held_steps(payload)) or 1,
         tool=str(payload.get("tool") or ""),
     )
+    # The card's choices spelled out: what yes does, and what no means.
+    yes_line, no_line = choice_lines(title, yes)
     return {
         "waiting_on": waiting_on, "started": started, "waits": waits, "title": title, "because": because,
         "stack": stack, "says": says, "quick": "yes" if quick_on_row(payload, stack, says, title) else "",
-        "yes": yes,
+        "yes": yes, "yes_line": yes_line, "no_line": no_line,
     }
 
 

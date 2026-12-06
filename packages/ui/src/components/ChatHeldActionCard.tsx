@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import TextDraft from "@/components/briefing/TextDraft";
 import { oneText, TEXT_TOOL } from "@/lib/textDraft";
 import HeldFieldsEdit, { heldFields } from "@/components/HeldFieldsEdit";
-import Button from "@/components/ui/Button";
+import Button, { buttonClass } from "@/components/ui/Button";
 import { NO, yesWord } from "@/lib/cardWords";
 import {
   approveDecision,
@@ -44,6 +44,9 @@ interface HeldPayload {
   fields: LeadCardField[];
   offers: unknown;
   yes: string;
+  // Its choices spelled out: what yes does, and what no means.
+  yesLine: string;
+  noLine: string;
   // The step it holds: a text shows as a draft (TextDraft).
   tool: string;
 }
@@ -65,6 +68,8 @@ function readPayload(instance: DecisionInstance): HeldPayload | null {
       fields: heldFields(raw.fields),
       offers: raw.offers,
       yes: yesWord(raw.yes),
+      yesLine: typeof raw.yes_line === "string" && raw.yes_line ? raw.yes_line : yesWord(raw.yes),
+      noLine: typeof raw.no_line === "string" && raw.no_line ? raw.no_line : NO,
       tool: typeof raw.tool === "string" ? raw.tool : "",
     };
   } catch {
@@ -115,7 +120,8 @@ export default function ChatHeldActionCard({
   // Approve through the chat: "Approved" while its turn runs, then the
   // card as the server has it now (done, or still waiting when it was
   // refused or nothing was sent), so it never stays "Approved" on a guess.
-  const viaChat = async (input?: Record<string, string>) => {
+  // `chosen`: the Next time rule picked as one of the card's choices.
+  const viaChat = async (input?: Record<string, string>, chosen?: number) => {
     if (!onApprove || approveDisabled || lockApprove) return;
     setHanded(true);
     setEditing(false);
@@ -136,6 +142,7 @@ export default function ChatHeldActionCard({
           }
         },
         () => now !== null && DONE.has(now.status),
+        chosen,
       );
     } finally {
       setHanded(false);
@@ -144,11 +151,11 @@ export default function ChatHeldActionCard({
   const waiting = instance.status === "proposed";
   if (!done && !waiting) return null;
 
-  const act = async (label: string, call: () => Promise<DecisionInstance>, approving = true) => {
+  const act = async (label: string, call: () => Promise<DecisionInstance>, approving = true, chosen?: number) => {
     setBusy(label);
     setError(null);
     try {
-      if (approving) await nextTime.withRule(async () => setInstance(await call()));
+      if (approving) await nextTime.withRule(async () => setInstance(await call()), undefined, chosen);
       else setInstance(await call());
     } catch (err) {
       setError(err instanceof Error ? err.message : "That didn't go through.");
@@ -206,7 +213,6 @@ export default function ChatHeldActionCard({
           ))}
         </dl>
       )}
-      {!done && nextTime.box}
       {!done && payload.allowLabel && (
         // In training asks once: Approve is the OK for this kind of step.
         <p className="mt-3 text-sm leading-snug text-fg-muted">{`Approving lets me do this on my own from now on: ${payload.allowLabel}.`}</p>
@@ -214,34 +220,58 @@ export default function ChatHeldActionCard({
       {done ? (
         <p className="mt-3 text-sm font-semibold text-emerald-700 dark:text-emerald-300">{DONE.has(instance.status) ? "✓ Done." : "✓ Approved."}</p>
       ) : (
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <Button
-            variant="primary"
-            onClick={() => {
-              if (onApprove) {
-                void viaChat();
-                return;
-              }
-              void act("Doing it…", () =>
-                payload.allowLabel ? approveLeadCard(instance.id, { allow: true }) : approveDecision(instance.id),
-              );
-            }}
-            disabled={busy !== null || lockApprove || (onApprove !== undefined && approveDisabled)}
-          >
-            {busy ?? payload.yes}
-          </Button>
+        // One choice a row, each saying what it does, the no-choice last.
+        <div className="mt-4 flex flex-col gap-2" role="group" aria-label="Choices">
+          {[
+            { label: payload.yesLine, detail: "", chosen: undefined as number | undefined },
+            ...nextTime.choices.map(({ i, line }) => ({
+              label: `${payload.yesLine}, and don't ask me next time`,
+              detail: `${line} goes on its own. You can remove it in Your rules.`,
+              chosen: i as number | undefined,
+            })),
+          ].map((c, n) => (
+            <button
+              key={c.label}
+              type="button"
+              onClick={() => {
+                if (onApprove) {
+                  void viaChat(undefined, c.chosen);
+                  return;
+                }
+                void act(
+                  "Doing it…",
+                  () => (payload.allowLabel ? approveLeadCard(instance.id, { allow: true }) : approveDecision(instance.id)),
+                  true,
+                  c.chosen,
+                );
+              }}
+              disabled={busy !== null || lockApprove || (onApprove !== undefined && approveDisabled)}
+              className={buttonClass(
+                n === 0 ? "primary" : "secondary",
+                "md",
+                "h-auto min-h-11 w-full flex-col items-start whitespace-normal py-2 text-left",
+              )}
+            >
+              <span>{n === 0 && busy ? busy : c.label}</span>
+              {c.detail && <span className="mt-0.5 text-sm font-normal opacity-80">{c.detail}</span>}
+            </button>
+          ))}
           {payload.fields.length > 0 && !isText && (
-            <Button variant="secondary" onClick={() => setEditing(true)} disabled={busy !== null || lockApprove}>
-              Edit
+            <Button
+              variant="secondary"
+              className="h-auto min-h-11 w-full justify-start whitespace-normal py-2 text-left"
+              onClick={() => setEditing(true)} disabled={busy !== null || lockApprove}
+            >
+              Change the words first
             </Button>
           )}
           <Button
             variant="ghost"
-            className="ml-auto"
+            className="h-auto min-h-11 w-full justify-start whitespace-normal border border-line py-2 text-left"
             onClick={() => void act("Skipping…", () => rejectDecision(instance.id), false)}
             disabled={busy !== null}
           >
-            {NO}
+            {payload.noLine}
           </Button>
         </div>
       )}
