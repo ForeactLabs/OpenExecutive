@@ -104,6 +104,10 @@ def test_a_look_back_over_an_earlier_chat_doesnt_write_it_back(roster: SimpleNam
     )
     page = topics.list_pages(me)[0]
     assert page["stands"] == "" and _lines(me) == ["Year-end party: December 19"]
+    # Nor in another form of the word.
+    topics.save_update(me, title="Selling the company", kind="project",
+                       known=[{"text": "Talks with the Brightwaters", "at": BEFORE}])
+    assert _lines(me) == ["Year-end party: December 19"]
     # Said again after they asked: kept, it's news.
     topics.save_update(me, title="Selling the company", kind="project",
                        known=[{"text": "Brightwater Group called back", "at": AFTER}])

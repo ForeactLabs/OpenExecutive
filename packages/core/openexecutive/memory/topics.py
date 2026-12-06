@@ -259,10 +259,22 @@ def _forgotten(conn: sqlite3.Connection, person_id: int, now: datetime) -> list[
         f"SELECT words, at FROM {FORGOTTEN} WHERE person_id = ? AND at >= ?", (person_id, since))]  # noqa: S608
 
 
-def _holds_hashed(text: str, hashes: list[str]) -> bool:
-    """Every hashed word is a whole word of ``text``."""
-    have = {_hashed(w) for w in title_key(text).split()}
-    return bool(hashes) and all(h in have for h in hashes)
+def _kept_hash(word: str) -> str:
+    """A forgotten word as kept: its length and hash, so a word that starts
+    with it still matches, as in ``holds_words``."""
+    return f"{len(word)}:{_hashed(word)}"
+
+
+def _holds_hashed(text: str, kept: list[str]) -> bool:
+    """Every kept word starts a word of ``text`` (``holds_words`` by hash)."""
+    have = title_key(text).split()
+
+    def found(entry: str) -> bool:
+        size, _, digest = entry.partition(":")
+        n = int(size) if size.isdigit() else 0
+        return n > 0 and any(len(w) >= n and _hashed(w[:n]) == digest for w in have)
+
+    return bool(kept) and all(found(entry) for entry in kept)
 
 
 def forget_words(person_id: int, words: list[str], *, now: datetime | None = None,
@@ -296,7 +308,7 @@ def forget_words(person_id: int, words: list[str], *, now: datetime | None = Non
         conn.execute(f"DELETE FROM {FORGOTTEN} WHERE at < ?",  # noqa: S608
                      (((now or _now()) - FORGOTTEN_FOR).isoformat(),))
         conn.execute(f"INSERT INTO {FORGOTTEN} (person_id, words, at) VALUES (?, ?, ?)",  # noqa: S608
-                     (person_id, json.dumps([_hashed(w) for w in words]), when))
+                     (person_id, json.dumps([_kept_hash(w) for w in words]), when))
         _drop_emptied(conn, [int(p["id"]) for p in pages] + [int(r["page_id"]) for r in lines])
         conn.commit()
         return gone
