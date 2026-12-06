@@ -562,7 +562,7 @@ def test_runner_runs_stores_delivers_and_chains_in_solo(
 
     _solo()
     action_id, sent, chained = _fire(tmp_path, monkeypatch)
-    assert sent == [("REVIEW", "Weekly Review")]
+    assert sent == [("Your weekly review is ready.\n\nREVIEW", "Weekly Review")]
     assert chained == [KIND]
     row = episodic.get_scheduled_action(action_id)
     assert row is not None and row.status == "done"
@@ -582,7 +582,7 @@ def test_a_review_that_lists_project_pages_stays_out_of_the_shared_history(
 
     _solo()
     _action_id, sent, _ = _fire(tmp_path, monkeypatch, private=True)
-    assert sent == [("REVIEW", "Weekly Review")]  # the principal still gets it
+    assert sent == [("Your weekly review is ready.\n\nREVIEW", "Weekly Review")]  # the principal still gets it
     (run,) = list_runs(workflow_name="weekly_review")
     stored = get_run(run["run_id"])
     assert stored is not None and stored["artifact"] == PRIVATE_RUN_ARTIFACT
@@ -626,7 +626,7 @@ def test_a_failed_mode_read_neither_retires_the_review_nor_breaks_the_chain(
     assert ws.get_workspace().mode == "team"  # the lenient read's fallback
     assert ws.read_stored_mode() is None
     action_id, sent, chained = _fire(tmp_path, monkeypatch)
-    assert sent == [("REVIEW", "Weekly Review")] and chained == [KIND]
+    assert sent == [("Your weekly review is ready.\n\nREVIEW", "Weekly Review")] and chained == [KIND]
     row = episodic.get_scheduled_action(action_id)
     assert row is not None and row.status == "done"
 
