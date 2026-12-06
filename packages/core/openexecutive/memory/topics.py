@@ -151,10 +151,16 @@ def _rename_own_company_pages(conn: sqlite3.Connection) -> None:
     """A person's own page called "Our company", from before the company had
     its own page, takes the name their notes on the company go under now, so
     only the shared page is called that."""
+    where = (COMPANY, title_key(COMPANY_TITLE))
+    # Looked for first: an UPDATE takes the write lock even when it changes
+    # nothing, and this runs on every read.
+    if conn.execute(f"SELECT 1 FROM {PAGES} WHERE person_id != ? AND title_key = ? LIMIT 1",  # noqa: S608
+                    where).fetchone() is None:
+        return
     conn.execute(
         f"UPDATE OR IGNORE {PAGES} SET title = ?, title_key = ? "  # noqa: S608
         "WHERE person_id != ? AND title_key = ?",
-        (OWN_COMPANY_TITLE, title_key(OWN_COMPANY_TITLE), COMPANY, title_key(COMPANY_TITLE)),
+        (OWN_COMPANY_TITLE, title_key(OWN_COMPANY_TITLE), *where),
     )
     conn.commit()
 

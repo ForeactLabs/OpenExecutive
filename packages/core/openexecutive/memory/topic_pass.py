@@ -262,6 +262,18 @@ _RESULT_ONLY = re.compile(
 )
 
 
+# A question that asks for an act ("Can you book a table?", "Please send
+# Pat the lease?"): its answer is an errand's result, kept only by a step
+# that did it (the done-line rule), however the reply words it.
+_ASKS_FOR_AN_ACT = re.compile(
+    r"\b(?:(?:can|could|would|will)\s+you|please|go ahead and)\s+(?:please\s+)?(?:also\s+)?"
+    r"(?:send|e-?mail|mail|text|message|call|phone|ring|book|reserve|order|buy|pay|schedule|reschedule|"
+    r"cancel|invite|share|post|publish|submit|sign|save|create|make|add|set up|update|change|move|delete|"
+    r"remove|forward|reply|respond|accept|decline|file|upload|draft|write to|tell|check (?:me )?(?:in|out))\b",
+    re.IGNORECASE,
+)
+
+
 # In an answer a bare opening verb is usually a status ("Signed on 3
 # March", "Yes, booked for 9am Friday"): only "I"/"we" or "done," says the
 # Executive itself did it.
@@ -336,7 +348,8 @@ def keep_answers(
         answer = _answered(row)
         # A reply that says it acted is kept only by a step that did (the
         # done-line rule): an errand asked as a question is not an answer.
-        if not answer or (_ACTS_IN_ANSWER.search(answer) and not _did_something(row)):
+        if not answer or ((_ACTS_IN_ANSWER.search(answer) or _ASKS_FOR_AN_ACT.search(str(row["message"] or "")))
+                          and not _did_something(row)):
             continue
         from openexecutive.delegation.ghostwriter import one_line
 

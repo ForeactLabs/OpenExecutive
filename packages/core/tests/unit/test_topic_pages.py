@@ -279,6 +279,9 @@ def test_an_act_is_claimed_only_where_the_line_says_it_did_it(text: str, claims:
     ("Can you email Pat the lease", "Done, I've emailed Pat the lease."),
     ("Can you email Pat the lease?", "Done, I've emailed Pat the lease."),
     ("Do it", "Done, I've booked Pine Hollow for you."),
+    # An errand asked as a question, answered with a bare verb and no step.
+    ("Can you book a table for 4 at Nopa at 7?", "Booked a table at Nopa for 7pm Friday."),
+    ("Could you please send Pat the lease?", "Sent it to Pat this morning."),
 ])
 def test_nothing_is_kept_from_a_turn_that_asked_nothing_or_got_no_answer(message: str, reply: str) -> None:
     assert topic_pass.keep_answers([], [_turn(message, reply)], title="Chat", outside=False) == []
