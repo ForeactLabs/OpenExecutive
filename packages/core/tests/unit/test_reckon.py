@@ -182,6 +182,18 @@ def test_a_weekday_said_beside_a_time_must_be_the_day_it_falls_on(
     assert "different weekday" in out["error"]
 
 
+def test_a_worked_out_item_takes_one_of_when_or_sum(
+    principal: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:
+    said = "The tax review starts three weeks from today, 25 people at 8 hours each."
+    principal.turn_delegation.speaker_text = said
+    monkeypatch.setattr(fact_tools, "datetime", SimpleNamespace(now=lambda tz=None: SUNDAY))
+    out = _call(fact_tools.handle_remember_fact, subject="Tax review", source_quote=said,
+                statement="The tax review starts Sunday 27 December 2026 and takes 200 hours.",
+                worked_out=[{"when": "three weeks from today", "sum": "25 * 8"}])
+    assert "one of when or sum" in out["error"]
+
+
 def test_a_worked_out_date_lets_its_numbers_through_only_as_that_date(
     principal: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
 ) -> None:

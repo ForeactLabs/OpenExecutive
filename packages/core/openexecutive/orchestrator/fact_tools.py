@@ -723,6 +723,8 @@ def _worked_out(raw: Any, session: Any) -> tuple[list[float], list[str], list[da
     for item in raw:
         when = " ".join(str(item.get("when") or "").split()) if isinstance(item, dict) else ""
         expr = " ".join(str(item.get("sum") or "").split()) if isinstance(item, dict) else ""
+        if when and expr:
+            return "worked_out takes one of when or sum per item; give each its own item."
         if when:
             if not _in_own_words(when, session):
                 return f"worked_out when '{when[:60]}' is not in what the speaker wrote this turn. Copy their words."
