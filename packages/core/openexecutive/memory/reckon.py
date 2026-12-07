@@ -68,12 +68,14 @@ _COUNTED_FROM = re.compile(r"\b(?:from|after|since|before)\s+$")
 # "in two weeks" followed by "from Friday": counted from which day.
 _THEN_FROM_DAY = re.compile(rf"^\s+(?:from|after)\s+(?:(?:next|this|coming)\s+)?(?:{_DAYS_RE})\b")
 # "... from Friday the 18th", "from Friday, December 18", "from Friday
-# week": the words after say which Friday, so it isn't this week's.
+# week", "from Friday next week", "from Friday after next", "from Friday of
+# the week after": words right after the weekday that may say which one, so
+# it isn't taken as this week's.
 _WHICH_WEEKDAY = re.compile(
-    r"^[\s,]*(?:the\s+)?(?:\d{1,2}(?:st|nd|rd|th)?\b|(?:"
+    r"^[\s,]*(?:\d|(?:the|of|next|after|week|following|fortnight|"
     + "|".join(sorted({m.casefold() for m in [*calendar.month_name[1:], *calendar.month_abbr[1:], "Sept"]},
                       key=len, reverse=True))
-    + r")\b|week\b)"
+    + r")\b)"
 )
 # "... from Friday or Saturday": counted from one of two days.
 _OR_WEEKDAY = re.compile(
@@ -285,7 +287,7 @@ def _resolve(text: str, today: date, *, wording: bool = False) -> tuple[list[tup
         if any(a <= m.start() < b for a, b in from_day):
             continue  # the "this Friday" of "two weeks from this Friday"
         if _COUNTED_FROM.search(text[: m.start()]):
-            skipped = True  # "a hundred and one days from this Friday": a count this can't read
+            skipped = True  # "a hundred days from this Friday": a count this can't read
             continue
         ahead = _ahead(m.group(1), m.group(2), today, wording)
         if ahead is None:
