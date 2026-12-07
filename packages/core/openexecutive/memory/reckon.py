@@ -69,13 +69,19 @@ _COUNTED_FROM = re.compile(r"\b(?:from|after|since|before)\s+$")
 _THEN_FROM_DAY = re.compile(rf"^[\s,]+(?:from|after)\s+(?:(?:next|this|coming)\s+)?(?:{_DAYS_RE})\b")
 # "... from Friday the 18th", "from Friday, December 18", "from Friday
 # week", "from Friday next week", "from Friday after next", "from Friday of
-# the week after": words right after the weekday that may say which one, so
-# it isn't taken as this week's.
+# the week after": words right after the weekday that say which one, so it
+# isn't taken as this week's. Only words that pick a week or a date count:
+# "two weeks from Friday may be too late" keeps its date.
+_ORDINALS = (
+    "first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|"
+    "fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|twenty[- ]\\w+|"
+    "thirtieth|thirty[- ]first"
+)
+_MONTHS_RE = "|".join(sorted({m.casefold() for m in [*calendar.month_name[1:], *calendar.month_abbr[1:], "Sept"]},
+                             key=len, reverse=True))
 _WHICH_WEEKDAY = re.compile(
-    r"^[\s,]*(?:\d|(?:the|of|next|after|week|following|fortnight|"
-    + "|".join(sorted({m.casefold() for m in [*calendar.month_name[1:], *calendar.month_abbr[1:], "Sept"]},
-                      key=len, reverse=True))
-    + r")\b)"
+    rf"^[\s,]*(?:\d|the\s+(?:\d|(?:{_ORDINALS})\b)|of\s+(?:the|next|this)\s+(?:\w+\s+)?week\b|after\s+next\b|"
+    rf"next\s+week\b|week\b|(?:{_MONTHS_RE})\.?\s*\d)"
 )
 # "... from Friday or Saturday": counted from one of two days.
 _OR_WEEKDAY = re.compile(
