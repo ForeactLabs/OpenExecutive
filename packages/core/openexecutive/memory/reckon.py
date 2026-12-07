@@ -89,7 +89,7 @@ _OR_WEEKDAY = re.compile(
     rf"(?:{_DAYS_RE}|next|following|one after)\b"
 )
 _NEXT_DAY = re.compile(r"\b(next|this|coming)\s+(" + "|".join(_WEEKDAYS) + r")\b")
-# "two weeks from this Friday", "10 days after Friday": a length counted
+# "two weeks from this Friday", "10 days after next Friday": a length counted
 # from a weekday, which is worked out as that weekday is, then counted on.
 _FROM_DAY = re.compile(
     rf"(?<![\w.,-]){_COUNT}\s+{_UNIT}\s+(?:from|after)\s+(?:(next|this|coming)\s+)?({_DAYS_RE})\b"
@@ -279,9 +279,11 @@ def _resolve(text: str, today: date, *, wording: bool = False) -> tuple[list[tup
             skipped = True  # "two to three weeks from Friday", "... from Friday or so": no one day
             continue
         ahead = _ahead(m.group(3) or "this", m.group(4), today, wording)
-        if ahead is None or (not wording and m.group(3) is None and ahead == 0):
-            # "two weeks from next Friday" said on a Thursday, or "two weeks
-            # from Friday" said on a Friday: which Friday
+        if ahead is None or (not wording and m.group(3) is None):
+            # "two weeks from next Friday" said on a Thursday: which Friday.
+            # A bare "Friday" may be the one just past ("we shipped a week
+            # after Friday") or the one ahead, so only "this/next/coming
+            # Friday" is counted from.
             skipped = True
             continue
         day = _shift(today + timedelta(days=ahead), _count(m.group(1)), m.group(2))

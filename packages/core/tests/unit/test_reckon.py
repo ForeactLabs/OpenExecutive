@@ -91,7 +91,7 @@ def test_a_length_counted_from_a_weekday_is_counted_from_that_day() -> None:
     # Said on Sunday 6 December: this Friday is the 11th.
     assert reckon.resolve_when("two weeks from this Friday", SUNDAY) == date(2026, 12, 25)
     assert reckon.dates_in("The audit starts two weeks from this Friday.", SUNDAY) == [date(2026, 12, 25)]
-    assert reckon.resolve_when("10 days after Friday", SUNDAY) == date(2026, 12, 21)
+    assert reckon.resolve_when("10 days after this Friday", SUNDAY) == date(2026, 12, 21)
     assert reckon.resolve_when("a week from coming Monday", SUNDAY) == date(2026, 12, 14)
     assert reckon.named_in("two weeks from this Friday", "It starts two weeks from this Friday.")
     # "Next Friday" counted from is read as "next Friday" is.
@@ -105,9 +105,14 @@ def test_a_length_counted_from_a_weekday_is_counted_from_that_day() -> None:
     assert reckon.resolve_when("in two weeks, from friday", SUNDAY) is None
     assert reckon.dates_in("the audit starts two weeks from friday next week", SUNDAY) == []
     # Words after it that don't say which Friday leave it this week's.
-    assert reckon.dates_in("two weeks from Friday, so book the room", SUNDAY) == [date(2026, 12, 25)]
-    assert reckon.dates_in("Two weeks from Friday may be too late", SUNDAY) == [date(2026, 12, 25)]
-    assert reckon.dates_in("three weeks after friday the team meets", SUNDAY) == [date(2027, 1, 1)]
+    assert reckon.dates_in("two weeks from this Friday, so book the room", SUNDAY) == [date(2026, 12, 25)]
+    assert reckon.dates_in("Two weeks from this Friday may be too late", SUNDAY) == [date(2026, 12, 25)]
+    assert reckon.dates_in("three weeks after this friday the team meets", SUNDAY) == [date(2027, 1, 1)]
+    # A bare weekday may be the one just past: no one day.
+    monday = datetime(2026, 12, 7, 12, tzinfo=UTC)
+    for said in ("the offer expired two days after friday", "we shipped it a week after friday",
+                 "two weeks from Friday"):
+        assert reckon.dates_in(said, monday) == [], said
     # A weekday said beside it that the date doesn't fall on.
     for said in ("the monday two weeks from this friday", "two weeks from friday, a monday"):
         assert reckon.dates_in(said, SUNDAY) == [], said
