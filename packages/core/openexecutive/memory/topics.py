@@ -1099,18 +1099,34 @@ def forget_page(page_id: int, *, person_id: int, db_path: Path | None = None) ->
 
 
 # How many of the company page's rules a reader sees in full, newest
-# first; older ones are shown when they share a word with what is asked.
+# first, and at most how many older ones that share words with what is asked.
 COMPANY_SHOWN = 60
+COMPANY_MATCHED = 20
+# Words that say nothing of which rule is meant: nearly every rule has one.
+_RULE_WORDS = frozenset({
+    "about", "after", "also", "been", "before", "from", "have", "into", "just", "like", "more", "most",
+    "much", "only", "over", "some", "than", "that", "their", "them", "then", "there", "they", "this",
+    "what", "when", "where", "which", "while", "will", "with", "would", "your", "ours", "team", "teams",
+    "company", "everyone", "everybody", "staff", "office", "policy", "policies", "rule", "rules", "need",
+    "needs", "must", "should", "always", "never", "please",
+})
+
+
+def _rule_words(text: str) -> set[str]:
+    return {w for w in title_key(text).split() if len(w) > 3 and w not in _RULE_WORDS}
 
 
 def company_cut(page: dict[str, Any], words: str) -> dict[str, Any]:
-    """A long company page as one reader sees it: its newest rules, and every
-    older one that shares a word with ``words`` (every rule stays kept)."""
+    """A long company page as one reader sees it: its newest rules, and the
+    older ones sharing the most words with ``words`` (at most
+    ``COMPANY_MATCHED``; every rule stays kept)."""
     if not page.get("company") or len(page["known"]) <= COMPANY_SHOWN:
         return page
-    said = {w for w in title_key(words).split() if len(w) > 3}
-    return {**page, "known": [x for i, x in enumerate(page["known"]) if i < COMPANY_SHOWN
-                              or said & {w for w in title_key(str(x["text"])).split() if len(w) > 3}]}
+    said = _rule_words(words)
+    older = [(len(said & _rule_words(str(x["text"]))), i) for i, x in enumerate(page["known"][COMPANY_SHOWN:],
+                                                                             start=COMPANY_SHOWN)]
+    best = {i for n, i in sorted((t for t in older if t[0]), key=lambda t: (-t[0], t[1]))[:COMPANY_MATCHED]}
+    return {**page, "known": [x for i, x in enumerate(page["known"]) if i < COMPANY_SHOWN or i in best]}
 
 
 def _page_out(row: sqlite3.Row, lines: list[sqlite3.Row], now: datetime) -> dict[str, Any]:

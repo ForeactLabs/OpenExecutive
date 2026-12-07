@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -1469,13 +1469,14 @@ def _company_pass(monkeypatch: pytest.MonkeyPatch, person: Any, *, outside: bool
 
 
 def test_a_long_company_page_shows_its_newest_rules_and_those_the_chat_names(roster: SimpleNamespace) -> None:
-    rules = [{"text": f"Rule {n}: desk number {n} is kept clear", "at": f"2026-11-01T10:{n:02d}:00+00:00"}
-             for n in range(topics.COMPANY_SHOWN + 5)]
+    start = datetime(2026, 11, 1, 10, tzinfo=UTC)
+    rules = [{"text": f"Rule {n}: desk number {n} is kept clear", "at": (start + timedelta(minutes=n)).isoformat()}
+             for n in range(topics.COMPANY_SHOWN + 30)]
     rules[0] = {"text": "Parking passes come from reception", "at": "2026-11-01T09:00:00+00:00"}
     topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company", known=rules)
     block, _ = topic_pass._pages_block(roster.teammate, "where do I get a parking pass?", mail=False, db_path=None)
     assert "Parking passes come from reception" in block
-    assert f"Rule {topics.COMPANY_SHOWN + 4}:" in block and "Rule 1:" not in block
+    assert f"Rule {topics.COMPANY_SHOWN + 29}:" in block and "Rule 1:" not in block
     block, _ = topic_pass._pages_block(roster.teammate, "hello", mail=False, db_path=None)
     assert "Parking passes" not in block
     # Recall shows a long company page the same way.
@@ -1483,6 +1484,9 @@ def test_a_long_company_page_shows_its_newest_rules_and_those_the_chat_names(ros
     cut = topics.company_cut(page, "parking pass")
     assert len(cut["known"]) == topics.COMPANY_SHOWN + 1
     assert "Parking passes come from reception" in [x["text"] for x in cut["known"]]
+    # Words nearly every rule has bring none of them back, and older matches are capped.
+    assert len(topics.company_cut(page, "what is the team policy, with everyone?")["known"]) == topics.COMPANY_SHOWN
+    assert len(topics.company_cut(page, "desk kept clear")["known"]) == topics.COMPANY_SHOWN + topics.COMPANY_MATCHED
 
 
 def test_the_owners_company_rule_goes_on_the_page_everyone_reads(
