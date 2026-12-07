@@ -555,6 +555,9 @@ async def run_scheduled(session_id: str, now: datetime, *, db_path: Path | None 
     quiet long enough, else schedule again for when it will have been.
     Never raises."""
     result: dict[str, Any] = {"reviewed": 0, "rescheduled": False}
+    # One waiting look-back per chat: it comes back at the soonest of what
+    # still waits (the notes, the review's quiet time, the review's next part).
+    wanted: list[datetime] = []
     # What they typed is noted first, whatever the review then does: notes
     # follow their own switch, not the review's.
     from openexecutive.memory import history_chat
@@ -562,33 +565,42 @@ async def run_scheduled(session_id: str, now: datetime, *, db_path: Path | None 
     try:
         notes_due = await history_chat.take_waiting_notes(session_id, now, quiet=_quiet(), db_path=db_path)
         if notes_due is not None:
-            result["rescheduled"] = _reschedule(session_id, notes_due, db_path=db_path)
+            wanted.append(notes_due)
     except Exception:
         # The review below still runs; what waits is swept after a day.
-        logger.warning("chat_review: couldn't take or reschedule a chat's waiting notes", exc_info=True)
+        logger.warning("chat_review: couldn't take a chat's waiting notes", exc_info=True)
     try:
-        if not enabled():
-            return result
-        rows = _unreviewed(session_id, db_path=db_path)
-        if not rows:
-            return result
-        latest = _latest_turn_at(session_id, db_path=db_path) or max(
-            datetime.fromisoformat(r["created_at"]) for r in rows
-        )
-        due = latest + _quiet()
-        if due > now:
-            # The caller marks this action done first, so this one is new.
-            result["rescheduled"] = _reschedule(session_id, due, db_path=db_path)
-            return result
-        # The oldest turns first, a part at a time; the rest get a review of
-        # their own right after this one.
-        part, more = rows[:TURNS_PER_REVIEW], len(rows) > TURNS_PER_REVIEW
-        result["reviewed"] = await review_session(session_id, part, now=now, db_path=db_path)
-        if more:
-            result["rescheduled"] = _reschedule(session_id, now, db_path=db_path)
+        if enabled():
+            await _review_due(session_id, now, result, wanted, db_path=db_path)
     except Exception:
         logger.exception("chat_review: run failed")
+    if wanted:
+        try:
+            result["rescheduled"] = _reschedule(session_id, min(wanted), db_path=db_path)
+        except Exception:
+            logger.warning("chat_review: couldn't schedule the next look-back", exc_info=True)
     return result
+
+
+async def _review_due(session_id: str, now: datetime, result: dict[str, Any], wanted: list[datetime],
+                      *, db_path: Path | None) -> None:
+    rows = _unreviewed(session_id, db_path=db_path)
+    if not rows:
+        return
+    latest = _latest_turn_at(session_id, db_path=db_path) or max(
+        datetime.fromisoformat(r["created_at"]) for r in rows
+    )
+    due = latest + _quiet()
+    if due > now:
+        # The caller marks this action done first, so the next one is new.
+        wanted.append(due)
+        return
+    # The oldest turns first, a part at a time; the rest get a review of
+    # their own right after this one.
+    part, more = rows[:TURNS_PER_REVIEW], len(rows) > TURNS_PER_REVIEW
+    result["reviewed"] = await review_session(session_id, part, now=now, db_path=db_path)
+    if more:
+        wanted.append(now)
 
 
 def _reschedule(session_id: str, due: datetime, *, db_path: Path | None) -> bool:

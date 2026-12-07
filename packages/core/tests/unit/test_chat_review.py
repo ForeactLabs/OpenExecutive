@@ -214,6 +214,29 @@ def test_a_long_chat_is_reviewed_in_parts(db: Path, roster: SimpleNamespace, pro
     assert _review(db)["reviewed"] == 0
 
 
+def test_waiting_notes_dont_push_back_the_next_part(db: Path, roster: SimpleNamespace, provider: _Provider,
+                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.memory import history_chat
+
+    for i in range(cr.TURNS_PER_REVIEW + 5):
+        _record(roster.principal, text=f"{SENT} number {i}", at=NOW + timedelta(seconds=i))
+    with episodic._get_conn(db) as conn:
+        conn.execute("UPDATE scheduled_actions SET status = 'done' WHERE kind = ?", (cr.CHAT_REVIEW_KIND,))
+    later = NOW + timedelta(days=2)
+
+    async def notes_wait(*_a: Any, **_k: Any) -> datetime:
+        return later
+
+    monkeypatch.setattr(history_chat, "take_waiting_notes", notes_wait)
+    when = NOW + timedelta(days=1)
+    out = asyncio.run(cr.run_scheduled("s-1", when, db_path=db))
+    assert out == {"reviewed": 1, "rescheduled": True}
+    with episodic._get_conn(db) as conn:
+        [run_at] = [r[0] for r in conn.execute("SELECT run_at FROM scheduled_actions WHERE kind = ? "
+                                               "AND status = 'pending'", (cr.CHAT_REVIEW_KIND,))]
+    assert datetime.fromisoformat(run_at) == when
+
+
 def test_a_long_chat_still_going_waits(db: Path, roster: SimpleNamespace, provider: _Provider) -> None:
     for i in range(cr.TURNS_PER_REVIEW + 5):
         _record(roster.principal, text=f"{SENT} number {i}", at=NOW + timedelta(minutes=i * 2))
