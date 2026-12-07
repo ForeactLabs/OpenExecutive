@@ -66,7 +66,7 @@ _PIECE_AFTER = re.compile(rf"^\s*(?:,|and|plus|&)\s*(?:{_COUNT}\s+{_UNIT}|(?:a\s
 # tomorrow"), not the day it names.
 _COUNTED_FROM = re.compile(r"\b(?:from|after|since|before)\s+$")
 # "in two weeks" followed by "from Friday": counted from which day.
-_THEN_FROM_DAY = re.compile(rf"^\s+(?:from|after)\s+(?:(?:next|this|coming)\s+)?(?:{_DAYS_RE})\b")
+_THEN_FROM_DAY = re.compile(rf"^[\s,]+(?:from|after)\s+(?:(?:next|this|coming)\s+)?(?:{_DAYS_RE})\b")
 # "... from Friday the 18th", "from Friday, December 18", "from Friday
 # week", "from Friday next week", "from Friday after next", "from Friday of
 # the week after": words right after the weekday that may say which one, so
