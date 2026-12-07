@@ -1662,6 +1662,12 @@ def test_a_rule_for_everyone_said_in_private_stays_private() -> None:
     # Asking for a message to go out isn't a rule that holds: it may never be sent.
     assert not topic_pass.for_the_team("Let the team know the office is closed Friday.")
     assert not topic_pass.for_the_team("Tell the team the office moves to 5 Main St on 1 March.")
+    # News not out yet, or a message still to be written, isn't a rule that holds.
+    for said in ("For the whole team: layoffs are coming in Q2. Not a word to anyone until I announce it.",
+                 "Company rule: we are being acquired in March. Don't tell anyone yet.",
+                 "Company rule for everyone: the new pricing starts in May, but it's not public yet.",
+                 "Can you draft a reminder for the team about the offsite?"):
+        assert not topic_pass.for_the_team(said), said
     # A heading for everyone covers the list under it, up to a blank line.
     listed = ("Rules for the whole team:\n- Expenses over $500 need a receipt\n- No client calls after 6pm"
               "\n\nAlso, my dentist moved to Friday.")

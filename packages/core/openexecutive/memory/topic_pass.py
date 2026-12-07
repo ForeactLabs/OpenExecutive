@@ -428,7 +428,14 @@ _NOT_FOR_TEAM = re.compile(
     r"(?:the (?:team|others|rest)|my team|anyone else|the staff)"
     r"|keep (?:this|it|that) (?:to yourself|quiet|private|confidential|secret|between)"
     r"|(?:this|that|it)(?: one)?(?: is|'s) (?:private|confidential|personal|secret|just for)"
-    r"|(?:a )?private note)\b",
+    r"|(?:a )?private note"
+    # News that isn't out yet: a rule only once it is.
+    r"|not a (?:word|peep) to|(?:don[’']?t|do not) tell (?:anyone|anybody|a soul)"
+    r"|until (?:i|we) (?:announce|tell|say|share)|(?:not|isn[’']?t) (?:public|announced|official|out) yet"
+    r"|(?:no one|nobody) (?:knows|is to know|can know)|under wraps|hush[- ]hush"
+    # Asking for a message to the team to be written isn't a rule that holds.
+    r"|(?:draft|write|send|make|prepare|put together|create|compose) (?:me )?(?:a |an |the )?"
+    r"(?:\w+ )?(?:reminder|announcement|heads[- ]up|message|email|note|memo))\b",
     re.IGNORECASE,
 )
 
