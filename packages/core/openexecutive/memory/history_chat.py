@@ -607,6 +607,28 @@ def drop_waiting_ids(ids: list[int], *, db_path: Any = None) -> None:
         logger.warning("history: couldn't drop the waiting messages a forget named", exc_info=True)
 
 
+def drop_waiting_for(person_id: int, key: str, *, db_path: Any = None) -> None:
+    """Forget what waits of theirs from the chat ``key`` names ("Don't
+    remember this"). Never raises."""
+    from openexecutive.memory.history import _connect, conversation_key
+    from openexecutive.memory.history_schema import WAITING_TABLE
+
+    try:
+        conn = _connect(db_path)
+        try:
+            rows = conn.execute(f"SELECT id, channel, conversation_ref FROM {WAITING_TABLE} "  # noqa: S608
+                                "WHERE person_id = ?", (int(person_id),)).fetchall()
+            ids = [int(r[0]) for r in rows if conversation_key(str(r[1]), str(r[2])) == key]
+            if ids:
+                conn.execute(f"DELETE FROM {WAITING_TABLE} WHERE id IN ({','.join('?' * len(ids))})",  # noqa: S608
+                             ids)
+                conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        logger.warning("history: couldn't drop a forgotten chat's waiting messages", exc_info=True)
+
+
 def drop_waiting(conversation_ref: str, *, db_path: Any = None) -> None:
     """Forget what waits from a chat that was deleted. Never raises."""
     from openexecutive.memory.history import _connect
@@ -809,8 +831,13 @@ def schedule_chat_notes(
     try:
         from openexecutive.memory.history import person_settings
 
-        # Nothing of theirs is kept while their switch is off.
+        # Nothing of theirs is kept while their switch is off, nor from a
+        # chat they said not to remember.
         if not person_settings(person_id).reply_notes:
+            return
+        from openexecutive.memory.history import conversation_key, is_excluded
+
+        if is_excluded(person_id, conversation_key(channel, conversation_ref)):
             return
         from openexecutive.config import get_settings
 

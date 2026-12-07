@@ -584,6 +584,10 @@ def forget_conversation(person_id: int, key: str, *, db_path: Path | None = None
         conn.commit()
     finally:
         conn.close()
+    # Its messages still waiting for the quiet-chat pass go too.
+    from openexecutive.memory.history_chat import drop_waiting_for
+
+    drop_waiting_for(person_id, key, db_path=db_path)
     return int(deleted or 0)
 
 

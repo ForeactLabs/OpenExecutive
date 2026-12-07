@@ -377,6 +377,16 @@ def test_a_deleted_chat_leaves_nothing_waiting(roster: SimpleNamespace, model: d
     assert model["turns"] == []
 
 
+def test_dont_remember_this_drops_what_waits_and_keeps_nothing_more(roster: SimpleNamespace) -> None:
+    me = roster.teammate
+    h.set_person_settings(me, by="test", reply_notes=True)
+    hc._queue(me, text=MESSAGE, channel="web", conversation_ref="s-1", context="", said_at=WHEN, turn_id="")
+    hc._queue(me, text=MESSAGE, channel="web", conversation_ref="s-2", context="", said_at=WHEN, turn_id="")
+    h.forget_conversation(me, h.conversation_key("web", "s-1"))
+    assert _waiting_count() == 1
+    assert h.is_excluded(me, h.conversation_key("web", "s-1"))
+
+
 def _waiting_count() -> int:
     from openexecutive.memory.history import _connect
     from openexecutive.memory.history_schema import WAITING_TABLE

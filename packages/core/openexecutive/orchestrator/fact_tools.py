@@ -1088,8 +1088,10 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
     administers = topics.administers(get_person(person_id))
     # The company page's lines that would go with it, counted apart: the
     # whole team reads them, so the reply says so.
-    company_lines = sum(1 for page in topics.list_pages(topics.COMPANY) if administers
-                        for line in [*page["known"], *page["done"]] if topics.holds_words(str(line["text"]), words))
+    company_lines = sum(
+        sum(1 for line in [*page["known"], *page["done"]] if topics.holds_words(str(line["text"]), words))
+        + (1 if topics.holds_words(str(page.get("stands") or ""), words) else 0)
+        for page in (topics.list_pages(topics.COMPANY) if administers else []))
     lines = topics.forget_words(person_id, words, turn_id=str(get_active_turn_id() or ""),
                                 others=len(notes) + len(private) + len(waiting_ids),
                                 found_elsewhere=bool(notes or private or team or waiting_ids or args.get("named")),
