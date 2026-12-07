@@ -70,6 +70,11 @@ def test_next_weekday_later_this_week_names_no_one_day() -> None:
     assert reckon.resolve_when("this Friday", thursday) == date(2026, 12, 11)
     assert reckon.resolve_when("next Tuesday", thursday) == date(2026, 12, 15)
     assert reckon.resolve_when("next Thursday", thursday) == date(2026, 12, 17)
+    # "This Monday" said once Monday has gone may be the one past or the next.
+    wednesday = datetime(2026, 12, 9, 12, tzinfo=UTC)
+    assert reckon.resolve_when("this Monday", wednesday) is None
+    assert reckon.resolve_when("this Friday", wednesday) == date(2026, 12, 11)
+    assert reckon.resolve_when("coming Monday", wednesday) == date(2026, 12, 14)
     # Said on a Sunday, the start of the week for many: no one day either.
     assert reckon.resolve_when("next Friday", SUNDAY) is None
     assert reckon.resolve_when("next Monday", SUNDAY) is None

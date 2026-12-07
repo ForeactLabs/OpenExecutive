@@ -229,6 +229,12 @@ def _resolve(text: str, today: date, *, wording: bool = False) -> tuple[list[tup
             # Sunday, where many count the week from, it is the same.
             skipped = True
             continue
+        elif m.group(1) == "this" and today.weekday() + ahead > 6 and today.weekday() != 6:
+            # Already gone by this week: "this Monday" said on a Wednesday
+            # may be the one just past or the one ahead, so no one day.
+            # (Said on a Sunday, where many count the week from, it is ahead.)
+            skipped = True
+            continue
         found.append((m.group(0), today + timedelta(days=ahead)))
     for m in _DAY.finditer(text):
         if any(a <= m.start() < b for a, b in taken):
