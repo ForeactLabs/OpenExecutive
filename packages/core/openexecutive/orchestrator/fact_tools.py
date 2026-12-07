@@ -742,7 +742,7 @@ def _worked_out(raw: Any, session: Any) -> tuple[list[float], list[str], list[da
             day = reckon.resolve_when(when, said)
             if day is None:
                 return (f"worked_out when '{when[:60]}' names no time that can be worked out "
-                        "('in 10 days', 'three weeks from today', 'this Friday'); 'next Friday' said early in a week could mean either week. Ask them for the date.")
+                        "('in 10 days', 'three weeks from today', 'this Friday', 'two weeks from this Friday'); 'next Friday' said early in a week could mean either week. Ask them for the date.")
             # A weekday said beside it that the date doesn't fall on: they
             # meant another day, so ask rather than keep this one.
             if any(reckon.weekday_against(when, text, day)

@@ -79,11 +79,65 @@ def test_next_weekday_later_this_week_names_no_one_day() -> None:
     assert reckon.resolve_when("next Friday", SUNDAY) is None
     assert reckon.resolve_when("next Monday", SUNDAY) is None
     assert reckon.resolve_when("this Friday", SUNDAY) == date(2026, 12, 11)
-    # A weekday counted from, or one of two times, names no one day.
+    # A weekday counted from that may be either of two days, a day counted
+    # back from, or one of two times, names no one day.
     saturday = datetime(2026, 12, 5, 12, tzinfo=UTC)
-    for said in ("two weeks from this Friday", "a week from next Friday", "3 days before next Monday"):
+    for said in ("two weeks from this Friday", "3 days before next Monday"):
         assert reckon.resolve_when(said, saturday) is None, said
     assert reckon.resolve_when("next friday and tomorrow", SUNDAY) is None
+
+
+def test_a_length_counted_from_a_weekday_is_counted_from_that_day() -> None:
+    # Said on Sunday 6 December: this Friday is the 11th.
+    assert reckon.resolve_when("two weeks from this Friday", SUNDAY) == date(2026, 12, 25)
+    assert reckon.dates_in("The audit starts two weeks from this Friday.", SUNDAY) == [date(2026, 12, 25)]
+    assert reckon.resolve_when("10 days after this Friday", SUNDAY) == date(2026, 12, 21)
+    assert reckon.resolve_when("a week from coming Monday", SUNDAY) == date(2026, 12, 14)
+    assert reckon.named_in("two weeks from this Friday", "It starts two weeks from this Friday.")
+    # "Next Friday" counted from is read as "next Friday" is.
+    saturday = datetime(2026, 12, 5, 12, tzinfo=UTC)
+    assert reckon.resolve_when("a week from next Friday", saturday) == date(2026, 12, 18)
+    assert reckon.resolve_when("two weeks from next Friday", SUNDAY) is None
+    # A bare weekday said on that weekday may be today or a week on, and a
+    # length read two ways names no one day.
+    assert reckon.resolve_when("two weeks from Friday", datetime(2026, 12, 11, 12, tzinfo=UTC)) is None
+    assert reckon.dates_in("in two weeks from Friday", SUNDAY) == []
+    assert reckon.resolve_when("in two weeks, from friday", SUNDAY) is None
+    assert reckon.resolve_when("two weeks out from this friday", SUNDAY) is None
+    assert reckon.resolve_when("a week from this coming friday", SUNDAY) is None
+    # A later clause that only mentions a Friday leaves the length alone.
+    for said in ("in two weeks, after friday's offsite we decide", "we decide in two weeks after friday's vote"):
+        assert reckon.resolve_when(said, SUNDAY) == date(2026, 12, 20), said
+    assert reckon.dates_in("two days after this Friday's launch", SUNDAY) == []
+    assert reckon.dates_in("the audit starts two weeks from friday next week", SUNDAY) == []
+    # Words after it that don't say which Friday leave it this week's.
+    assert reckon.dates_in("two weeks from this Friday, so book the room", SUNDAY) == [date(2026, 12, 25)]
+    assert reckon.dates_in("Two weeks from this Friday may be too late", SUNDAY) == [date(2026, 12, 25)]
+    assert reckon.dates_in("three weeks after this friday the team meets", SUNDAY) == [date(2027, 1, 1)]
+    # A bare weekday may be the one just past: no one day.
+    monday = datetime(2026, 12, 7, 12, tzinfo=UTC)
+    for said in ("the offer expired two days after friday", "we shipped it a week after friday",
+                 "two weeks from Friday"):
+        assert reckon.dates_in(said, monday) == [], said
+    # A weekday said beside it that the date doesn't fall on.
+    for said in ("the monday two weeks from this friday", "two weeks from friday, a monday"):
+        assert reckon.dates_in(said, SUNDAY) == [], said
+    # A Monday already gone, a length that isn't one, or a range: no one day.
+    wednesday = datetime(2026, 12, 9, 12, tzinfo=UTC)
+    for said in ("two weeks from this Monday", "two weeks from Monday"):
+        assert reckon.resolve_when(said, wednesday) is None, said
+    for said in ("two to three weeks from this Friday", "a week and two days from this Friday",
+                 "a hundred and one days from this Friday", "two weeks from this Friday or so",
+                 "a week from this friday or two", "two weeks from this friday and two days",
+                 "two weeks from this Friday or Saturday", "two weeks from this Friday the 18th",
+                 "two weeks from this Friday, December 18", "two weeks from this friday week",
+                 "two weeks from this Friday or next", "two weeks from this friday, or saturday",
+                 "two weeks from this friday next week", "two weeks from this friday after next",
+                 "two weeks from this friday of next week", "two weeks from this friday of the following week",
+                 "two weeks from this friday/saturday", "two weeks from this friday & saturday",
+                 "two weeks from this friday and saturday", "two weeks from this friday through monday",
+                 "two weeks from this friday thru monday", "two weeks from this friday until monday"):
+        assert reckon.resolve_when(said, SUNDAY) is None, said
 
 
 def test_a_small_or_negative_figure_is_shown_as_it_is() -> None:

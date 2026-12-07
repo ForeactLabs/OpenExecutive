@@ -7,7 +7,7 @@ names the working; this module does it, so what is kept is right by
 construction and never the model's guess:
 
 - ``resolve_when`` turns a time they named ("three weeks from today", "in
-  10 days", "next Friday", "tomorrow") into a date, counted from when they
+  10 days", "next Friday", "two weeks from this Friday", "tomorrow") into a date, counted from when they
   said it, in the workspace's zone.
 - ``calculate`` does a sum over numbers ("25 * 8", "2400 / 2"), with only
   + - * / and brackets.
@@ -41,6 +41,7 @@ _NUMBERISH = re.compile(
     r"(?:\d|\b(?:" + "|".join(list(_TENS) + _ONES + ["ten", "eleven", "twelve", "hundred", "thousand", "hundred and", "thousand and"]) + r"))[\s-]*$"
 )
 _WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+_DAYS_RE = "|".join(_WEEKDAYS)
 _COMPOUND = r"(?:" + "|".join(_TENS) + r")[\s-](?:" + "|".join(_ONES) + r")"
 _COUNT = r"(\d{1,3}|" + _COMPOUND + "|" + "|".join(_TENS) + "|" + "|".join(sorted((re.escape(w) for w in _WORDS), key=len, reverse=True)) + r")"
 _UNIT = r"(days?|weeks?|fortnights?|months?|years?)"
@@ -63,8 +64,36 @@ _PIECE_BEFORE = re.compile(rf"\b{_COUNT}\s+{_UNIT}\s*(?:,|and|plus|&)?\s*$")
 _PIECE_AFTER = re.compile(rf"^\s*(?:,|and|plus|&)\s*(?:{_COUNT}\s+{_UNIT}|(?:a\s+)?half)\b")
 # A day something else is counted from ("... from today", "... after
 # tomorrow"), not the day it names.
-_COUNTED_FROM = re.compile(r"\b(?:from|after|since|before)\s+$")
+_COUNTED_FROM = re.compile(r"\b(?:from|after|since|before)\s+(?:this\s+)?$")
+# "in two weeks" followed by "from Friday": counted from which day.
+_THEN_FROM_DAY = re.compile(rf"^[\s,]+(?:from|after)\s+(?:(?:next|this|coming)\s+)?(?:{_DAYS_RE})\b(?!['\u2019])")
+# "... from Friday the 18th", "from Friday, December 18", "from Friday
+# week", "from Friday next week", "from Friday after next", "from Friday of
+# the week after": words right after the weekday that say which one, so it
+# isn't taken as this week's. Only words that pick a week or a date count:
+# "two weeks from Friday may be too late" keeps its date.
+_ORDINALS = (
+    "first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|"
+    "fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|twenty[- ]\\w+|"
+    "thirtieth|thirty[- ]first"
+)
+_MONTHS_RE = "|".join(sorted({m.casefold() for m in [*calendar.month_name[1:], *calendar.month_abbr[1:], "Sept"]},
+                             key=len, reverse=True))
+_WHICH_WEEKDAY = re.compile(
+    rf"^[\s,]*(?:\d|the\s+(?:\d|(?:{_ORDINALS})\b)|of\s+(?:the|next|this)\s+(?:\w+\s+)?week\b|after\s+next\b|"
+    rf"next\s+week\b|week\b|(?:{_MONTHS_RE})\.?\s*\d)"
+)
+# "... from Friday or Saturday": counted from one of two days.
+_OR_WEEKDAY = re.compile(
+    rf"^\s*,?\s*(?:or|to|-|\u2013|/|&|and|through|thru|until|till)\s*(?:the\s+)?"
+    rf"(?:{_DAYS_RE}|next|following|one after)\b"
+)
 _NEXT_DAY = re.compile(r"\b(next|this|coming)\s+(" + "|".join(_WEEKDAYS) + r")\b")
+# "two weeks from this Friday", "10 days after next Friday": a length counted
+# from a weekday, which is worked out as that weekday is, then counted on.
+_FROM_DAY = re.compile(
+    rf"(?<![\w.,-]){_COUNT}\s+{_UNIT}\s+(?:from|after)\s+(?:(next|this|coming)\s+)?({_DAYS_RE})\b(?!['\u2019])"
+)
 _DAY = re.compile(r"\b(day after tomorrow|tomorrow|today|tonight|yesterday)\b")
 # A day named as one of two: "tomorrow or the day after", "today or
 # tomorrow", "the day before or yesterday".
@@ -183,6 +212,25 @@ def _shift(day: date, count: int, unit: str) -> date:
     return day + timedelta(days=count * _UNITS[unit])
 
 
+def _ahead(kind: str, weekday: str, today: date, wording: bool) -> int | None:
+    """How many days ahead "next/this/coming ``weekday``" is from ``today``,
+    or None when it may be either of two days."""
+    ahead = (_WEEKDAYS.index(weekday) - today.weekday()) % 7
+    if kind == "next" and ahead == 0:
+        return 7
+    if not wording and kind == "next" and (today.weekday() + ahead <= 6 or today.weekday() == 6):
+        # Later this same week: "next Friday" said on a Thursday may mean
+        # tomorrow or the week after, so it names no one day. Said on a
+        # Sunday, where many count the week from, it is the same.
+        return None
+    if kind == "this" and today.weekday() + ahead > 6 and today.weekday() != 6:
+        # Already gone by this week: "this Monday" said on a Wednesday
+        # may be the one just past or the one ahead, so no one day.
+        # (Said on a Sunday, where many count the week from, it is ahead.)
+        return None
+    return ahead
+
+
 def _resolve(text: str, today: date, *, wording: bool = False) -> tuple[list[tuple[str, date]], bool]:
     """Each time named in ``text`` (casefolded), with its date, and whether
     any time named there was left out as one this can't work out (a range,
@@ -200,6 +248,9 @@ def _resolve(text: str, today: date, *, wording: bool = False) -> tuple[list[tup
         if (not m.group(1) and _RANGE_BEFORE.search(text[: m.start()])) or _RANGE_AFTER.search(text[m.end():]):
             skipped = True  # "two to three weeks from now", "in a week or two": no one day
             continue
+        if (m.group(1) or m.group(6) == "out") and _THEN_FROM_DAY.search(text[m.end():]):
+            skipped = True  # "in two weeks from Friday", "two weeks out from Friday": from which day
+            continue
         if (not m.group(1) and _PIECE_BEFORE.search(text[: m.start()])) or _PIECE_AFTER.search(text[m.end():]):
             skipped = True  # "three weeks and two days from today": a length this can't add up
             continue
@@ -215,24 +266,40 @@ def _resolve(text: str, today: date, *, wording: bool = False) -> tuple[list[tup
             skipped = True  # "the Friday three weeks from today", a Sunday: they meant some other day
             continue
         found.append((m.group(0), day))
-    for m in _NEXT_DAY.finditer(text):
-        if _COUNTED_FROM.search(text[: m.start()]):
-            skipped = True  # "two weeks from this Friday": counted from it, not it
+    from_day: list[tuple[int, int]] = []
+    for m in _FROM_DAY.finditer(text):
+        from_day.append((m.start(), m.end()))
+        if any(a < m.end() and m.start() < b for a, b in taken):
+            skipped = True  # "in two weeks from Friday": two readings, no one day
             continue
-        target = _WEEKDAYS.index(m.group(2))
-        ahead = (target - today.weekday()) % 7
-        if m.group(1) == "next" and ahead == 0:
-            ahead = 7
-        elif not wording and m.group(1) == "next" and (today.weekday() + ahead <= 6 or today.weekday() == 6):
-            # Later this same week: "next Friday" said on a Thursday may mean
-            # tomorrow or the week after, so it names no one day. Said on a
-            # Sunday, where many count the week from, it is the same.
+        before, after = text[: m.start()], text[m.end():]
+        if (_NUMBERISH.search(before) or _RANGE_BEFORE.search(before) or _PIECE_BEFORE.search(before)
+                or _RANGE_AFTER.search(after) or _PIECE_AFTER.search(after) or _OR_WEEKDAY.search(after)
+                or _WHICH_WEEKDAY.search(after)):
+            skipped = True  # "two to three weeks from Friday", "... from Friday or so": no one day
+            continue
+        ahead = _ahead(m.group(3) or "this", m.group(4), today, wording)
+        if ahead is None or (not wording and m.group(3) is None):
+            # "two weeks from next Friday" said on a Thursday: which Friday.
+            # A bare "Friday" may be the one just past ("we shipped a week
+            # after Friday") or the one ahead, so only "this/next/coming
+            # Friday" is counted from.
             skipped = True
             continue
-        elif m.group(1) == "this" and today.weekday() + ahead > 6 and today.weekday() != 6:
-            # Already gone by this week: "this Monday" said on a Wednesday
-            # may be the one just past or the one ahead, so no one day.
-            # (Said on a Sunday, where many count the week from, it is ahead.)
+        day = _shift(today + timedelta(days=ahead), _count(m.group(1)), m.group(2))
+        beside = None if wording else _day_beside(text, m.start(), m.end())
+        if beside is not None and beside != day.weekday():
+            skipped = True  # "the Monday two weeks from this Friday": one of the two is wrong
+            continue
+        found.append((m.group(0), day))
+    for m in _NEXT_DAY.finditer(text):
+        if any(a <= m.start() < b for a, b in from_day):
+            continue  # the "this Friday" of "two weeks from this Friday"
+        if _COUNTED_FROM.search(text[: m.start()]):
+            skipped = True  # "a hundred days from this Friday": a count this can't read
+            continue
+        ahead = _ahead(m.group(1), m.group(2), today, wording)
+        if ahead is None:
             skipped = True
             continue
         found.append((m.group(0), today + timedelta(days=ahead)))
