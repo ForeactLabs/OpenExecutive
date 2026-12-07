@@ -410,7 +410,8 @@ _FOR_TEAM = re.compile(
     # policy: ..."), never as the topic ("under the company policy on ...").
     r"|(?:^|[\n.!?;]\s*)(?:(?:a|our|one|new|the)\s+)*(?:company|team|office)(?:[- ]wide)?[- ]"
     r"(?:rules?|polic(?:y|ies)|reminder|announcement)\s*:"
-    r"|(?:^|[\n.!?;:]\s*)(?:please\s+)?(?:let|tell) (?:the (?:whole )?team|everyone|everybody)\b"
+    # ("Tell the team ..." asks for a message to go out, which they may
+    # still skip: it says nothing holds yet, so it doesn't count.)
     r"|(?:^|[\n.!?;]\s*)our (?:company )?(?:policy|rule) is\b",
     re.IGNORECASE,
 )

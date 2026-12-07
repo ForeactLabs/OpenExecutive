@@ -1655,7 +1655,9 @@ def test_a_rule_for_everyone_said_in_private_stays_private() -> None:
     assert not topic_pass.for_the_team("Thinking of changing the office policy for Dana.")
     assert topic_pass.for_the_team("New company policy: remote days are Mondays and Fridays.")
     assert not topic_pass.for_the_team("I'm not sure what our policy is on refunds.")
-    assert topic_pass.for_the_team("Let the team know the office is closed Friday.")
+    # Asking for a message to go out isn't a rule that holds: it may never be sent.
+    assert not topic_pass.for_the_team("Let the team know the office is closed Friday.")
+    assert not topic_pass.for_the_team("Tell the team the office moves to 5 Main St on 1 March.")
     # A heading for everyone covers the list under it, up to a blank line.
     listed = ("Rules for the whole team:\n- Expenses over $500 need a receipt\n- No client calls after 6pm"
               "\n\nAlso, my dentist moved to Friday.")
@@ -1663,7 +1665,7 @@ def test_a_rule_for_everyone_said_in_private_stays_private() -> None:
     assert topic_pass._said_for_the_team(listed, topic_pass._norm("no client calls after 6pm"))
     assert not topic_pass._said_for_the_team(listed, topic_pass._norm("my dentist moved to friday"))
     # The speaker's own clause in a sentence that also gives a rule stays theirs.
-    mixed = "Tell the team the office closes at 5 on Fridays now, and my bonus this year is $50k"
+    mixed = "For everyone: the office closes at 5 on Fridays now, and my bonus this year is $50k"
     assert topic_pass._said_for_the_team(mixed, topic_pass._norm("the office closes at 5 on Fridays now"))
     assert not topic_pass._said_for_the_team(mixed, topic_pass._norm("my bonus this year is $50k"))
     assert not topic_pass._said_for_the_team(mixed, topic_pass._norm("bonus this year is $50k"))
