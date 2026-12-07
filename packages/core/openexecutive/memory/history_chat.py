@@ -464,17 +464,6 @@ async def take_chat_notes_on(messages: list[Said], *, model: str | None = None) 
     return out
 
 
-async def take_chat_notes(
-    text: str, *, channel: str, said_on: date, model: str | None = None, context: str = "",
-) -> list[NewNote]:
-    """The checked notes for one message. Empty on any failure. ``context``
-    is what it answers: a summary may use its plain words, but each quote,
-    every number, name and date word still comes from the message."""
-    said = Said(text=text, channel=channel, conversation_ref="",
-                said_at=datetime.combine(said_on, datetime.min.time(), tzinfo=UTC), context=context)
-    return (await take_chat_notes_on([said], model=model))[0]
-
-
 def _without_forgotten(person_id: int, notes: list[Any], when: datetime, *, turn_id: str | None = None) -> list[Any]:
     """The notes less any holding what they asked to forget, by then or in
     this very turn (the one that asked)."""

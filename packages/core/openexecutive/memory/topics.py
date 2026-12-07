@@ -1095,6 +1095,21 @@ def forget_page(page_id: int, *, person_id: int, db_path: Path | None = None) ->
 # --------------------------------------------------------------------------- #
 
 
+# How many of the company page's rules a reader sees in full, newest
+# first; older ones are shown when they share a word with what is asked.
+COMPANY_SHOWN = 60
+
+
+def company_cut(page: dict[str, Any], words: str) -> dict[str, Any]:
+    """A long company page as one reader sees it: its newest rules, and every
+    older one that shares a word with ``words`` (every rule stays kept)."""
+    if not page.get("company") or len(page["known"]) <= COMPANY_SHOWN:
+        return page
+    said = {w for w in title_key(words).split() if len(w) > 3}
+    return {**page, "known": [x for i, x in enumerate(page["known"]) if i < COMPANY_SHOWN
+                              or said & {w for w in title_key(str(x["text"])).split() if len(w) > 3}]}
+
+
 def _page_out(row: sqlite3.Row, lines: list[sqlite3.Row], now: datetime) -> dict[str, Any]:
     def line(r: sqlite3.Row) -> dict[str, Any]:
         return {

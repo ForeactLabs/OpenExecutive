@@ -313,7 +313,8 @@ async def handle_recall(tool_input: dict[str, Any]) -> str:
     lines: list[str] = []
     outside_parts: list[str] = []
     for page in pages:
-        own, outside_text = topics_render(page)
+        # A long company page: its newest rules, and those the question names.
+        own, outside_text = topics_render(topics.company_cut(page, query))
         lines.append(own)
         if outside_text:
             outside_parts.append(wrap_untrusted(outside_text, source="topic_page"))
