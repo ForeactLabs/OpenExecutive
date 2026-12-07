@@ -337,6 +337,27 @@ def test_a_quiet_chat_takes_one_pass_for_all_they_typed(
     assert len(model["turns"]) == 1
 
 
+def test_a_chat_that_never_goes_quiet_still_has_its_older_messages_read(
+    roster: SimpleNamespace, model: dict[str, Any]
+) -> None:
+    me = roster.teammate
+    h.set_person_settings(me, by="test", reply_notes=True)
+    quiet = timedelta(minutes=30)
+    hc._queue(me, text=MESSAGE, channel="web", conversation_ref="s-1", context="", said_at=WHEN, turn_id="t-0")
+    busy = WHEN + hc.TAKE_BUSY_AFTER
+    hc._queue(me, text="Still here, more later.", channel="web", conversation_ref="s-1", context="",
+              said_at=busy - timedelta(minutes=5), turn_id="t-1")
+    # Not quiet, and not yet long enough: it says to look again when either comes.
+    assert asyncio.run(hc.take_waiting_notes("s-1", busy - timedelta(minutes=10), quiet=quiet)) == busy
+    assert model["turns"] == []
+    model["notes"] = [{**_raw(), "message": 1}]
+    # Long enough: the older message is read, the newer still waits.
+    assert asyncio.run(hc.take_waiting_notes("s-1", busy, quiet=quiet)) == busy + timedelta(minutes=25)
+    [turn] = model["turns"]
+    assert "Still here" not in turn
+    assert [n.quote for n in h.list_notes(me)] == ["I'll send the Q4 price list on Friday"]
+
+
 def test_a_deleted_chat_leaves_nothing_waiting(roster: SimpleNamespace, model: dict[str, Any]) -> None:
     """Deleting a chat (chat_review.forget_session -> history_chat.drop_waiting)
     drops its waiting messages, so the look-back still scheduled for it

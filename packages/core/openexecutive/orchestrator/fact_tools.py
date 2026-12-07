@@ -1085,16 +1085,21 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
     # One cap over everything that would go: the notes, facts and waiting
     # messages count too, and the company's own page, which is theirs to
     # change too when they do administration (company-wide memory).
+    administers = topics.administers(get_person(person_id))
+    # The company page's lines that would go with it, counted apart: the
+    # whole team reads them, so the reply says so.
+    company_lines = sum(1 for page in topics.list_pages(topics.COMPANY) if administers
+                        for line in [*page["known"], *page["done"]] if topics.holds_words(str(line["text"]), words))
     lines = topics.forget_words(person_id, words, turn_id=str(get_active_turn_id() or ""),
                                 others=len(notes) + len(private) + len(waiting_ids),
                                 found_elsewhere=bool(notes or private or team or waiting_ids or args.get("named")),
-                                company=topics.administers(get_person(person_id)))
+                                company=administers)
     if lines is None:
         return _bad(tool, "too many kept pieces hold those words, so nothing went. "
                           "Pass words that name only what they asked you to forget.")
     # Lines on the company's own page they read but don't administer: left,
     # and said so, so they know who can take one off.
-    company_held = 0 if topics.administers(get_person(person_id)) else sum(
+    company_held = 0 if administers else sum(
         1 for page in topics.with_company(person_id) if page.get("company")
         for line in [*page["known"], *page["done"]] if topics.holds_words(str(line["text"]), words))
     history_chat.drop_waiting_ids(waiting_ids)
@@ -1110,8 +1115,13 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
     # How many went, never what: their words would stay in this chat.
     out: dict[str, Any] = {
         "status": "ok",
-        "forgotten": {"notes": len(notes) + waiting, "topic_lines": len(lines), "facts": len(private)},
+        "forgotten": {"notes": len(notes) + waiting, "topic_lines": len(lines) - min(company_lines, len(lines)),
+                      "facts": len(private)},
     }
+    if company_lines and lines:
+        out["forgotten"]["company_page_lines"] = min(company_lines, len(lines))
+        out["company_page_note"] = ("Some lines went from the company's own page, which the whole team reads: "
+                                    "tell them so.")
     if team:
         # Their numbers only: the statements would bring the detail back.
         out["team_facts"] = [f"[fact {f.id}]" for f in team]

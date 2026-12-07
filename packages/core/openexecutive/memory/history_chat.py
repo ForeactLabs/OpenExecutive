@@ -63,6 +63,9 @@ MAX_PER_PASS = 20
 # A message waits for its chat to go quiet; one still waiting this long after
 # it was said (its look-back was cancelled or failed) is dropped unread.
 WAITING_KEPT_FOR = timedelta(days=1)
+# A chat still going this long after a waiting message was said has it read
+# anyway (half the time it is kept for, so the sweep never drops it unread).
+TAKE_BUSY_AFTER = WAITING_KEPT_FOR / 2
 _TASKS: set[asyncio.Task[Any]] = set()
 # How a short reply that holds nothing to keep starts: thanks, a yes or no,
 # a go-ahead. Without a figure in it, it takes no pass.
@@ -714,8 +717,19 @@ async def take_waiting_notes(
         if not rows:
             return None
         latest = max(_said_at(r) for r in rows)
+        oldest = min(_said_at(r) for r in rows)
+        # A chat that never goes quiet (a busy shared channel) still has its
+        # older messages read well before the sweep would drop them: those
+        # said at least ``quiet`` ago are taken, the rest wait.
+        overdue = oldest + TAKE_BUSY_AFTER
+        later: datetime | None = None
         if latest + quiet > now:
-            return latest + quiet
+            if overdue > now:
+                return min(latest + quiet, overdue)
+            rows = [r for r in rows if _said_at(r) + quiet <= now]
+            later = latest + quiet
+            if not rows:
+                return later
         by_person: dict[int, list[sqlite3.Row]] = {}
         for row in rows:
             by_person.setdefault(int(row["person_id"]), []).append(row)
@@ -736,7 +750,8 @@ async def take_waiting_notes(
                     _drop_rows([int(r["id"]) for r in part], db_path=db_path)
     except Exception:
         logger.warning("history: taking notes on a quiet chat failed", exc_info=True)
-    return None
+        return None
+    return later
 
 
 def schedule_chat_notes(

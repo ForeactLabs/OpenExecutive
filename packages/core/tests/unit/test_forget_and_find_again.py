@@ -264,6 +264,9 @@ def test_a_teammate_is_told_a_company_page_line_is_the_owners_to_take_off(roster
     # The owner takes it off.
     out = _forget(roster.principal, about="lunch budget")
     assert "company_page" not in out and _lines(topics.COMPANY) == []
+    # ... and is told a line went from the page the whole team reads.
+    assert out["forgotten"]["company_page_lines"] == 1 and out["forgotten"]["topic_lines"] == 0
+    assert "whole team" in out["company_page_note"]
 
 
 # --------------------------------------------------------------------------- #
