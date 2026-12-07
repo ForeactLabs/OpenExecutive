@@ -1644,6 +1644,13 @@ def test_a_rule_for_everyone_said_in_private_stays_private() -> None:
     assert topic_pass._said_for_the_team(listed, topic_pass._norm("expenses over $500 need a receipt"))
     assert topic_pass._said_for_the_team(listed, topic_pass._norm("no client calls after 6pm"))
     assert not topic_pass._said_for_the_team(listed, topic_pass._norm("my dentist moved to friday"))
+    # The speaker's own clause in a sentence that also gives a rule stays theirs.
+    mixed = "Tell the team the office closes at 5 on Fridays now, and my bonus this year is $50k"
+    assert topic_pass._said_for_the_team(mixed, topic_pass._norm("the office closes at 5 on Fridays now"))
+    assert not topic_pass._said_for_the_team(mixed, topic_pass._norm("my bonus this year is $50k"))
+    assert not topic_pass._said_for_the_team(mixed, topic_pass._norm("bonus this year is $50k"))
+    assert topic_pass._said_for_the_team("Company rule: meals and travel over $50 need a receipt.",
+                                         topic_pass._norm("meals and travel over $50 need a receipt"))
 
 
 @pytest.mark.parametrize("who,mail", [("teammate", False), ("principal", True)])

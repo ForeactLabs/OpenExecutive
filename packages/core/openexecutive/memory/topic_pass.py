@@ -438,6 +438,24 @@ def for_the_team(message: str) -> bool:
     return bool(_FOR_TEAM.search(message)) and not _NOT_FOR_TEAM.search(message)
 
 
+# The speaker talking about themselves ("my bonus", "I'm out Friday"): not a
+# rule for the team, even in a sentence that also gives one.
+_ME = re.compile(r"\b(?:i|i'm|i've|i'll|i'd|me|my|mine|myself)\b")
+_CLAUSE = re.compile(r"[,;:]|\b(?:and|but)\b")
+
+
+def _about_me(sentence: str, quote: str) -> bool:
+    """Whether the clause of ``sentence`` that holds ``quote`` is the speaker
+    talking about themselves ("Tell the team the office closes at 5, and my
+    bonus is $50k": the bonus clause is)."""
+    said, quote = _norm(sentence).replace("\u2019", "'"), quote.replace("\u2019", "'")
+    at = said.find(quote)
+    if at < 0:
+        return bool(_ME.search(quote))
+    clause = _CLAUSE.split(said[:at])[-1] + quote + _CLAUSE.split(said[at + len(quote):])[0]
+    return bool(_ME.search(clause))
+
+
 def _said_for_the_team(message: str, quote: str) -> bool:
     """Whether the sentence ``quote`` comes from says it is for everyone,
     and nothing in the message says it is private: one rule for the team
@@ -445,7 +463,7 @@ def _said_for_the_team(message: str, quote: str) -> bool:
     if _NOT_FOR_TEAM.search(message) or not quote:
         return False
     for sentence in re.split(r"(?<=[.!?;])\s+|\n+", message):
-        if quote in _norm(sentence) and for_the_team(sentence):
+        if quote in _norm(sentence) and for_the_team(sentence) and not _about_me(sentence, quote):
             return True
     # A heading that says it is for everyone ("Rules for the whole team:")
     # covers the lines under it, up to a blank line.
@@ -453,7 +471,7 @@ def _said_for_the_team(message: str, quote: str) -> bool:
         lines = [x for x in block.split("\n") if x.strip()]
         for i, line in enumerate(lines):
             if line.rstrip().endswith(":") and for_the_team(line) and any(
-                    quote in _norm(below) for below in lines[i + 1:]):
+                    quote in _norm(below) and not _about_me(below, quote) for below in lines[i + 1:]):
                 return True
     return False
 
