@@ -1591,6 +1591,15 @@ def test_where_it_stands_never_reaches_the_company_page(
     assert mine["stands"] == "Cutting 3 roles in Q1; new receipt rule"
 
 
+def test_a_forget_never_takes_the_company_page_whole_for_its_name(db: Any) -> None:
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                       known=[{"text": "Expenses over $500 need a receipt", "at": AT},
+                              {"text": "The company car is booked through reception", "at": AT}])
+    topics.forget_words(1, ["company"], company=True)
+    [page] = topics.list_pages(topics.COMPANY)
+    assert [x["text"] for x in page["known"]] == ["Expenses over $500 need a receipt"]
+
+
 def test_a_forget_holds_back_the_company_line_its_look_back_writes_later(db: Any) -> None:
     topics.save_update(1, title="You", kind="you", known=[{"text": "Acme side deal: 5% off", "at": AT}])
     forgot_at = datetime(2026, 12, 6, 9, 5, tzinfo=UTC)
