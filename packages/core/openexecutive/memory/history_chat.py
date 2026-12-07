@@ -497,10 +497,15 @@ async def _keep(person_id: int, messages: list[Said], *, model: str | None = Non
         if not history.can_keep_notes(get_person(person_id)) or not history.person_settings(person_id).reply_notes:
             return []
         first = messages[0]
-        if history.is_excluded(person_id, history.conversation_key(first.channel, first.conversation_ref)):
+        key = history.conversation_key(first.channel, first.conversation_ref)
+        if history.is_excluded(person_id, key):
+            return []
+        taken = await take_chat_notes_on(messages, model=model)
+        # "Don't remember this" pressed while the pass ran: nothing is kept.
+        if history.is_excluded(person_id, key):
             return []
         ids: list[int] = []
-        for said, notes in zip(messages, await take_chat_notes_on(messages, model=model), strict=True):
+        for said, notes in zip(messages, taken, strict=True):
             notes = _without_forgotten(person_id, notes, said.said_at, turn_id=said.turn_id or None)
             if not notes:
                 continue
