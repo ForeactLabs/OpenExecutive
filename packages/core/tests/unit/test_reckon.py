@@ -79,11 +79,32 @@ def test_next_weekday_later_this_week_names_no_one_day() -> None:
     assert reckon.resolve_when("next Friday", SUNDAY) is None
     assert reckon.resolve_when("next Monday", SUNDAY) is None
     assert reckon.resolve_when("this Friday", SUNDAY) == date(2026, 12, 11)
-    # A weekday counted from, or one of two times, names no one day.
+    # A weekday counted from that may be either of two days, a day counted
+    # back from, or one of two times, names no one day.
     saturday = datetime(2026, 12, 5, 12, tzinfo=UTC)
-    for said in ("two weeks from this Friday", "a week from next Friday", "3 days before next Monday"):
+    for said in ("two weeks from this Friday", "3 days before next Monday"):
         assert reckon.resolve_when(said, saturday) is None, said
     assert reckon.resolve_when("next friday and tomorrow", SUNDAY) is None
+
+
+def test_a_length_counted_from_a_weekday_is_counted_from_that_day() -> None:
+    # Said on Sunday 6 December: this Friday is the 11th.
+    assert reckon.resolve_when("two weeks from this Friday", SUNDAY) == date(2026, 12, 25)
+    assert reckon.dates_in("The audit starts two weeks from this Friday.", SUNDAY) == [date(2026, 12, 25)]
+    assert reckon.resolve_when("10 days after Friday", SUNDAY) == date(2026, 12, 21)
+    assert reckon.resolve_when("a week from coming Monday", SUNDAY) == date(2026, 12, 14)
+    assert reckon.named_in("two weeks from this Friday", "It starts two weeks from this Friday.")
+    # "Next Friday" counted from is read as "next Friday" is.
+    saturday = datetime(2026, 12, 5, 12, tzinfo=UTC)
+    assert reckon.resolve_when("a week from next Friday", saturday) == date(2026, 12, 18)
+    assert reckon.resolve_when("two weeks from next Friday", SUNDAY) is None
+    # A Monday already gone, a length that isn't one, or a range: no one day.
+    wednesday = datetime(2026, 12, 9, 12, tzinfo=UTC)
+    for said in ("two weeks from this Monday", "two weeks from Monday"):
+        assert reckon.resolve_when(said, wednesday) is None, said
+    for said in ("two to three weeks from Friday", "a week and two days from Friday",
+                 "a hundred and one days from Friday"):
+        assert reckon.resolve_when(said, SUNDAY) is None, said
 
 
 def test_a_small_or_negative_figure_is_shown_as_it_is() -> None:
