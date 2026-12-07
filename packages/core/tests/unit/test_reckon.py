@@ -104,6 +104,7 @@ def test_a_length_counted_from_a_weekday_is_counted_from_that_day() -> None:
     assert reckon.dates_in("in two weeks from Friday", SUNDAY) == []
     assert reckon.resolve_when("in two weeks, from friday", SUNDAY) is None
     assert reckon.resolve_when("two weeks out from this friday", SUNDAY) is None
+    assert reckon.resolve_when("a week from this coming friday", SUNDAY) is None
     # A later clause that only mentions a Friday leaves the length alone.
     for said in ("in two weeks, after friday's offsite we decide", "we decide in two weeks after friday's vote"):
         assert reckon.resolve_when(said, SUNDAY) == date(2026, 12, 20), said

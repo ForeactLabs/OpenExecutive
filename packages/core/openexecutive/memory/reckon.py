@@ -64,7 +64,7 @@ _PIECE_BEFORE = re.compile(rf"\b{_COUNT}\s+{_UNIT}\s*(?:,|and|plus|&)?\s*$")
 _PIECE_AFTER = re.compile(rf"^\s*(?:,|and|plus|&)\s*(?:{_COUNT}\s+{_UNIT}|(?:a\s+)?half)\b")
 # A day something else is counted from ("... from today", "... after
 # tomorrow"), not the day it names.
-_COUNTED_FROM = re.compile(r"\b(?:from|after|since|before)\s+$")
+_COUNTED_FROM = re.compile(r"\b(?:from|after|since|before)\s+(?:this\s+)?$")
 # "in two weeks" followed by "from Friday": counted from which day.
 _THEN_FROM_DAY = re.compile(rf"^[\s,]+(?:from|after)\s+(?:(?:next|this|coming)\s+)?(?:{_DAYS_RE})\b(?!['\u2019])")
 # "... from Friday the 18th", "from Friday, December 18", "from Friday
