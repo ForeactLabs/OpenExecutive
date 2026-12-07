@@ -79,7 +79,8 @@ _WHICH_WEEKDAY = re.compile(
 )
 # "... from Friday or Saturday": counted from one of two days.
 _OR_WEEKDAY = re.compile(
-    rf"^\s*,?\s*(?:or|to|-|\u2013)\s*(?:the\s+)?(?:{_DAYS_RE}|next|following|one after)\b"
+    rf"^\s*,?\s*(?:or|to|-|\u2013|/|&|and|through|thru|until|till)\s*(?:the\s+)?"
+    rf"(?:{_DAYS_RE}|next|following|one after)\b"
 )
 _NEXT_DAY = re.compile(r"\b(next|this|coming)\s+(" + "|".join(_WEEKDAYS) + r")\b")
 # "two weeks from this Friday", "10 days after Friday": a length counted
