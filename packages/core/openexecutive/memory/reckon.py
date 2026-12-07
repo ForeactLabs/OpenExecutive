@@ -67,6 +67,14 @@ _PIECE_AFTER = re.compile(rf"^\s*(?:,|and|plus|&)\s*(?:{_COUNT}\s+{_UNIT}|(?:a\s
 _COUNTED_FROM = re.compile(r"\b(?:from|after|since|before)\s+$")
 # "in two weeks" followed by "from Friday": counted from which day.
 _THEN_FROM_DAY = re.compile(rf"^\s+(?:from|after)\s+(?:(?:next|this|coming)\s+)?(?:{_DAYS_RE})\b")
+# "... from Friday the 18th", "from Friday, December 18", "from Friday
+# week": the words after say which Friday, so it isn't this week's.
+_WHICH_WEEKDAY = re.compile(
+    r"^[\s,]*(?:the\s+)?(?:\d{1,2}(?:st|nd|rd|th)?\b|(?:"
+    + "|".join(sorted({m.casefold() for m in [*calendar.month_name[1:], *calendar.month_abbr[1:], "Sept"]},
+                      key=len, reverse=True))
+    + r")\b|week\b)"
+)
 # "... from Friday or Saturday": counted from one of two days.
 _OR_WEEKDAY = re.compile(rf"^\s*(?:or|to|-|\u2013)\s*(?:{_DAYS_RE})\b")
 _NEXT_DAY = re.compile(r"\b(next|this|coming)\s+(" + "|".join(_WEEKDAYS) + r")\b")
@@ -255,7 +263,8 @@ def _resolve(text: str, today: date, *, wording: bool = False) -> tuple[list[tup
             continue
         before, after = text[: m.start()], text[m.end():]
         if (_NUMBERISH.search(before) or _RANGE_BEFORE.search(before) or _PIECE_BEFORE.search(before)
-                or _RANGE_AFTER.search(after) or _PIECE_AFTER.search(after) or _OR_WEEKDAY.search(after)):
+                or _RANGE_AFTER.search(after) or _PIECE_AFTER.search(after) or _OR_WEEKDAY.search(after)
+                or _WHICH_WEEKDAY.search(after)):
             skipped = True  # "two to three weeks from Friday", "... from Friday or so": no one day
             continue
         ahead = _ahead(m.group(3) or "this", m.group(4), today, wording)

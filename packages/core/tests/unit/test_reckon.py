@@ -112,7 +112,8 @@ def test_a_length_counted_from_a_weekday_is_counted_from_that_day() -> None:
     for said in ("two to three weeks from Friday", "a week and two days from Friday",
                  "a hundred and one days from Friday", "two weeks from this Friday or so",
                  "a week from friday or two", "two weeks from friday and two days",
-                 "two weeks from Friday or Saturday"):
+                 "two weeks from Friday or Saturday", "two weeks from Friday the 18th",
+                 "two weeks from Friday, December 18", "two weeks from friday week"):
         assert reckon.resolve_when(said, SUNDAY) is None, said
 
 
