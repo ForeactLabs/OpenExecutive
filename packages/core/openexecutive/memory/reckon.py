@@ -76,7 +76,9 @@ _WHICH_WEEKDAY = re.compile(
     + r")\b|week\b)"
 )
 # "... from Friday or Saturday": counted from one of two days.
-_OR_WEEKDAY = re.compile(rf"^\s*(?:or|to|-|\u2013)\s*(?:{_DAYS_RE})\b")
+_OR_WEEKDAY = re.compile(
+    rf"^\s*,?\s*(?:or|to|-|\u2013)\s*(?:the\s+)?(?:{_DAYS_RE}|next|following|one after)\b"
+)
 _NEXT_DAY = re.compile(r"\b(next|this|coming)\s+(" + "|".join(_WEEKDAYS) + r")\b")
 # "two weeks from this Friday", "10 days after Friday": a length counted
 # from a weekday, which is worked out as that weekday is, then counted on.
@@ -283,7 +285,7 @@ def _resolve(text: str, today: date, *, wording: bool = False) -> tuple[list[tup
         if any(a <= m.start() < b for a, b in from_day):
             continue  # the "this Friday" of "two weeks from this Friday"
         if _COUNTED_FROM.search(text[: m.start()]):
-            skipped = True  # "a fortnight from this Friday": a count this can't read
+            skipped = True  # "a hundred and one days from this Friday": a count this can't read
             continue
         ahead = _ahead(m.group(1), m.group(2), today, wording)
         if ahead is None:
