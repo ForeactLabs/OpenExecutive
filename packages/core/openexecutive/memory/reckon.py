@@ -66,7 +66,7 @@ _PIECE_AFTER = re.compile(rf"^\s*(?:,|and|plus|&)\s*(?:{_COUNT}\s+{_UNIT}|(?:a\s
 # tomorrow"), not the day it names.
 _COUNTED_FROM = re.compile(r"\b(?:from|after|since|before)\s+$")
 # "in two weeks" followed by "from Friday": counted from which day.
-_THEN_FROM_DAY = re.compile(rf"^[\s,]+(?:from|after)\s+(?:(?:next|this|coming)\s+)?(?:{_DAYS_RE})\b")
+_THEN_FROM_DAY = re.compile(rf"^[\s,]+(?:from|after)\s+(?:(?:next|this|coming)\s+)?(?:{_DAYS_RE})\b(?!['\u2019])")
 # "... from Friday the 18th", "from Friday, December 18", "from Friday
 # week", "from Friday next week", "from Friday after next", "from Friday of
 # the week after": words right after the weekday that say which one, so it
@@ -92,7 +92,7 @@ _NEXT_DAY = re.compile(r"\b(next|this|coming)\s+(" + "|".join(_WEEKDAYS) + r")\b
 # "two weeks from this Friday", "10 days after next Friday": a length counted
 # from a weekday, which is worked out as that weekday is, then counted on.
 _FROM_DAY = re.compile(
-    rf"(?<![\w.,-]){_COUNT}\s+{_UNIT}\s+(?:from|after)\s+(?:(next|this|coming)\s+)?({_DAYS_RE})\b"
+    rf"(?<![\w.,-]){_COUNT}\s+{_UNIT}\s+(?:from|after)\s+(?:(next|this|coming)\s+)?({_DAYS_RE})\b(?!['\u2019])"
 )
 _DAY = re.compile(r"\b(day after tomorrow|tomorrow|today|tonight|yesterday)\b")
 # A day named as one of two: "tomorrow or the day after", "today or
@@ -248,8 +248,8 @@ def _resolve(text: str, today: date, *, wording: bool = False) -> tuple[list[tup
         if (not m.group(1) and _RANGE_BEFORE.search(text[: m.start()])) or _RANGE_AFTER.search(text[m.end():]):
             skipped = True  # "two to three weeks from now", "in a week or two": no one day
             continue
-        if m.group(1) and _THEN_FROM_DAY.search(text[m.end():]):
-            skipped = True  # "in two weeks from Friday": from today or from Friday
+        if (m.group(1) or m.group(6) == "out") and _THEN_FROM_DAY.search(text[m.end():]):
+            skipped = True  # "in two weeks from Friday", "two weeks out from Friday": from which day
             continue
         if (not m.group(1) and _PIECE_BEFORE.search(text[: m.start()])) or _PIECE_AFTER.search(text[m.end():]):
             skipped = True  # "three weeks and two days from today": a length this can't add up
