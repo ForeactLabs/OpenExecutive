@@ -49,12 +49,14 @@ The schemas are static, so the cached tool prefix never moves.
 from __future__ import annotations
 
 import asyncio
+import calendar
 import json
 import logging
 import re
 import unicodedata
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -85,7 +87,9 @@ REMEMBER_FACT_TOOL: dict[str, Any] = {
         "at once. source_quote must be the "
         "speaker's exact words from this message, and every figure, name and "
         "date you store must be one they wrote: never your own inference, a "
-        "document's figure or a third party's words. For a company-profile field "
+        "document's figure or a third party's words. A date or figure worked out "
+        "from theirs ('three weeks from today', '$25 a head for 8') goes in with "
+        "worked_out, which does the working. For a company-profile field "
         "(industry, headcount, ARR, burn, runway, priorities, ...) use "
         "update_company_profile instead (open_tools group memory). A standing rule "
         "for what must wait ('check with me before you email anyone at acme.com', "
@@ -148,6 +152,21 @@ REMEMBER_FACT_TOOL: dict[str, Any] = {
             "source_quote": {
                 "type": "string",
                 "description": "The speaker's exact words from this message that state the fact.",
+            },
+            "worked_out": {
+                "type": "array",
+                "description": (
+                    "When the statement holds a date or figure worked out from their words, "
+                    "the working, so it is done in code and kept marked as worked out: "
+                    "{\"when\": \"three weeks from today\"} (their words naming a time: "
+                    "'in 10 days', 'this Friday', 'tomorrow') or {\"sum\": \"25 * 8\"} "
+                    "(only their numbers, + - * /). Write the result it gives into the "
+                    "statement; a wrong one comes back with the right one."
+                ),
+                "items": {
+                    "type": "object",
+                    "properties": {"when": {"type": "string"}, "sum": {"type": "string"}},
+                },
             },
         },
         "required": ["subject", "statement", "source_quote"],
@@ -524,15 +543,35 @@ def _bare(word: str) -> str:
     return re.sub(r"['’]s$", "", word).strip("'’-")
 
 
-def _claim_error(label: str, text: str, session: Any) -> str | None:
+def _claim_error(label: str, text: str, session: Any, *,
+                 worked: tuple[list[float], list[str], list[date]] = ([], [], [])) -> str | None:
     """None when every figure, name and date word in ``text`` (a field
-    ``remember_fact`` stores and renders) is the principal's own."""
+    ``remember_fact`` stores and renders) is the principal's own, or one
+    ``worked`` (``_worked_out``) worked out from theirs: a sum's result
+    anywhere, a worked-out date only where it is written as that date."""
+    from openexecutive.memory import reckon
+
+    allowed, results, days = worked
+    for day in days:
+        wrong = reckon.wrong_weekday(text, day)
+        if wrong:
+            return (f"the {label} says {wrong} {day.day} {calendar.month_name[day.month]} {day.year}, but that "
+                    f"date is a {calendar.day_name[day.weekday()]}. Write it as worked_out gives it: "
+                    f"{reckon.shown(day)}.")
+        text = reckon.without_date(text, day)
     for n in _numbers_in(text):
-        if not _number_in_own_words(n, session):
+        if not _number_in_own_words(n, session) and not any(_same(n, a) for a in allowed):
+            if results:
+                return (
+                    f"the {label}'s figure {reckon.figure(n)} is neither a number the speaker wrote "
+                    f"this turn nor what worked_out gives ({'; '.join(results)}). Use those."
+                )
             return (
-                f"the {label}'s figure {n:g} is not a number the speaker wrote "
-                "this turn. Use the figures they gave, or — if they did not give one "
-                "(a document or someone else did) — ask them."
+                f"the {label}'s figure {reckon.figure(n)} is not a number the speaker wrote "
+                "this turn. Use the figures they gave; if you worked it out from theirs "
+                "(a date from 'three weeks from today', a total), pass the working in "
+                "worked_out. If they did not give one (a document or someone else did), "
+                "ask them."
                 + (_PREVIOUS_HINT if label == "previous_value" else "")
             )
     # Names and dates are not checked against their words: a short answer
@@ -660,6 +699,85 @@ def private_owner(session: Any) -> int | None:
     return own_chat_person(session)
 
 
+_WORKED_MAX = 4
+_SUM_NUMBERS_MAX = 6
+
+
+def _worked_out(raw: Any, session: Any) -> tuple[list[float], list[str], list[date], str] | str:
+    """The working ``remember_fact`` was given, done in code
+    (``memory.reckon``): the sums' results it allows, a line per result for
+    the model, the dates worked out, and the note kept with the statement. A string is what's wrong.
+    Each time named must be in the speaker's own words, and each number a
+    sum uses must be one they wrote."""
+    from openexecutive.memory import reckon
+
+    if raw is None:
+        return [], [], [], ""
+    if not isinstance(raw, list) or len(raw) > _WORKED_MAX:
+        return f"worked_out must be a list of at most {_WORKED_MAX} items"
+    allowed: list[float] = []
+    days: list[date] = []
+    results: list[str] = []
+    notes: list[str] = []
+    now = datetime.now(UTC)
+    for item in raw:
+        when = " ".join(str(item.get("when") or "").split()) if isinstance(item, dict) else ""
+        expr = " ".join(str(item.get("sum") or "").split()) if isinstance(item, dict) else ""
+        if when and expr:
+            return "worked_out takes one of when or sum per item; give each its own item."
+        if when:
+            if not _in_own_words(when, session):
+                return f"worked_out when '{when[:60]}' is not in what the speaker wrote this turn. Copy their words."
+            # One whole time they named, not a piece of a longer one ("3
+            # weeks from today" inside "13 weeks from today").
+            if words_checked() and not any(reckon.named_in(when, text)
+                                           for text in reckon.said_texts() or [_own_words(session) or ""]):
+                return (f"worked_out when '{when[:60]}' must be one whole time they named, word for word "
+                        "('13 weeks from today', 'day after tomorrow'), not part of one.")
+            # Counted from when they said it (a review reads earlier turns).
+            said = reckon.when_said(when, now)
+            if said is None:
+                return (f"worked_out when '{when[:60]}' must be their words exactly as one message "
+                        "says them. Copy them from it.")
+            day = reckon.resolve_when(when, said)
+            if day is None:
+                return (f"worked_out when '{when[:60]}' names no time that can be worked out "
+                        "('in 10 days', 'three weeks from today', 'this Friday'); 'next Friday' said early in a week could mean either week. Ask them for the date.")
+            # A weekday said beside it that the date doesn't fall on: they
+            # meant another day, so ask rather than keep this one.
+            if any(reckon.weekday_against(when, text, day)
+                   for text in reckon.said_texts() or [_own_words(session) or ""]):
+                return (f"worked_out when '{when[:60]}' works out to {reckon.shown(day)}, but they said a "
+                        "different weekday with it. Ask them for the date.")
+            days.append(day)
+            results.append(f"{when} = {reckon.shown(day)}")
+            notes.append(f"{reckon.shown(day)} is {when}, said {reckon.local_day(said):%d %b %Y}")
+        elif expr:
+            done = reckon.calculate(expr)
+            if done is None:
+                return f"worked_out sum '{expr[:60]}' must be numbers with + - * / and brackets only"
+            value, used = done
+            if len(used) > _SUM_NUMBERS_MAX:
+                return f"worked_out sum may use at most {_SUM_NUMBERS_MAX} numbers"
+            for n in used:
+                if not _number_in_own_words(n, session):
+                    return f"worked_out sum uses {reckon.figure(n)}, which is not a number the speaker wrote this turn"
+            # Each number as often as they wrote it: one "2" can't be built
+            # into any figure.
+            spoken = _numbers_in(_own_words(session) or "") if words_checked() else []
+            for n in set(used):
+                if words_checked() and used.count(n) > sum(1 for said in spoken if _same(n, said)):
+                    return (f"worked_out sum uses {reckon.figure(n)} more often than the speaker wrote it; "
+                            "use each of their numbers once")
+            # The sum as it came out, or as written to the cent.
+            allowed.extend([value, round(value, 2)])
+            results.append(f"{expr} = {reckon.figure(value)}")
+            notes.append(f"{reckon.figure(value)} is {expr}")
+        else:
+            return "each worked_out item takes when (their words naming a time) or sum (a sum of their numbers)"
+    return allowed, results, days, ("(worked out: " + "; ".join(notes) + ")") if notes else ""
+
+
 def _remember_fact(tool_input: dict[str, Any]) -> str | _Hold:
     from openexecutive.memory import facts
 
@@ -685,6 +803,10 @@ def _remember_fact(tool_input: dict[str, Any]) -> str | _Hold:
     quote_error = _quote_error(quote, session)
     if quote_error:
         return _bad(tool, quote_error, subject=subject[:120])
+    worked = _worked_out(tool_input.get("worked_out"), session)
+    if isinstance(worked, str):
+        return _bad(tool, worked, subject=subject[:120])
+    allowed, results, days, note = worked
     # The quote shows the principal said something; what is stored must be
     # theirs too. A real quote ("that's the number from the lease doc") paired
     # with a document's figure, name or date would render into every prompt as
@@ -696,10 +818,17 @@ def _remember_fact(tool_input: dict[str, Any]) -> str | _Hold:
         # unmarked, and "(per Smith lease)" is ordinary wording for them.
         claim_error = (
             (_marker_error(label, text) if teammate is not None else None)
-            or _claim_error(label, text, session)
+            or _claim_error(label, text, session, worked=(allowed, results, days))
         )
         if claim_error:
             return _bad(tool, claim_error, subject=subject[:120])
+    if note:
+        # Kept with it, so whoever reads it sees it was worked out, and how;
+        # never by cutting the statement that was just checked.
+        if len(statement) + len(note) + 1 > facts.STATEMENT_MAX:
+            return _bad(tool, f"the statement and its working run past {facts.STATEMENT_MAX} characters: "
+                              "say it more briefly.", subject=subject[:120])
+        statement = f"{statement} {note}"
     replaces = _positive_int(tool_input.get("replaces_fact_id"))
     existing = None
     if tool_input.get("replaces_fact_id") is not None and replaces is None:
@@ -947,14 +1076,36 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
         return _bad(tool, f"{len(notes) + len(private)} kept pieces hold those words, so nothing went. "
                           "Pass words that name only what they asked you to forget.")
     from openexecutive.audit.context import get_active_turn_id
+    from openexecutive.memory import history_chat
+    from openexecutive.people.store import get_person
 
-    # One cap over everything that would go: the notes and facts count too.
+    # Messages of theirs still waiting for the quiet-chat pass: taken off
+    # with the rest, never before the forget is allowed to go.
+    waiting_ids = history_chat.waiting_about(person_id, words) if topics.names_enough(words) else []
+    # One cap over everything that would go: the notes, facts and waiting
+    # messages count too, and the company's own page, which is theirs to
+    # change too when they do administration (company-wide memory).
+    administers = topics.administers(get_person(person_id))
+    # The company page's lines that would go with it, counted apart: the
+    # whole team reads them, so the reply says so.
+    company_lines = sum(
+        sum(1 for line in [*page["known"], *page["done"]] if topics.holds_words(str(line["text"]), words))
+        + (1 if topics.holds_words(str(page.get("stands") or ""), words) else 0)
+        for page in (topics.list_pages(topics.COMPANY) if administers else []))
     lines = topics.forget_words(person_id, words, turn_id=str(get_active_turn_id() or ""),
-                                others=len(notes) + len(private),
-                                found_elsewhere=bool(notes or private or team or args.get("named")))
+                                others=len(notes) + len(private) + len(waiting_ids),
+                                found_elsewhere=bool(notes or private or team or waiting_ids or args.get("named")),
+                                company=administers)
     if lines is None:
         return _bad(tool, "too many kept pieces hold those words, so nothing went. "
                           "Pass words that name only what they asked you to forget.")
+    # Lines on the company's own page they read but don't administer: left,
+    # and said so, so they know who can take one off.
+    company_held = 0 if administers else sum(
+        1 for page in topics.with_company(person_id) if page.get("company")
+        for line in [*page["known"], *page["done"]] if topics.holds_words(str(line["text"]), words))
+    history_chat.drop_waiting_ids(waiting_ids)
+    waiting = len(waiting_ids)
     for note in notes:
         history.forget_note(person_id, note.id)
     for fact in private:
@@ -966,14 +1117,23 @@ def _apply_forget_about(args: dict[str, Any]) -> str:
     # How many went, never what: their words would stay in this chat.
     out: dict[str, Any] = {
         "status": "ok",
-        "forgotten": {"notes": len(notes), "topic_lines": len(lines), "facts": len(private)},
+        "forgotten": {"notes": len(notes) + waiting, "topic_lines": len(lines) - min(company_lines, len(lines)),
+                      "facts": len(private)},
     }
+    if company_lines and lines:
+        out["forgotten"]["company_page_lines"] = min(company_lines, len(lines))
+        out["company_page_note"] = ("Some lines went from the company's own page, which the whole team reads: "
+                                    "tell them so.")
     if team:
         # Their numbers only: the statements would bring the detail back.
         out["team_facts"] = [f"[fact {f.id}]" for f in team]
         out["next"] = ("These team facts hold it too: forget each by its N if they asked for that. "
                        "One they can't take off comes back refused; then tell them who can.")
-    if not (notes or lines or private or team):
+    if company_held:
+        out["company_page_lines"] = company_held
+        out["company_page"] = ("The company's own page holds it too, and only someone who runs the company "
+                               "(the owner) can take a line off it there: tell them so.")
+    if not (notes or lines or private or team or waiting or company_held):
         out["note"] = (("Nothing kept held all of those words yet. This forget still counts: earlier chats "
                         "holding them won't be kept or shown again. If what they meant is kept under other "
                         "words, forget it again with fewer, more telling ones (the number or the name alone).")

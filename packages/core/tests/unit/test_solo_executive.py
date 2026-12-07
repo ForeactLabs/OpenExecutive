@@ -64,7 +64,8 @@ from ._agent_loop_fakes import FinalMsg, ScriptedProvider, TextBlock, ToolUseBlo
 # And again: playbooks were retired; How work is done points at the knowledge
 # library, the workflows and learned skills.
 # And again: the background it is shown names topics, not past projects.
-TEAM_PERSONA_SHA256 = "1289732828c22c35c79bffde664048928ddd75cb63b636e79bc5aaac2f6e7fdd"
+# And again: the Length ladder has a rung for telling it something to keep.
+TEAM_PERSONA_SHA256 = "d26fa17e6c9224aaf32794221040e0ab96f7bb4ece35a4811856af3d3c2b71db"
 
 SOLO_HEADINGS = (
     "## You Work for One Person",

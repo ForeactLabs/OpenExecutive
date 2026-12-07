@@ -3140,10 +3140,12 @@ memory:
     - Paced: messages under MIN_CHARS (12) are skipped, so are questions under
       SHORT_CHARS (40) and so are short thanks or yes replies with no figure and
       the browser card's own go-ahead (history_chat.worth_a_pass, APP_SAYS,
-      checked against the UI constant by a test), and each person gets at
-      most MAX_PASSES_PER_DAY (40) passes a day, counted in the company DB
-      (history_chat_passes, history.take_pass) so the cap holds across
-      workers and restarts. CHAT_PROMPT says requests to the assistant, questions and
+      checked against the UI constant by a test). The rest waits in
+      history_chat_waiting until the chat goes quiet, and one pass in the
+      chat_review scheduled run reads it all (take_waiting_notes, up to
+      MAX_PER_PASS 20 messages, each note naming its message). No daily cap:
+      a per-turn pass capped at 40 a day dropped a busy person's notes
+      (memory test 2026-12-06). CHAT_PROMPT says requests to the assistant, questions and
       small talk are not notes; check_note runs with the message as body and
       allowed words. Shared threads are noted too, but read back only in a
       private chat.
@@ -3234,6 +3236,18 @@ memory:
       (user turn, own turn where recall is offered) lists non-private titles;
       recall returns matching pages first (a private page only by words or a
       cosine of 0.55). Only the person reads or edits their pages.
+    - Memory test 2026-12-06 fixes: a done line needs a step that acts unless
+      it only reports a result (topic_pass._RESULT_ONLY: Found, Looked up...); code keeps every
+      asked question's answer the pass skipped (keep_answers, "Answered"
+      done lines); a known line whose label holds one value
+      (topics._ONE_VALUE, by its last word) replaces the older same-label
+      line (topics._replace_label), so stale twins go; dates a time they named
+      works out to count as the turn's numbers (memory/reckon.py). The
+      company's own page "Our company" (topics.COMPANY = person id 0) takes
+      the principal's own-words company lines (not from mail or outside
+      text; company-wide memory is administration); everyone's index,
+      recall and look-back read it (with_company); the principal edits it;
+      it doesn't expire with notes.
     - Matching by meaning (memory/meaning.py): facts ranking, figures_for and
       recall's notes also count a row whose cosine with the message is at
       least 0.42, scored with the knowledge base's own embedding model

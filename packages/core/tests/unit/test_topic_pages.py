@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -167,15 +167,127 @@ def test_a_quote_they_never_wrote_or_a_number_nobody_said_is_not_kept() -> None:
     assert page["known"][0]["source"] == topic_pass.WORKED_OUT
 
 
-def test_done_needs_a_step_that_did_something() -> None:
+def test_a_date_worked_out_from_a_time_they_named_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("openexecutive.memory.workspace_settings.get_user_timezone", lambda: UTC)
+    said = {**_turn("The tax review starts three weeks from today.", "That's Sunday 27 December."),
+            "created_at": "2026-12-06T17:00:00+00:00"}
+    payload = {"pages": [{"title": "Tax review", "kind": "errand", "known": [
+        {"text": "Tax review starts Sunday 27 December 2026", "turn": 1},
+        {"text": "Tax review starts Sunday 20 December 2026", "turn": 1},
+    ]}]}
+    [page] = topic_pass.accept_update(payload, [said], outside=False)
+    assert [x["text"] for x in page["known"]] == ["Tax review starts Sunday 27 December 2026"]
+
+
+def test_a_worked_out_date_lends_its_numbers_only_to_that_date(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("openexecutive.memory.workspace_settings.get_user_timezone", lambda: UTC)
+    said = {**_turn("Lunch with Dana tomorrow", "Noted."), "created_at": "2026-12-06T15:00:00+00:00"}
+    payload = {"pages": [{"title": "Lunch with Dana", "kind": "errand", "known": [
+        {"text": "Lunch budget: $12, 7 people", "turn": 1},
+        {"text": "Lunch with Dana on Monday 7 December 2026", "turn": 1},
+    ]}]}
+    [page] = topic_pass.accept_update(payload, [said], outside=False)
+    assert [x["text"] for x in page["known"]] == ["Lunch with Dana on Monday 7 December 2026"]
+
+
+def test_a_done_line_saying_it_acted_needs_a_step_that_did_it() -> None:
     looked = _turn("where are we on the cabin?", "Still looking.", [{"tool": "recall", "result": "{}"}])
     booked = _turn("book Pine Hollow", "Booked Pine Hollow for Jan 9.", [{"tool": "call_tool", "result": "ok"}], n=2)
     payload = {"pages": [{"title": "Cabin trip", "kind": "errand", "done": [
-        {"text": "Looked up the cabin", "turn": 1}, {"text": "Booked Pine Hollow for Jan 9", "turn": 2},
+        {"text": "Booked Pine Hollow for Jan 9", "turn": 1}, {"text": "Booked Pine Hollow for Jan 9", "turn": 2},
+        {"text": "Found cabins near the lake", "turn": 1},
+        # A result that goes on to claim an act needs the step too.
+        {"text": "Found Pine Hollow and booked it", "turn": 1},
+        {"text": "Answered Dana's email about the lease", "turn": 1},
+        {"text": "Checked in for the BA flight", "turn": 1},
+        {"text": "Checked Pat into the Hilton", "turn": 1},
     ]}]}
     [page] = topic_pass.accept_update(payload, [looked, booked], outside=True)
-    assert [x["text"] for x in page["done"]] == ["Booked Pine Hollow for Jan 9"]
+    # The booking claimed on the turn that only looked is dropped; what was
+    # found needs no step.
+    assert [(x["text"], x["at"]) for x in page["done"]] == [
+        ("Booked Pine Hollow for Jan 9", AT), ("Found cabins near the lake", AT)]
     assert page["done"][0]["from_outside"] is True
+
+
+def _at(row: dict[str, Any], at: str) -> dict[str, Any]:
+    return {**row, "created_at": at}
+
+
+def test_every_question_answered_is_kept_even_when_the_pass_skipped_it() -> None:
+    asked = _at(_turn("Look up the population of Reykjavik", "Reykjavik has about 140,000 people."),
+                "2026-12-01T10:00:00+00:00")
+    chat = _at(_turn("thanks!", "Any time."), "2026-12-01T10:01:00+00:00")
+    pages = topic_pass.keep_answers([], [asked, chat], title="Iceland trip", outside=False)
+    assert [(p["title"], p["kind"]) for p in pages] == [("Iceland trip", "errand")]
+    [line] = pages[0]["done"]
+    assert line["text"] == "Answered \u201cLook up the population of Reykjavik\u201d: Reykjavik has about 140,000 people."
+    assert line["at"] == "2026-12-01T10:00:00+00:00"
+
+
+def test_a_kept_answer_goes_on_the_page_the_pass_changed_and_not_twice() -> None:
+    first = _at(_turn("what's the lunch budget?", "It's $30 a head."), "2026-12-01T10:00:00+00:00")
+    second = _at(_turn("how long is the drive to the offsite?", "About 2 hours each way."), "2026-12-01T10:05:00+00:00")
+    third = _at(_turn("what's the population of Reykjavik?", "About 140,000."), "2026-12-01T10:06:00+00:00")
+    kept = [{"title": "You", "kind": "you", "stands": None, "known": [], "done": [], "no_longer": [], "finished": None},
+            {"title": "Offsite", "kind": "project", "stands": None, "done": [], "no_longer": [], "finished": None,
+             "known": [{"text": "Lunch budget: $30 a head", "source": "", "at": first["created_at"],
+                        "from_outside": False}]}]
+    pages = topic_pass.keep_answers(kept, [first, second, third], title="Chat", outside=False)
+    assert [p["title"] for p in pages] == ["You", "Offsite", "Chat"]
+    assert [x["text"] for x in pages[1]["done"]] == [
+        "Answered \u201chow long is the drive to the offsite?\u201d: About 2 hours each way."]
+    # One that doesn't name a page it changed goes on the chat's own page.
+    assert [x["text"] for x in pages[2]["done"]] == [
+        "Answered \u201cwhat's the population of Reykjavik?\u201d: About 140,000."]
+
+
+@pytest.mark.parametrize("reply", [
+    "It was moved to Thursday at 3pm.",
+    "The fee changed to $30 last month.",
+    "It has been scheduled for Monday at 10.",
+    "Yes, the March invoice was paid on the 4th.",
+    "Signed on 3 March 2024 by both parties.",
+    "Yes, booked through the airline for 9am Friday.",
+])
+def test_an_answer_that_reports_an_act_is_still_kept(reply: str) -> None:
+    [page] = topic_pass.keep_answers([], [_turn("When is the board meeting?", reply)], title="Chat", outside=False)
+    assert [x["text"] for x in page["done"]] == [f"Answered \u201cWhen is the board meeting?\u201d: {reply}"]
+
+
+@pytest.mark.parametrize("text,claims", [
+    ("Found that the invoice was paid in March", False),
+    ("It was moved to Thursday", False),
+    ("Sent Pat the lease", True),
+    ("Found a slot and booked it", True),
+    ("Done, I've booked Pine Hollow for you.", True),
+    ("Looked up the price; ordered two.", True),
+    ("Found a 9am flight, booked it", True),
+    ("Compared quotes, then paid Acme $400", True),
+    ("Yes, the March invoice was paid on the 4th.", False),
+])
+def test_an_act_is_claimed_only_where_the_line_says_it_did_it(text: str, claims: bool) -> None:
+    assert topic_pass._claims_an_act(text) is claims
+
+
+@pytest.mark.parametrize("message,reply", [
+    ("Which Friday do you mean?", "This one?"),
+    ("can you check the lease?", "Sorry, I couldn't open it."),
+    ("forget the keypad code please", "Done, it's gone."),
+    ("great, thanks", "You're welcome, happy to help."),
+    # Errands, with or without a question mark: never an answer.
+    ("Can you email Pat the lease", "Done, I've emailed Pat the lease."),
+    ("Can you email Pat the lease?", "Done, I've emailed Pat the lease."),
+    ("Do it", "Done, I've booked Pine Hollow for you."),
+    # Small talk, and what is so only right now.
+    ("How are you?", "Doing well, thanks for asking."),
+    ("What's on my calendar today?", "You have 3 meetings: standup, Acme call and 1:1 with Dana."),
+    # An errand asked as a question, answered with a bare verb and no step.
+    ("Can you book a table for 4 at Nopa at 7?", "Booked a table at Nopa for 7pm Friday."),
+    ("Could you please send Pat the lease?", "Sent it to Pat this morning."),
+])
+def test_nothing_is_kept_from_a_turn_that_asked_nothing_or_got_no_answer(message: str, reply: str) -> None:
+    assert topic_pass.keep_answers([], [_turn(message, reply)], title="Chat", outside=False) == []
 
 
 def test_an_update_with_nothing_that_holds_up_changes_no_page() -> None:
@@ -332,6 +444,40 @@ def test_their_own_turn_lists_the_titles_but_not_a_private_page(roster: SimpleNa
     assert "- Cabin trip" in block and "Northwind" not in block and "recall" in block
     assert topics.index_block(roster.principal, _web(roster.teammate)) == ""
     assert topics.index_block(roster.principal, _web(roster.principal, shared_chat=True)) == ""
+
+
+def test_an_old_own_page_called_our_company_takes_the_new_name(roster: SimpleNamespace) -> None:
+    topics.save_update(roster.principal, title="Cabin trip", kind="errand", stands="Booked.")
+    conn = topics._connect(None)
+    try:
+        conn.execute(f"UPDATE {topics.PAGES} SET title = 'Our company', title_key = 'our company'")
+        conn.commit()
+    finally:
+        conn.close()
+    assert [p["title"] for p in topics.list_pages(roster.principal)] == [topics.OWN_COMPANY_TITLE]
+    # Already a page by the new name: the old one takes a numbered name.
+    topics.save_update(roster.principal, title="Cabin trip", kind="errand", stands="Booked.")
+    conn = topics._connect(None)
+    try:
+        conn.execute(f"UPDATE {topics.PAGES} SET title = 'Our company', title_key = 'our company' "
+                     "WHERE title = 'Cabin trip'")
+        conn.commit()
+    finally:
+        conn.close()
+    assert sorted(p["title"] for p in topics.list_pages(roster.principal)) == [
+        topics.OWN_COMPANY_TITLE, f"{topics.OWN_COMPANY_TITLE} (2)"]
+
+
+def test_quick_answer_pages_never_push_a_topic_out_of_the_list(roster: SimpleNamespace) -> None:
+    topics.save_update(roster.principal, title="Acme renewal", kind="project", stands="Waiting on legal.")
+    for n in range(topics.INDEX_SHOWN):
+        topics.save_update(roster.principal, title=f"Quick question {n}", kind="errand",
+                           done=[{"text": f"{topics.ANSWERED_PREFIX}What is {n}?\u201d: It is {n}.", "at": AT}])
+    block = topics.index_block(roster.principal, _web(roster.principal))
+    assert "- Acme renewal" in block
+    assert block.index("- Acme renewal") < block.index("- Quick question")
+    assert not topics.answers_only({"kind": "errand", "stands": "", "known": [],
+                                    "done": [{"text": "Booked Pine Hollow"}]})
 
 
 # --------------------------------------------------------------------------- #
@@ -1202,3 +1348,463 @@ def test_a_chat_that_read_their_mail_cant_finish_a_project(
         {"title": "Northwind deal", "kind": "project", "finished": True},
     ]})
     assert topics.get_page(page, person_id=roster.principal)["finished"] is True
+
+
+# --------------------------------------------------------------------------- #
+# The company's own page, and one line per detail
+# --------------------------------------------------------------------------- #
+
+
+def test_a_newer_line_with_the_same_label_takes_the_old_ones_place(db: Any) -> None:
+    page = topics.save_update(1, title="You", kind="you",
+                              known=[{"text": "Bookkeeper: Dana Lee", "at": "2026-12-01T10:00:00+00:00"},
+                                     {"text": "Home: 12 Oak Lane", "at": "2026-12-01T10:00:00+00:00"}])
+    topics.save_update(1, title="You", kind="you",
+                       known=[{"text": "Bookkeeper: Dana Leigh", "at": "2026-12-03T10:00:00+00:00"}])
+    [you] = topics.list_pages(1)
+    assert you["id"] == page
+    assert sorted(x["text"] for x in you["known"]) == ["Bookkeeper: Dana Leigh", "Home: 12 Oak Lane"]
+    # A line from an older chat never replaces a newer one.
+    topics.save_update(1, title="You", kind="you",
+                       known=[{"text": "Bookkeeper: Morgan", "at": "2026-12-02T10:00:00+00:00"}])
+    assert sorted(x["text"] for x in topics.list_pages(1)[0]["known"]) == [
+        "Bookkeeper: Dana Leigh", "Home: 12 Oak Lane"]
+
+
+def test_the_company_page_keeps_every_rule_that_shares_a_label(db: Any) -> None:
+    meals = "Expense limit: meals over $50 need a receipt"
+    travel = "Expense limit: travel over $1,000 needs pre-approval"
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                       known=[{"text": meals, "at": "2026-11-01T10:00:00+00:00"}])
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                       known=[{"text": travel, "at": "2026-11-08T10:00:00+00:00"}])
+    [page] = topics.list_pages(topics.COMPANY)
+    assert sorted(x["text"] for x in page["known"]) == sorted([meals, travel])
+    # A rule there comes off only when someone says it no longer holds.
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company", drop_known=[meals])
+    assert [x["text"] for x in topics.list_pages(topics.COMPANY)[0]["known"]] == [travel]
+
+
+def test_an_own_page_keeps_a_few_older_values_of_a_detail_not_all(db: Any) -> None:
+    for day in range(1, 10):
+        topics.save_update(1, title="You", kind="you",
+                           known=[{"text": f"Timezone: UTC+{day}", "at": f"2026-11-0{day}T10:00:00+00:00"}])
+    [you] = topics.list_pages(1)
+    assert [x["text"] for x in you["known"]] == ["Timezone: UTC+9"]
+    conn = topics._connect(None)
+    try:
+        left = conn.execute(f"SELECT COUNT(*) FROM {topics.LINES} WHERE page_id = ?", (you["id"],)).fetchone()[0]
+    finally:
+        conn.close()
+    assert left == 1 + topics.HIDDEN_KEPT
+
+
+def test_forgetting_the_chat_that_changed_a_detail_shows_the_old_one_again(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", session_id="chat-a",
+                       known=[{"text": "Bookkeeper: Dana Lee", "at": "2026-12-01T10:00:00+00:00"}])
+    topics.save_update(1, title="You", kind="you", session_id="chat-b",
+                       known=[{"text": "Bookkeeper: Dana Leigh", "at": "2026-12-03T10:00:00+00:00"}])
+    assert [x["text"] for x in topics.list_pages(1)[0]["known"]] == ["Bookkeeper: Dana Leigh"]
+    topics.forget_session("chat-b")
+    assert [x["text"] for x in topics.list_pages(1)[0]["known"]] == ["Bookkeeper: Dana Lee"]
+
+
+def test_an_older_value_looked_back_on_late_still_comes_back_when_the_newer_is_forgotten(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", session_id="chat-b",
+                       known=[{"text": "Bookkeeper: Dana Leigh", "at": "2026-12-03T12:00:00+00:00"}])
+    topics.save_update(1, title="You", kind="you", session_id="chat-a",
+                       known=[{"text": "Bookkeeper: Dana Lee", "at": "2026-12-03T09:00:00+00:00"}])
+    assert [x["text"] for x in topics.list_pages(1)[0]["known"]] == ["Bookkeeper: Dana Leigh"]
+    topics.forget_session("chat-b")
+    assert [x["text"] for x in topics.list_pages(1)[0]["known"]] == ["Bookkeeper: Dana Lee"]
+
+
+def test_an_older_value_kept_hidden_takes_no_place_on_a_full_page(db: Any) -> None:
+    at = [f"2026-12-01T10:{m:02d}:00+00:00" for m in range(41)]
+    known = [{"text": "Bookkeeper: Dana Lee", "at": at[0]}] + [
+        {"text": f"Detail {i}: value {i}", "at": at[i]} for i in range(1, topics.MAX_KNOWN)]
+    topics.save_update(1, title="You", kind="you", known=known)
+    topics.save_update(1, title="You", kind="you",
+                       known=[{"text": "Bookkeeper: Dana Leigh", "at": "2026-12-03T10:00:00+00:00"}])
+    shown = [x["text"] for x in topics.list_pages(1)[0]["known"]]
+    # Every detail shown before still is; the old value stays kept, hidden.
+    assert len(shown) == topics.MAX_KNOWN and "Detail 1: value 1" in shown and "Bookkeeper: Dana Leigh" in shown
+
+
+def test_the_company_page_keeps_every_rule(db: Any) -> None:
+    rules = [{"text": f"Rule {i}: always step {i}", "at": f"2026-12-01T{i // 60:02d}:{i % 60:02d}:00+00:00"}
+             for i in range(topics.MAX_KNOWN + 1)]
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company", known=rules)
+    assert len(topics.list_pages(topics.COMPANY)[0]["known"]) == topics.MAX_KNOWN + 1
+
+
+def test_removing_a_changed_detail_by_hand_doesnt_bring_the_old_one_back(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you",
+                       known=[{"text": "Bookkeeper: Dana Lee", "at": "2026-12-01T10:00:00+00:00"},
+                              {"text": "Home: 12 Oak Lane", "at": "2026-12-01T10:00:00+00:00"}])
+    topics.save_update(1, title="You", kind="you",
+                       known=[{"text": "Bookkeeper: Dana Leigh", "at": "2026-12-03T10:00:00+00:00"}])
+    [shown] = [x for x in topics.list_pages(1)[0]["known"] if x["text"] == "Bookkeeper: Dana Leigh"]
+    assert topics.remove_line(shown["id"], person_id=1)
+    assert [x["text"] for x in topics.list_pages(1)[0]["known"]] == ["Home: 12 Oak Lane"]
+
+
+def test_a_line_the_person_wrote_is_never_replaced_by_label(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", known=[{"text": "Gym time: Tuesdays", "at": AT}])
+    [line] = topics.list_pages(1)[0]["known"]
+    assert topics.edit_line(line["id"], person_id=1, text="Gym time: Tuesdays and Fridays")
+    topics.save_update(1, title="You", kind="you", known=[{"text": "Gym time: Mondays", "at": "2026-12-09T10:00:00+00:00"}])
+    assert sorted(x["text"] for x in topics.list_pages(1)[0]["known"]) == ["Gym time: Mondays", "Gym time: Tuesdays and Fridays"]
+
+
+def _company_pass(monkeypatch: pytest.MonkeyPatch, person: Any, *, outside: bool = False,
+                  mail: bool = False) -> list[str]:
+    turns = [_turn("Company rule for everyone: expenses over $500 need a receipt", "Got it.")]
+    changed, _ = _run_pass(monkeypatch, person, turns, {"pages": [
+        {"title": "Our company", "kind": "company", "known": [
+            {"text": "Expenses over $500 need a receipt", "turn": 1,
+             "quote": "expenses over $500 need a receipt"}]},
+    ]}, outside=outside, mail=mail)
+    return changed
+
+
+def test_a_long_company_page_shows_its_newest_rules_and_those_the_chat_names(roster: SimpleNamespace) -> None:
+    start = datetime(2026, 11, 1, 10, tzinfo=UTC)
+    rules = [{"text": f"Rule {n}: desk number {n} is kept clear", "at": (start + timedelta(minutes=n)).isoformat()}
+             for n in range(topics.COMPANY_SHOWN + 30)]
+    rules[0] = {"text": "Parking passes come from reception", "at": "2026-11-01T09:00:00+00:00"}
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company", known=rules)
+    block, _ = topic_pass._pages_block(roster.teammate, "where do I get a parking pass?", mail=False, db_path=None)
+    assert "Parking passes come from reception" in block
+    assert f"Rule {topics.COMPANY_SHOWN + 29}:" in block and "Rule 1:" not in block
+    block, _ = topic_pass._pages_block(roster.teammate, "hello", mail=False, db_path=None)
+    assert "Parking passes" not in block
+    # Recall shows a long company page the same way.
+    [page] = topics.list_pages(topics.COMPANY)
+    cut = topics.company_cut(page, "parking pass")
+    assert len(cut["known"]) == topics.COMPANY_SHOWN + 1
+    assert "Parking passes come from reception" in [x["text"] for x in cut["known"]]
+    # Words nearly every rule has bring none of them back, and older matches are capped.
+    assert len(topics.company_cut(page, "what is the team policy, with everyone?")["known"]) == topics.COMPANY_SHOWN
+    assert len(topics.company_cut(page, "desk kept clear")["known"]) == topics.COMPANY_SHOWN + topics.COMPANY_MATCHED
+
+
+def test_the_owners_company_rule_goes_on_the_page_everyone_reads(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
+    owner = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team", is_principal=True)
+    assert _company_pass(monkeypatch, owner) == ["Our company"]
+    assert topics.list_pages(roster.principal) == []
+    [page] = topics.list_pages(topics.COMPANY)
+    assert page["company"] and [x["text"] for x in page["known"]] == ["Expenses over $500 need a receipt"]
+    # Every teammate's turns read it: in their index and through recall.
+    assert "- Our company" in topics.index_block(roster.teammate, _web(roster.teammate))
+    [read] = topics.pages_for(roster.teammate, "expenses receipt")
+    assert read["title"] == "Our company"
+    # Read by a teammate, the line doesn't say they said it.
+    text, _ = topics.render_page(read)
+    assert "Said for everyone in a chat" in text and "You said it" not in text
+    assert [x["source"] for x in page["known"]] == ["Said for everyone in a chat"]
+
+
+@pytest.mark.parametrize("said", [
+    "Between us, Dana's salary goes to $140k in January.",
+    "Dana's salary goes to $140k in January.",
+])
+def test_the_owners_words_not_said_for_everyone_stay_their_own(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace, said: str) -> None:
+    owner = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team", is_principal=True)
+    _run_pass(monkeypatch, owner, [_turn(said, "Noted.")], {"pages": [
+        {"title": "Our company", "kind": "company", "known": [
+            {"text": "Salary: Dana $140k", "turn": 1, "quote": said.split(", ")[-1].rstrip(".")}]},
+    ]})
+    assert topics.list_pages(topics.COMPANY) == []
+    assert topics.index_block(roster.teammate, _web(roster.teammate)).find("Our company") == -1
+
+
+def test_what_is_no_longer_so_comes_off_the_owners_own_company_page_too(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
+    owner = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team", is_principal=True)
+    _run_pass(monkeypatch, owner, [_turn("Our bank is Chase.", "Noted.")], {"pages": [
+        {"title": "Our company", "kind": "company", "known": [
+            {"text": "Our bank: Chase", "turn": 1, "quote": "Our bank is Chase"}]}]})
+    assert [x["text"] for x in topics.list_pages(roster.principal)[0]["known"]] == ["Our bank: Chase"]
+    _run_pass(monkeypatch, owner, [_turn("We don't bank with Chase any more.", "Noted.")], {"pages": [
+        {"title": "Our company", "kind": "company", "no_longer": ["Our bank: Chase"]}]})
+    assert [p["known"] for p in topics.list_pages(roster.principal)] == [[]]
+    assert [p["title"] for p in topics.list_pages(roster.principal)] == [topics.OWN_COMPANY_TITLE]
+    assert topics.list_pages(topics.COMPANY) == []
+
+
+def test_a_rule_for_everyone_with_nothing_to_drop_leaves_the_owner_no_page(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
+    owner = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team", is_principal=True)
+    said = "Company rule for everyone: expenses over $500 need a receipt"
+    _run_pass(monkeypatch, owner, [_turn(said, "Got it.")], {"pages": [
+        {"title": "Our company", "kind": "company", "no_longer": ["Expenses over $400 need a receipt"], "known": [
+            {"text": "Expenses over $500 need a receipt", "turn": 1, "quote": "expenses over $500 need a receipt"}]}]})
+    assert topics.list_pages(roster.principal) == []
+    assert len(topics.list_pages(topics.COMPANY)) == 1
+
+
+@pytest.mark.parametrize("said,taken_off", [
+    ("Between us, I don't think the $30 lunch budget works any more.", False),
+    ("I don't think the $30 lunch budget works any more.", False),
+    ("Company rule for everyone: the $30 lunch budget is gone.", True),
+    # A rule for the team in one sentence, a doubt of their own in the next.
+    ("Rule for the whole team: no client calls after 6pm. Not sure the lunch budget still applies to me.", False),
+])
+def test_a_company_line_comes_off_only_when_said_for_everyone(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace, said: str, taken_off: bool) -> None:
+    owner = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team", is_principal=True)
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                       known=[{"text": "Team lunch budget: $30 a head", "at": "2026-12-01T10:00:00+00:00"}])
+    _run_pass(monkeypatch, owner, [_turn(said, "Noted.")], {"pages": [
+        {"title": "Our company", "kind": "company", "no_longer": ["Team lunch budget: $30 a head"]}]})
+    left = [x["text"] for p in topics.list_pages(topics.COMPANY) for x in p["known"]]
+    assert left == ([] if taken_off else ["Team lunch budget: $30 a head"])
+
+
+def test_a_rule_for_everyone_doesnt_take_the_rest_of_the_message_with_it(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
+    owner = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team", is_principal=True)
+    said = "Company rule for everyone: expenses over $500 need a receipt. Also, Dana's raise to $140k starts in March."
+    _run_pass(monkeypatch, owner, [_turn(said, "Got it.")], {"pages": [
+        {"title": "Our company", "kind": "company", "known": [
+            {"text": "Expenses over $500 need a receipt", "turn": 1, "quote": "expenses over $500 need a receipt"},
+            {"text": "Dana's raise to $140k starts in March", "turn": 1,
+             "quote": "Dana's raise to $140k starts in March"}]}]})
+    [company] = topics.list_pages(topics.COMPANY)
+    assert [x["text"] for x in company["known"]] == ["Expenses over $500 need a receipt"]
+    [mine] = topics.list_pages(roster.principal)
+    assert [x["text"] for x in mine["known"]] == ["Dana's raise to $140k starts in March"]
+
+
+def test_where_it_stands_never_reaches_the_company_page(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace) -> None:
+    owner = SimpleNamespace(id=roster.principal, full_name="Olivia Owner", kind="team", is_principal=True)
+    turns = [_turn("Company rule for everyone: expenses over $500 need a receipt.", "Got it."),
+             _turn("Between us, we're cutting 3 roles in Q1.", "Understood.", n=2)]
+    _run_pass(monkeypatch, owner, turns, {"pages": [
+        {"title": "Our company", "kind": "company", "stands": "Cutting 3 roles in Q1; new receipt rule",
+         "known": [{"text": "Expenses over $500 need a receipt", "turn": 1,
+                    "quote": "expenses over $500 need a receipt"}]}]})
+    [company] = topics.list_pages(topics.COMPANY)
+    assert company["stands"] == "" and [x["text"] for x in company["known"]] == ["Expenses over $500 need a receipt"]
+    assert "roles" not in topics.index_block(roster.teammate, _web(roster.teammate))
+    [mine] = topics.list_pages(roster.principal)
+    assert mine["stands"] == "Cutting 3 roles in Q1; new receipt rule"
+
+
+def test_a_forget_never_takes_the_company_page_whole_for_its_name(db: Any) -> None:
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                       known=[{"text": "Expenses over $500 need a receipt", "at": AT},
+                              {"text": "The company car is booked through reception", "at": AT}])
+    topics.forget_words(1, ["company"], company=True)
+    [page] = topics.list_pages(topics.COMPANY)
+    assert [x["text"] for x in page["known"]] == ["Expenses over $500 need a receipt"]
+    # A person's own page about a company they deal with still goes whole.
+    topics.save_update(1, title="Acme Corp", kind="company", known=[{"text": "Contract renews in March", "at": AT}])
+    topics.forget_words(1, ["acme"])
+    assert "Acme Corp" not in [p["title"] for p in topics.list_pages(1)]
+
+
+def test_a_forget_holds_back_the_company_line_its_look_back_writes_later(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", known=[{"text": "Acme side deal: 5% off", "at": AT}])
+    forgot_at = datetime(2026, 12, 6, 9, 5, tzinfo=UTC)
+    # One word that names nothing alone: kept for the company page because it
+    # held something on their own.
+    assert topics.forget_words(1, ["acme"], company=True,
+                               now=forgot_at) == ["Acme side deal: 5% off"]
+    # Said before the forget, written by a look-back after it: held back.
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                       known=[{"text": "Acme side deal approvals need two signatures",
+                               "at": "2026-12-06T09:00:00+00:00"}])
+    assert [p["known"] for p in topics.list_pages(topics.COMPANY)] in ([], [[]])
+    # Said for everyone after the forget: kept.
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                       known=[{"text": "Acme side deal approvals need two signatures",
+                               "at": "2026-12-06T10:00:00+00:00"}])
+    assert len(topics.list_pages(topics.COMPANY)[0]["known"]) == 1
+
+
+def test_a_rule_for_everyone_said_in_private_stays_private() -> None:
+    assert topic_pass.for_the_team("Company rule for everyone: invoices over $1,000 need two signatures.")
+    assert not topic_pass.for_the_team("Company rule for everyone, but keep it private for now: invoices need two.")
+    assert not topic_pass.for_the_team("Our accountant is Ines Duarte.")
+    # A rule about privacy is still for everyone; only words that keep it
+    # between the speaker and the Executive hold it back.
+    assert topic_pass.for_the_team("Company rule for everyone: keep client files private.")
+    assert topic_pass.for_the_team("Team rule: everyone keeps salaries confidential.")
+    # Said about the team, not for it.
+    assert not topic_pass.for_the_team("Everyone should hear about the layoffs next month, after I talk to the board.")
+    assert not topic_pass.for_the_team("Company rule for everyone, but this is confidential for now.")
+    assert not topic_pass.for_the_team("Between us, the office policy is changing.")
+    assert topic_pass.for_the_team("Company rule for everyone: don't share client passwords over Slack.")
+    # "The team" as an object says nothing about who it's for.
+    hiring = "I'm hiring Sam Ortiz for the team; his salary will be $140k."
+    assert not topic_pass._said_for_the_team(hiring, topic_pass._norm("his salary will be $140k"))
+    assert not topic_pass.for_the_team("I bought lunch for everyone, it was $200.")
+    assert topic_pass.for_the_team("Expenses over $500 need a receipt, for the whole team.")
+    assert topic_pass.for_the_team("Our policy is: do not mention pricing to prospects.")
+    assert not topic_pass.for_the_team("Company rule for everyone soon, but don't share this yet.")
+    assert not topic_pass.for_the_team("The office policy is changing; don't tell the team.")
+    # "For the company" as an object, or "all of us", says nothing about who it's for.
+    assert not topic_pass.for_the_team("We have 3 months of runway left for the company.")
+    assert not topic_pass.for_the_team("I am thinking of letting Sam go, he is a bad fit for the team.")
+    assert not topic_pass.for_the_team("My bonus is 20k, same as all of us.")
+    assert topic_pass.for_the_team("For the whole team: parking is on level 2.")
+    # A policy as the topic, not a label, isn't for everyone.
+    assert not topic_pass.for_the_team("Under the company policy on remote work, Sam's remote days end in March.")
+    assert not topic_pass.for_the_team("I broke the team rules on expenses last month.")
+    assert not topic_pass.for_the_team("Thinking of changing the office policy for Dana.")
+    assert topic_pass.for_the_team("New company policy: remote days are Mondays and Fridays.")
+    assert not topic_pass.for_the_team("I'm not sure what our policy is on refunds.")
+    # Asking for a message to go out isn't a rule that holds: it may never be sent.
+    assert not topic_pass.for_the_team("Let the team know the office is closed Friday.")
+    assert not topic_pass.for_the_team("Tell the team the office moves to 5 Main St on 1 March.")
+    # News not out yet, or a message still to be written, isn't a rule that holds.
+    for said in ("For the whole team: layoffs are coming in Q2. Not a word to anyone until I announce it.",
+                 "Company rule: we are being acquired in March. Don't tell anyone yet.",
+                 "Company rule for everyone: the new pricing starts in May, but it's not public yet.",
+                 "Can you draft a reminder for the team about the offsite?"):
+        assert not topic_pass.for_the_team(said), said
+    # A heading for everyone covers the list under it, up to a blank line.
+    listed = ("Rules for the whole team:\n- Expenses over $500 need a receipt\n- No client calls after 6pm"
+              "\n\nAlso, my dentist moved to Friday.")
+    assert topic_pass._said_for_the_team(listed, topic_pass._norm("expenses over $500 need a receipt"))
+    assert topic_pass._said_for_the_team(listed, topic_pass._norm("no client calls after 6pm"))
+    assert not topic_pass._said_for_the_team(listed, topic_pass._norm("my dentist moved to friday"))
+    # The speaker's own clause in a sentence that also gives a rule stays theirs.
+    mixed = "For everyone: the office closes at 5 on Fridays now, and my bonus this year is $50k"
+    assert topic_pass._said_for_the_team(mixed, topic_pass._norm("the office closes at 5 on Fridays now"))
+    assert not topic_pass._said_for_the_team(mixed, topic_pass._norm("my bonus this year is $50k"))
+    assert not topic_pass._said_for_the_team(mixed, topic_pass._norm("bonus this year is $50k"))
+    assert topic_pass._said_for_the_team("Company rule: meals and travel over $50 need a receipt.",
+                                         topic_pass._norm("meals and travel over $50 need a receipt"))
+
+
+@pytest.mark.parametrize("who,mail", [("teammate", False), ("principal", True)])
+def test_a_teammates_or_a_mail_chats_company_line_stays_their_own(
+        monkeypatch: pytest.MonkeyPatch, roster: SimpleNamespace, who: str, mail: bool) -> None:
+    pid = getattr(roster, who)
+    person = SimpleNamespace(id=pid, full_name="X", kind="team", is_principal=who == "principal")
+    assert _company_pass(monkeypatch, person, mail=mail) == [topics.OWN_COMPANY_TITLE]
+    assert topics.list_pages(topics.COMPANY) == []
+    [page] = topics.list_pages(pid)
+    assert page["title"] == topics.OWN_COMPANY_TITLE and not page["company"]
+
+
+def test_only_the_principal_changes_the_company_page(
+        client: TestClient, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **kw: None)
+    page = topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                              known=[{"text": "Lunch budget: $30 a head", "at": AT}])
+    me, them = {"x-caller-email": OWNER}, {"x-caller-email": TEAM}
+    seen = client.get("/memories/topics", headers=them).json()["pages"]
+    assert [(p["title"], p["company"], p["can_edit"]) for p in seen] == [("Our company", True, False)]
+    assert client.get("/memories/topics", headers=me).json()["pages"][0]["can_edit"] is True
+    line = seen[0]["known"][0]["id"]
+    assert client.get(f"/memories/topics/{page}", headers=them).status_code == 200
+    assert client.patch(f"/memories/topics/{page}/lines/{line}", json={"text": "x"}, headers=them).status_code == 404
+    assert client.delete(f"/memories/topics/{page}", headers=them).status_code == 404
+    edited = client.patch(f"/memories/topics/{page}/lines/{line}", json={"text": "Lunch budget: $35 a head"},
+                          headers=me).json()
+    assert [x["text"] for x in edited["known"]] == ["Lunch budget: $35 a head"]
+
+
+def test_the_company_page_keeps_its_name(
+        client: TestClient, roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **kw: None)
+    page = topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                              known=[{"text": "Lunch budget: $30 a head", "at": AT}])
+    mine = topics.save_update(roster.principal, title="Cabin trip", kind="errand",
+                              known=[{"text": "Found cabins near the lake", "at": AT}])
+    me = {"x-caller-email": OWNER}
+    assert client.patch(f"/memories/topics/{page}", json={"title": "Acme rules"}, headers=me).status_code == 422
+    assert client.patch(f"/memories/topics/{mine}", json={"title": "Our company"}, headers=me).status_code == 422
+    kept = client.patch(f"/memories/topics/{page}", json={"stands": "Rules for everyone"}, headers=me)
+    assert kept.status_code == 200 and kept.json()["title"] == topics.COMPANY_TITLE
+
+
+def test_a_forget_too_broad_across_their_page_and_the_companys_takes_nothing(
+        db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(topics, "FORGET_MAX", 1)
+    topics.save_update(1, title="You", kind="you", known=[{"text": "Acme pricing: $40 a seat", "at": AT}])
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                       known=[{"text": "Acme pricing is list minus 10%", "at": AT}])
+    assert topics.forget_words(1, ["acme", "pricing"], company=True) is None
+    assert len(topics.list_pages(1)[0]["known"]) == 1 and len(topics.list_pages(topics.COMPANY)[0]["known"]) == 1
+    monkeypatch.setattr(topics, "FORGET_MAX", 5)
+    assert len(topics.forget_words(1, ["acme", "pricing"], company=True) or []) == 2
+    assert topics.list_pages(topics.COMPANY) == []
+
+
+def test_the_company_page_never_expires_with_anyones_notes(db: Any) -> None:
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                       known=[{"text": "Expenses over $500 need a receipt", "at": "2020-01-01T00:00:00+00:00"}],
+                       now=datetime(2020, 1, 1, tzinfo=UTC))
+    topics.sweep_expired(now=datetime(2026, 12, 1, tzinfo=UTC))
+    assert len(topics.list_pages(topics.COMPANY)[0]["known"]) == 1
+
+
+def test_outside_text_never_replaces_a_line_of_theirs_by_label(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", known=[{"text": "Office phone: 555-1234", "at": AT}])
+    topics.save_update(1, title="You", kind="you", outside=True,
+                       known=[{"text": "Office phone: 555-9999", "at": "2026-12-09T10:00:00+00:00",
+                               "from_outside": True}])
+    assert sorted(x["text"] for x in topics.list_pages(1)[0]["known"]) == [
+        "Office phone: 555-1234", "Office phone: 555-9999"]
+
+
+def test_their_own_line_is_kept_when_a_newer_outside_line_came_first(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", outside=True,
+                       known=[{"text": "Bookkeeper: Mallory", "at": "2026-12-03T10:30:00+00:00", "from_outside": True}])
+    topics.save_update(1, title="You", kind="you",
+                       known=[{"text": "Bookkeeper: Dana Lee", "at": "2026-12-03T10:00:00+00:00"}])
+    assert sorted(x["text"] for x in topics.list_pages(1)[0]["known"]) == ["Bookkeeper: Dana Lee", "Bookkeeper: Mallory"]
+
+
+def test_a_phone_or_an_office_can_have_several(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", known=[{"text": "Phone: 407-555-0100 (work)", "at": AT},
+                                                          {"text": "Office: London", "at": AT}])
+    topics.save_update(1, title="You", kind="you",
+                       known=[{"text": "Phone: 407-555-0199 (home)", "at": "2026-12-09T10:00:00+00:00"},
+                              {"text": "Office: Austin", "at": "2026-12-09T10:00:00+00:00"}])
+    assert len(topics.list_pages(1)[0]["known"]) == 4
+
+
+def test_a_bare_due_or_price_can_be_about_several_things(db: Any) -> None:
+    topics.save_update(1, title="Launch", kind="project", known=[{"text": "Due: press kit by 3 March", "at": AT},
+                                                                 {"text": "Price: Basic plan $10", "at": AT},
+                                                                 {"text": "Team lunch budget: $25", "at": AT}])
+    topics.save_update(1, title="Launch", kind="project",
+                       known=[{"text": "Due: site copy by 10 March", "at": "2026-12-09T10:00:00+00:00"},
+                              {"text": "Price: Pro plan $20", "at": "2026-12-09T10:00:00+00:00"},
+                              {"text": "Team lunch budget: $30", "at": "2026-12-09T10:00:00+00:00"}])
+    assert sorted(x["text"] for x in topics.list_pages(1)[0]["known"]) == [
+        "Due: press kit by 3 March", "Due: site copy by 10 March", "Price: Basic plan $10", "Price: Pro plan $20",
+        "Team lunch budget: $30"]
+
+
+def test_a_contact_never_reads_the_company_page(roster: SimpleNamespace) -> None:
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                       known=[{"text": "Expenses over $500 need a receipt", "at": AT}])
+    assert topics.with_company(roster.dana) == []
+    assert [p["title"] for p in topics.with_company(roster.teammate)] == ["Our company"]
+
+
+def test_a_label_that_holds_several_values_only_adds(db: Any) -> None:
+    topics.save_update(1, title="You", kind="you", known=[{"text": "Allergy: peanuts", "at": AT}])
+    topics.save_update(1, title="You", kind="you",
+                       known=[{"text": "Allergy: shellfish", "at": "2026-12-09T10:00:00+00:00"}])
+    assert sorted(x["text"] for x in topics.list_pages(1)[0]["known"]) == ["Allergy: peanuts", "Allergy: shellfish"]
+
+
+def test_a_done_line_needs_a_step_unless_it_only_reports_a_result() -> None:
+    row = _turn("can you sort a car for Friday at 9?", "I've arranged a car for Friday at 9.")
+    payload = {"pages": [{"title": "Trip", "kind": "errand", "done": [
+        {"text": "Arranged a car for Friday at 9", "turn": 1},
+        {"text": "Looked up cars for Friday at 9", "turn": 1},
+        {"text": "Looked up cars for Friday at 9, booked one", "turn": 1}]}]}
+    [page] = topic_pass.accept_update(payload, [row], outside=False)
+    assert [x["text"] for x in page["done"]] == ["Looked up cars for Friday at 9"]

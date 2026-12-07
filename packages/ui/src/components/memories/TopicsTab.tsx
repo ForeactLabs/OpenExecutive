@@ -241,7 +241,7 @@ function TopicPageView({
         <span className="grid h-12 w-12 place-items-center rounded-xl bg-surface-overlay text-2xl" aria-hidden>
           {KIND_MARK[page.kind] ?? "🧭"}
         </span>
-        {editing ? (
+        {editing && !page.company ? (
           <input
             type="text"
             value={title}
@@ -254,10 +254,10 @@ function TopicPageView({
         )}
       </div>
       <p className="mt-1 text-sm text-fg-muted">
-        Updated {topicDate(page.updated_at)} · only you see this
+        Updated {topicDate(page.updated_at)} · {page.company ? "everyone on your team sees this" : "only you see this"}
         {page.title_outside ? " · name from something I read" : ""}
       </p>
-      {page.kind === "project" ? (
+      {page.kind === "project" && page.can_edit ? (
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <span className="text-sm text-fg-muted">
             {page.finished ? "This project is finished." : "This project is still going."}
@@ -311,15 +311,17 @@ function TopicPageView({
                   {line.from_outside ? " · from something I read" : ""}
                 </div>
               </div>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void removeLine(line)}
-                aria-label={`Remove ${line.text}`}
-                className="shrink-0 min-h-touch px-2 text-sm text-fg-muted rounded-lg hover:bg-surface-overlay"
-              >
-                Remove
-              </button>
+              {page.can_edit ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void removeLine(line)}
+                  aria-label={`Remove ${line.text}`}
+                  className="shrink-0 min-h-touch px-2 text-sm text-fg-muted rounded-lg hover:bg-surface-overlay"
+                >
+                  Remove
+                </button>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -334,15 +336,17 @@ function TopicPageView({
             <li key={line.id} className="flex items-start gap-4 py-3 min-w-0">
               <span className="shrink-0 w-14 pt-0.5 text-sm text-fg-muted">{topicDate(line.at)}</span>
               <span className="min-w-0 flex-1 text-[15px] text-fg break-words">{line.text}</span>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void removeLine(line)}
-                aria-label={`Remove ${line.text}`}
-                className="shrink-0 min-h-touch px-2 text-sm text-fg-muted rounded-lg hover:bg-surface-overlay"
-              >
-                Remove
-              </button>
+              {page.can_edit ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void removeLine(line)}
+                  aria-label={`Remove ${line.text}`}
+                  className="shrink-0 min-h-touch px-2 text-sm text-fg-muted rounded-lg hover:bg-surface-overlay"
+                >
+                  Remove
+                </button>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -351,7 +355,8 @@ function TopicPageView({
       <AlsoKept page={page} />
 
       {error && <p className="mt-4 text-sm text-red-500">{error}</p>}
-      <div className="mt-6 flex flex-wrap items-center gap-2">
+      {/* Only who can change the page sees how to: the company's page is read by everyone. */}
+      <div className={page.can_edit ? "mt-6 flex flex-wrap items-center gap-2" : "hidden"}>
         {editing ? (
           <>
             <Button
@@ -361,7 +366,8 @@ function TopicPageView({
               disabled={busy}
               onClick={() =>
                 void run(async () => {
-                  onChanged(await editTopicPage(page.id, { title, stands }));
+                  // The company's own page keeps its name: it is found by it.
+                  onChanged(await editTopicPage(page.id, page.company ? { stands } : { title, stands }));
                   setEditing(false);
                 }, "Couldn't save that change.")
               }

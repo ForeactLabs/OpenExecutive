@@ -436,8 +436,10 @@ def forget_session(session_id: str, *, db_path: Path | None = None) -> None:
         return
     # Its questions go first, on their own tables, whatever happens to the turns.
     knowledge_gaps.forget_session(session_id, db_path=db_path)
-    # What the topic pages kept from it goes too.
-    from openexecutive.memory import topics
+    # What the topic pages kept from it goes too, and what waits for notes.
+    from openexecutive.memory import history_chat, topics
+
+    history_chat.drop_waiting(session_id, db_path=db_path)
 
     topics.forget_session(session_id, db_path=db_path)
     try:
@@ -469,6 +471,12 @@ def _schedule(session_id: str, run_at: datetime, *, db_path: Path | None) -> int
         kind=CHAT_REVIEW_KIND,
         db_path=db_path,
     )
+
+
+def schedule_look_back(session_id: str, said_at: datetime, *, db_path: Path | None = None) -> None:
+    """Make sure a look-back waits for this chat (the notes pass runs in it
+    too, so a chat with no turn kept for review still gets one)."""
+    _schedule(session_id, said_at + _quiet(), db_path=db_path)
 
 
 def _unreviewed(session_id: str, *, db_path: Path | None) -> list[sqlite3.Row]:
@@ -547,29 +555,52 @@ async def run_scheduled(session_id: str, now: datetime, *, db_path: Path | None 
     quiet long enough, else schedule again for when it will have been.
     Never raises."""
     result: dict[str, Any] = {"reviewed": 0, "rescheduled": False}
+    # One waiting look-back per chat: it comes back at the soonest of what
+    # still waits (the notes, the review's quiet time, the review's next part).
+    wanted: list[datetime] = []
+    # What they typed is noted first, whatever the review then does: notes
+    # follow their own switch, not the review's.
+    from openexecutive.memory import history_chat
+
     try:
-        if not enabled():
-            return result
-        rows = _unreviewed(session_id, db_path=db_path)
-        if not rows:
-            return result
-        latest = _latest_turn_at(session_id, db_path=db_path) or max(
-            datetime.fromisoformat(r["created_at"]) for r in rows
-        )
-        due = latest + _quiet()
-        if due > now:
-            # The caller marks this action done first, so this one is new.
-            result["rescheduled"] = _reschedule(session_id, due, db_path=db_path)
-            return result
-        # The oldest turns first, a part at a time; the rest get a review of
-        # their own right after this one.
-        part, more = rows[:TURNS_PER_REVIEW], len(rows) > TURNS_PER_REVIEW
-        result["reviewed"] = await review_session(session_id, part, now=now, db_path=db_path)
-        if more:
-            result["rescheduled"] = _reschedule(session_id, now, db_path=db_path)
+        notes_due = await history_chat.take_waiting_notes(session_id, now, quiet=_quiet(), db_path=db_path)
+        if notes_due is not None:
+            wanted.append(notes_due)
+    except Exception:
+        # The review below still runs; what waits is swept after a day.
+        logger.warning("chat_review: couldn't take a chat's waiting notes", exc_info=True)
+    try:
+        if enabled():
+            await _review_due(session_id, now, result, wanted, db_path=db_path)
     except Exception:
         logger.exception("chat_review: run failed")
+    if wanted:
+        try:
+            result["rescheduled"] = _reschedule(session_id, min(wanted), db_path=db_path)
+        except Exception:
+            logger.warning("chat_review: couldn't schedule the next look-back", exc_info=True)
     return result
+
+
+async def _review_due(session_id: str, now: datetime, result: dict[str, Any], wanted: list[datetime],
+                      *, db_path: Path | None) -> None:
+    rows = _unreviewed(session_id, db_path=db_path)
+    if not rows:
+        return
+    latest = _latest_turn_at(session_id, db_path=db_path) or max(
+        datetime.fromisoformat(r["created_at"]) for r in rows
+    )
+    due = latest + _quiet()
+    if due > now:
+        # The caller marks this action done first, so the next one is new.
+        wanted.append(due)
+        return
+    # The oldest turns first, a part at a time; the rest get a review of
+    # their own right after this one.
+    part, more = rows[:TURNS_PER_REVIEW], len(rows) > TURNS_PER_REVIEW
+    result["reviewed"] = await review_session(session_id, part, now=now, db_path=db_path)
+    if more:
+        wanted.append(now)
 
 
 def _reschedule(session_id: str, due: datetime, *, db_path: Path | None) -> bool:
@@ -1060,6 +1091,17 @@ def _since_block(session_id: str, person: Any, turns: list[sqlite3.Row]) -> str:
     return "\n".join(lines)
 
 
+def _said_times(turns: list[sqlite3.Row]) -> list[tuple[str, datetime]]:
+    """Each turn's message with when it was said."""
+    out: list[tuple[str, datetime]] = []
+    for row in turns:
+        try:
+            out.append((str(row["message"] or ""), datetime.fromisoformat(str(row["created_at"]))))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 async def _review_person(
     session_id: str, person_id: int, turns: list[sqlite3.Row], *, db_path: Path | None = None
 ) -> None:
@@ -1081,9 +1123,11 @@ async def _review_person(
         words = "\n\n".join(str(r["message"]) for r in turns)
         mail = mail_private_turns(turns, db_path=db_path)
         with set_turn(session_id=session_id, turn_id=f"chat-review-{turns[-1]['id']}"), _own_rows(mail, person_id):
+            from openexecutive.memory import reckon
             from openexecutive.orchestrator.schedule_tools import set_session
 
-            with set_session(session):
+            # A time they named counts from when they said it, not from now.
+            with set_session(session), reckon.said_at(_said_times(turns)):
                 from openexecutive.delegation.settings import pin_turn_delegation
 
                 pin_turn_delegation(session, words)

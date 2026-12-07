@@ -110,6 +110,51 @@ def test_a_short_name_takes_only_whole_words_not_longer_ones(roster: SimpleNames
     assert topics.forgotten_in(me, "two Marks", BEFORE)
 
 
+def test_a_forget_takes_what_still_waits_to_be_noted(
+        roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Said, then forgotten before the chat went quiet: never noted."""
+    from openexecutive.memory import chat_review
+    from openexecutive.memory import history_chat as hc
+
+    me = roster.principal
+    monkeypatch.setattr(chat_review, "schedule_look_back", lambda *a, **k: None)
+    hc._queue(me, text="I'm selling the boat to Sam for 9000.", channel="web", conversation_ref="s-1",
+              context="", said_at=NOW, turn_id="t-1")
+    hc._queue(me, text="Lunch with Pat on Friday.", channel="web", conversation_ref="s-1",
+              context="", said_at=NOW, turn_id="t-2")
+    out = _forget(me, about="boat")
+    assert out["forgotten"]["notes"] == 1 and "note" not in out
+    # Kept as forgotten though one common word: it held something of theirs.
+    assert topics.forgotten_in(me, "The boat sale", BEFORE)
+    from openexecutive.memory.history import _connect
+    from openexecutive.memory.history_schema import WAITING_TABLE
+
+    conn = _connect(None)
+    try:
+        left = [r[0] for r in conn.execute(f"SELECT text FROM {WAITING_TABLE}")]  # noqa: S608
+    finally:
+        conn.close()
+    # Only the other message is left for the pass to note.
+    assert left == ["Lunch with Pat on Friday."]
+
+
+def test_a_forget_too_broad_leaves_what_waits(roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.memory import chat_review
+    from openexecutive.memory import history_chat as hc
+
+    me = roster.principal
+    monkeypatch.setattr(chat_review, "schedule_look_back", lambda *a, **k: None)
+    monkeypatch.setattr(topics, "FORGET_MAX", 1)
+    for i, text in enumerate(["The Acme renewal is due in March.", "Acme wants a new quote."]):
+        hc._queue(me, text=text, channel="web", conversation_ref="s-1", context="", said_at=NOW, turn_id=f"t-{i}")
+    assert "error" in _forget(me, about="Acme")
+    assert len(hc.waiting_about(me, topics.words_of("Acme"))) == 2
+    # One short word names nothing: what waits stays too.
+    assert hc.waiting_about(me, topics.words_of("due"))
+    _forget(me, about="due")
+    assert len(hc.waiting_about(me, topics.words_of("Acme"))) == 2
+
+
 def test_one_common_word_matching_nothing_is_not_kept_as_forgotten(roster: SimpleNamespace) -> None:
     me = roster.principal
     out = _forget(me, about="plan")
@@ -208,6 +253,20 @@ def test_forgetting_touches_only_the_speakers_own_memory(roster: SimpleNamespace
     _forget(roster.principal, about="4417")
     assert "Keypad backup code: 4417" in _lines(roster.teammate)
     assert "Keypad backup code: 4417" not in _lines(roster.principal)
+
+
+def test_a_teammate_is_told_a_company_page_line_is_the_owners_to_take_off(roster: SimpleNamespace) -> None:
+    topics.save_update(topics.COMPANY, title=topics.COMPANY_TITLE, kind="company",
+                       known=[{"text": "Team lunch budget: $30 a head", "source": topic_pass.SAID, "at": BEFORE}])
+    out = _forget(roster.teammate, about="lunch budget")
+    assert out["company_page_lines"] == 1 and "owner" in out["company_page"] and "note" not in out
+    assert "Team lunch budget: $30 a head" in _lines(topics.COMPANY)
+    # The owner takes it off.
+    out = _forget(roster.principal, about="lunch budget")
+    assert "company_page" not in out and _lines(topics.COMPANY) == []
+    # ... and is told a line went from the page the whole team reads.
+    assert out["forgotten"]["company_page_lines"] == 1 and out["forgotten"]["topic_lines"] == 0
+    assert "whole team" in out["company_page_note"]
 
 
 # --------------------------------------------------------------------------- #

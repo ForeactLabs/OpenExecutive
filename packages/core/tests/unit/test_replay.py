@@ -508,7 +508,9 @@ def test_a_replay_turn_is_kept_nowhere(roster: SimpleNamespace, monkeypatch: pyt
 
     session = Session(replay=True, from_web_chat=True, web_caller_signed_in=True, caller_person_id=roster.principal.id)
     noted: list[Any] = []
-    monkeypatch.setattr(history_chat, "note_chat_message", lambda *a, **k: noted.append(a))
+    # Neither queued for the quiet-chat pass nor noted at once.
+    monkeypatch.setattr(history_chat, "_queue", lambda *a, **k: noted.append(a))
+    monkeypatch.setattr(history_chat, "_take_now", lambda *a, **k: noted.append(a))
     history_chat.schedule_chat_notes("Remember the vendor renewal is on Thursday", session=session,
                                      person_id=roster.principal.id)
     assert noted == []

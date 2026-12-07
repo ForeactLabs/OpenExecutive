@@ -279,7 +279,7 @@ async def forget_conversation(request: Request, note_id: int) -> dict[str, Any]:
     # What its topic pages kept from that conversation goes too.
     from openexecutive.memory import topics
 
-    topics.forget_conversation(person.id, note.channel, note.conversation_key)
+    topics.forget_conversation(person.id, note.channel, note.conversation_key, company=topics.administers(person))
     _audit(
         "history_conversation_forgotten", f"Person {person.id} asked not to remember a conversation",
         {"person_id": person.id, "forgotten": forgotten},

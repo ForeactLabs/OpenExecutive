@@ -76,6 +76,25 @@ NEW_FOR = timedelta(days=1)
 # brief and the weekly review read those, and leave older ones be.
 PROJECT_IN_PLAY = timedelta(days=30)
 YOU_TITLE = "You"
+# The company's own page ("Our company"): its rules, policies and facts
+# everyone on the team should know. Kept under this person id, read by
+# everyone's turns, written from the principal's own chats (company-wide
+# memory is administration), never from their mailbox or outside text.
+COMPANY = 0
+COMPANY_TITLE = "Our company"
+# A line that starts with a label ("Team lunch budget: $30 a head") stands
+# for that detail: a newer line with the same label takes the old one's place.
+_LABEL = re.compile(r"^\s*([^:\n]{2,40}):\s*\S")
+# Labels that hold one value at a time (by their last word): who fills a
+# role for them, and their own one-of details. A newer line replaces the
+# old. An amount ("budget", "price") does too, but only named for what it is
+# ("Team lunch budget"): a bare "Price:" or "Due:" can be about several
+# things. Any other label ("Allergy", "Phone", "Office") only adds.
+_ONE_VALUE = frozenset({
+    "bookkeeper", "accountant", "lawyer", "attorney", "banker", "dentist", "manager", "boss", "assistant",
+    "landlord", "salary", "birthday", "anniversary", "title", "role", "employer", "timezone", "headcount",
+})
+_ONE_AMOUNT = frozenset({"budget", "limit", "cap", "price", "cost", "rate", "fee"})
 # How close by meaning alone a private page must be to be found.
 PRIVATE_CLOSE_AT = 0.55
 
@@ -124,7 +143,33 @@ def _connect(db_path: Path | None) -> sqlite3.Connection:
     else:
         _add_finished_column(conn)
         _add_forgotten_table(conn)
+        _rename_own_company_pages(conn)
     return conn
+
+
+def _rename_own_company_pages(conn: sqlite3.Connection) -> None:
+    """A person's own page called "Our company", from before the company had
+    its own page, takes the name their notes on the company go under now, so
+    only the shared page is called that."""
+    where = (COMPANY, title_key(COMPANY_TITLE))
+    # Looked for first: an UPDATE takes the write lock even when it changes
+    # nothing, and this runs on every read.
+    if conn.execute(f"SELECT 1 FROM {PAGES} WHERE person_id != ? AND title_key = ? LIMIT 1",  # noqa: S608
+                    where).fetchone() is None:
+        return
+    # Where they already have a page by the new name, the old one takes a
+    # numbered name, so none is left called "Our company".
+    for n in range(1, 100):
+        name = OWN_COMPANY_TITLE if n == 1 else f"{OWN_COMPANY_TITLE} ({n})"
+        conn.execute(
+            f"UPDATE OR IGNORE {PAGES} SET title = ?, title_key = ? "  # noqa: S608
+            "WHERE person_id != ? AND title_key = ?",
+            (name, title_key(name), *where),
+        )
+        if conn.execute(f"SELECT 1 FROM {PAGES} WHERE person_id != ? AND title_key = ? LIMIT 1",  # noqa: S608
+                        where).fetchone() is None:
+            break
+    conn.commit()
 
 
 def _add_finished_column(conn: sqlite3.Connection) -> None:
@@ -209,6 +254,29 @@ def _add_forgotten_table(conn: sqlite3.Connection) -> None:
 
 def title_key(title: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", " ", (title or "").casefold()).split())
+
+
+def administers(person: Any) -> bool:
+    """Whether ``person`` (a People row) does administration, which covers
+    company-wide memory and so the company's own page: the owner (the
+    principal) here. An install with more administration roles (Admin)
+    widens this one function, so every reader of it follows."""
+    return person is not None and getattr(person, "is_principal", False) is True
+
+
+# Where what someone said about the company that isn't for everyone goes:
+# their own page, never one named like the company's.
+OWN_COMPANY_TITLE = "My notes on the company"
+
+
+def is_company_title(title: str) -> bool:
+    return title_key(title) == title_key(COMPANY_TITLE)
+
+
+def label_of(text: str) -> str:
+    """The label a line starts with, folded ("team lunch budget"), or ''."""
+    m = _LABEL.match(str(text or ""))
+    return title_key(m.group(1)) if m else ""
 
 
 def _clean(value: Any, limit: int) -> str:
@@ -338,62 +406,84 @@ def _holds_hashed(text: str, kept: list[str]) -> bool:
 
 
 def forget_words(person_id: int, words: list[str], *, turn_id: str = "", others: int = 0, now: datetime | None = None,
-                 found_elsewhere: bool = False, written: str = "", db_path: Path | None = None) -> list[str] | None:
-    """Take off ``person_id``'s pages every line holding all of ``words``,
-    and where a page stands when that does, and keep the words so a
-    look-back over an earlier chat doesn't write them back. Returns what
-    went, or None when more than ``FORGET_MAX`` lines match, counting
-    every line of a page named for them and ``others`` (the caller's own
-    matches) (too broad: nothing goes). The words are kept only when
-    something held them (here, or ``found_elsewhere`` by the caller) or
-    they name it alone (``names_alone``, over ``written``, the words as the
-    person wrote them): one common word matching nothing
-    would hide every earlier chat that uses it."""
+                 found_elsewhere: bool = False, written: str = "", company: bool = False,
+                 db_path: Path | None = None) -> list[str] | None:
+    """Take off ``person_id``'s pages (and the company's own page too, with
+    ``company``) every line holding all of ``words``, and where a page
+    stands when that does, and keep the words so a look-back over an
+    earlier chat doesn't write them back. Returns what went, or None when
+    more than ``FORGET_MAX`` lines match across them, counting every line of
+    a page named for them and ``others`` (the caller's own matches) (too
+    broad: nothing goes, anywhere). The words are kept only when something
+    held them (here, or ``found_elsewhere`` by the caller) or they name it
+    alone (``names_alone``, over ``written``, the words as the person wrote
+    them): one common word matching nothing would hide every earlier chat
+    that uses it."""
     words = [w for w in words if w][:8]
     if not names_enough(words):
         return []
     when = (now or _now()).isoformat()
+    whose = [person_id] + ([COMPANY] if company and person_id != COMPANY else [])
     conn = _connect(db_path)
     try:
         # Held from the first read to the write, so a look-back saving now
         # can't read the forgets before this one and write the line back.
         conn.execute("BEGIN IMMEDIATE")
-        lines = [r for r in conn.execute(f"SELECT id, page_id, text FROM {LINES} WHERE person_id = ?",  # noqa: S608
-                                         (person_id,)) if holds_words(str(r["text"]), words)]
-        # A page named for it goes whole (its name is in every turn's index).
-        named = [r for r in conn.execute(f"SELECT id, title FROM {PAGES} WHERE person_id = ? "  # noqa: S608
-                                         "AND kind != 'you'", (person_id,)) if holds_words(str(r["title"]), words)]
-        named_ids = {int(r["id"]) for r in named}
-        lines = [r for r in lines if int(r["page_id"]) not in named_ids]
-        pages = [r for r in conn.execute(f"SELECT id, title, stands FROM {PAGES} WHERE person_id = ?",  # noqa: S608
-                                         (person_id,))
-                 if int(r["id"]) not in named_ids and holds_words(str(r["stands"]), words)]
-        named_lines = [r for r in conn.execute(
-            f"SELECT text FROM {LINES} WHERE person_id = ? AND page_id IN ({','.join('?' * len(named_ids))})",  # noqa: S608
-            (person_id, *named_ids))] if named_ids else []
-        if len(lines) + len(pages) + len(named) + len(named_lines) + others > FORGET_MAX:
+        found = {pid: _forget_matches(conn, pid, words) for pid in whose}
+        if sum(len(m[0]) + len(m[1]) + len(m[2]) + len(m[3]) for m in found.values()) + others > FORGET_MAX:
             return None
-        gone: list[str] = [str(r["text"]) for r in named_lines]
-        for page in named:
-            conn.execute(f"DELETE FROM {LINES} WHERE page_id = ?", (int(page["id"]),))  # noqa: S608
-            conn.execute(f"DELETE FROM {PAGES} WHERE id = ?", (int(page["id"]),))  # noqa: S608
-            gone.append(f"page {page['title']}")
-        for line in lines:
-            _drop_mail_twins(conn, int(line["id"]), person_id)
-            conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(line["id"]),))  # noqa: S608
-            gone.append(str(line["text"]))
-        for page in pages:
-            conn.execute(f"UPDATE {PAGES} SET stands = '', stands_at = ? WHERE id = ?",  # noqa: S608
-                         (when, int(page["id"])))
-            gone.append(f"{page['title']}: {page['stands']}")
-        if gone or found_elsewhere or names_alone(words, written):
-            conn.execute(f"INSERT INTO {FORGOTTEN} (person_id, words, at, turn_id) VALUES (?, ?, ?, ?)",  # noqa: S608
-                         (person_id, json.dumps([_kept_hash(w) for w in words]), when, turn_id or ""))
-        _drop_emptied(conn, [int(p["id"]) for p in pages] + [int(r["page_id"]) for r in lines])
+        # Kept for every page owner when anything held them on any of their
+        # pages: the company's page too, even before it held them, as its
+        # lines come from a look-back that may run after the forget. A rule
+        # said for everyone after the forget still goes on (by time).
+        keep = found_elsewhere or names_alone(words, written) or any(any(m) for m in found.values())
+        gone: list[str] = []
+        for pid, (lines, pages, named, named_lines) in found.items():
+            mine: list[str] = [str(r["text"]) for r in named_lines]
+            for page in named:
+                conn.execute(f"DELETE FROM {LINES} WHERE page_id = ?", (int(page["id"]),))  # noqa: S608
+                conn.execute(f"DELETE FROM {PAGES} WHERE id = ?", (int(page["id"]),))  # noqa: S608
+                mine.append(f"page {page['title']}")
+            for line in lines:
+                _drop_mail_twins(conn, int(line["id"]), pid)
+                conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(line["id"]),))  # noqa: S608
+                mine.append(str(line["text"]))
+            for page in pages:
+                conn.execute(f"UPDATE {PAGES} SET stands = '', stands_at = ? WHERE id = ?",  # noqa: S608
+                             (when, int(page["id"])))
+                mine.append(f"{page['title']}: {page['stands']}")
+            if keep:
+                conn.execute(f"INSERT INTO {FORGOTTEN} (person_id, words, at, turn_id) VALUES (?, ?, ?, ?)",  # noqa: S608
+                             (pid, json.dumps([_kept_hash(w) for w in words]), when, turn_id or ""))
+            _drop_emptied(conn, [int(p["id"]) for p in pages] + [int(r["page_id"]) for r in lines])
+            gone += mine
         conn.commit()
         return gone
     finally:
         conn.close()
+
+
+def _forget_matches(conn: sqlite3.Connection, person_id: int, words: list[str]) -> tuple[list[Any], ...]:
+    """(lines, pages whose stand holds them, pages named for them, those
+    pages' lines) on ``person_id``'s pages holding all of ``words``."""
+    lines = [r for r in conn.execute(f"SELECT id, page_id, text FROM {LINES} WHERE person_id = ?",  # noqa: S608
+                                     (person_id,)) if holds_words(str(r["text"]), words)]
+    # A page named for it goes whole (its name is in every turn's index);
+    # never You or the company's own shared page, which only lose the lines
+    # that hold it ("forget what I said about our company" isn't every rule).
+    # A person's own page about a company they deal with still goes whole.
+    named = [] if person_id == COMPANY else [
+        r for r in conn.execute(f"SELECT id, title FROM {PAGES} WHERE person_id = ? "  # noqa: S608
+                                "AND kind != 'you'", (person_id,)) if holds_words(str(r["title"]), words)]
+    named_ids = {int(r["id"]) for r in named}
+    lines = [r for r in lines if int(r["page_id"]) not in named_ids]
+    pages = [r for r in conn.execute(f"SELECT id, title, stands FROM {PAGES} WHERE person_id = ?",  # noqa: S608
+                                     (person_id,))
+             if int(r["id"]) not in named_ids and holds_words(str(r["stands"]), words)]
+    named_lines = [r for r in conn.execute(
+        f"SELECT text FROM {LINES} WHERE person_id = ? AND page_id IN ({','.join('?' * len(named_ids))})",  # noqa: S608
+        (person_id, *named_ids))] if named_ids else []
+    return lines, pages, named, named_lines
 
 
 def _held_back_by_forget(forgotten: Forgotten, text: str, at: str, *,
@@ -552,6 +642,15 @@ def save_update(
                     # one, and gone again if this chat is forgotten).
                     if there is not None and not (there[1] and not private):
                         continue
+                    # A newer line may already say it differently: this one
+                    # is kept all the same, shown only if that one goes
+                    # (``_page_out``), whichever chat's look-back ran first.
+                    # The company page keeps every rule: one comes off only when
+                    # someone says it no longer holds, never because a newer
+                    # rule shares its label ("Expense limit: meals …" and
+                    # "Expense limit: travel …" both hold).
+                    hidden = section == "known" and person_id != COMPANY and not _replace_label(
+                        conn, page_id, text, line_at, private=private, from_outside=bool(line.get("from_outside")))
                     conn.execute(
                         f"INSERT INTO {LINES} (page_id, person_id, section, text, source, at, private, "  # noqa: S608
                         "from_outside, session_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -560,7 +659,7 @@ def save_update(
                          1 if line.get("from_outside") else 0, session_id, when),
                     )
                     have[(section, title_key(text))] = (0, bool(private))
-                    changed = True
+                    changed = changed or not hidden
             # Matched as the look-back saw them ("- Home: … (You said it in a
             # chat, 2026-12-01)"), by their words. A line the person wrote
             # themselves goes only when they remove it.
@@ -571,7 +670,12 @@ def save_update(
                     conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(line["id"]),))  # noqa: S608
                     changed = True
             for section, cap in (("known", MAX_KNOWN), ("done", MAX_DONE)):
-                _trim(conn, page_id, section, cap)
+                # The company's rules stay until someone takes one off: none
+                # goes quietly to make room for a newer one.
+                if section == "known" and person_id != COMPANY:
+                    _drop_hidden(conn, page_id)
+                if not (section == "known" and person_id == COMPANY):
+                    _trim(conn, page_id, section, cap)
             if changed:
                 conn.execute(f"UPDATE {PAGES} SET updated_at = ? WHERE id = ?", (when, page_id))  # noqa: S608
             conn.commit()
@@ -583,19 +687,131 @@ def save_update(
         return None
 
 
+def _one_value_label(text: str) -> str:
+    """``text``'s label when it names a detail with one value at a time
+    (a bookkeeper, a budget, an address), else ""."""
+    label = label_of(text)
+    words = label.split()
+    if not words:
+        return ""
+    if words[-1] in _ONE_VALUE or (words[-1] in _ONE_AMOUNT and len(words) > 1):
+        return label
+    return ""
+
+
+def _by_label(lines: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Known lines grouped by label, so only lines that share one are
+    compared (a line without a label replaces nothing)."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for line in lines:
+        if line.get("section", "known") == "known":
+            label = label_of(str(line["text"]))
+            if label:
+                groups.setdefault(label, []).append(line)
+    return groups
+
+
+def _is_replaced(line: dict[str, Any], lines: list[dict[str, Any]],
+                 groups: dict[str, list[dict[str, Any]]] | None = None) -> bool:
+    """Whether a newer known line among ``lines`` is shown in place of ``line``."""
+    label = label_of(str(line["text"]))
+    if not label:
+        return False
+    same = (groups if groups is not None else _by_label(lines)).get(label, [])
+    return any(other is not line and _replaces(other, line) for other in same)
+
+
+def _replaces(newer: dict[str, Any], older: dict[str, Any]) -> bool:
+    """Whether known line ``newer`` says what ``older`` said, changed
+    ("Team lunch budget: $30" over "Team lunch budget: $25"). A line the
+    person wrote is never replaced, a line from their mailbox doesn't replace
+    an open one (the open page would lose it), and outside text never takes
+    a line of theirs off."""
+    label = _one_value_label(str(newer["text"]))
+    return bool(label) and (
+        label_of(str(older["text"])) == label
+        and title_key(str(older["text"])) != title_key(str(newer["text"]))
+        and str(older["at"])[:26] < str(newer["at"])[:26]
+        and older["by"] != "person"
+        and not (newer["private"] and not older["private"])
+        and not (newer["from_outside"] and not older["from_outside"])
+    )
+
+
+def _replace_label(conn: sqlite3.Connection, page_id: int, text: str, at: str, *, private: bool = False,
+                   from_outside: bool = False) -> bool:
+    """False when a known line already there would show in place of
+    ``text`` (``_replaces``: newer, same label, and allowed to: outside or
+    mailbox text never stands in for their own). An older line with that
+    label stays kept, and the page shows only the newer (``_page_out``):
+    forgetting the chat that said the newer one shows the older again."""
+    if not _one_value_label(text):
+        return True
+    new = {"text": text, "at": at, "private": private, "from_outside": from_outside, "by": "executive"}
+    return not any(
+        _replaces({"text": str(r["text"]), "at": str(r["at"]), "private": bool(r["private"]),
+                   "from_outside": bool(r["from_outside"]), "by": str(r["by"])}, new)
+        for r in conn.execute(f"SELECT text, at, private, from_outside, by FROM {LINES} "  # noqa: S608
+                              "WHERE page_id = ? AND section = 'known'", (page_id,)).fetchall()
+    )
+
+
+HIDDEN_KEPT = 3
+
+
+def _drop_hidden(conn: sqlite3.Connection, page_id: int) -> None:
+    """Keep only the newest ``HIDDEN_KEPT`` older values of each label that
+    a newer line is shown in place of (one comes back when the chat that
+    changed it is forgotten), so a rule changed every week keeps a few
+    lines, not one a week."""
+    rows = conn.execute(f"SELECT id, text, at, private, from_outside, by FROM {LINES} "  # noqa: S608
+                        "WHERE page_id = ? AND section = 'known' ORDER BY at DESC, id DESC", (page_id,)).fetchall()
+    lines = [({"text": str(r["text"]), "at": str(r["at"]), "private": bool(r["private"]),
+               "from_outside": bool(r["from_outside"]), "by": str(r["by"])}, int(r["id"])) for r in rows]
+    groups = _by_label([x for x, _ in lines])
+    kept: dict[str, int] = {}
+    for line, line_id in lines:
+        if not _is_replaced(line, [x for x, _ in lines], groups):
+            continue
+        label = label_of(str(line["text"]))
+        kept[label] = kept.get(label, 0) + 1
+        if kept[label] > HIDDEN_KEPT:
+            conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (line_id,))  # noqa: S608
+
+
 def _trim(conn: sqlite3.Connection, page_id: int, section: str, cap: int) -> None:
     """Keep the newest ``cap`` of the Executive's lines in a section (the
     person's own are theirs to remove). A mail copy hidden behind an open
-    line doesn't take a place, and goes with its open line."""
-    rows = conn.execute(f"SELECT id, text, private, by FROM {LINES} WHERE page_id = ? AND section = ? "  # noqa: S608
-                        "ORDER BY at DESC, id DESC", (page_id, section)).fetchall()
+    line doesn't take a place, and goes with its open line; nor does an
+    older value a newer line with the same label is shown in place of, and
+    it goes with the newer."""
+    rows = conn.execute(f"SELECT id, text, at, private, from_outside, by FROM {LINES} "  # noqa: S608
+                        "WHERE page_id = ? AND section = ? ORDER BY at DESC, id DESC", (page_id, section)).fetchall()
     open_keys = {title_key(str(r["text"])) for r in rows if not r["private"]}
     # The person's own lines are never trimmed, nor taken as a hidden copy.
     twins = [r for r in rows if r["private"] and r["by"] != "person" and title_key(str(r["text"])) in open_keys]
-    counted = [r for r in rows if r not in twins and r["by"] != "person"]
+
+    def as_line(r: sqlite3.Row) -> dict[str, Any]:
+        return {"text": str(r["text"]), "at": str(r["at"]), "private": bool(r["private"]),
+                "from_outside": bool(r["from_outside"]), "by": str(r["by"])}
+
+    by_id = {int(r["id"]): as_line(r) for r in rows}
+    groups: dict[str, list[int]] = {}
+    for line_id, line in by_id.items():
+        if label_of(str(line["text"])):
+            groups.setdefault(label_of(str(line["text"])), []).append(line_id)
+    # Only lines that share a label are compared.
+    replaced = {r_id: [n_id for n_id in groups.get(label_of(str(line["text"])), [])
+                       if n_id != r_id and _replaces(by_id[n_id], line)]
+                for r_id, line in by_id.items() if section == "known"}
+    hidden = [r for r in rows if replaced.get(int(r["id"]))]
+    counted = [r for r in rows if r not in twins and r not in hidden and r["by"] != "person"]
     gone = counted[cap:]
     gone_keys = {title_key(str(r["text"])) for r in gone if not r["private"]}
     gone += [r for r in twins if title_key(str(r["text"])) in gone_keys]
+    gone_ids = {int(r["id"]) for r in gone}
+    # An older value goes once every line shown in its place has gone.
+    gone += [r for r in hidden if r not in gone and set(replaced[int(r["id"])]) <= gone_ids]
     for r in gone:
         conn.execute(f"DELETE FROM {LINES} WHERE id = ?", (int(r["id"]),))  # noqa: S608
 
@@ -651,27 +867,30 @@ def _drop_emptied(conn: sqlite3.Connection, page_ids: list[int]) -> None:
                      f"AND NOT EXISTS (SELECT 1 FROM {LINES} WHERE page_id = ?)", (page_id, page_id))
 
 
-def forget_conversation(person_id: int, channel: str, key: str, *, db_path: Path | None = None) -> None:
+def forget_conversation(person_id: int, channel: str, key: str, *, company: bool = False,
+                        db_path: Path | None = None) -> None:
     """"Don't remember this" on a note: drop what the pages kept from the
-    same conversation (``history.conversation_key(channel, chat id)``)."""
+    same conversation (``history.conversation_key(channel, chat id)``).
+    ``company``: theirs is the company's own page too (the principal's)."""
     from openexecutive.memory import history
 
+    whose = [person_id, *([COMPANY] if company else [])]
     try:
         conn = _connect(db_path)
     except sqlite3.Error:
         return
     try:
-        sessions = {str(r[0]) for r in conn.execute(
-            f"SELECT session_id FROM {LINES} WHERE person_id = ? AND session_id != '' "  # noqa: S608
-            f"UNION SELECT stands_session FROM {PAGES} WHERE person_id = ? AND stands_session != ''",
-            (person_id, person_id))}
+        sessions = {(int(r[0]), str(r[1])) for pid in whose for r in conn.execute(
+            f"SELECT person_id, session_id FROM {LINES} WHERE person_id = ? AND session_id != '' "  # noqa: S608
+            f"UNION SELECT person_id, stands_session FROM {PAGES} WHERE person_id = ? AND stands_session != ''",
+            (pid, pid))}
     except sqlite3.OperationalError:
         return
     finally:
         conn.close()
-    for sid in sessions:
+    for pid, sid in sessions:
         if history.conversation_key(channel, sid) == key:
-            forget_session(sid, person_id=person_id, db_path=db_path)
+            forget_session(sid, person_id=pid, db_path=db_path)
 
 
 def drop_older(person_id: int, *, days: int, now: datetime | None = None, db_path: Path | None = None) -> None:
@@ -717,7 +936,10 @@ def sweep_expired(*, now: datetime | None = None, db_path: Path | None = None) -
         try:
             if conn.execute(f"SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '{PAGES}'").fetchone() is None:
                 return
-            people = [int(r[0]) for r in conn.execute(f"SELECT DISTINCT person_id FROM {PAGES}")]  # noqa: S608
+            # The company's page is the company's: it doesn't expire with
+            # anyone's notes, as a team fact doesn't.
+            people = [int(r[0]) for r in conn.execute(f"SELECT DISTINCT person_id FROM {PAGES} "  # noqa: S608
+                                                      "WHERE person_id != ?", (COMPANY,))]
         finally:
             conn.close()
         for person_id in people:
@@ -823,16 +1045,40 @@ def edit_page(page_id: int, *, person_id: int, title: str | None = None, stands:
 
 def remove_line(line_id: int, *, person_id: int, db_path: Path | None = None) -> bool:
     """Take one line off, and any copy of it from their mailbox that the
-    open one was shown in place of."""
+    open one was shown in place of, and any older value of it that it was
+    shown in place of ("Bookkeeper: Dana Lee" under "Bookkeeper: Dana
+    Leigh"): taking it off by hand says the detail no longer holds, so an
+    older value must not come back."""
     conn = _connect(db_path)
     try:
         _drop_mail_twins(conn, line_id, person_id)
+        _drop_replaced(conn, line_id, person_id)
         cur = conn.execute(f"DELETE FROM {LINES} WHERE id = ? AND person_id = ?",  # noqa: S608
                            (line_id, person_id))
         conn.commit()
         return bool(cur.rowcount)
     finally:
         conn.close()
+
+
+def _drop_replaced(conn: sqlite3.Connection, line_id: int, person_id: int) -> None:
+    def as_line(r: sqlite3.Row) -> dict[str, Any]:
+        return {"text": str(r["text"]), "at": str(r["at"]), "private": bool(r["private"]),
+                "from_outside": bool(r["from_outside"]), "by": str(r["by"])}
+
+    row = conn.execute(f"SELECT page_id, section, text, at, private, from_outside, by FROM {LINES} "  # noqa: S608
+                       "WHERE id = ? AND person_id = ?", (line_id, person_id)).fetchone()
+    if (person_id == COMPANY or row is None or str(row["section"]) != "known"
+            or not _one_value_label(str(row["text"]))):
+        return
+    removed = as_line(row)
+    older = [int(r["id"]) for r in conn.execute(
+        f"SELECT id, text, at, private, from_outside, by FROM {LINES} "  # noqa: S608
+        "WHERE page_id = ? AND person_id = ? AND section = 'known' AND id != ?",
+        (int(row["page_id"]), person_id, line_id)) if _replaces(removed, as_line(r))]
+    if older:
+        conn.execute(f"DELETE FROM {LINES} WHERE id IN ({','.join('?' * len(older))})",  # noqa: S608
+                     older)
 
 
 def forget_page(page_id: int, *, person_id: int, db_path: Path | None = None) -> bool:
@@ -853,6 +1099,37 @@ def forget_page(page_id: int, *, person_id: int, db_path: Path | None = None) ->
 # --------------------------------------------------------------------------- #
 
 
+# How many of the company page's rules a reader sees in full, newest
+# first, and at most how many older ones that share words with what is asked.
+COMPANY_SHOWN = 60
+COMPANY_MATCHED = 20
+# Words that say nothing of which rule is meant: nearly every rule has one.
+_RULE_WORDS = frozenset({
+    "about", "after", "also", "been", "before", "from", "have", "into", "just", "like", "more", "most",
+    "much", "only", "over", "some", "than", "that", "their", "them", "then", "there", "they", "this",
+    "what", "when", "where", "which", "while", "will", "with", "would", "your", "ours", "team", "teams",
+    "company", "everyone", "everybody", "staff", "office", "policy", "policies", "rule", "rules", "need",
+    "needs", "must", "should", "always", "never", "please",
+})
+
+
+def _rule_words(text: str) -> set[str]:
+    return {w for w in title_key(text).split() if len(w) > 3 and w not in _RULE_WORDS}
+
+
+def company_cut(page: dict[str, Any], words: str) -> dict[str, Any]:
+    """A long company page as one reader sees it: its newest rules, and the
+    older ones sharing the most words with ``words`` (at most
+    ``COMPANY_MATCHED``; every rule stays kept)."""
+    if not page.get("company") or len(page["known"]) <= COMPANY_SHOWN:
+        return page
+    said = _rule_words(words)
+    older = [(len(said & _rule_words(str(x["text"]))), i) for i, x in enumerate(page["known"][COMPANY_SHOWN:],
+                                                                             start=COMPANY_SHOWN)]
+    best = {i for n, i in sorted((t for t in older if t[0]), key=lambda t: (-t[0], t[1]))[:COMPANY_MATCHED]}
+    return {**page, "known": [x for i, x in enumerate(page["known"]) if i < COMPANY_SHOWN or i in best]}
+
+
 def _page_out(row: sqlite3.Row, lines: list[sqlite3.Row], now: datetime) -> dict[str, Any]:
     def line(r: sqlite3.Row) -> dict[str, Any]:
         return {
@@ -869,8 +1146,15 @@ def _page_out(row: sqlite3.Row, lines: list[sqlite3.Row], now: datetime) -> dict
     # (One the person wrote is never hidden that way: no copy stands in for it.)
     out = [x for x in out if not (x["private"] and x["by"] != "person"
                                   and (x["section"], title_key(x["text"])) in said_openly)]
+    # A detail said again changed shows once, as last said.
+    # (Not on the company page: every rule there holds until taken off.)
+    if int(row["person_id"]) != COMPANY:
+        groups = _by_label(out)
+        out = [x for x in out if x["section"] != "known" or not _is_replaced(x, out, groups)]
     return {
         "id": int(row["id"]), "title": str(row["title"]), "kind": str(row["kind"]),
+        # The company's own page, read by everyone on the team.
+        "company": int(row["person_id"]) == COMPANY,
         "stands": str(row["stands"]), "stands_private": bool(row["stands_private"]),
         "stands_at": str(row["stands_at"] or ""),
         "stands_outside": bool(row["stands_outside"]),
@@ -915,8 +1199,34 @@ def list_pages(person_id: int, *, db_path: Path | None = None, now: datetime | N
     return [_page_out(r, by_page.get(int(r["id"]), []), current) for r in rows]
 
 
-def get_page(page_id: int, *, person_id: int, db_path: Path | None = None) -> dict[str, Any] | None:
-    return next((p for p in list_pages(person_id, db_path=db_path) if p["id"] == page_id), None)
+def with_company(person_id: int, *, db_path: Path | None = None, now: datetime | None = None) -> list[dict[str, Any]]:
+    """The person's pages and the company's own page after their You page:
+    everything their turns read."""
+    own = list_pages(person_id, db_path=db_path, now=now)
+    if person_id == COMPANY or not _on_the_team(person_id):
+        return own
+    company = list_pages(COMPANY, db_path=db_path, now=now)
+    you = [p for p in own if p["kind"] == "you"]
+    return you + company + [p for p in own if p["kind"] != "you"]
+
+
+def _on_the_team(person_id: int) -> bool:
+    """Whether the person works here (a team member, not archived): a
+    contact never reads the company's own page."""
+    try:
+        from openexecutive.memory.history import can_keep_notes
+        from openexecutive.people.store import get_person
+
+        return can_keep_notes(get_person(person_id))
+    except Exception:
+        return False
+
+
+def get_page(page_id: int, *, person_id: int, company: bool = False,
+             db_path: Path | None = None) -> dict[str, Any] | None:
+    """One of the person's pages; with ``company``, the company's own page too."""
+    pages = with_company(person_id, db_path=db_path) if company else list_pages(person_id, db_path=db_path)
+    return next((p for p in pages if p["id"] == page_id), None)
 
 
 def _page_text(page: dict[str, Any]) -> str:
@@ -933,7 +1243,7 @@ def pages_for(person_id: int, query: str, *, limit: int = MAX_FOUND, shared: boo
     from openexecutive.memory import meaning
     from openexecutive.memory.lessons import _stems
 
-    pages = list_pages(person_id, db_path=db_path)
+    pages = with_company(person_id, db_path=db_path)
     if shared:
         pages = shared_pages(pages)
     want = _stems(query)
@@ -1057,6 +1367,17 @@ def render_page(page: dict[str, Any], *, outside_ok: bool = True) -> tuple[str, 
     return no_tags("\n".join(own)), no_tags("\n".join(outside))
 
 
+ANSWERED_PREFIX = "Answered \u201c"
+
+
+def answers_only(page: dict[str, Any]) -> bool:
+    """Whether a page holds nothing but answers to quick questions (the lines
+    the look-back keeps for a question it otherwise left alone)."""
+    lines = [*page.get("known", []), *page.get("done", [])]
+    return (page.get("kind") == "errand" and not str(page.get("stands") or "") and bool(lines)
+            and all(str(x["text"]).startswith(ANSWERED_PREFIX) for x in lines))
+
+
 def index_block(person_id: int | None, session: Any, *, db_path: Path | None = None) -> str:
     """The body of the turn's ``<topics>`` block: the titles of the
     speaker's own pages, newest first, so the Executive knows what memory
@@ -1077,8 +1398,12 @@ def index_block(person_id: int | None, session: Any, *, db_path: Path | None = N
         # Left out: a page named from their mailbox (recall reads it, and
         # keeps the turn theirs) and one named from outside text. A page with
         # only some lines from mail is listed: its title isn't from mail.
-        pages = [p for p in list_pages(person_id, db_path=db_path)
-                 if not p["name_private"] and not p["title_outside"]][:INDEX_SHOWN]
+        pages = [p for p in with_company(person_id, db_path=db_path)
+                 if not p["name_private"] and not p["title_outside"]]
+        # A page that only holds answers to quick questions comes after the
+        # rest, so a week of one-off questions never pushes a real topic out
+        # of the list (recall still reads every page).
+        pages = sorted(pages, key=answers_only)[:INDEX_SHOWN]
         if not pages:
             return ""
         from openexecutive.utils.prompt_blocks import no_tags

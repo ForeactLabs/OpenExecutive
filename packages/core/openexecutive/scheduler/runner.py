@@ -330,6 +330,14 @@ def _maybe_sweep_alerts(now: datetime) -> int:
         topics.sweep_expired(now=now)
     except Exception:
         logger.exception("scheduler: note expiry sweep failed")
+    # A message whose look-back never ran isn't kept past a day, whatever the
+    # sweeps above did.
+    try:
+        from openexecutive.memory import history_chat
+
+        history_chat.sweep_waiting(now=now)
+    except Exception:
+        logger.exception("scheduler: waiting-message sweep failed")
     return expired
 
 

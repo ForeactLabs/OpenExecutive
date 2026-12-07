@@ -8579,6 +8579,10 @@ export interface TopicPage {
   title_outside: boolean;
   /** A project page marked finished, dropped or shelved: left out of the brief. */
   finished: boolean;
+  /** The company's own page ("Our company"), read by everyone on the team. */
+  company: boolean;
+  /** Whether the person can change it: their own page, or the company's for whoever runs the company's memory. */
+  can_edit: boolean;
   created_at: string;
   updated_at: string;
   known: TopicLine[];
