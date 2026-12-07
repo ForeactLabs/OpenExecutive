@@ -65,6 +65,8 @@ _PIECE_AFTER = re.compile(rf"^\s*(?:,|and|plus|&)\s*(?:{_COUNT}\s+{_UNIT}|(?:a\s
 # A day something else is counted from ("... from today", "... after
 # tomorrow"), not the day it names.
 _COUNTED_FROM = re.compile(r"\b(?:from|after|since|before)\s+$")
+# "in two weeks" followed by "from Friday": counted from which day.
+_THEN_FROM_DAY = re.compile(rf"^\s+(?:from|after)\s+(?:(?:next|this|coming)\s+)?(?:{_DAYS_RE})\b")
 # "... from Friday or Saturday": counted from one of two days.
 _OR_WEEKDAY = re.compile(rf"^\s*(?:or|to|-|\u2013)\s*(?:{_DAYS_RE})\b")
 _NEXT_DAY = re.compile(r"\b(next|this|coming)\s+(" + "|".join(_WEEKDAYS) + r")\b")
@@ -227,6 +229,9 @@ def _resolve(text: str, today: date, *, wording: bool = False) -> tuple[list[tup
         if (not m.group(1) and _RANGE_BEFORE.search(text[: m.start()])) or _RANGE_AFTER.search(text[m.end():]):
             skipped = True  # "two to three weeks from now", "in a week or two": no one day
             continue
+        if m.group(1) and _THEN_FROM_DAY.search(text[m.end():]):
+            skipped = True  # "in two weeks from Friday": from today or from Friday
+            continue
         if (not m.group(1) and _PIECE_BEFORE.search(text[: m.start()])) or _PIECE_AFTER.search(text[m.end():]):
             skipped = True  # "three weeks and two days from today": a length this can't add up
             continue
@@ -245,14 +250,19 @@ def _resolve(text: str, today: date, *, wording: bool = False) -> tuple[list[tup
     from_day: list[tuple[int, int]] = []
     for m in _FROM_DAY.finditer(text):
         from_day.append((m.start(), m.end()))
+        if any(a < m.end() and m.start() < b for a, b in taken):
+            skipped = True  # "in two weeks from Friday": two readings, no one day
+            continue
         before, after = text[: m.start()], text[m.end():]
         if (_NUMBERISH.search(before) or _RANGE_BEFORE.search(before) or _PIECE_BEFORE.search(before)
                 or _RANGE_AFTER.search(after) or _PIECE_AFTER.search(after) or _OR_WEEKDAY.search(after)):
             skipped = True  # "two to three weeks from Friday", "... from Friday or so": no one day
             continue
         ahead = _ahead(m.group(3) or "this", m.group(4), today, wording)
-        if ahead is None:
-            skipped = True  # "two weeks from next Friday" said on a Thursday: which Friday
+        if ahead is None or (not wording and m.group(3) is None and ahead == 0):
+            # "two weeks from next Friday" said on a Thursday, or "two weeks
+            # from Friday" said on a Friday: which Friday
+            skipped = True
             continue
         day = _shift(today + timedelta(days=ahead), _count(m.group(1)), m.group(2))
         beside = None if wording else _day_beside(text, m.start(), m.end())
