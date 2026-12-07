@@ -126,17 +126,17 @@ def test_a_length_counted_from_a_weekday_is_counted_from_that_day() -> None:
     wednesday = datetime(2026, 12, 9, 12, tzinfo=UTC)
     for said in ("two weeks from this Monday", "two weeks from Monday"):
         assert reckon.resolve_when(said, wednesday) is None, said
-    for said in ("two to three weeks from Friday", "a week and two days from Friday",
-                 "a hundred and one days from Friday", "two weeks from this Friday or so",
-                 "a week from friday or two", "two weeks from friday and two days",
-                 "two weeks from Friday or Saturday", "two weeks from Friday the 18th",
-                 "two weeks from Friday, December 18", "two weeks from friday week",
-                 "two weeks from this Friday or next", "two weeks from friday, or saturday",
-                 "two weeks from friday next week", "two weeks from friday after next",
-                 "two weeks from friday of next week", "two weeks from friday of the following week",
-                 "two weeks from friday/saturday", "two weeks from friday & saturday",
-                 "two weeks from friday and saturday", "two weeks from friday through monday",
-                 "two weeks from friday thru monday", "two weeks from friday until monday"):
+    for said in ("two to three weeks from this Friday", "a week and two days from this Friday",
+                 "a hundred and one days from this Friday", "two weeks from this Friday or so",
+                 "a week from this friday or two", "two weeks from this friday and two days",
+                 "two weeks from this Friday or Saturday", "two weeks from this Friday the 18th",
+                 "two weeks from this Friday, December 18", "two weeks from this friday week",
+                 "two weeks from this Friday or next", "two weeks from this friday, or saturday",
+                 "two weeks from this friday next week", "two weeks from this friday after next",
+                 "two weeks from this friday of next week", "two weeks from this friday of the following week",
+                 "two weeks from this friday/saturday", "two weeks from this friday & saturday",
+                 "two weeks from this friday and saturday", "two weeks from this friday through monday",
+                 "two weeks from this friday thru monday", "two weeks from this friday until monday"):
         assert reckon.resolve_when(said, SUNDAY) is None, said
 
 
