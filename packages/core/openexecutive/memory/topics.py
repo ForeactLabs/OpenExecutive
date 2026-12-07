@@ -469,11 +469,12 @@ def _forget_matches(conn: sqlite3.Connection, person_id: int, words: list[str]) 
     lines = [r for r in conn.execute(f"SELECT id, page_id, text FROM {LINES} WHERE person_id = ?",  # noqa: S608
                                      (person_id,)) if holds_words(str(r["text"]), words)]
     # A page named for it goes whole (its name is in every turn's index);
-    # never You or the company's own page, which only lose the lines that
-    # hold it ("forget what I said about our company" isn't every rule).
-    named = [r for r in conn.execute(f"SELECT id, title FROM {PAGES} WHERE person_id = ? "  # noqa: S608
-                                     "AND kind NOT IN ('you', 'company')", (person_id,))
-             if holds_words(str(r["title"]), words)]
+    # never You or the company's own shared page, which only lose the lines
+    # that hold it ("forget what I said about our company" isn't every rule).
+    # A person's own page about a company they deal with still goes whole.
+    named = [] if person_id == COMPANY else [
+        r for r in conn.execute(f"SELECT id, title FROM {PAGES} WHERE person_id = ? "  # noqa: S608
+                                "AND kind != 'you'", (person_id,)) if holds_words(str(r["title"]), words)]
     named_ids = {int(r["id"]) for r in named}
     lines = [r for r in lines if int(r["page_id"]) not in named_ids]
     pages = [r for r in conn.execute(f"SELECT id, title, stands FROM {PAGES} WHERE person_id = ?",  # noqa: S608

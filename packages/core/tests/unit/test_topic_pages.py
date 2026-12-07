@@ -1602,6 +1602,10 @@ def test_a_forget_never_takes_the_company_page_whole_for_its_name(db: Any) -> No
     topics.forget_words(1, ["company"], company=True)
     [page] = topics.list_pages(topics.COMPANY)
     assert [x["text"] for x in page["known"]] == ["Expenses over $500 need a receipt"]
+    # A person's own page about a company they deal with still goes whole.
+    topics.save_update(1, title="Acme Corp", kind="company", known=[{"text": "Contract renews in March", "at": AT}])
+    topics.forget_words(1, ["acme"])
+    assert "Acme Corp" not in [p["title"] for p in topics.list_pages(1)]
 
 
 def test_a_forget_holds_back_the_company_line_its_look_back_writes_later(db: Any) -> None:
