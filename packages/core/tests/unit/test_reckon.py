@@ -98,12 +98,17 @@ def test_a_length_counted_from_a_weekday_is_counted_from_that_day() -> None:
     saturday = datetime(2026, 12, 5, 12, tzinfo=UTC)
     assert reckon.resolve_when("a week from next Friday", saturday) == date(2026, 12, 18)
     assert reckon.resolve_when("two weeks from next Friday", SUNDAY) is None
+    # A weekday said beside it that the date doesn't fall on.
+    for said in ("the monday two weeks from this friday", "two weeks from friday, a monday"):
+        assert reckon.dates_in(said, SUNDAY) == [], said
     # A Monday already gone, a length that isn't one, or a range: no one day.
     wednesday = datetime(2026, 12, 9, 12, tzinfo=UTC)
     for said in ("two weeks from this Monday", "two weeks from Monday"):
         assert reckon.resolve_when(said, wednesday) is None, said
     for said in ("two to three weeks from Friday", "a week and two days from Friday",
-                 "a hundred and one days from Friday"):
+                 "a hundred and one days from Friday", "two weeks from this Friday or so",
+                 "a week from friday or two", "two weeks from friday and two days",
+                 "two weeks from Friday or Saturday"):
         assert reckon.resolve_when(said, SUNDAY) is None, said
 
 

@@ -65,6 +65,8 @@ _PIECE_AFTER = re.compile(rf"^\s*(?:,|and|plus|&)\s*(?:{_COUNT}\s+{_UNIT}|(?:a\s
 # A day something else is counted from ("... from today", "... after
 # tomorrow"), not the day it names.
 _COUNTED_FROM = re.compile(r"\b(?:from|after|since|before)\s+$")
+# "... from Friday or Saturday": counted from one of two days.
+_OR_WEEKDAY = re.compile(rf"^\s*(?:or|to|-|\u2013)\s*(?:{_DAYS_RE})\b")
 _NEXT_DAY = re.compile(r"\b(next|this|coming)\s+(" + "|".join(_WEEKDAYS) + r")\b")
 # "two weeks from this Friday", "10 days after Friday": a length counted
 # from a weekday, which is worked out as that weekday is, then counted on.
@@ -243,15 +245,21 @@ def _resolve(text: str, today: date, *, wording: bool = False) -> tuple[list[tup
     from_day: list[tuple[int, int]] = []
     for m in _FROM_DAY.finditer(text):
         from_day.append((m.start(), m.end()))
-        if (_NUMBERISH.search(text[: m.start()]) or _RANGE_BEFORE.search(text[: m.start()])
-                or _PIECE_BEFORE.search(text[: m.start()])):
-            skipped = True  # "two to three weeks from Friday": no one day
+        before, after = text[: m.start()], text[m.end():]
+        if (_NUMBERISH.search(before) or _RANGE_BEFORE.search(before) or _PIECE_BEFORE.search(before)
+                or _RANGE_AFTER.search(after) or _PIECE_AFTER.search(after) or _OR_WEEKDAY.search(after)):
+            skipped = True  # "two to three weeks from Friday", "... from Friday or so": no one day
             continue
         ahead = _ahead(m.group(3) or "this", m.group(4), today, wording)
         if ahead is None:
             skipped = True  # "two weeks from next Friday" said on a Thursday: which Friday
             continue
-        found.append((m.group(0), _shift(today + timedelta(days=ahead), _count(m.group(1)), m.group(2))))
+        day = _shift(today + timedelta(days=ahead), _count(m.group(1)), m.group(2))
+        beside = None if wording else _day_beside(text, m.start(), m.end())
+        if beside is not None and beside != day.weekday():
+            skipped = True  # "the Monday two weeks from this Friday": one of the two is wrong
+            continue
+        found.append((m.group(0), day))
     for m in _NEXT_DAY.finditer(text):
         if any(a <= m.start() < b for a, b in from_day):
             continue  # the "this Friday" of "two weeks from this Friday"
