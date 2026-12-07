@@ -398,18 +398,38 @@ def _waiting_count() -> int:
         conn.close()
 
 
+def _cancel_look_backs(*session_ids: str) -> None:
+    from openexecutive.memory.episodic import mark_action_done
+
+    for session_id in session_ids:
+        for action_id, _ in _look_backs(session_id):
+            mark_action_done(action_id)
+
+
 def test_a_message_whose_look_back_never_ran_is_dropped_after_a_day(roster: SimpleNamespace) -> None:
     h.set_person_settings(roster.teammate, by="test", reply_notes=True)
     hc._queue(roster.teammate, text=MESSAGE, channel="web", conversation_ref="s-1", context="", said_at=WHEN,
               turn_id="")
     hc._queue(roster.teammate, text=MESSAGE, channel="web", conversation_ref="s-2", context="",
               said_at=WHEN + timedelta(hours=6), turn_id="")
+    # Their look-backs are gone (cancelled or failed).
+    _cancel_look_backs("s-1", "s-2")
     assert hc.sweep_waiting(now=WHEN + timedelta(hours=12)) == 0
     # Only the one said more than a day ago goes; the later one still waits.
     assert hc.sweep_waiting(now=WHEN + timedelta(days=1, minutes=1)) == 1
     assert _waiting_count() == 1
     assert hc.sweep_waiting(now=WHEN + timedelta(days=1, hours=6, minutes=1)) == 1
     assert _waiting_count() == 0
+
+
+def test_a_message_whose_look_back_still_waits_is_kept_for_it(roster: SimpleNamespace) -> None:
+    """Paused or down past a day: the look-back still pending reads them on
+    the first tick after, so the sweep keeps them (a week at most)."""
+    hc._queue(roster.teammate, text=MESSAGE, channel="web", conversation_ref="s-1", context="", said_at=WHEN,
+              turn_id="")
+    assert _look_backs("s-1")
+    assert hc.sweep_waiting(now=WHEN + timedelta(days=3)) == 0 and _waiting_count() == 1
+    assert hc.sweep_waiting(now=WHEN + hc.WAITING_KEPT_AT_MOST + timedelta(minutes=1)) == 1
 
 
 def _look_backs(session_id: str) -> list[tuple[int, str]]:
@@ -462,6 +482,7 @@ def test_a_long_quiet_wait_keeps_messages_until_the_look_back_can_read_them(
     monkeypatch.setattr(chat_review, "_quiet", lambda: timedelta(days=2))
     hc._queue(roster.teammate, text=MESSAGE, channel="web", conversation_ref="s-1", context="", said_at=WHEN,
               turn_id="")
+    _cancel_look_backs("s-1")
     assert hc.sweep_waiting(now=WHEN + timedelta(days=3)) == 0
     assert hc.sweep_waiting(now=WHEN + timedelta(days=4, minutes=1)) == 1
 

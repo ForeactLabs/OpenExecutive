@@ -66,6 +66,9 @@ WAITING_KEPT_FOR = timedelta(days=1)
 # A chat still going this long after a waiting message was said has it read
 # anyway (half the time it is kept for, so the sweep never drops it unread).
 TAKE_BUSY_AFTER = WAITING_KEPT_FOR / 2
+# A message whose look-back still waits to run (the Executive paused or down
+# for a while) is kept for it this long at most.
+WAITING_KEPT_AT_MOST = timedelta(days=7)
 _TASKS: set[asyncio.Task[Any]] = set()
 # How a short reply that holds nothing to keep starts: thanks, a yes or no,
 # a go-ahead. Without a figure in it, it takes no pass.
@@ -670,7 +673,10 @@ def _drop_rows(ids: list[int], *, db_path: Any = None) -> None:
 
 def sweep_waiting(*, now: datetime, db_path: Any = None) -> int:
     """Drop messages still waiting ``WAITING_KEPT_FOR`` (or twice the quiet
-    wait, when longer) after they were said (their look-back never ran). Returns how many. Never raises."""
+    wait, when longer) after they were said whose look-back is gone (it was
+    cancelled or failed). One whose look-back still waits to run (the
+    Executive was paused, or down) is kept for it, up to
+    ``WAITING_KEPT_AT_MOST``. Returns how many. Never raises."""
     from openexecutive.memory.history import _connect
     from openexecutive.memory.history_schema import WAITING_TABLE
 
@@ -682,10 +688,17 @@ def sweep_waiting(*, now: datetime, db_path: Any = None) -> int:
         kept_for = max(WAITING_KEPT_FOR, 2 * chat_review._quiet())
         conn = _connect(db_path)
         try:
-            gone = conn.execute(
-                f"DELETE FROM {WAITING_TABLE} WHERE said_at <= ?",  # noqa: S608
-                ((now - kept_for).isoformat(),),
-            ).rowcount
+            refs = [str(r[0]) for r in conn.execute(
+                f"SELECT DISTINCT conversation_ref FROM {WAITING_TABLE} WHERE said_at <= ?",  # noqa: S608
+                ((now - kept_for).isoformat(),))]
+            gone = 0
+            for ref in refs:
+                waits = chat_review._pending_review(ref, db_path=db_path)
+                cutoff = now - (max(WAITING_KEPT_AT_MOST, kept_for) if waits else kept_for)
+                gone += conn.execute(
+                    f"DELETE FROM {WAITING_TABLE} WHERE conversation_ref = ? AND said_at <= ?",  # noqa: S608
+                    (ref, cutoff.isoformat()),
+                ).rowcount
             conn.commit()
         finally:
             conn.close()
