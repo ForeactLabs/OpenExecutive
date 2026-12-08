@@ -222,7 +222,7 @@ def _load(fingerprint: str) -> set[str] | None:
             # attack, or is too short to be a sentence, stays checked.
             return {
                 p for p in pieces
-                if isinstance(p, str) and len(p) >= _KEY and not _kept_in(p) and len(_WORD.findall(p)) >= MIN_WORDS
+                if isinstance(p, str) and len(p) >= MIN_CHARS and not _kept_in(p) and len(_WORD.findall(p)) >= MIN_WORDS
             }
     return None
 
