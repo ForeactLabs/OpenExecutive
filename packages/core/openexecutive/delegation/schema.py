@@ -230,6 +230,8 @@ _DDL: tuple[str, ...] = (
     # watch_since resets on every off → on, so it never drafts for old mail.
     # mailbox_drafts: also save each reply in their mailbox's Drafts (off: the
     # reply lives on its card alone until they send it).
+    # follow_ups: also chase their own unanswered email (delegation.follow_ups).
+    # Off unless they turn it on: it writes to people they wrote to first.
     f"CREATE TABLE IF NOT EXISTS {INBOX_WATCH_TABLE} ("
     "  person_id INTEGER PRIMARY KEY,"
     "  enabled INTEGER NOT NULL DEFAULT 0,"
@@ -239,6 +241,7 @@ _DDL: tuple[str, ...] = (
     "  backoff_until TEXT,"
     "  failures INTEGER NOT NULL DEFAULT 0,"
     "  mailbox_drafts INTEGER NOT NULL DEFAULT 0,"
+    "  follow_ups INTEGER NOT NULL DEFAULT 0,"
     "  updated_at TEXT,"
     "  updated_by TEXT"
     ")",
@@ -430,6 +433,16 @@ def _add_mailbox_drafts(conn: sqlite3.Connection) -> None:
         conn.commit()
 
 
+def _add_follow_ups(conn: sqlite3.Connection) -> None:
+    """Give a watch table made before ``follow_ups`` existed the column, off
+    for everyone: follow-ups used to come on with replies to the inbox, and
+    now only the person turns them on."""
+    columns = {row[1] for row in conn.execute(f"PRAGMA table_info({INBOX_WATCH_TABLE})")}
+    if "follow_ups" not in columns:
+        conn.execute(f"ALTER TABLE {INBOX_WATCH_TABLE} ADD COLUMN follow_ups INTEGER NOT NULL DEFAULT 0")
+        conn.commit()
+
+
 def _add_draft_gone_at(conn: sqlite3.Connection) -> None:
     """Give a drafts table made before ``gone_at`` existed the column."""
     columns = {row[1] for row in conn.execute(f"PRAGMA table_info({DRAFTS_TABLE})")}
@@ -520,6 +533,7 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
     _add_handle_it_mode(conn)
     _add_mailbox_drafts(conn)
+    _add_follow_ups(conn)
     _add_draft_gone_at(conn)
     _add_draft_session_id(conn)
     _add_draft_replaced_by(conn)

@@ -35,12 +35,14 @@ Routes:
                                     through its own route and its checks.
                                     Whether the inbox replies then go on
                                     their own is Approvals' (delegation.handle_it)
-  PUT    /delegation/inbox        — {enabled?, mailbox_drafts?}: "Draft
-                                    replies to my inbox"; turning it on needs
+  PUT    /delegation/inbox        — {enabled?, mailbox_drafts?, follow_ups?}:
+                                    "Draft replies to my inbox"; turning it on needs
                                     Act as me on and Gmail connected (409),
                                     and starts from now. mailbox_drafts: also
                                     save each reply in their Drafts (off by
-                                    default: on its card alone)
+                                    default: on its card alone). follow_ups:
+                                    also follow up on their own email nobody
+                                    answered (off by default)
   POST   /delegation/inbox/check  — check the inbox now (202; 409 when the
                                     switch is off or a check is running)
   GET    /delegation/replies      — the reply cards waiting for the caller
@@ -203,6 +205,8 @@ class InboxOut(BaseModel):
     checking: bool = False
     # Also save each reply in their mailbox's Drafts (off: on its card alone).
     mailbox_drafts: bool = False
+    # Also follow up on their own email nobody answered. Off until they turn it on.
+    follow_ups: bool = False
 
 
 class TeamMemberUse(BaseModel):
@@ -346,6 +350,8 @@ class InboxUpdate(BaseModel):
     enabled: bool | None = None
     # Also save each reply in the caller's mailbox's Drafts.
     mailbox_drafts: bool | None = None
+    # Also follow up on the caller's own email nobody answered.
+    follow_ups: bool | None = None
 
 
 class ReplyQuestionOut(BaseModel):
@@ -725,6 +731,7 @@ def _inbox_out(person_id: int) -> InboxOut:
         last_poll_at=watch.last_poll_at,
         checking=checking,
         mailbox_drafts=watch.mailbox_drafts,
+        follow_ups=watch.follow_ups,
     )
 
 
@@ -972,7 +979,7 @@ _CHECKS: set[asyncio.Task[Any]] = set()
 async def update_delegation_inbox(request: Request, body: InboxUpdate) -> DelegationOut:
     person = _caller(request)
     person_id = _person_id(person)
-    if body.enabled is None and body.mailbox_drafts is None:
+    if body.enabled is None and body.mailbox_drafts is None and body.follow_ups is None:
         raise _refuse(422, "nothing_to_change", "Say what to change.")
     if body.enabled:
         from openexecutive.delegation.gmail import normalize_email
@@ -986,6 +993,8 @@ async def update_delegation_inbox(request: Request, body: InboxUpdate) -> Delega
         await _can_turn_on(person, inbox=True)
     if body.mailbox_drafts is not None:
         _set_mailbox_drafts(person_id, body.mailbox_drafts)
+    if body.follow_ups is not None:
+        _set_follow_ups(person_id, body.follow_ups)
     if body.enabled is not None:
         _set_inbox(person_id, body.enabled)
     return await _state(person)
@@ -1003,6 +1012,21 @@ def _set_mailbox_drafts(person_id: int, on: bool) -> None:
         "delegation_inbox_changed",
         f"Also save replies in my Drafts turned {'on' if on else 'off'} by person {person_id}",
         {"person_id": person_id, "mailbox_drafts": on},
+    )
+
+
+def _set_follow_ups(person_id: int, on: bool) -> None:
+    """Whether it also follows up on the caller's own email nobody answered.
+    Cards already made stay as they are."""
+    from openexecutive.delegation import inbox
+
+    if inbox.get_watch(person_id).follow_ups == on:
+        return
+    inbox.set_follow_ups(person_id, on, updated_by=f"person:{person_id}")
+    _audit(
+        "delegation_inbox_changed",
+        f"Follow up on my unanswered email turned {'on' if on else 'off'} by person {person_id}",
+        {"person_id": person_id, "follow_ups": on},
     )
 
 
