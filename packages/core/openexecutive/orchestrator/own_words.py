@@ -57,7 +57,9 @@ logger = logging.getLogger(__name__)
 _PACKAGE = Path(__file__).resolve().parent.parent
 # Below the package: everything that builds what a tool returns. Not the
 # Executive's prompts (they never reach a tool result) or the eval suite.
-_SKIP_DIRS = frozenset({"prompts", "evals", "knowledge/builtin", "architecture", "migrations"})
+# Nor other people's code: ``openexecutive ingest-oer`` clones outside
+# repositories into knowledge/external, and their literals aren't ours.
+_SKIP_DIRS = frozenset({"prompts", "evals", "knowledge/builtin", "knowledge/external", "architecture", "migrations"})
 # The checks' own modules: their literals describe attacks (a classifier's
 # examples, a guard's refusal) and never reach a tool result as our words, so
 # taking them out of what is checked would only let content that copies one
@@ -167,7 +169,14 @@ _failed_at: float | None = None
 _SAVED_NAME = "own_words.json"
 # Changes when what a build makes does: a list saved by another rule is
 # built again.
-_SAVED_FORMAT = f"2:{MIN_CHARS}:{MIN_WORDS}:{_KEY}"
+# The code that makes the list is part of it: this module as it was
+# imported, so a process that imported an older rule never saves its list
+# under the new source's fingerprint.
+try:
+    _RULE = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+except OSError:  # pragma: no cover - the module was just imported from it
+    _RULE = "unknown"
+_SAVED_FORMAT = f"3:{MIN_CHARS}:{MIN_WORDS}:{_KEY}:{_RULE}"
 
 
 def _saved_paths() -> tuple[Path, ...]:
@@ -203,13 +212,18 @@ def _load(fingerprint: str) -> set[str] | None:
     for path in _saved_paths():
         try:
             saved = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except Exception:  # noqa: BLE001 - any unreadable list is built again
             continue
         if not isinstance(saved, dict) or saved.get("fingerprint") != fingerprint:
             continue
         pieces = saved.get("pieces")
         if isinstance(pieces, list):
-            return {p for p in pieces if isinstance(p, str)}
+            # Only what the rule would keep: a saved piece that reads like an
+            # attack, or is too short to be a sentence, stays checked.
+            return {
+                p for p in pieces
+                if isinstance(p, str) and len(p) >= _KEY and not _kept_in(p) and len(_WORD.findall(p)) >= MIN_WORDS
+            }
     return None
 
 
