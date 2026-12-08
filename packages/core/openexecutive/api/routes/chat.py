@@ -1716,7 +1716,7 @@ async def _run_chat_turn(
     logger.info(
         "chat.turn_start turn_id=%s session_id=%s is_first_turn=%s msg_len=%d attachments=%d",
         turn_id, session.session_id, is_first_turn, len(message),
-        len(attachment_blocks or []),
+        sum(b.get("type") == "image" for b in attachment_blocks or []),
     )
     # A conversation that once read the caller's own mail stays theirs: so
     # does what they say in it (the turn itself is pinned the same way).
@@ -1740,7 +1740,7 @@ async def _run_chat_turn(
                 "direction": "in",
                 "msg_len": len(message),
                 "is_first_turn": is_first_turn,
-                "attachment_count": len(attachment_blocks or []),
+                "attachment_count": sum(b.get("type") == "image" for b in attachment_blocks or []),
             },
             # memory_text reaches the caller's peer AND every consulted
             # department's shared memory, but never the transcript: keep it
@@ -3340,6 +3340,12 @@ async def chat_upload(
         augmented_message = f"{message or files_note}\n\n{attachments_block}"
     else:
         augmented_message = message or files_note
+    if image_blocks and message:
+        # A picture carries no name, and the typed words stay the speaker's
+        # own (``delegation.settings.own_words``), so the note naming the
+        # files follows the pictures. Without it "attach this to my email"
+        # found no file to attach: ``file:<name>`` needs the name.
+        image_blocks.append({"type": "text", "text": files_note})
 
     return await _run_chat_turn(
         message=augmented_message,
