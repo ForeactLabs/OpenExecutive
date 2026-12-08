@@ -2144,6 +2144,15 @@ def test_nothing_it_does_on_its_own_is_offered() -> None:
     assert dropped == {"already on its own": 4}
 
 
+def test_with_follow_ups_off_a_follow_up_to_someone_unanswered_is_still_offered() -> None:
+    """Replies to the inbox alone don't chase unanswered mail any more, so
+    the list may offer it."""
+    dropped: dict[str, int] = {}
+    kept = maker.check(_OVERLAPS, _own_inputs(maker.OnItsOwn(inbox=True, follow_ups=False)), set(), dropped)
+    assert "I can check whether Tara confirmed the wiring" in [o.title for o in kept]
+    assert maker.FOLLOW_UPS not in maker.OnItsOwn(inbox=True, follow_ups=False).lines()
+
+
 def test_with_those_off_the_same_steps_are_offered() -> None:
     dropped: dict[str, int] = {}
     kept = maker.check(_OVERLAPS, _own_inputs(maker.OnItsOwn()), set(), dropped)
@@ -2166,6 +2175,7 @@ def test_the_pass_is_told_what_runs_on_its_own(monkeypatch: pytest.MonkeyPatch) 
 
 def test_what_runs_on_its_own_comes_from_as_you_and_the_watches(monkeypatch: pytest.MonkeyPatch) -> None:
     from openexecutive.delegation import handle_it
+    from openexecutive.delegation import inbox as inbox_watch
     from openexecutive.monitoring import store as watch_store
 
     seen: list[int | None] = []
@@ -2174,13 +2184,18 @@ def test_what_runs_on_its_own_comes_from_as_you_and_the_watches(monkeypatch: pyt
         seen.append(kw.get("for_person"))
         return [SimpleNamespace(target="https://stripe.com/changelog")]
 
-    monkeypatch.setattr(handle_it, "get", lambda pid, **_k: handle_it.HandleIt(person_id=pid, enabled=pid == 1))
+    monkeypatch.setattr(handle_it, "get", lambda pid, **_k: handle_it.HandleIt(person_id=pid, enabled=pid in (1, 3)))
+    # Person 1 turned follow-ups on; person 3 has replies to the inbox only.
+    monkeypatch.setattr(
+        inbox_watch, "get_watch", lambda pid, **_k: inbox_watch.InboxWatch(person_id=pid, follow_ups=pid == 1),
+    )
     monkeypatch.setattr(watch_store, "list_watchlist", watchlist)
     monkeypatch.setattr(take_on.hooks, "watching_on", lambda: True)
     assert ON_ITS_OWN(SimpleNamespace(id=1)).lines() == [maker.REPLIES, maker.FOLLOW_UPS, maker.WATCHING]
     own = ON_ITS_OWN(SimpleNamespace(id=2))
     assert own.lines() == [maker.WATCHING] and own.watches("keep an eye on stripe.com/changelog")
-    assert seen == [1, 2]
+    assert ON_ITS_OWN(SimpleNamespace(id=3)).lines() == [maker.REPLIES, maker.WATCHING]
+    assert seen == [1, 2, 3]
     # Watches don't run while the watch list isn't checked, and nothing is watched without a watch.
     monkeypatch.setattr(take_on.hooks, "watching_on", lambda: False)
     assert ON_ITS_OWN(SimpleNamespace(id=2)).lines() == []

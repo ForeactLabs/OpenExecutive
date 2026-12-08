@@ -12989,11 +12989,21 @@ delegation:
     pause gate stops it. GET /delegation/handled lists the caller's last 7
     days (theirs alone); Delegate → As you shows it as Sent as you on its
     own (sent_today and that list) while Your inbox is picked.
-    Follow-ups as you (delegation.follow_ups): while on, inbox._scan calls
+    Follow-ups as you (delegation.follow_ups): only for a person who turned
+    them on (delegation_inbox_watch.follow_ups, PUT /delegation/inbox
+    {follow_ups}, default 0). Why - they used to come on with Draft replies
+    to my inbox, so on the Balanced default a batch of someone's own emails
+    that went unanswered was chased from their mailbox without their ever
+    choosing it. Off is a feature switch (nothing is drafted),
+    not a hold: when on, whether each goes is still the one gate's. While
+    on, inbox._scan calls
     follow_ups.look at most hourly (LOOK_EVERY): own sent mail 3-10 days
     old (AFTER / WITHIN) asking something ("?" in their new words), to
     1-MAX_RECIPIENTS people besides the Executive, still last in its
-    thread, never followed up before (its delegation_inbox_messages row);
+    thread, on a thread that never had a follow-up card of any status
+    (followed_up_threads; the sent message's delegation_inbox_messages row
+    alone was not enough: the sent follow-up is new sent mail that asks
+    something, so three days later it was chased again);
     at most PER_LOOK 2 a look, within the drafts cap. Ghostwriter
     FOLLOW_UP_INTENT, draft to exactly the original To/Cc.
     handle_it.follow_up_refusal: off, level, signing_off, recipients (must

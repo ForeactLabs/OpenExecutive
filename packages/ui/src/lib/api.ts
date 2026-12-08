@@ -2468,6 +2468,8 @@ export interface InboxWatch {
   checking: boolean;
   // Also save each reply in your mailbox's Drafts (off: on its card alone).
   mailbox_drafts?: boolean;
+  // Also follow up on your own email nobody answered (off until you turn it on).
+  follow_ups?: boolean;
 }
 
 // Something Act as me learned, yours alone (DELETE /delegation/learned/{id}):
@@ -3026,7 +3028,7 @@ export async function setDelegationEnabled(enabled: boolean): Promise<Delegation
 }
 
 export async function setInboxWatch(
-  update: { enabled?: boolean; mailbox_drafts?: boolean },
+  update: { enabled?: boolean; mailbox_drafts?: boolean; follow_ups?: boolean },
 ): Promise<DelegationSettings> {
   const res = await fetch(`${API_BASE}/delegation/inbox`, {
     method: "PUT",

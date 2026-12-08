@@ -172,6 +172,9 @@ class InboxWatch:
     # Also save each reply in their mailbox's Drafts. Off (the default), a
     # reply lives on its card alone until they send it (delegation.card_drafts).
     mailbox_drafts: bool = False
+    # Also follow up on their own email nobody answered (delegation.follow_ups).
+    # Off until they turn it on.
+    follow_ups: bool = False
 
 
 @dataclass
@@ -262,6 +265,7 @@ def get_watch(person_id: int, *, db_path: Path | None = None) -> InboxWatch:
         backoff_until=row["backoff_until"],
         failures=int(row["failures"] or 0),
         mailbox_drafts=bool(row["mailbox_drafts"]),
+        follow_ups=bool(row["follow_ups"]),
     )
 
 
@@ -308,6 +312,27 @@ def set_mailbox_drafts(
         conn.execute(
             f"INSERT INTO {INBOX_WATCH_TABLE} (person_id, enabled, mailbox_drafts, updated_at, updated_by) "  # noqa: S608
             "VALUES (?, 0, ?, ?, ?) ON CONFLICT(person_id) DO UPDATE SET mailbox_drafts = excluded.mailbox_drafts, "
+            "updated_at = excluded.updated_at, updated_by = excluded.updated_by",
+            (person_id, int(on), moment, updated_by),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return get_watch(person_id, db_path=db_path)
+
+
+def set_follow_ups(
+    person_id: int, on: bool, *, updated_by: str, now: datetime | None = None, db_path: Path | None = None
+) -> InboxWatch:
+    """Whether it also follows up on the person's own unanswered email
+    (callers authorize first). Kept while the switch is off, for when it is
+    turned on again."""
+    moment = (now or datetime.now(UTC)).isoformat()
+    conn = _connect(db_path)
+    try:
+        conn.execute(
+            f"INSERT INTO {INBOX_WATCH_TABLE} (person_id, enabled, follow_ups, updated_at, updated_by) "  # noqa: S608
+            "VALUES (?, 0, ?, ?, ?) ON CONFLICT(person_id) DO UPDATE SET follow_ups = excluded.follow_ups, "
             "updated_at = excluded.updated_at, updated_by = excluded.updated_by",
             (person_id, int(on), moment, updated_by),
         )

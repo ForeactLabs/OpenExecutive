@@ -602,6 +602,22 @@ def list_instances(
     return [DecisionInstance(**dict(r)) for r in rows]
 
 
+def threads_with_source(
+    decision_class: str, approver_person_id: int, source: str, *, db_path: Path | None = None,
+) -> set[str]:
+    """The ``thread_id`` of every ``decision_class`` card of
+    ``approver_person_id`` whose payload ``source`` is ``source``, whatever
+    its status, however old."""
+    sql = (
+        "SELECT json_extract(proposed_payload_json, '$.thread_id') FROM decision_instances "
+        "WHERE decision_class = ? AND approver_person_id = ? "
+        "AND json_valid(proposed_payload_json) AND json_extract(proposed_payload_json, '$.source') = ?"
+    )
+    with _get_conn(db_path or _db_path()) as conn:
+        rows = conn.execute(sql, (decision_class, approver_person_id, source)).fetchall()
+    return {str(r[0]) for r in rows if r[0]}
+
+
 def list_for_approver_since(
     decision_classes: list[str],
     approver_person_id: int,

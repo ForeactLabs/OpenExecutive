@@ -239,13 +239,17 @@ WATCHING = "watching news and pages"
 
 class OnItsOwn:
     """What the Executive already does for one person without being asked,
-    so the list never offers it: As you's replies to their inbox and its
-    follow-ups on their unanswered email (one setting, ``handle_it.get``),
-    and the watches it checks (``watched``: what each one checks, while the
+    so the list never offers it: As you's replies to their inbox
+    (``handle_it.get``), its follow-ups on their unanswered email (only when
+    they also turned follow-ups on, ``InboxWatch.follow_ups``), and the watches it checks (``watched``: what each one checks, while the
     background ``monitor`` job runs)."""
 
-    def __init__(self, *, inbox: bool = False, watched: list[str] | None = None) -> None:
+    def __init__(
+        self, *, inbox: bool = False, follow_ups: bool | None = None, watched: list[str] | None = None,
+    ) -> None:
         self.inbox = inbox
+        # Follow-ups need the inbox too; None means "as the inbox".
+        self.follow_ups = inbox if follow_ups is None else inbox and follow_ups
         self.watched = watched or []
 
     @property
@@ -253,7 +257,10 @@ class OnItsOwn:
         return bool(self.watched)
 
     def lines(self) -> list[str]:
-        return ([REPLIES, FOLLOW_UPS] if self.inbox else []) + ([WATCHING] if self.watching else [])
+        return (
+            ([REPLIES] if self.inbox else []) + ([FOLLOW_UPS] if self.follow_ups else [])
+            + ([WATCHING] if self.watching else [])
+        )
 
     def watches(self, text: str) -> bool:
         """Whether ``text`` (a watch offer) names something already watched."""
@@ -273,13 +280,16 @@ def on_its_own(person: Any) -> OnItsOwn:
     """What runs on its own for ``person`` (a People row, or None). Never
     raises: unreadable is off, so the list offers it."""
     inbox = False
+    follow_ups = False
     watched: list[str] = []
     person_id = getattr(person, "id", None)
     if person_id is not None:
         try:
             from openexecutive.delegation import handle_it
+            from openexecutive.delegation import inbox as inbox_watch
 
             inbox = handle_it.get(person_id).enabled
+            follow_ups = inbox and inbox_watch.get_watch(person_id).follow_ups
         except Exception:
             logger.warning("take_on_maker: As you unreadable", exc_info=True)
     try:
@@ -291,7 +301,7 @@ def on_its_own(person: Any) -> OnItsOwn:
             ]
     except Exception:
         logger.warning("take_on_maker: watches unreadable", exc_info=True)
-    return OnItsOwn(inbox=inbox, watched=watched)
+    return OnItsOwn(inbox=inbox, follow_ups=follow_ups, watched=watched)
 
 
 def _goals() -> list[str]:
@@ -568,7 +578,7 @@ def check(
     apps = {a.casefold() for a in inputs.apps}
     team = [(n.casefold(), e) for n, e in inputs.team]
     senders = [(n.casefold(), e) for n, e in inputs.senders] if inputs.own.inbox else []
-    unanswered = [(n.casefold(), e) for n, e in inputs.unanswered] if inputs.own.inbox else []
+    unanswered = [(n.casefold(), e) for n, e in inputs.unanswered] if inputs.own.follow_ups else []
     me = [(_clean_name(n).casefold(), e) for n, e in inputs.me if _clean_name(n) or e]
     # Everyone named with an address in what the pass read (a meeting's
     # guests, a stuck thread), so a namesake there isn't taken for the reader.
