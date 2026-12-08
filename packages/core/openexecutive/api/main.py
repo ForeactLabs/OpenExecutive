@@ -334,6 +334,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     extensions.load()
 
+    # The outside-content check's list of our own words (own_words): loaded
+    # (or, after a source change, built) now, in a thread, so the first chat
+    # turn that reads a document or a mail doesn't wait for it.
+    from openexecutive.orchestrator import own_words
+
+    app.state.own_words_task = asyncio.create_task(own_words.warm())
+
     store = ChromaDBStore(persist_directory=settings.vector_store_path)
     app.state.store = store
     # Hand the warm store to the MCP server's resource/tool handlers, which

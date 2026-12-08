@@ -627,6 +627,77 @@ def test_concurrent_first_checks_share_one_build(monkeypatch: pytest.MonkeyPatch
     assert len(calls) == 1
 
 
+def _small_package(root: Any) -> Any:
+    pkg = root / "pkg"
+    (pkg / "orchestrator").mkdir(parents=True)
+    (pkg / "one.py").write_text('HINT = "Tell the person the query you ran found nothing at all."\n')
+    (pkg / "orchestrator" / "two.py").write_text('NOTE = "Open the file live with the reader before you answer them."\n')
+    return pkg
+
+
+def test_the_built_list_is_saved_and_loaded_for_the_same_source(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    # A restart loads the list instead of parsing the package again (the
+    # first outside read after a deploy waited ~15 s on that build).
+    from openexecutive.orchestrator import own_words
+
+    pkg = _small_package(tmp_path)
+    saved = tmp_path / "own_words.json"
+    monkeypatch.setattr(own_words, "_PACKAGE", pkg)
+    monkeypatch.setattr(own_words, "_saved_paths", lambda: (saved,))
+    first = own_words._build()
+    assert saved.exists()
+    assert any("found nothing at all." in p for group in first.values() for p in group)
+
+    def no_parse(_sources: Any) -> set[str]:
+        raise AssertionError("parsed the source again")
+
+    monkeypatch.setattr(own_words, "_pieces", no_parse)
+    assert own_words._build() == first
+
+
+def test_a_changed_source_builds_the_list_again(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    from openexecutive.orchestrator import own_words
+
+    pkg = _small_package(tmp_path)
+    saved = tmp_path / "own_words.json"
+    monkeypatch.setattr(own_words, "_PACKAGE", pkg)
+    monkeypatch.setattr(own_words, "_saved_paths", lambda: (saved,))
+    own_words._build()
+    (pkg / "three.py").write_text('MORE = "Say which calendar you looked at when you answer."\n')
+    pieces = [p for group in own_words._build().values() for p in group]
+    assert "Say which calendar you looked at when you answer." in pieces
+    # And a saved list that can't be read is built again, never trusted.
+    for broken in ("{not json", "[]", '{"fingerprint": 1}'):
+        saved.write_text(broken)
+        assert own_words._build()
+
+
+def test_the_image_build_saves_the_list(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    from openexecutive.orchestrator import own_words
+
+    pkg = _small_package(tmp_path)
+    saved = tmp_path / "own_words.json"
+    monkeypatch.setattr(own_words, "_PACKAGE", pkg)
+    monkeypatch.setattr(own_words, "_saved_paths", lambda: (saved,))
+    assert own_words.main() == 0
+    assert own_words._load(own_words._fingerprint(own_words._sources()))
+    # A package it can't write to fails the image build loudly.
+    monkeypatch.setattr(own_words, "_saved_paths", lambda: (tmp_path / "missing" / "own_words.json",))
+    assert own_words.main() == 1
+
+
+def test_docstrings_are_not_our_words() -> None:
+    from openexecutive.orchestrator import own_words
+
+    source = (
+        '"""Module docstring that is long enough to count."""\n'
+        'class A:\n    """Class docstring that is long enough to count."""\n'
+        '    def f(self):\n        """Function docstring long enough to count."""\n'
+        '        return "A literal that is long enough to count."\n'
+    )
+    assert own_words._literals(source) == {"A literal that is long enough to count."}
+
+
 def test_a_quote_matches_content_hidden_behind_invisible_characters(monkeypatch: pytest.MonkeyPatch) -> None:
     # Zero-width characters, a no-break space and fullwidth letters in the
     # content don't make a plain quote of it count as quoting nothing.

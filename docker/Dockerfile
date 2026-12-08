@@ -202,6 +202,11 @@ COPY fixtures/ ./fixtures/
 # keeps this fast and cache-friendly.
 RUN uv pip install --system --no-deps .
 
+# The outside-content check's list of our own words (orchestrator/own_words.py)
+# is built from this source now, so a server never builds it while someone
+# waits on an answer.
+RUN python -m openexecutive.orchestrator.own_words
+
 RUN W=/app/openexecutive/workflows/python_job_worker.mjs \
     && WHEELS=$(ls /opt/pysandbox/wheels/*.whl | sed 's/.*/"&"/' | paste -sd, -) \
     && printf '{"code":"import pypdf, openpyxl, pandas, matplotlib, docx, pptx, fpdf\\nstr(len(pypdf.__version__) > 0)","pyodide":"/opt/pysandbox/pyodide","wheels":[%s],"files":{}}' "$WHEELS" \
