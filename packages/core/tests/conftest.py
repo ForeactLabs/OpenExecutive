@@ -32,6 +32,10 @@ os.environ["MEMORY_MEANING_MATCH"] = "false"
 # look-back's own tests script that model one call at a time. Tests of the
 # pages turn them on.
 os.environ["TOPIC_PAGES_ENABLED"] = "false"
+# The app's startup doesn't load the own-words list in a thread: a build
+# still running after a TestClient closes would set the list under the
+# own_words tests that reset it (test_content_scan.py).
+os.environ["OWN_WORDS_WARM_AT_START"] = "false"
 
 # The same trap, one layer down. `Settings` reads the deployment's `.env`, so
 # the suite inherits whatever the developer's machine happens to be running.
