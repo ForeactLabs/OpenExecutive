@@ -1716,7 +1716,7 @@ async def _run_chat_turn(
     logger.info(
         "chat.turn_start turn_id=%s session_id=%s is_first_turn=%s msg_len=%d attachments=%d",
         turn_id, session.session_id, is_first_turn, len(message),
-        len(attachment_blocks or []),
+        sum(b.get("type") == "image" for b in attachment_blocks or []),
     )
     # A conversation that once read the caller's own mail stays theirs: so
     # does what they say in it (the turn itself is pinned the same way).
