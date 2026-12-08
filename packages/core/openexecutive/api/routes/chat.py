@@ -3340,6 +3340,12 @@ async def chat_upload(
         augmented_message = f"{message or files_note}\n\n{attachments_block}"
     else:
         augmented_message = message or files_note
+    if image_blocks and message:
+        # A picture carries no name, and the typed words stay the speaker's
+        # own (``delegation.settings.own_words``), so the note naming the
+        # files follows the pictures. Without it "attach this to my email"
+        # found no file to attach: ``file:<name>`` needs the name.
+        image_blocks.append({"type": "text", "text": files_note})
 
     return await _run_chat_turn(
         message=augmented_message,
