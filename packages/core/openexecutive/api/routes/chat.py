@@ -1740,7 +1740,7 @@ async def _run_chat_turn(
                 "direction": "in",
                 "msg_len": len(message),
                 "is_first_turn": is_first_turn,
-                "attachment_count": len(attachment_blocks or []),
+                "attachment_count": sum(b.get("type") == "image" for b in attachment_blocks or []),
             },
             # memory_text reaches the caller's peer AND every consulted
             # department's shared memory, but never the transcript: keep it
