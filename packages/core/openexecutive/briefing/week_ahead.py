@@ -41,7 +41,7 @@ class WeekCalendar:
 
 
 def _cut_day(events: list[Any] | None, cap: int, tz: tzinfo) -> date | None:
-    """The last day a read that filled its cap reached, or None."""
+    """The last day reached by a read that came back full, or None."""
     if events is None or len(events) < cap:
         return None
     days = [e.start.astimezone(tz).date() for e in events if not e.all_day and e.start is not None]
