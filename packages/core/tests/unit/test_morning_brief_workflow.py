@@ -761,3 +761,76 @@ async def test_the_top_three_reads_the_principals_pages_only_when_the_brief_is_t
         monkeypatch.setattr(morning_brief, "_private_ok", lambda theirs=theirs: theirs)
         _ = [e async for e in MorningBriefWorkflow().run(MorningBriefInput(force_full=True), MagicMock())]
     assert readers == [7, None]
+
+
+@pytest.mark.asyncio
+async def test_the_week_ahead_is_never_the_quiet_line_and_reads_the_week(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from openexecutive.briefing import week_ahead
+    from openexecutive.briefing.top_three import CalendarEvent
+    from openexecutive.workflows.morning_brief import PRINCIPAL_DELIVERY
+
+    captured: list[dict[str, object]] = []
+
+    async def _synth(**kw: object) -> str:
+        captured.append(kw)
+        return "WEEK BRIEF"
+
+    start = datetime.now(UTC) + timedelta(days=2)
+    week = [CalendarEvent(title="Board prep", start=start, end=start + timedelta(hours=1))]
+
+    async def _read_week(now: object, tz: object) -> week_ahead.WeekCalendar:
+        return week_ahead.WeekCalendar(events=list(week))
+
+    monkeypatch.setattr(briefing_narrative, "synthesize_briefing_narrative", _synth)
+    monkeypatch.setattr(week_ahead, "read_week_calendar", _read_week)
+    _stub_aggregators(monkeypatch)
+
+    token = PRINCIPAL_DELIVERY.set(True)
+    try:
+        first = [e async for e in MorningBriefWorkflow().run(MorningBriefInput(), MagicMock())]
+        fp = next(e for e in first if e.type == "result").data["brief_fingerprint"]
+        brief_state.record_delivered("principal_brief_morning", fp, "FULL BRIEF")
+        # The same world: a daily brief would be the one line, the week ahead is not.
+        events = [
+            e async for e in MorningBriefWorkflow().run(MorningBriefInput(week_ahead=True), MagicMock())
+        ]
+    finally:
+        PRINCIPAL_DELIVERY.reset(token)
+
+    results = [e for e in events if e.type == "result"]
+    assert results[0].data["suppressed"] is False
+    assert len(captured) == 2
+    context = str(captured[1]["rendered_context"])
+    assert context.startswith(week_ahead.INSTRUCTION)
+    assert "THE WEEK AHEAD" in context and "Board prep" in context
+    # The week's calendar is the owner's: the brief stays out of shared run history.
+    assert all(r.data["private_to_principal"] is True for r in results)
+    assert next(e for e in events if e.type == "artifact").content == "WEEK BRIEF"
+
+
+@pytest.mark.asyncio
+async def test_a_week_ahead_someone_else_runs_reads_no_calendar(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.briefing import week_ahead
+
+    captured: list[dict[str, object]] = []
+    read: list[bool] = []
+
+    async def _synth(**kw: object) -> str:
+        captured.append(kw)
+        return "WEEK BRIEF"
+
+    async def _read_week(now: object, tz: object) -> week_ahead.WeekCalendar:
+        read.append(True)
+        return week_ahead.WeekCalendar(events=[])
+
+    monkeypatch.setattr(briefing_narrative, "synthesize_briefing_narrative", _synth)
+    monkeypatch.setattr(week_ahead, "read_week_calendar", _read_week)
+    _stub_aggregators(monkeypatch)
+    events = [e async for e in MorningBriefWorkflow().run(MorningBriefInput(week_ahead=True), MagicMock())]
+    assert read == []
+    assert "Calendar: not connected" in str(captured[0]["rendered_context"])
+    assert next(e for e in events if e.type == "result").data["private_to_principal"] is False
