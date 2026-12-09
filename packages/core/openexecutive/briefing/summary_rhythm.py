@@ -23,7 +23,7 @@ summary.
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 
 logger = logging.getLogger(__name__)
@@ -105,8 +105,10 @@ def principal_today(kind: str, now: datetime) -> Today:
 
     Daily for every kind when they chose daily, and for any kind other than
     the morning brief and the end-of-day digest. On weekly: the morning brief
-    is the week-ahead brief on Monday and nothing on other days; the digest
-    is never written."""
+    is the week-ahead brief on Monday, and on a later morning of the week
+    through Friday when no brief was written this week (a Monday run that
+    failed to write one or didn't run); nothing
+    otherwise. The digest is never written."""
     if kind not in (MORNING_KIND, EOD_KIND) or not principal_weekly():
         return "daily"
     if kind == EOD_KIND:
@@ -117,7 +119,62 @@ def principal_today(kind: str, now: datetime) -> Today:
         principal = find_principal_person()
     except Exception:
         principal = None
-    return "week_ahead" if is_week_ahead_day(now, principal.id if principal else None) else "none"
+    person_id = principal.id if principal else None
+    if is_week_ahead_day(now, person_id) or not _week_ahead_delivered(now, person_id):
+        return "week_ahead"
+    return "none"
+
+
+# Delivery outcomes that mean a written brief had nowhere to go, so writing
+# it again would not reach the owner either (brief_state.DeliveryReason).
+_NOTHING_CARRIES_IT = frozenset({"no_owner", "no_channel"})
+# Outcomes that close the week: those, and a send that worked (counted here
+# too in case its record_delivered write failed).
+_WEEK_DONE = _NOTHING_CARRIES_IT | {"delivered"}
+
+# The last morning (Friday) a missed week-ahead is still written.
+CATCH_UP_LAST_WEEKDAY = 4
+
+
+def _week_ahead_delivered(now: datetime, person_id: int | None) -> bool:
+    """Whether a morning brief went to the owner, or was written when no
+    chat app reaches them, since the start of this week (Monday 00:00 where
+    they read it). A run that wrote nothing or whose send failed, or no run
+    at all, leaves the week open (through Friday). True when
+    that can't be read, so a failed read never sends a second brief in a
+    week."""
+    try:
+        from openexecutive.alerts.lifecycle import parse_aware
+        from openexecutive.briefing import brief_state, narrative_cache
+        from openexecutive.people.notifications import get_notification_settings, zone_for
+
+        zone = zone_for(get_notification_settings(person_id))
+        local = now.astimezone(zone)
+        if local.weekday() > CATCH_UP_LAST_WEEKDAY:
+            # Monday's own week-ahead is a day or two away: a catch-up on
+            # the weekend would cover almost the same days twice.
+            return True
+        monday = local.date() - timedelta(days=local.weekday() - WEEK_AHEAD_WEEKDAY)
+        week_start = datetime(monday.year, monday.month, monday.day, tzinfo=zone)
+        # Read the store directly: last_delivered swallows its own errors and
+        # returns None, which would read as "not sent yet" and send twice.
+        last = narrative_cache.get(brief_state.scope_for(MORNING_KIND))
+        delivered_at = parse_aware(last.generated_at) if last else None
+        # A brief written this week that nothing could carry (no chat app
+        # reaches them) counts too: it is on the web, and writing it again
+        # every morning would not reach them either. A send that failed
+        # (gateway down, a channel error) may work tomorrow, so it is tried
+        # again, at most through Friday.
+        outcome = narrative_cache.get(f"{brief_state.DELIVERY_SCOPE_PREFIX}{MORNING_KIND}")
+        written_at = (
+            parse_aware(outcome.generated_at)
+            if outcome is not None and outcome.input_hash in _WEEK_DONE
+            else None
+        )
+    except Exception:
+        logger.warning("summary_rhythm: couldn't read this week's brief", exc_info=True)
+        return True
+    return any(at is not None and at >= week_start for at in (delivered_at, written_at))
 
 
 def teammate_brief_today(person_id: int, now: datetime) -> bool:

@@ -121,6 +121,9 @@ def render(
                 by_day.setdefault(day, []).append(event)
         shown = 0
         listed: set[date] = set()
+        # True when the list stopped at its own size limit after a day it
+        # listed in full; a read that stopped early cuts during its day.
+        capped = False
         for offset in range(DAYS):
             day = today + timedelta(days=offset)
             day_events = by_day.get(day, [])
@@ -130,6 +133,7 @@ def render(
                 continue
             if shown >= _WEEK_MAX:
                 cut_after = max(listed, default=day)
+                capped = True
                 break
             listed.add(day)
             lines.append(f"{_day_label(day, today)}:")
@@ -141,7 +145,13 @@ def render(
         if cut_after is not None:
             # A busy week: say where the list stops, so a later day reads as
             # not listed rather than clear.
-            lines.append(f"Calendar cut short after {_day_label(cut_after, today)}: later meetings are not listed.")
+            label = _day_label(cut_after, today)
+            lines.append(
+                f"Calendar cut short after {label}: the days after it are not listed."
+                if capped
+                else f"Calendar cut short during {label}: its later meetings, "
+                "and every day after it, are not listed."
+            )
         if all_day:
             titles = ", ".join(" ".join(str(e.title).split())[:80] for e in all_day[:5])
             lines.append(f"All-day this week: {titles}")
