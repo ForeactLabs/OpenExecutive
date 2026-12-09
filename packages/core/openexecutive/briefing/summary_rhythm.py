@@ -107,7 +107,7 @@ def principal_today(kind: str, now: datetime) -> Today:
     the morning brief and the end-of-day digest. On weekly: the morning brief
     is the week-ahead brief on Monday, and on a later morning of the week
     through Friday when no brief was written this week (a Monday run that
-    failed to write one or didn't run, or weekly chosen midweek); nothing
+    failed to write one or didn't run); nothing
     otherwise. The digest is never written."""
     if kind not in (MORNING_KIND, EOD_KIND) or not principal_weekly():
         return "daily"
