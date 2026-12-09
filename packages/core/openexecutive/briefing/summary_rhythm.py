@@ -106,8 +106,8 @@ def principal_today(kind: str, now: datetime) -> Today:
     Daily for every kind when they chose daily, and for any kind other than
     the morning brief and the end-of-day digest. On weekly: the morning brief
     is the week-ahead brief on Monday, and on a later morning of the week
-    when this week's was not delivered (a failed Monday run, or weekly
-    chosen midweek); nothing otherwise. The digest is never written."""
+    when no brief was written this week (a Monday run that failed to
+    write one or didn't run, or weekly chosen midweek); nothing otherwise. The digest is never written."""
     if kind not in (MORNING_KIND, EOD_KIND) or not principal_weekly():
         return "daily"
     if kind == EOD_KIND:
@@ -125,9 +125,11 @@ def principal_today(kind: str, now: datetime) -> Today:
 
 
 def _week_ahead_delivered(now: datetime, person_id: int | None) -> bool:
-    """Whether a morning brief went to the owner since the start of this
-    week (Monday 00:00 where they read it). True when that can't be read, so
-    a failed read never sends a second brief in a week."""
+    """Whether a morning brief went to the owner, or was written for them,
+    since the start of this week (Monday 00:00 where they read it). Only a
+    run that wrote nothing, or no run at all, leaves the week open. True when
+    that can't be read, so a failed read never sends a second brief in a
+    week."""
     try:
         from openexecutive.alerts.lifecycle import parse_aware
         from openexecutive.briefing import brief_state, narrative_cache
@@ -141,10 +143,19 @@ def _week_ahead_delivered(now: datetime, person_id: int | None) -> bool:
         # returns None, which would read as "not sent yet" and send twice.
         last = narrative_cache.get(brief_state.scope_for(MORNING_KIND))
         delivered_at = parse_aware(last.generated_at) if last else None
+        # A brief written this week but not sent (no chat app reaches them,
+        # or the send failed) counts too: it is on the web, and writing it
+        # again every morning would not reach them either.
+        outcome = narrative_cache.get(f"{brief_state.DELIVERY_SCOPE_PREFIX}{MORNING_KIND}")
+        written_at = (
+            parse_aware(outcome.generated_at)
+            if outcome is not None and outcome.input_hash != "not_written"
+            else None
+        )
     except Exception:
         logger.warning("summary_rhythm: couldn't read this week's brief", exc_info=True)
         return True
-    return delivered_at is not None and delivered_at >= week_start
+    return any(at is not None and at >= week_start for at in (delivered_at, written_at))
 
 
 def teammate_brief_today(person_id: int, now: datetime) -> bool:

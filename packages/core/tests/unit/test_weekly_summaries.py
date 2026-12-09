@@ -408,6 +408,32 @@ def test_a_missed_week_ahead_goes_on_the_next_morning(
     assert summary_rhythm.principal_today("principal_brief_eod", TUESDAY) == "none"
 
 
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [
+        ("no_channel", "none"),  # written for the web: once a week is enough
+        ("send_failed", "none"),  # written, the send failed: no daily repeat
+        ("not_written", "week_ahead"),  # nothing written: try the next morning
+    ],
+)
+def test_a_week_ahead_written_but_not_sent_is_not_written_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str, expected: str,
+) -> None:
+    from openexecutive.briefing import brief_state, narrative_cache
+    from openexecutive.people import notifications
+
+    monkeypatch.setattr(narrative_cache, "DB_PATH", tmp_path / "cache.db")
+    monkeypatch.setattr(summary_rhythm, "principal_weekly", lambda: True)
+    monkeypatch.setattr(notifications, "zone_for", lambda settings: UTC)
+    narrative_cache.put(narrative_cache.BriefingNarrative(
+        scope=f"{brief_state.DELIVERY_SCOPE_PREFIX}principal_brief_morning",
+        input_hash=reason,
+        narrative_text="",
+        generated_at=MONDAY.isoformat(),
+    ))
+    assert summary_rhythm.principal_today("principal_brief_morning", TUESDAY) == expected
+
+
 def test_an_unreadable_last_brief_never_sends_a_second_week_ahead(monkeypatch: pytest.MonkeyPatch) -> None:
     from openexecutive.briefing import narrative_cache
 
