@@ -460,6 +460,41 @@ def test_a_delete_whose_chunks_cant_be_dropped_changes_nothing(env: dict[str, An
     assert client.get("/documents/earlier").json()["earlier"] == []
 
 
+def test_a_store_that_cant_drop_the_chunks_keeps_the_document(env: dict[str, Any]) -> None:
+    """The test above swaps ``delete_documents`` for a function that raises, so
+    it never reaches the real method. This one runs the real
+    ``ChromaDBStore.delete_documents`` over a collection whose delete fails:
+    the delete must fail and roll back, not report the document removed while
+    its chunks stay searchable."""
+    from openexecutive.knowledge.store import ChromaDBStore
+
+    client = TestClient(env["client"].app, raise_server_exceptions=False)
+    assert _upload(client, b"v1").status_code == 200
+    store = env["store"]
+    attempts: list[dict[str, Any]] = []
+
+    class _BrokenCollection:
+        def delete(self, where: dict[str, Any]) -> None:
+            attempts.append(where)
+            raise RuntimeError("store down")
+
+    # The real method, run on the store the route already holds.
+    store._get_or_create_collection = lambda collection: _BrokenCollection()
+    store.delete_documents = lambda collection, where: ChromaDBStore.delete_documents(
+        store, collection, where
+    )
+    env["caller"]["id"] = 2
+    assert client.delete("/documents/plan.md").status_code == 500
+
+    # The real method reached the failing collection, and nothing changed.
+    assert attempts == [{"filename": "plan.md"}]
+    assert (env["docs"] / "plan.md").read_bytes() == b"v1"
+    assert _listed(client)["plan.md"]["added_by"] == "Dana Reyes"
+    assert client.get("/documents/earlier").json()["earlier"] == []
+    assert "plan.md" in store.filenames()
+    assert [e[2]["how"] for e in env["events"]] == ["added"]
+
+
 def test_a_document_with_a_long_name_can_still_be_replaced_and_deleted(env: dict[str, Any]) -> None:
     """Copies are named by id on disk, so a name near the 255-byte limit
     still fits."""

@@ -241,11 +241,21 @@ class ChromaDBStore(KnowledgeStore):
             return 0
 
     def delete_documents(self, collection: str, where: dict[str, Any]) -> None:
+        """Delete every chunk in *collection* matching ``where``.
+
+        Logs and re-raises when the store fails: a caller that removes a
+        document, or sweeps one company's rows before the next company's are
+        indexed, must not go on as if the chunks were gone while they are
+        still searchable.
+        """
         try:
             col = self._get_or_create_collection(collection)
             col.delete(where=where)
         except Exception:
-            pass
+            logging.getLogger(__name__).exception(
+                "delete_documents failed in %s where=%r", collection, where
+            )
+            raise
 
     def iter_chunk_metadata(
         self, collection: str, where: dict[str, Any] | None = None
