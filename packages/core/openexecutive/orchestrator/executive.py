@@ -1180,36 +1180,6 @@ async def _kept_if_unwritten(stream: AsyncIterator[Any], thinking: str) -> Async
         yield "".join(before)
 
 
-PICTURE_UNSEEN_NOTE = (
-    "[A picture was attached here, but the model answering can't see pictures. "
-    "Say so plainly and ask for the text it shows, or suggest a model that reads pictures.]"
-)
-
-
-def _pictures_as_notes(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """``messages`` with each picture the person sent (a top-level ``image``
-    block in a user turn) swapped for a note, for a model that can't see
-    pictures: sent as it is, the provider would refuse the whole turn.
-    Pictures inside tool results have their own gate (``tool_images``)."""
-    out: list[dict[str, Any]] = []
-    for message in messages:
-        content = message.get("content")
-        if message.get("role") == "user" and isinstance(content, list) and any(
-            isinstance(b, dict) and b.get("type") == "image" for b in content
-        ):
-            message = {
-                **message,
-                "content": [
-                    {"type": "text", "text": PICTURE_UNSEEN_NOTE}
-                    if isinstance(b, dict) and b.get("type") == "image"
-                    else b
-                    for b in content
-                ],
-            }
-        out.append(message)
-    return out
-
-
 def _round_separator(tail: str, text: str) -> str:
     """What goes between the text already streamed (its last characters,
     ``tail``) and a new round's first ``text``: a paragraph break, less what
@@ -2961,11 +2931,7 @@ class Executive:
                 "max_tokens": MAX_OUTPUT_TOKENS,
                 "system": system_blocks,
                 "tools": tools_with_cache,
-                # A screenshot the person sent reaches a model that can see
-                # it; any other model is told one was there.
-                "messages": (
-                    current_messages if sees_images(stream_model) else _pictures_as_notes(current_messages)
-                ),
+                "messages": current_messages,
             }
             if bool(getattr(current_session.get(), "unattended", False)):
                 # Nobody is watching: think as hard as UNATTENDED_EFFORT says.

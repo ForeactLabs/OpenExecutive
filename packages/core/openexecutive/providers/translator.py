@@ -292,7 +292,7 @@ def _user_content_to_openai(
     original order. Whether the model may receive one at all is decided
     earlier, by ``feature_gate`` (``supports_pdf_input``). A base64 ``image``
     block (a photo or screenshot the person sent) becomes an ``image_url``
-    part the same way; the Executive swaps it for a note first when the
+    part the same way; the provider swaps it for a note first when the
     model can't see pictures (``registry.sees_images``).
     """
     if isinstance(content, str):
