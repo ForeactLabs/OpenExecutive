@@ -57,6 +57,9 @@ Delivery = Literal["instant", "digest"]
 # When Right now changes: a short chat message for a new point that needs
 # them, for any new point, or never (``briefing.right_now_ping``).
 RightNowPings = Literal["off", "important", "everything"]
+# How often their summaries come (``briefing.summary_rhythm``): the briefs
+# every day, or a week-ahead brief on Monday and a wrap-up on Friday.
+Summaries = Literal["daily", "weekly"]
 
 _HHMM = r"^([01]\d|2[0-3]):[0-5]\d$"
 
@@ -90,6 +93,9 @@ class NotificationSettings(BaseModel):
     # A teammate's own morning brief (``briefing.teammate_brief``): on by
     # default; the owner's brief is set up with the company.
     morning_brief: bool = True
+    # Daily or weekly summaries (``briefing.summary_rhythm``). Reminders,
+    # follow-ups and alerts are not summaries and are not affected.
+    summaries: Summaries = "daily"
     # IANA zone the quiet hours are read in; "" means the workspace's zone.
     timezone: str = Field(default="", max_length=64)
     updated_at: str = ""

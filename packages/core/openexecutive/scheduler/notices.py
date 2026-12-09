@@ -121,7 +121,7 @@ class Notice:
 _PLAIN_WORDS: Final = frozenset({
     "brief", "digest", "review", "summary", "report", "update", "check-in", "check", "in", "of", "for",
     "the", "your", "morning", "evening", "daily", "weekly", "monthly", "month", "week", "day", "client",
-    "clients", "team", "teammate", "end", "start",
+    "clients", "team", "teammate", "end", "start", "ahead",
 })
 
 

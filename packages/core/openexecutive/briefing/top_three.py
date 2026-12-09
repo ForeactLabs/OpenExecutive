@@ -274,7 +274,7 @@ _EMPTY_RE = re.compile(r"^\s*No events found", re.IGNORECASE | re.MULTILINE)
 _LISTED_RE = re.compile(r"^\s*Successfully retrieved \d+ events?", re.IGNORECASE | re.MULTILINE)
 
 
-def parse_events(text: str, tz: tzinfo) -> list[CalendarEvent] | None:
+def parse_events(text: str, tz: tzinfo, *, limit: int = _MAX_EVENTS) -> list[CalendarEvent] | None:
     """Events from a ``get_events`` reply, [] for an empty day, or None when
     the reply is an error or a shape this does not know — read as "no
     calendar", never as a free day. An event whose times cannot be read is
@@ -293,7 +293,7 @@ def parse_events(text: str, tz: tzinfo) -> list[CalendarEvent] | None:
             return None
         listed = [
             _event(i.get("summary") or i.get("title"), i.get("start"), i.get("end"), tz)
-            for i in items[:_MAX_EVENTS]
+            for i in items[:limit]
             if isinstance(i, dict)
         ]
     else:
@@ -306,7 +306,7 @@ def parse_events(text: str, tz: tzinfo) -> list[CalendarEvent] | None:
             return None
         listed = [
             _event(m["title"], m["start"].strip(), m["end"].strip(), tz)
-            for m in matches[:_MAX_EVENTS]
+            for m in matches[:limit]
         ]
     events = [ev for ev in listed if ev is not None]
     return None if listed and not events else events
@@ -325,7 +325,7 @@ def _calendar_id(principal_email: str) -> str:
 
 
 async def read_todays_calendar(
-    now: datetime, tz: tzinfo, *, include_own: bool = True
+    now: datetime, tz: tzinfo, *, include_own: bool = True, days: int = 1
 ) -> list[CalendarEvent] | None:
     """Today's events on the principal's calendars, or None when there is no
     calendar to read: the one the Executive reads with its own account
@@ -334,10 +334,11 @@ async def read_todays_calendar(
     (:func:`_read_own_calendar`). The two are read at once, each with a short
     timeout, and merged: an event on both (a calendar shared with the
     Executive is the same calendar) is listed once. None only when neither
-    could be read. Never raises."""
-    reads = [_read_executive_calendar(now, tz)]
+    could be read. ``days`` reads that many days from the start of today
+    (the week-ahead brief reads seven). Never raises."""
+    reads = [_read_executive_calendar(now, tz, days=days)]
     if include_own:
-        reads.append(_read_own_calendar(now, tz))
+        reads.append(_read_own_calendar(now, tz, days=days))
     found = await asyncio.gather(*reads)
     if all(events is None for events in found):
         return None
@@ -359,7 +360,7 @@ def merge_events(*sources: list[CalendarEvent]) -> list[CalendarEvent]:
     return merged
 
 
-async def _read_own_calendar(now: datetime, tz: tzinfo) -> list[CalendarEvent] | None:
+async def _read_own_calendar(now: datetime, tz: tzinfo, *, days: int = 1) -> list[CalendarEvent] | None:
     """Today's events on the principal's own calendar, read through their
     own sign-in (``delegation.calendar``, Gmail or Outlook), or None unless
     they have Act as me and Read my calendar on and their mailbox opens as
@@ -383,7 +384,7 @@ async def _read_own_calendar(now: datetime, tz: tzinfo) -> list[CalendarEvent] |
         local_day = now.astimezone(tz).date()
         start = datetime(local_day.year, local_day.month, local_day.day, tzinfo=tz)
         raw = await asyncio.wait_for(
-            calendar.events_for(mailbox, start, start + timedelta(days=1), max_results=_MAX_EVENTS * 2),
+            calendar.events_for(mailbox, start, start + timedelta(days=days), max_results=_max_events(days) * 2),
             timeout=CALENDAR_TIMEOUT_SECONDS,
         )
     except Exception as exc:
@@ -401,10 +402,16 @@ async def _read_own_calendar(now: datetime, tz: tzinfo) -> list[CalendarEvent] |
         event = _event(getattr(item, "title", ""), getattr(item, "start", ""), getattr(item, "end", ""), tz)
         if event is not None:
             events.append(event)
-    return events[:_MAX_EVENTS]
+    return events[:_max_events(days)]
 
 
-async def _read_executive_calendar(now: datetime, tz: tzinfo) -> list[CalendarEvent] | None:
+def _max_events(days: int) -> int:
+    """How many events a read of ``days`` days keeps: a day's worth, and
+    three times that for a longer read."""
+    return _MAX_EVENTS if days <= 1 else _MAX_EVENTS * 3
+
+
+async def _read_executive_calendar(now: datetime, tz: tzinfo, *, days: int = 1) -> list[CalendarEvent] | None:
     """Today's events on the principal's calendar as the Executive's own
     account reads it, or None when there is none to read. One tool call
     with a short timeout; never raises."""
@@ -426,7 +433,7 @@ async def _read_executive_calendar(now: datetime, tz: tzinfo) -> list[CalendarEv
             return None
         local_day = now.astimezone(tz).date()
         start = datetime(local_day.year, local_day.month, local_day.day, tzinfo=tz)
-        end = start + timedelta(days=1)
+        end = start + timedelta(days=days)
         raw = await asyncio.wait_for(
             gateway.call_tool({
                 "name": CALENDAR_TOOL,
@@ -435,7 +442,7 @@ async def _read_executive_calendar(now: datetime, tz: tzinfo) -> list[CalendarEv
                     "calendar_id": _calendar_id(email),
                     "time_min": start.astimezone(UTC).isoformat(),
                     "time_max": end.astimezone(UTC).isoformat(),
-                    "max_results": _MAX_EVENTS,
+                    "max_results": _max_events(days),
                 },
             }),
             timeout=CALENDAR_TIMEOUT_SECONDS,
@@ -445,7 +452,7 @@ async def _read_executive_calendar(now: datetime, tz: tzinfo) -> list[CalendarEv
         # The type only — a calendar error can carry event text or addresses.
         logger.info("top_three: calendar unavailable for the brief (%s)", type(exc).__name__)
         return None
-    events = parse_events(raw, tz)
+    events = parse_events(raw, tz, limit=_max_events(days))
     if events is None:
         # Never the reply itself: it holds the principal's event titles.
         logger.info("top_three: calendar reply not readable (%d chars)", len(str(raw)))

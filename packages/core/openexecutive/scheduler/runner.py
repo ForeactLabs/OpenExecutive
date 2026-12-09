@@ -2344,8 +2344,14 @@ def _strict_weekly(spec: str) -> str | None:
 
 
 def _kind_runs_in(kind: str, mode: str) -> bool:
-    """Whether ``kind`` belongs in a workspace in ``mode``."""
-    return mode == "solo" or kind not in _SOLO_ONLY_KINDS
+    """Whether ``kind`` belongs in a workspace in ``mode``. The weekly review
+    also runs in team mode for an owner on weekly summaries: it is their
+    Friday wrap-up (``briefing.summary_rhythm``)."""
+    if mode == "solo" or kind not in _SOLO_ONLY_KINDS:
+        return True
+    from openexecutive.briefing.summary_rhythm import principal_weekly
+
+    return principal_weekly()
 
 
 def _workspace_mode() -> str:
@@ -2364,7 +2370,12 @@ def _team_for_sure(kind: str) -> bool:
         return False
     from openexecutive.memory.workspace_settings import read_stored_mode
 
-    return read_stored_mode() == "team"
+    if read_stored_mode() != "team":
+        return False
+    # An owner on weekly summaries gets the weekly review in team mode too.
+    from openexecutive.briefing.summary_rhythm import principal_weekly
+
+    return not principal_weekly()
 
 
 def _pinned_spec(kind: str, raw: str) -> str | None:
@@ -3370,10 +3381,28 @@ async def _run_principal_brief(action: ScheduledAction, now: datetime) -> None:
         mark_action_cancelled(action.id, "team workspace: the weekly review runs in solo mode")
         logger.info("scheduler: %s action %d retired — team workspace", kind, action.id)
         return
+    # Weekly summaries (briefing.summary_rhythm): the owner's morning brief is
+    # the week-ahead brief on Monday, and neither it nor the digest is
+    # written on other days. The row still runs everything else it carries.
+    from openexecutive.briefing.summary_rhythm import principal_today
+
+    today = principal_today(kind, now)
+    if today == "none":
+        await _finish_principal_brief(action, kind, now)
+        logger.info("scheduler: %s not written — weekly summaries", kind)
+        audit_log(
+            "scheduled_action",
+            f"{kind} not written — weekly summaries",
+            actor="scheduler",
+            details={"phase": "weekly_summaries", "kind": kind},
+        )
+        return
     workflow_name = _PRINCIPAL_WORKFLOWS[kind]
     workflow = WORKFLOW_REGISTRY[workflow_name]
     input_cls = workflow.input_model()
-    wf_inputs = input_cls()
+    wf_inputs = input_cls(week_ahead=True) if today == "week_ahead" else input_cls()
+    # What the brief is called where it goes ("Your week ahead is ready").
+    title = WEEK_AHEAD_TITLE if today == "week_ahead" else workflow.title
     run_id = str(uuid.uuid4())
 
     # Fresh relevance pass right before the morning brief so what it lists
@@ -3391,7 +3420,7 @@ async def _run_principal_brief(action: ScheduledAction, now: datetime) -> None:
     sending = recorded = False
     try:
         create_run(
-            run_id, workflow_name, f"{workflow.title} {now.strftime('%Y-%m-%d')}",
+            run_id, workflow_name, f"{title} {now.strftime('%Y-%m-%d')}",
             wf_inputs.model_dump(),
         )
         store = ChromaDBStore(persist_directory=get_settings().vector_store_path)
@@ -3479,14 +3508,14 @@ async def _run_principal_brief(action: ScheduledAction, now: datetime) -> None:
                 note = (
                     notices.Notice(notices.AWAY, "While you were away", detail=delivered_text)
                     if held_only else notices.report(
-                        workflow.title, delivered_text, ref={"run_id": run_id},
+                        title, delivered_text, ref={"run_id": run_id},
                         # Only the morning brief opens with moves to make; a
                         # digest or review opens with what already happened.
                         first_up=kind == "principal_brief_morning",
                     )
                 )
                 sent_text = await notices.principal_words(note)
-                delivery = await _deliver_to_principal(sent_text, label=workflow.title)
+                delivery = await _deliver_to_principal(sent_text, label=title)
             except BaseException:
                 _unclaim_held(held_ids)
                 raise
@@ -3543,6 +3572,18 @@ async def _run_principal_brief(action: ScheduledAction, now: datetime) -> None:
                 detail=f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__,
             )
 
+    await _finish_principal_brief(action, kind, now)
+
+
+# What the owner's Monday brief is called on weekly summaries.
+WEEK_AHEAD_TITLE = "Week Ahead"
+
+
+async def _finish_principal_brief(action: ScheduledAction, kind: str, now: datetime) -> None:
+    """What every run of a principal brief row ends with, written or not:
+    the others' "In my briefs" messages released, the row done and chained,
+    and after the morning row each teammate's own brief."""
+    assert action.id is not None
     if kind in _DIGEST_BRIEF_KINDS:
         # Everyone else who chose "In my briefs" gets theirs now, on its own:
         # only the principal has a brief to carry them.
@@ -3573,9 +3614,14 @@ def _with_held_messages(kind: str, artifact: str) -> tuple[str, list[int]]:
     """``artifact`` with the principal's brief-held messages appended as one
     "While you were away" block, and their ids — claimed, so a release pass
     can't send them too; mark them sent once it went, else unclaim them.
-    The artifact unchanged when there are none or they can't be read."""
+    The artifact unchanged when there are none or they can't be read. On
+    weekly summaries the Friday review carries them too, as the owner has
+    no daily brief (``briefing.summary_rhythm``)."""
     if kind not in _DIGEST_BRIEF_KINDS:
-        return artifact, []
+        from openexecutive.briefing.summary_rhythm import principal_weekly
+
+        if kind != WEEKLY_REVIEW_KIND or not principal_weekly():
+            return artifact, []
     try:
         from openexecutive.people.held_messages import claim, for_brief, render_block
         from openexecutive.people.notifications import get_notification_settings, zone_for
@@ -3633,6 +3679,10 @@ async def _send_teammate_briefs(now: datetime) -> None:
         try:
             if _on_leave(person, now):
                 continue  # their brief waits for them to be back, as news
+            from openexecutive.briefing.summary_rhythm import teammate_brief_today
+
+            if not teammate_brief_today(person.id, now):
+                continue  # weekly summaries: their brief comes on Monday
             chat_only = teammate_brief.chat_only(person)
             if not delivery_order(person, email_ready=not chat_only):
                 continue  # nothing reaches them: no brief written for nobody

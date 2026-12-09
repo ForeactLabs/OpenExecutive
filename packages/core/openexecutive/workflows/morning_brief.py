@@ -63,6 +63,14 @@ class MorningBriefInput(BaseModel):
             "delivered one (bypasses the one-line 'nothing new' suppression)."
         ),
     )
+    week_ahead: bool = Field(
+        default=False,
+        description=(
+            "Write the Monday week-ahead brief of weekly summaries "
+            "(briefing.summary_rhythm): the whole week's calendar and what is "
+            "due this week, never the one-line 'nothing new'."
+        ),
+    )
 
 
 BRIEF_KIND = "principal_brief_morning"
@@ -279,6 +287,24 @@ class MorningBriefWorkflow(Workflow):
         events = None
         if private_ok and not top_three_calendar:
             events = await refresh_calendar(now, max_age=0)
+        # The week-ahead brief (weekly summaries): the week's calendar, read
+        # only on a run for the principal, and what they owe this week.
+        week_block = ""
+        week_calendar_read = False
+        if inputs.week_ahead:
+            from openexecutive.attunement.open_loops import principal_due_soon
+            from openexecutive.briefing import week_ahead
+            from openexecutive.memory.workspace_settings import get_user_timezone
+
+            tz = get_user_timezone()
+            week_events = await week_ahead.read_week_calendar(now, tz) if private_ok else None
+            week_calendar_read = week_events is not None
+            due_week = today_data.get("due_soon")
+            if due_week is None:
+                due_week = principal_due_soon()
+            week_block = week_ahead.render(
+                week_events, due_week, now=now, tz=tz, with_due=mode != "solo",
+            )
         if private_ok:
             # Drafts they sent or deleted in their mailbox since are not stuck.
             await settle_principal_drafts(now)
@@ -341,6 +367,7 @@ class MorningBriefWorkflow(Workflow):
             # topic pages, which are theirs alone.
             or any(i.get("kind") == "project" for i in today_data.get("top_three") or [])
             or live.calendar is not None
+            or week_calendar_read
             or any(
                 str(t).lower() == PRIVATE_ALERT_TAG
                 for p in today_data["proposals"] for t in p.get("topic_tags") or []
@@ -385,6 +412,7 @@ class MorningBriefWorkflow(Workflow):
         suppressed = (
             brief_state.suppress_unchanged_enabled()
             and not inputs.force_full
+            and not inputs.week_ahead
             and previous is not None
             and previous.input_hash == fingerprint
         )
@@ -474,6 +502,10 @@ class MorningBriefWorkflow(Workflow):
                 requests_of=today_route.principal_id() if private_ok else None,
                 told=told,
             ))
+            if week_block:
+                # In the user turn with the rest of the context, never a
+                # cached system block.
+                rendered = f"{week_block}\n\n{rendered}"
             # standalone=True → the enumerated DM brief (no cards beside it),
             # not the /today header synthesis.
             artifact_text = await synthesize_briefing_narrative(

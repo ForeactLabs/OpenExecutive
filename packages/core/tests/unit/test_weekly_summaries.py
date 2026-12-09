@@ -1,0 +1,239 @@
+"""Weekly summaries (``briefing.summary_rhythm``): the owner's week-ahead
+brief on Monday and the weekly review on Friday instead of the daily brief
+and digest, a teammate's brief on Mondays only, and everything else the
+brief rows carry still running every day."""
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from openexecutive.briefing import summary_rhythm, week_ahead
+from openexecutive.briefing.top_three import CalendarEvent
+from openexecutive.memory import episodic
+from openexecutive.scheduler import runner
+from openexecutive.workflows import WORKFLOW_REGISTRY
+
+MONDAY = datetime(2026, 12, 7, 8, 0, tzinfo=UTC)
+TUESDAY = MONDAY + timedelta(days=1)
+
+
+@pytest.fixture(autouse=True)
+def _no_default_audit_db(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("openexecutive.audit.log_event", lambda *a, **k: None)
+
+
+def _weekly(monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
+    """The owner's choice, read in UTC."""
+    from openexecutive.people import notifications
+
+    monkeypatch.setattr(summary_rhythm, "principal_weekly", lambda: on)
+    monkeypatch.setattr(notifications, "zone_for", lambda settings: UTC)
+
+
+# ---------------------------------------------------------------------------
+# What each row writes
+# ---------------------------------------------------------------------------
+
+
+def test_daily_writes_every_brief(monkeypatch: pytest.MonkeyPatch) -> None:
+    _weekly(monkeypatch, False)
+    for kind in ("principal_brief_morning", "principal_brief_eod", runner.WEEKLY_REVIEW_KIND):
+        assert summary_rhythm.principal_today(kind, TUESDAY) == "daily"
+
+
+def test_weekly_writes_the_week_ahead_on_monday_and_nothing_else_daily(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _weekly(monkeypatch, True)
+    assert summary_rhythm.principal_today("principal_brief_morning", MONDAY) == "week_ahead"
+    assert summary_rhythm.principal_today("principal_brief_morning", TUESDAY) == "none"
+    assert summary_rhythm.principal_today("principal_brief_eod", MONDAY) == "none"
+    # The Friday review still runs: it is the wrap-up.
+    assert summary_rhythm.principal_today(runner.WEEKLY_REVIEW_KIND, TUESDAY) == "daily"
+
+
+def test_monday_is_read_in_the_persons_zone(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.people import notifications
+
+    # Sunday 23:00 UTC is already Monday in Tokyo.
+    sunday_night = datetime(2026, 12, 6, 23, 0, tzinfo=UTC)
+    monkeypatch.setattr(notifications, "zone_for", lambda settings: ZoneInfo("Asia/Tokyo"))
+    assert summary_rhythm.is_week_ahead_day(sunday_night)
+    monkeypatch.setattr(notifications, "zone_for", lambda settings: UTC)
+    assert not summary_rhythm.is_week_ahead_day(sunday_night)
+
+
+def test_a_teammate_on_weekly_gets_their_brief_on_monday(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.people import notifications
+
+    monkeypatch.setattr(notifications, "zone_for", lambda settings: UTC)
+    monkeypatch.setattr(summary_rhythm, "summaries_for", lambda pid: "weekly")
+    assert summary_rhythm.teammate_brief_today(7, MONDAY)
+    assert not summary_rhythm.teammate_brief_today(7, TUESDAY)
+    monkeypatch.setattr(summary_rhythm, "summaries_for", lambda pid: "daily")
+    assert summary_rhythm.teammate_brief_today(7, TUESDAY)
+
+
+def test_an_unreadable_setting_is_daily(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.people import notifications
+
+    def _boom(*a: object, **k: object) -> None:
+        raise RuntimeError("db locked")
+
+    monkeypatch.setattr(notifications, "get_notification_settings", _boom)
+    assert summary_rhythm.summaries_for(3) == "daily"
+    assert summary_rhythm.summaries_for(None) == "daily"
+
+
+# ---------------------------------------------------------------------------
+# The weekly review runs in team mode for a weekly owner
+# ---------------------------------------------------------------------------
+
+
+def test_the_weekly_review_runs_in_team_mode_for_a_weekly_owner(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.memory import workspace_settings
+
+    monkeypatch.setattr(workspace_settings, "read_stored_mode", lambda: "team")
+    _weekly(monkeypatch, False)
+    assert not runner._kind_runs_in(runner.WEEKLY_REVIEW_KIND, "team")
+    assert runner._team_for_sure(runner.WEEKLY_REVIEW_KIND)
+    _weekly(monkeypatch, True)
+    assert runner._kind_runs_in(runner.WEEKLY_REVIEW_KIND, "team")
+    assert not runner._team_for_sure(runner.WEEKLY_REVIEW_KIND)
+
+
+# ---------------------------------------------------------------------------
+# The brief row on weekly summaries
+# ---------------------------------------------------------------------------
+
+
+class _Seen:
+    def __init__(self) -> None:
+        self.inputs: list[Any] = []
+        self.labels: list[str] = []
+        self.teammates = 0
+        self.released = 0
+
+
+def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, now: datetime) -> tuple[_Seen, int]:
+    from openexecutive.briefing import narrative_cache
+    from openexecutive.workflows import persistence as wf_persistence
+    from openexecutive.workflows.base import WorkflowEvent
+    from openexecutive.workflows.morning_brief import MorningBriefInput, MorningBriefWorkflow
+
+    seen = _Seen()
+    db = tmp_path / "brief.db"
+    monkeypatch.setattr(episodic, "DB_PATH", db)
+    episodic.initialize_db(db)
+    monkeypatch.setattr(narrative_cache, "DB_PATH", tmp_path / "cache.db")
+    monkeypatch.setattr(wf_persistence, "DB_PATH", db)
+
+    class _Fake(MorningBriefWorkflow):
+        async def run(self, inputs, store):  # type: ignore[override]
+            seen.inputs.append(inputs)
+            yield WorkflowEvent(type="result", data={"brief_fingerprint": "fp", "suppressed": False})
+            yield WorkflowEvent(type="artifact", content="BRIEF")
+            yield WorkflowEvent(type="done")
+
+        def input_model(self):  # type: ignore[override]
+            return MorningBriefInput
+
+    monkeypatch.setitem(WORKFLOW_REGISTRY, "morning_brief", _Fake())
+
+    async def _deliver(text: str, *, label: str = "", **_kw: object) -> runner.PrincipalDelivery:
+        seen.labels.append(label)
+        return runner.PrincipalDelivery(True, "discord_dm → 1", "delivered", "discord_dm")
+
+    async def _teammates(now: datetime) -> None:
+        seen.teammates += 1
+
+    def _release(now: datetime) -> None:
+        seen.released += 1
+
+    monkeypatch.setattr(runner, "_deliver_to_principal", _deliver)
+    monkeypatch.setattr(runner, "_enqueue_next_principal_brief", lambda kind, after: None)
+    monkeypatch.setattr(runner, "_send_teammate_briefs", _teammates)
+    monkeypatch.setattr(runner, "_release_others_digests", _release)
+
+    class _Store:
+        def __init__(self, **kw: object) -> None: ...
+
+    import openexecutive.knowledge.store as kstore
+
+    monkeypatch.setattr(kstore, "ChromaDBStore", _Store)
+    action_id = episodic.insert_scheduled_action(
+        run_at=now.isoformat(), channel="__internal__", channel_ref="principal",
+        intent_text="brief", kind="principal_brief_morning",
+    )
+    action = episodic.get_scheduled_action(action_id)
+    assert action is not None
+    asyncio.run(runner._run_principal_brief(action, now))
+    return seen, action_id
+
+
+def test_weekly_tuesday_writes_no_brief_but_runs_the_rest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _weekly(monkeypatch, True)
+    seen, action_id = _run(tmp_path, monkeypatch, TUESDAY)
+    assert seen.inputs == [] and seen.labels == []
+    # Teammates on daily still get theirs, and others' held messages still go.
+    assert seen.teammates == 1 and seen.released == 1
+    row = episodic.get_scheduled_action(action_id)
+    assert row is not None and row.status == "done"
+
+
+def test_weekly_monday_writes_the_week_ahead(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _weekly(monkeypatch, True)
+    seen, _ = _run(tmp_path, monkeypatch, MONDAY)
+    assert len(seen.inputs) == 1 and seen.inputs[0].week_ahead is True
+    assert seen.labels == [runner.WEEK_AHEAD_TITLE]
+    assert seen.teammates == 1
+
+
+def test_daily_monday_is_the_usual_brief(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _weekly(monkeypatch, False)
+    seen, _ = _run(tmp_path, monkeypatch, MONDAY)
+    assert len(seen.inputs) == 1 and seen.inputs[0].week_ahead is False
+    assert seen.labels == ["Morning Brief"]
+
+
+# ---------------------------------------------------------------------------
+# The week-ahead block
+# ---------------------------------------------------------------------------
+
+
+def _event(title: str, day_offset: int, hour: int) -> CalendarEvent:
+    start = MONDAY.replace(hour=hour) + timedelta(days=day_offset)
+    return CalendarEvent(title=title, start=start, end=start + timedelta(hours=1))
+
+
+def test_the_week_ahead_lists_the_week_by_day_and_what_is_due() -> None:
+    events = [
+        _event("Board prep", 2, 10),
+        _event("Standup", 0, 9),
+        _event("Next week", 8, 9),
+        CalendarEvent(title="Offsite", start=None, end=None, all_day=True),
+    ]
+    due = [{"description": "Send the proposal", "due_date": "2026-12-08", "state": "soon"}]
+    text = week_ahead.render(events, due, now=MONDAY, tz=UTC, with_due=True)
+    assert text.startswith(week_ahead.INSTRUCTION)
+    assert "Monday (today):\n- 09:00–10:00 Standup" in text
+    assert "Wednesday 9 December:\n- 10:00–11:00 Board prep" in text
+    assert "Next week" not in text
+    assert "All-day this week: Offsite" in text
+    assert "- Send the proposal (2026-12-08)" in text
+
+
+def test_the_week_ahead_says_when_there_is_no_calendar() -> None:
+    text = week_ahead.render(None, [], now=MONDAY, tz=UTC, with_due=True)
+    assert "Calendar: not connected" in text
+    assert "DUE THIS WEEK" not in text
+    # Solo lists what is due already; the block does not repeat it.
+    due = [{"description": "x", "due_date": "2026-12-08", "state": "soon"}]
+    assert "DUE THIS WEEK" not in week_ahead.render([], due, now=MONDAY, tz=UTC, with_due=False)
