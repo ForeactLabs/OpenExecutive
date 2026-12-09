@@ -413,6 +413,7 @@ def test_a_missed_week_ahead_goes_on_the_next_morning(
     [
         ("no_channel", "none"),  # written for the web: once a week is enough
         ("no_owner", "none"),
+        ("delivered", "none"),  # sent, even if its own record failed to save
         ("send_failed", "week_ahead"),  # the send may work tomorrow
         ("gateway_down", "week_ahead"),
         ("not_written", "week_ahead"),  # nothing written: try the next morning

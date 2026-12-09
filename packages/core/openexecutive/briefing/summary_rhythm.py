@@ -128,6 +128,9 @@ def principal_today(kind: str, now: datetime) -> Today:
 # Delivery outcomes that mean a written brief had nowhere to go, so writing
 # it again would not reach the owner either (brief_state.DeliveryReason).
 _NOTHING_CARRIES_IT = frozenset({"no_owner", "no_channel"})
+# Outcomes that close the week: those, and a send that worked (counted here
+# too in case its record_delivered write failed).
+_WEEK_DONE = _NOTHING_CARRIES_IT | {"delivered"}
 
 # The last morning (Friday) a missed week-ahead is still written.
 CATCH_UP_LAST_WEEKDAY = 4
@@ -165,7 +168,7 @@ def _week_ahead_delivered(now: datetime, person_id: int | None) -> bool:
         outcome = narrative_cache.get(f"{brief_state.DELIVERY_SCOPE_PREFIX}{MORNING_KIND}")
         written_at = (
             parse_aware(outcome.generated_at)
-            if outcome is not None and outcome.input_hash in _NOTHING_CARRIES_IT
+            if outcome is not None and outcome.input_hash in _WEEK_DONE
             else None
         )
     except Exception:
