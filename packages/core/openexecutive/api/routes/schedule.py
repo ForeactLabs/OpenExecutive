@@ -232,23 +232,21 @@ def _always(*, owner: bool, on_team: bool) -> list[ScheduleItem]:
 
 
 def _next_monday_run(run_at: str | None) -> str | None:
-    """The morning brief row's first run on or after ``run_at`` that falls
-    on a Monday (the week-ahead brief), or ``run_at`` when it can't be
-    worked out."""
+    """The morning brief row's first run on or after ``run_at`` that writes
+    the week-ahead brief (a Monday, or a later morning through Friday when
+    this week's has not gone out: ``summary_rhythm.principal_today``), or
+    ``run_at`` when it can't be worked out."""
     if not run_at:
         return run_at
     try:
-        from openexecutive.briefing.summary_rhythm import is_week_ahead_day
-        from openexecutive.people.store import find_principal_person
+        from openexecutive.briefing.summary_rhythm import principal_today
         from openexecutive.scheduler.runner import _next_principal_run_at
 
-        principal = find_principal_person()
-        pid = principal.id if principal else None
         at: datetime | None = datetime.fromisoformat(run_at.replace("Z", "+00:00"))
         for _ in range(8):
             if at is None:
                 break
-            if is_week_ahead_day(at, pid):
+            if principal_today("principal_brief_morning", at) != "none":
                 return at.isoformat()
             at = _next_principal_run_at("principal_brief_morning", at)
     except Exception:
