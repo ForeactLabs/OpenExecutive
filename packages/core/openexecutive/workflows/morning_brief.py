@@ -299,9 +299,11 @@ class MorningBriefWorkflow(Workflow):
             tz = get_user_timezone()
             week_events = await week_ahead.read_week_calendar(now, tz) if private_ok else None
             week_calendar_read = week_events is not None
+            # Solo reads it for every run already; in team it is the owner's
+            # own, so only on a run for them.
             due_week = today_data.get("due_soon")
             if due_week is None:
-                due_week = principal_due_soon()
+                due_week = principal_due_soon() if private_ok else []
             week_block = week_ahead.render(
                 week_events, due_week, now=now, tz=tz, with_due=mode != "solo",
             )
