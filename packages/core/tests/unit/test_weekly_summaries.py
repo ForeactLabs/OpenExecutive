@@ -412,11 +412,13 @@ def test_a_missed_week_ahead_goes_on_the_next_morning(
     ("reason", "expected"),
     [
         ("no_channel", "none"),  # written for the web: once a week is enough
-        ("send_failed", "none"),  # written, the send failed: no daily repeat
+        ("no_owner", "none"),
+        ("send_failed", "week_ahead"),  # the send may work tomorrow
+        ("gateway_down", "week_ahead"),
         ("not_written", "week_ahead"),  # nothing written: try the next morning
     ],
 )
-def test_a_week_ahead_written_but_not_sent_is_not_written_again(
+def test_a_week_ahead_nothing_could_carry_is_not_written_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str, expected: str,
 ) -> None:
     from openexecutive.briefing import brief_state, narrative_cache

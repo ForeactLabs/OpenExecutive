@@ -125,14 +125,19 @@ def principal_today(kind: str, now: datetime) -> Today:
     return "none"
 
 
+# Delivery outcomes that mean a written brief had nowhere to go, so writing
+# it again would not reach the owner either (brief_state.DeliveryReason).
+_NOTHING_CARRIES_IT = frozenset({"no_owner", "no_channel"})
+
 # The last morning (Friday) a missed week-ahead is still written.
 CATCH_UP_LAST_WEEKDAY = 4
 
 
 def _week_ahead_delivered(now: datetime, person_id: int | None) -> bool:
-    """Whether a morning brief went to the owner, or was written for them,
-    since the start of this week (Monday 00:00 where they read it). Only a
-    run that wrote nothing, or no run at all, leaves the week open. True when
+    """Whether a morning brief went to the owner, or was written when no
+    chat app reaches them, since the start of this week (Monday 00:00 where
+    they read it). A run that wrote nothing or whose send failed, or no run
+    at all, leaves the week open (through Friday). True when
     that can't be read, so a failed read never sends a second brief in a
     week."""
     try:
@@ -152,13 +157,15 @@ def _week_ahead_delivered(now: datetime, person_id: int | None) -> bool:
         # returns None, which would read as "not sent yet" and send twice.
         last = narrative_cache.get(brief_state.scope_for(MORNING_KIND))
         delivered_at = parse_aware(last.generated_at) if last else None
-        # A brief written this week but not sent (no chat app reaches them,
-        # or the send failed) counts too: it is on the web, and writing it
-        # again every morning would not reach them either.
+        # A brief written this week that nothing could carry (no chat app
+        # reaches them) counts too: it is on the web, and writing it again
+        # every morning would not reach them either. A send that failed
+        # (gateway down, a channel error) may work tomorrow, so it is tried
+        # again, at most through Friday.
         outcome = narrative_cache.get(f"{brief_state.DELIVERY_SCOPE_PREFIX}{MORNING_KIND}")
         written_at = (
             parse_aware(outcome.generated_at)
-            if outcome is not None and outcome.input_hash != "not_written"
+            if outcome is not None and outcome.input_hash in _NOTHING_CARRIES_IT
             else None
         )
     except Exception:
