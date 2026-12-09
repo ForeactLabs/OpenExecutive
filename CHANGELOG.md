@@ -9,6 +9,48 @@ From 0.3.0 on, entries are written by release-please from the titles of the
 merged pull requests (`feat` → Added, `fix` → Fixed). The open release PR holds
 the next entry; edit it there before merging if a line needs rewording.
 
+## [0.8.4](https://github.com/ForeactLabs/OpenExecutive/compare/v0.8.3...v0.8.4) (2026-12-09)
+
+
+### Added
+
+* **briefing:** let people choose weekly summaries instead of daily ([#1264](https://github.com/ForeactLabs/OpenExecutive/issues/1264)) ([ade812a](https://github.com/ForeactLabs/OpenExecutive/commit/ade812a7d6bf60553f20bcd9d7a49abdf83e90f0))
+* **browser:** set a slider, date or time field in one step ([#1223](https://github.com/ForeactLabs/OpenExecutive/issues/1223)) ([fffa724](https://github.com/ForeactLabs/OpenExecutive/commit/fffa724f74e971916c9e4502e6e49d4d0bcb061f))
+* **memory:** make topic pages the way into what it knows ([#1227](https://github.com/ForeactLabs/OpenExecutive/issues/1227)) ([068558d](https://github.com/ForeactLabs/OpenExecutive/commit/068558dd15acec6615725640731cc4c0cf0bd3ca))
+* **memory:** read project topic pages instead of keeping a separate projects list ([#1231](https://github.com/ForeactLabs/OpenExecutive/issues/1231)) ([96593eb](https://github.com/ForeactLabs/OpenExecutive/commit/96593ebb636ff09f80c24e538471732d6c6c92ca))
+* **scheduler:** word every message outside a chat turn in one sender ([#1236](https://github.com/ForeactLabs/OpenExecutive/issues/1236)) ([a9d3048](https://github.com/ForeactLabs/OpenExecutive/commit/a9d304883c1572f34b79d245977eda04e35c1c1d))
+* **ui:** spell out every card's choices as sentences ([#1243](https://github.com/ForeactLabs/OpenExecutive/issues/1243)) ([b4e6051](https://github.com/ForeactLabs/OpenExecutive/commit/b4e60511ab7d29a9b95c966f4630e5545b0d7927))
+
+
+### Fixed
+
+* **briefing:** send a missed week-ahead brief on the next morning ([#1265](https://github.com/ForeactLabs/OpenExecutive/issues/1265)) ([1485b87](https://github.com/ForeactLabs/OpenExecutive/commit/1485b87de6564410016355e46982ee1670edac69))
+* **browser:** find a button the site drew again instead of failing the click ([#1233](https://github.com/ForeactLabs/OpenExecutive/issues/1233)) ([e40a2d8](https://github.com/ForeactLabs/OpenExecutive/commit/e40a2d8058cc6f728838a1b97cc7cf4757dd6325))
+* **chat:** add moving dots and the time to the working line ([#1240](https://github.com/ForeactLabs/OpenExecutive/issues/1240)) ([6782ddc](https://github.com/ForeactLabs/OpenExecutive/commit/6782ddc11ca68dbf4b81de43d802b7bbf1f6c481))
+* **chat:** catch a reply that says done over a step still on a card ([#1248](https://github.com/ForeactLabs/OpenExecutive/issues/1248)) ([fa66d91](https://github.com/ForeactLabs/OpenExecutive/commit/fa66d9158f86f3fedb83765c89eabaf3bb1057bd))
+* **chat:** fill a new focus area from its chats in one go ([#1249](https://github.com/ForeactLabs/OpenExecutive/issues/1249)) ([6d6fa23](https://github.com/ForeactLabs/OpenExecutive/commit/6d6fa239b03816f29016afed30eb9e16992638d1))
+* **chat:** keep a reply new when its asker left the chat mid-answer ([#1245](https://github.com/ForeactLabs/OpenExecutive/issues/1245)) ([fc985a7](https://github.com/ForeactLabs/OpenExecutive/commit/fc985a77d444660e49a9534ae1326a9f0299ba7f))
+* **chat:** keep the first answer when a second look only rewords it ([#1237](https://github.com/ForeactLabs/OpenExecutive/issues/1237)) ([431cb01](https://github.com/ForeactLabs/OpenExecutive/commit/431cb013e7731b1adbd845ebabce5abf6b42c614))
+* **chat:** name uploaded pictures for the Executive when words come with them ([#1257](https://github.com/ForeactLabs/OpenExecutive/issues/1257)) ([7cfc41e](https://github.com/ForeactLabs/OpenExecutive/commit/7cfc41e2d5443d30cd1b0d928113e6fbdb4617f3))
+* **chat:** send pictures the person attaches to OpenRouter models ([#1263](https://github.com/ForeactLabs/OpenExecutive/issues/1263)) ([6a39d8f](https://github.com/ForeactLabs/OpenExecutive/commit/6a39d8f351a66940a644236f755fc5fdfcfe00f4))
+* **chat:** show the working line as plain words for every kind of turn ([#1239](https://github.com/ForeactLabs/OpenExecutive/issues/1239)) ([517ebe6](https://github.com/ForeactLabs/OpenExecutive/commit/517ebe6dfe1ab8c869bca3e2caa0ba291036ab64))
+* **delegation:** make follow-ups opt-in and send at most one per thread ([#1255](https://github.com/ForeactLabs/OpenExecutive/issues/1255)) ([aaf3273](https://github.com/ForeactLabs/OpenExecutive/commit/aaf32736e5c78bcbf5d8c0f6607c1e98188b2937))
+* **knowledge:** stop delete_documents hiding store failures ([#1262](https://github.com/ForeactLabs/OpenExecutive/issues/1262)) ([f6fd0d9](https://github.com/ForeactLabs/OpenExecutive/commit/f6fd0d90aca34238773e7f2a5a1484dec0f0c6be))
+* **memory:** drop the learned-this-week line above New since your last visit ([#1232](https://github.com/ForeactLabs/OpenExecutive/issues/1232)) ([e08e546](https://github.com/ForeactLabs/OpenExecutive/commit/e08e546d95ce429e90d7f0c11cce8addc846e97e))
+* **memory:** forget what the person asks everywhere it was kept and find earlier answers again ([#1235](https://github.com/ForeactLabs/OpenExecutive/issues/1235)) ([d60e68b](https://github.com/ForeactLabs/OpenExecutive/commit/d60e68be5606326f0eee0e596ba6ecf68ef10fe0))
+* **memory:** keep worked-out figures, answers, team rules and notes from every chat ([#1247](https://github.com/ForeactLabs/OpenExecutive/issues/1247)) ([0b931c4](https://github.com/ForeactLabs/OpenExecutive/commit/0b931c49394a37f4910ad979b8e09e458a74316a))
+* **memory:** stop asking the owner to approve old facts ([#1242](https://github.com/ForeactLabs/OpenExecutive/issues/1242)) ([9164ba9](https://github.com/ForeactLabs/OpenExecutive/commit/9164ba942f5aa4974f083b1e882cb170b9f65d76))
+* **memory:** work out a length counted from a weekday ([#1250](https://github.com/ForeactLabs/OpenExecutive/issues/1250)) ([2259977](https://github.com/ForeactLabs/OpenExecutive/commit/225997715ef6d935ac3dc6dba3a6b57b695911e3))
+* **orchestrator:** build the own-words list at image build, not in a chat turn ([#1258](https://github.com/ForeactLabs/OpenExecutive/issues/1258)) ([dbcaf55](https://github.com/ForeactLabs/OpenExecutive/commit/dbcaf55323b19e06f2d1f20b976f4736a1d65c72))
+* **orchestrator:** give every waiting step plain card words and fold repeat cards ([#1238](https://github.com/ForeactLabs/OpenExecutive/issues/1238)) ([2ff331b](https://github.com/ForeactLabs/OpenExecutive/commit/2ff331b3ff76212c577b1e1367feeeba837178f4))
+* **scheduler:** let a chat follow-up read that chat's latest replies ([#1246](https://github.com/ForeactLabs/OpenExecutive/issues/1246)) ([1d22ab4](https://github.com/ForeactLabs/OpenExecutive/commit/1d22ab44641390f67e328edf268f43ea5c2de19d))
+* **ui:** let a chat card's yes be pressed while the reply runs ([#1241](https://github.com/ForeactLabs/OpenExecutive/issues/1241)) ([e95064f](https://github.com/ForeactLabs/OpenExecutive/commit/e95064fa73dc5d734ae12ba6da8d994d7769d338))
+
+
+### Changed
+
+* **docker:** cap malloc arenas so the API gives memory back ([#1234](https://github.com/ForeactLabs/OpenExecutive/issues/1234)) ([b2409b0](https://github.com/ForeactLabs/OpenExecutive/commit/b2409b09b0ec17bd1048e47866b3213b8775652b))
+
 ## [0.8.3](https://github.com/ForeactLabs/OpenExecutive/compare/v0.8.2...v0.8.3) (2026-12-05)
 
 
