@@ -342,7 +342,7 @@ def test_a_busy_week_says_where_the_list_stops() -> None:
     events = [_event(f"Meeting {d}-{h}", d, 8 + h) for d in range(7) for h in range(7)]
     # Too many to list: it stops after the last day it listed, and says so.
     text = week_ahead.render(events, [], now=MONDAY, tz=UTC, with_due=False)
-    assert "Calendar cut short during Friday 11 December" in text
+    assert "Calendar cut short after Friday 11 December: the days after it" in text
     assert "Meeting 5-0" not in text
     quiet = week_ahead.render(events[:3], [], now=MONDAY, tz=UTC, with_due=False)
     assert "cut short" not in quiet
