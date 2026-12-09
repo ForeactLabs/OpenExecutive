@@ -63,10 +63,15 @@ def render(
     now: datetime,
     tz: tzinfo,
     with_due: bool,
+    read_cap: int | None = None,
 ) -> str:
     """The block: the instruction, the week's calendar by day (or a line
     that none could be read), and, with ``with_due``, what is due this week
-    (a solo context lists that already)."""
+    (a solo context lists that already). ``read_cap`` is the most events
+    one calendar read keeps: a read that filled it may have stopped early."""
+    from openexecutive.briefing.top_three import week_read_cap
+
+    read_cap = week_read_cap() if read_cap is None else read_cap
     today = now.astimezone(tz).date()
     lines = [INSTRUCTION, "", "THE WEEK AHEAD"]
     if events is None:
@@ -83,17 +88,24 @@ def render(
             if today <= day < today + timedelta(days=DAYS):
                 by_day.setdefault(day, []).append(event)
         shown = 0
+        listed: set[date] = set()
         for offset in range(DAYS):
             day = today + timedelta(days=offset)
             day_events = by_day.get(day, [])
             if not day_events or shown >= _WEEK_MAX:
                 continue
+            listed.add(day)
             lines.append(f"{_day_label(day, today)}:")
             for event in day_events[:_PER_DAY_MAX]:
                 lines.append(_event_line(event, tz))
                 shown += 1
             if len(day_events) > _PER_DAY_MAX:
                 lines.append(f"- …and {len(day_events) - _PER_DAY_MAX} more")
+        last = max((d for d in by_day if d in listed), default=None)
+        if last is not None and (len(events) >= read_cap or any(d > last for d in by_day)):
+            # A busy week: say where the list stops, so a later day reads as
+            # not listed rather than clear.
+            lines.append(f"Calendar cut short after {_day_label(last, today)}: later meetings are not listed.")
         if all_day:
             titles = ", ".join(" ".join(str(e.title).split())[:80] for e in all_day[:5])
             lines.append(f"All-day this week: {titles}")

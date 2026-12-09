@@ -133,12 +133,13 @@ def _follow_summaries(summaries: str) -> None:
     daily cancel it again where only solo runs it. Never raises: the
     scheduler's own checks are the backstop."""
     try:
-        from openexecutive.memory.workspace_settings import get_workspace
+        from openexecutive.memory.workspace_settings import read_stored_mode
         from openexecutive.scheduler.runner import cancel_weekly_reviews, seed_weekly_review
 
         if summaries == "weekly":
             seed_weekly_review()
-        elif get_workspace().mode != "solo":
+        elif read_stored_mode() == "team":
+            # Strict read: a mode that can't be read keeps the review.
             cancel_weekly_reviews()
     except Exception:
         logger.warning("notifications: couldn't update the weekly review", exc_info=True)

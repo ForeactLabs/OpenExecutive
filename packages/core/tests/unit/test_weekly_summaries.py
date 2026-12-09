@@ -237,3 +237,49 @@ def test_the_week_ahead_says_when_there_is_no_calendar() -> None:
     # Solo lists what is due already; the block does not repeat it.
     due = [{"description": "x", "due_date": "2026-12-08", "state": "soon"}]
     assert "DUE THIS WEEK" not in week_ahead.render([], due, now=MONDAY, tz=UTC, with_due=False)
+
+
+# ---------------------------------------------------------------------------
+# The Friday review carries the owner's held messages on weekly only
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("weekly", [True, False])
+def test_the_friday_review_carries_held_messages_only_on_weekly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, weekly: bool,
+) -> None:
+    from openexecutive.people import held_messages, notifications
+    from openexecutive.people import registry as people_registry
+    from openexecutive.people import store as people_store
+
+    db = tmp_path / "held.db"
+    monkeypatch.setattr(people_store, "DB_PATH", db)
+    monkeypatch.setattr(held_messages, "_db", lambda path=None: path or db)
+    monkeypatch.setattr(notifications, "_db", lambda path=None: path or db)
+    people_store.initialize_db(db)
+    people_registry.invalidate()
+    owner = people_store.upsert_person(full_name="Pat Principal", is_principal=True, email="pat@northwind.test")
+    owner_id = owner.id if hasattr(owner, "id") else owner
+    assert isinstance(owner_id, int)
+    held_id = held_messages.hold(owner_id, "Dana: can we move Thursday?", source="nudge", release_at=None)
+    monkeypatch.setattr(summary_rhythm, "principal_weekly", lambda: weekly)
+
+    text, ids = runner._with_held_messages(runner.WEEKLY_REVIEW_KIND, "REVIEW")
+    if weekly:
+        assert ids == [held_id]
+        assert text.startswith("REVIEW\n\n") and "can we move Thursday?" in text
+        # Claimed: a release pass can't claim (and send) it as well.
+        assert held_messages.claim([held_id]) == []
+    else:
+        assert (text, ids) == ("REVIEW", [])
+        # Left alone, unclaimed, for the next daily brief.
+        assert held_messages.claim([held_id]) == [held_id]
+    people_registry.invalidate()
+
+
+def test_a_busy_week_says_where_the_list_stops() -> None:
+    events = [_event(f"Meeting {d}-{h}", d, 8 + h) for d in range(5) for h in range(7)]
+    text = week_ahead.render(events, [], now=MONDAY, tz=UTC, with_due=False, read_cap=len(events))
+    assert "Calendar cut short after" in text
+    quiet = week_ahead.render(events[:3], [], now=MONDAY, tz=UTC, with_due=False, read_cap=36)
+    assert "cut short" not in quiet

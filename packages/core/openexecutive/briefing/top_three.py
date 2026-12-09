@@ -405,6 +405,11 @@ async def _read_own_calendar(now: datetime, tz: tzinfo, *, days: int = 1) -> lis
     return events[:_max_events(days)]
 
 
+def week_read_cap() -> int:
+    """How many events a seven-day read keeps (the week-ahead brief)."""
+    return _max_events(7)
+
+
 def _max_events(days: int) -> int:
     """How many events a read of ``days`` days keeps: a day's worth, and
     three times that for a longer read."""
