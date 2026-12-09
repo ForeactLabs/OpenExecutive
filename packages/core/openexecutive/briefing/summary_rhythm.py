@@ -23,7 +23,7 @@ summary.
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 
 logger = logging.getLogger(__name__)
@@ -105,8 +105,9 @@ def principal_today(kind: str, now: datetime) -> Today:
 
     Daily for every kind when they chose daily, and for any kind other than
     the morning brief and the end-of-day digest. On weekly: the morning brief
-    is the week-ahead brief on Monday and nothing on other days; the digest
-    is never written."""
+    is the week-ahead brief on Monday, and on a later morning of the week
+    when this week's was not delivered (a failed Monday run, or weekly
+    chosen midweek); nothing otherwise. The digest is never written."""
     if kind not in (MORNING_KIND, EOD_KIND) or not principal_weekly():
         return "daily"
     if kind == EOD_KIND:
@@ -117,7 +118,31 @@ def principal_today(kind: str, now: datetime) -> Today:
         principal = find_principal_person()
     except Exception:
         principal = None
-    return "week_ahead" if is_week_ahead_day(now, principal.id if principal else None) else "none"
+    person_id = principal.id if principal else None
+    if is_week_ahead_day(now, person_id) or not _week_ahead_delivered(now, person_id):
+        return "week_ahead"
+    return "none"
+
+
+def _week_ahead_delivered(now: datetime, person_id: int | None) -> bool:
+    """Whether a morning brief went to the owner since the start of this
+    week (Monday 00:00 where they read it). True when that can't be read, so
+    a failed read never sends a second brief in a week."""
+    try:
+        from openexecutive.alerts.lifecycle import parse_aware
+        from openexecutive.briefing import brief_state
+        from openexecutive.people.notifications import get_notification_settings, zone_for
+
+        zone = zone_for(get_notification_settings(person_id))
+        local = now.astimezone(zone)
+        monday = local.date() - timedelta(days=local.weekday() - WEEK_AHEAD_WEEKDAY)
+        week_start = datetime(monday.year, monday.month, monday.day, tzinfo=zone)
+        last = brief_state.last_delivered(MORNING_KIND)
+        delivered_at = parse_aware(last.generated_at) if last else None
+    except Exception:
+        logger.warning("summary_rhythm: couldn't read this week's brief", exc_info=True)
+        return True
+    return delivered_at is not None and delivered_at >= week_start
 
 
 def teammate_brief_today(person_id: int, now: datetime) -> bool:

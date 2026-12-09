@@ -141,7 +141,10 @@ def render(
         if cut_after is not None:
             # A busy week: say where the list stops, so a later day reads as
             # not listed rather than clear.
-            lines.append(f"Calendar cut short after {_day_label(cut_after, today)}: later meetings are not listed.")
+            lines.append(
+                f"Calendar cut short during {_day_label(cut_after, today)}: its later meetings, "
+                "and every day after it, are not listed."
+            )
         if all_day:
             titles = ", ".join(" ".join(str(e.title).split())[:80] for e in all_day[:5])
             lines.append(f"All-day this week: {titles}")

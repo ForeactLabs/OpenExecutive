@@ -34,6 +34,8 @@ def _weekly(monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
     monkeypatch.setattr(summary_rhythm, "principal_weekly", lambda: on)
     monkeypatch.setattr(summary_rhythm, "principal_weekly_strict", lambda: on)
     monkeypatch.setattr(notifications, "zone_for", lambda settings: UTC)
+    # This week's week-ahead brief went out (Monday's own run aside).
+    monkeypatch.setattr(summary_rhythm, "_week_ahead_delivered", lambda now, person_id: True)
 
 
 # ---------------------------------------------------------------------------
@@ -340,7 +342,7 @@ def test_a_busy_week_says_where_the_list_stops() -> None:
     events = [_event(f"Meeting {d}-{h}", d, 8 + h) for d in range(7) for h in range(7)]
     # Too many to list: it stops after the last day it listed, and says so.
     text = week_ahead.render(events, [], now=MONDAY, tz=UTC, with_due=False)
-    assert "Calendar cut short after Friday 11 December" in text
+    assert "Calendar cut short during Friday 11 December" in text
     assert "Meeting 5-0" not in text
     quiet = week_ahead.render(events[:3], [], now=MONDAY, tz=UTC, with_due=False)
     assert "cut short" not in quiet
@@ -351,7 +353,7 @@ def test_a_read_that_stopped_early_lists_nothing_after_it() -> None:
     cut = (MONDAY + timedelta(days=2)).date()
     text = week_ahead.render(events, [], now=MONDAY, tz=UTC, with_due=False, cut_after=cut)
     assert "Board prep" in text and "Offsite plan" not in text
-    assert "Calendar cut short after Wednesday 9 December" in text
+    assert "Calendar cut short during Wednesday 9 December" in text
 
 
 def test_the_cut_is_the_earliest_last_day_of_a_read_that_filled_its_cap(
@@ -375,3 +377,43 @@ def test_the_cut_is_the_earliest_last_day_of_a_read_that_filled_its_cap(
     assert week is not None
     assert week.cut_after == (MONDAY + timedelta(days=2)).date()
     assert len(week.events) == 5
+
+
+# ---------------------------------------------------------------------------
+# A missed Monday: the next morning run writes the week ahead
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("delivered", "expected"),
+    [
+        (None, "week_ahead"),  # never delivered
+        (MONDAY - timedelta(days=3), "week_ahead"),  # last week's only: Monday's failed
+        (MONDAY, "none"),  # this week's went out
+    ],
+)
+def test_a_missed_week_ahead_goes_on_the_next_morning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, delivered: datetime | None, expected: str,
+) -> None:
+    from openexecutive.briefing import brief_state, narrative_cache
+    from openexecutive.people import notifications
+
+    monkeypatch.setattr(narrative_cache, "DB_PATH", tmp_path / "cache.db")
+    monkeypatch.setattr(summary_rhythm, "principal_weekly", lambda: True)
+    monkeypatch.setattr(notifications, "zone_for", lambda settings: UTC)
+    if delivered is not None:
+        brief_state.record_delivered("principal_brief_morning", "fp", "BRIEF", at=delivered.isoformat())
+    assert summary_rhythm.principal_today("principal_brief_morning", TUESDAY) == expected
+    # The digest stays off either way.
+    assert summary_rhythm.principal_today("principal_brief_eod", TUESDAY) == "none"
+
+
+def test_an_unreadable_last_brief_never_sends_a_second_week_ahead(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.briefing import brief_state
+
+    def _boom(kind: str) -> None:
+        raise RuntimeError("cache locked")
+
+    monkeypatch.setattr(summary_rhythm, "principal_weekly", lambda: True)
+    monkeypatch.setattr(brief_state, "last_delivered", _boom)
+    assert summary_rhythm.principal_today("principal_brief_morning", TUESDAY) == "none"
