@@ -548,6 +548,54 @@ free/busy), so it is advisory in a narrower sense than Google's.
 
 ---
 
+## Floo credentials
+
+Floo is a remote MCP server, not a co-located stdio child like Google
+Workspace and Microsoft 365 above. Floo lets you build and run production
+web apps with your agent: hosting, Postgres, auth, scheduled jobs and
+storage, managed through MCP (40 tools; see
+https://getfloo.com/docs/guides/mcp). The `floo` entry in
+`/data/company/mcp_servers.json` (see
+[packages/core/mcp_servers.json.example](../packages/core/mcp_servers.json.example)
+for the exact block) is just its Streamable HTTP URL:
+
+```json
+"floo": {
+  "url": "https://api.getfloo.com/mcp"
+}
+```
+
+Set your Floo API key in the API environment:
+
+```
+FLOO_KEY=<your Floo API key>
+```
+
+The gateway forwards `FLOO_KEY` into the extensible-mcp subprocess
+(`_FORWARDED_ENV_VARS` in `orchestrator/mcp_gateway.py`). For a URL server
+extensible-mcp does not read a `headers` field in the config; it sends the
+credential as `Authorization: Bearer <token>` from a `tokens` file next to
+the config, one `server_name=value` line per server. So also put the same
+key in `/data/company/tokens` (or the file `EXTENSIBLE_MCP_TOKENS_FILE`
+points at), and restart the API so the gateway picks it up:
+
+```
+floo=<your Floo API key>
+```
+
+```bash
+docker compose restart api        # the gateway reads config and credentials at startup
+```
+
+The key never reaches the model: it stays in the API environment and the
+`tokens` file, like the other integration secrets. The example config's
+existing access-control deny patterns apply to Floo tools too (for example
+tools matching `*__delete_*` are hidden and refused), the same as for the
+other bundled servers. Remove the `floo` entry from `mcp_servers.json` to
+disable the integration.
+
+---
+
 ## Operations
 
 ```bash

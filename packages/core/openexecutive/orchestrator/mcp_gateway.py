@@ -104,6 +104,13 @@ _FORWARDED_ENV_VARS = (
     "MS365_MCP_TOKEN_CACHE_PATH",
     "MS365_MCP_SELECTED_ACCOUNT_PATH",
     "MS365_MCP_USE_KEYTAR",
+    # Floo (remote MCP server) — the `floo` entry in mcp_servers.json is a
+    # URL server, so extensible-mcp sends its credential as
+    # `Authorization: Bearer <token>` from the `tokens` file next to the
+    # config (a `floo=<key>` line there), not from a header in the config.
+    # Forwarding FLOO_KEY keeps the Floo API key present in the gateway
+    # subprocess environment alongside the other integration secrets above.
+    "FLOO_KEY",
 )
 
 # Outbound Gmail tools whose arguments may carry recipients. Any tool name
