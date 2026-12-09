@@ -230,14 +230,15 @@ def test_owner_keeps_their_follow_ups_behind_many_private_ones(db: Path) -> None
 
 
 @pytest.mark.parametrize(
-    ("sent_this_week", "expected"),
+    ("sent_this_week", "expected", "cadence"),
     [
-        (True, "2026-12-14T08:00"),  # this week's went out: next Monday
-        (False, "2026-12-08T08:00"),  # Monday's was missed: Tuesday catches up
+        (True, "2026-12-14T08:00", "every Monday"),  # this week's went out: next Monday
+        # Monday's was missed: Tuesday catches up, and says so.
+        (False, "2026-12-08T08:00", "every Monday; this week's comes late"),
     ],
 )
 def test_weekly_summaries_show_the_week_ahead_and_no_digest(
-    db: Path, monkeypatch: pytest.MonkeyPatch, sent_this_week: bool, expected: str,
+    db: Path, monkeypatch: pytest.MonkeyPatch, sent_this_week: bool, expected: str, cadence: str,
 ) -> None:
     from openexecutive.briefing import summary_rhythm
 
@@ -260,6 +261,6 @@ def test_weekly_summaries_show_the_week_ahead_and_no_digest(
     body = _client().get("/schedule", headers={"x-caller-email": "jordan@example.com"}).json()
     always = [i for i in body["items"] if i["kind"] == "always"]
     assert [(i["title"], i["cadence"], i["href"]) for i in always] == [
-        ("Week-ahead brief", "every Monday", "/settings/notifications"),
+        ("Week-ahead brief", cadence, "/settings/notifications"),
     ]
     assert always[0]["at"].startswith(expected)
