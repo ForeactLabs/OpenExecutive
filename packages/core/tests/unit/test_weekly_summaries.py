@@ -409,11 +409,11 @@ def test_a_missed_week_ahead_goes_on_the_next_morning(
 
 
 def test_an_unreadable_last_brief_never_sends_a_second_week_ahead(monkeypatch: pytest.MonkeyPatch) -> None:
-    from openexecutive.briefing import brief_state
+    from openexecutive.briefing import narrative_cache
 
-    def _boom(kind: str) -> None:
+    def _boom(scope: str) -> None:
         raise RuntimeError("cache locked")
 
     monkeypatch.setattr(summary_rhythm, "principal_weekly", lambda: True)
-    monkeypatch.setattr(brief_state, "last_delivered", _boom)
+    monkeypatch.setattr(narrative_cache, "get", _boom)
     assert summary_rhythm.principal_today("principal_brief_morning", TUESDAY) == "none"

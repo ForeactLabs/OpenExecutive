@@ -130,14 +130,16 @@ def _week_ahead_delivered(now: datetime, person_id: int | None) -> bool:
     a failed read never sends a second brief in a week."""
     try:
         from openexecutive.alerts.lifecycle import parse_aware
-        from openexecutive.briefing import brief_state
+        from openexecutive.briefing import brief_state, narrative_cache
         from openexecutive.people.notifications import get_notification_settings, zone_for
 
         zone = zone_for(get_notification_settings(person_id))
         local = now.astimezone(zone)
         monday = local.date() - timedelta(days=local.weekday() - WEEK_AHEAD_WEEKDAY)
         week_start = datetime(monday.year, monday.month, monday.day, tzinfo=zone)
-        last = brief_state.last_delivered(MORNING_KIND)
+        # Read the store directly: last_delivered swallows its own errors and
+        # returns None, which would read as "not sent yet" and send twice.
+        last = narrative_cache.get(brief_state.scope_for(MORNING_KIND))
         delivered_at = parse_aware(last.generated_at) if last else None
     except Exception:
         logger.warning("summary_rhythm: couldn't read this week's brief", exc_info=True)
