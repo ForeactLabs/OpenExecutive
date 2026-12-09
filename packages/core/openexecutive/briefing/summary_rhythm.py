@@ -106,8 +106,9 @@ def principal_today(kind: str, now: datetime) -> Today:
     Daily for every kind when they chose daily, and for any kind other than
     the morning brief and the end-of-day digest. On weekly: the morning brief
     is the week-ahead brief on Monday, and on a later morning of the week
-    when no brief was written this week (a Monday run that failed to
-    write one or didn't run, or weekly chosen midweek); nothing otherwise. The digest is never written."""
+    through Friday when no brief was written this week (a Monday run that
+    failed to write one or didn't run, or weekly chosen midweek); nothing
+    otherwise. The digest is never written."""
     if kind not in (MORNING_KIND, EOD_KIND) or not principal_weekly():
         return "daily"
     if kind == EOD_KIND:
@@ -124,6 +125,10 @@ def principal_today(kind: str, now: datetime) -> Today:
     return "none"
 
 
+# The last morning (Friday) a missed week-ahead is still written.
+CATCH_UP_LAST_WEEKDAY = 4
+
+
 def _week_ahead_delivered(now: datetime, person_id: int | None) -> bool:
     """Whether a morning brief went to the owner, or was written for them,
     since the start of this week (Monday 00:00 where they read it). Only a
@@ -137,6 +142,10 @@ def _week_ahead_delivered(now: datetime, person_id: int | None) -> bool:
 
         zone = zone_for(get_notification_settings(person_id))
         local = now.astimezone(zone)
+        if local.weekday() > CATCH_UP_LAST_WEEKDAY:
+            # Monday's own week-ahead is a day or two away: a catch-up on
+            # the weekend would cover almost the same days twice.
+            return True
         monday = local.date() - timedelta(days=local.weekday() - WEEK_AHEAD_WEEKDAY)
         week_start = datetime(monday.year, monday.month, monday.day, tzinfo=zone)
         # Read the store directly: last_delivered swallows its own errors and

@@ -434,6 +434,20 @@ def test_a_week_ahead_written_but_not_sent_is_not_written_again(
     assert summary_rhythm.principal_today("principal_brief_morning", TUESDAY) == expected
 
 
+def test_no_catch_up_week_ahead_on_the_weekend(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.briefing import narrative_cache
+    from openexecutive.people import notifications
+
+    monkeypatch.setattr(narrative_cache, "DB_PATH", tmp_path / "cache.db")
+    monkeypatch.setattr(summary_rhythm, "principal_weekly", lambda: True)
+    monkeypatch.setattr(notifications, "zone_for", lambda settings: UTC)
+    # Nothing written all week: Friday still catches up, Saturday and
+    # Sunday wait for Monday's own.
+    assert summary_rhythm.principal_today("principal_brief_morning", MONDAY + timedelta(days=4)) == "week_ahead"
+    for days in (5, 6):
+        assert summary_rhythm.principal_today("principal_brief_morning", MONDAY + timedelta(days=days)) == "none"
+
+
 def test_an_unreadable_last_brief_never_sends_a_second_week_ahead(monkeypatch: pytest.MonkeyPatch) -> None:
     from openexecutive.briefing import narrative_cache
 
