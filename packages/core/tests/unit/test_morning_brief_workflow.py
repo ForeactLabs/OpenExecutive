@@ -782,8 +782,8 @@ async def test_the_week_ahead_is_never_the_quiet_line_and_reads_the_week(
     start = datetime.now(UTC) + timedelta(days=2)
     week = [CalendarEvent(title="Board prep", start=start, end=start + timedelta(hours=1))]
 
-    async def _read_week(now: object, tz: object) -> list[CalendarEvent]:
-        return week
+    async def _read_week(now: object, tz: object) -> week_ahead.WeekCalendar:
+        return week_ahead.WeekCalendar(events=list(week))
 
     monkeypatch.setattr(briefing_narrative, "synthesize_briefing_narrative", _synth)
     monkeypatch.setattr(week_ahead, "read_week_calendar", _read_week)
@@ -823,9 +823,9 @@ async def test_a_week_ahead_someone_else_runs_reads_no_calendar(monkeypatch: pyt
         captured.append(kw)
         return "WEEK BRIEF"
 
-    async def _read_week(now: object, tz: object) -> list[object]:
+    async def _read_week(now: object, tz: object) -> week_ahead.WeekCalendar:
         read.append(True)
-        return []
+        return week_ahead.WeekCalendar(events=[])
 
     monkeypatch.setattr(briefing_narrative, "synthesize_briefing_narrative", _synth)
     monkeypatch.setattr(week_ahead, "read_week_calendar", _read_week)

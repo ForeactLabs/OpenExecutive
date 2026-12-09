@@ -2373,9 +2373,10 @@ def _team_for_sure(kind: str) -> bool:
     if read_stored_mode() != "team":
         return False
     # An owner on weekly summaries gets the weekly review in team mode too.
-    from openexecutive.briefing.summary_rhythm import principal_weekly
+    # Strict, like the mode: a choice that can't be read is not "daily".
+    from openexecutive.briefing.summary_rhythm import principal_weekly_strict
 
-    return not principal_weekly()
+    return principal_weekly_strict() is False
 
 
 def _pinned_spec(kind: str, raw: str) -> str | None:

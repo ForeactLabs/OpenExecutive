@@ -10,6 +10,7 @@ block), with the line that tells the model this brief covers the week.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 from typing import Any
 
@@ -29,16 +30,49 @@ INSTRUCTION = (
 )
 
 
-async def read_week_calendar(now: datetime, tz: tzinfo) -> list[Any] | None:
-    """The principal's events from the start of today for ``DAYS`` days, or
-    None when there is no calendar to read. Never raises."""
-    from openexecutive.briefing.top_three import read_todays_calendar
+@dataclass(frozen=True)
+class WeekCalendar:
+    """The week's events, and the last day every calendar was read through:
+    a read that filled its cap stopped there, so a later day is not known to
+    be clear (None when no read was cut short)."""
 
+    events: list[Any]
+    cut_after: date | None = None
+
+
+def _cut_day(events: list[Any] | None, cap: int, tz: tzinfo) -> date | None:
+    """The last day a read that filled its cap reached, or None."""
+    if events is None or len(events) < cap:
+        return None
+    days = [e.start.astimezone(tz).date() for e in events if not e.all_day and e.start is not None]
+    return max(days, default=None)
+
+
+async def read_week_calendar(now: datetime, tz: tzinfo) -> WeekCalendar | None:
+    """The principal's events from the start of today for ``DAYS`` days, or
+    None when there is no calendar to read. Each calendar is read on its own
+    so a busy one that stops early is known by its own last day. Never
+    raises."""
+    import asyncio
+
+    from openexecutive.briefing import top_three
+
+    cap = top_three.week_read_cap()
     try:
-        return await read_todays_calendar(now, tz, days=DAYS)
+        found = await asyncio.gather(
+            top_three._read_executive_calendar(now, tz, days=DAYS),
+            top_three._read_own_calendar(now, tz, days=DAYS),
+        )
     except Exception:
         logger.exception("week_ahead: calendar read failed")
         return None
+    if all(events is None for events in found):
+        return None
+    cuts = [d for d in (_cut_day(events, cap, tz) for events in found) if d is not None]
+    return WeekCalendar(
+        events=top_three.merge_events(*(events or [] for events in found)),
+        cut_after=min(cuts, default=None),
+    )
 
 
 def _day_label(day: date, today: date) -> str:
@@ -63,15 +97,13 @@ def render(
     now: datetime,
     tz: tzinfo,
     with_due: bool,
-    read_cap: int | None = None,
+    cut_after: date | None = None,
 ) -> str:
     """The block: the instruction, the week's calendar by day (or a line
     that none could be read), and, with ``with_due``, what is due this week
-    (a solo context lists that already). ``read_cap`` is the most events
-    one calendar read keeps: a read that filled it may have stopped early."""
-    from openexecutive.briefing.top_three import week_read_cap
-
-    read_cap = week_read_cap() if read_cap is None else read_cap
+    (a solo context lists that already). ``cut_after`` is the last day the
+    calendar reads reached (``WeekCalendar.cut_after``): nothing after it is
+    listed, and the block says the list stops there."""
     today = now.astimezone(tz).date()
     lines = [INSTRUCTION, "", "THE WEEK AHEAD"]
     if events is None:
@@ -92,8 +124,13 @@ def render(
         for offset in range(DAYS):
             day = today + timedelta(days=offset)
             day_events = by_day.get(day, [])
-            if not day_events or shown >= _WEEK_MAX:
+            if cut_after is not None and day > cut_after:
+                break
+            if not day_events:
                 continue
+            if shown >= _WEEK_MAX:
+                cut_after = max(listed, default=day)
+                break
             listed.add(day)
             lines.append(f"{_day_label(day, today)}:")
             for event in day_events[:_PER_DAY_MAX]:
@@ -101,11 +138,10 @@ def render(
                 shown += 1
             if len(day_events) > _PER_DAY_MAX:
                 lines.append(f"- …and {len(day_events) - _PER_DAY_MAX} more")
-        last = max((d for d in by_day if d in listed), default=None)
-        if last is not None and (len(events) >= read_cap or any(d > last for d in by_day)):
+        if cut_after is not None:
             # A busy week: say where the list stops, so a later day reads as
             # not listed rather than clear.
-            lines.append(f"Calendar cut short after {_day_label(last, today)}: later meetings are not listed.")
+            lines.append(f"Calendar cut short after {_day_label(cut_after, today)}: later meetings are not listed.")
         if all_day:
             titles = ", ".join(" ".join(str(e.title).split())[:80] for e in all_day[:5])
             lines.append(f"All-day this week: {titles}")

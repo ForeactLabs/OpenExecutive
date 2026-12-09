@@ -68,6 +68,24 @@ def principal_weekly() -> bool:
     return summaries_for(principal.id) == "weekly"
 
 
+def principal_weekly_strict() -> bool | None:
+    """Whether the owner chose weekly summaries, or None when that can't be
+    read. For a decision a failed read must not make (retiring the owner's
+    weekly review in team mode): None counts as "don't know"."""
+    try:
+        from openexecutive.people.notifications import read_summaries_strict
+        from openexecutive.people.store import find_principal_person
+
+        principal = find_principal_person()
+        if principal is None or principal.id is None:
+            return False
+        choice = read_summaries_strict(principal.id)
+    except Exception:
+        logger.warning("summary_rhythm: couldn't read the owner's summaries", exc_info=True)
+        return None
+    return None if choice is None else choice == "weekly"
+
+
 def is_week_ahead_day(now: datetime, person_id: int | None = None) -> bool:
     """Whether ``now`` is a Monday where the person reads it: in their own
     zone when they set one, else the workspace's."""

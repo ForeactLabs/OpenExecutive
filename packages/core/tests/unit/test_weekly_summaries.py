@@ -32,6 +32,7 @@ def _weekly(monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
     from openexecutive.people import notifications
 
     monkeypatch.setattr(summary_rhythm, "principal_weekly", lambda: on)
+    monkeypatch.setattr(summary_rhythm, "principal_weekly_strict", lambda: on)
     monkeypatch.setattr(notifications, "zone_for", lambda settings: UTC)
 
 
@@ -105,6 +106,64 @@ def test_the_weekly_review_runs_in_team_mode_for_a_weekly_owner(monkeypatch: pyt
     _weekly(monkeypatch, True)
     assert runner._kind_runs_in(runner.WEEKLY_REVIEW_KIND, "team")
     assert not runner._team_for_sure(runner.WEEKLY_REVIEW_KIND)
+
+
+def test_a_setting_that_cant_be_read_never_retires_the_weekly_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from openexecutive.memory import workspace_settings
+    from openexecutive.people import notifications
+    from openexecutive.people import store as people_store
+
+    monkeypatch.setattr(workspace_settings, "read_stored_mode", lambda: "team")
+    monkeypatch.setattr(people_store, "find_principal_person", lambda *a, **k: SimpleNamespace(id=1))
+
+    def _locked(path: object = None) -> Path:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(notifications, "_db", _locked)
+    assert summary_rhythm.principal_weekly_strict() is None
+    assert not runner._team_for_sure(runner.WEEKLY_REVIEW_KIND)
+
+    def _no_owner(*a: object, **k: object) -> None:
+        raise RuntimeError("people store locked")
+
+    monkeypatch.setattr(people_store, "find_principal_person", _no_owner)
+    assert not runner._team_for_sure(runner.WEEKLY_REVIEW_KIND)
+
+    # A setting that reads as daily still retires it.
+    monkeypatch.setattr(people_store, "find_principal_person", lambda *a, **k: SimpleNamespace(id=1))
+    monkeypatch.setattr(notifications, "_db", lambda path=None: tmp_path / "n.db")
+    assert summary_rhythm.principal_weekly_strict() is False
+    assert runner._team_for_sure(runner.WEEKLY_REVIEW_KIND)
+
+
+def test_a_fired_review_with_an_unreadable_setting_runs_and_chains(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.memory import workspace_settings
+
+    monkeypatch.setattr(workspace_settings, "read_stored_mode", lambda: "team")
+    monkeypatch.setattr(summary_rhythm, "principal_weekly", lambda: False)
+    monkeypatch.setattr(summary_rhythm, "principal_weekly_strict", lambda: None)
+    chained: list[str] = []
+    db = tmp_path / "review.db"
+    monkeypatch.setattr(episodic, "DB_PATH", db)
+    episodic.initialize_db(db)
+
+    monkeypatch.setattr(runner, "_enqueue_next_principal_brief", lambda kind, after: chained.append(kind))
+    action_id = episodic.insert_scheduled_action(
+        run_at=TUESDAY.isoformat(), channel="__internal__", channel_ref="principal",
+        intent_text="review", kind=runner.WEEKLY_REVIEW_KIND,
+    )
+    action = episodic.get_scheduled_action(action_id)
+    assert action is not None
+    asyncio.run(runner._finish_principal_brief(action, runner.WEEKLY_REVIEW_KIND, TUESDAY))
+    row = episodic.get_scheduled_action(action_id)
+    assert row is not None and row.status == "done"
+    assert chained == [runner.WEEKLY_REVIEW_KIND]
 
 
 # ---------------------------------------------------------------------------
@@ -278,8 +337,41 @@ def test_the_friday_review_carries_held_messages_only_on_weekly(
 
 
 def test_a_busy_week_says_where_the_list_stops() -> None:
-    events = [_event(f"Meeting {d}-{h}", d, 8 + h) for d in range(5) for h in range(7)]
-    text = week_ahead.render(events, [], now=MONDAY, tz=UTC, with_due=False, read_cap=len(events))
-    assert "Calendar cut short after" in text
-    quiet = week_ahead.render(events[:3], [], now=MONDAY, tz=UTC, with_due=False, read_cap=36)
+    events = [_event(f"Meeting {d}-{h}", d, 8 + h) for d in range(7) for h in range(7)]
+    # Too many to list: it stops after the last day it listed, and says so.
+    text = week_ahead.render(events, [], now=MONDAY, tz=UTC, with_due=False)
+    assert "Calendar cut short after Friday 11 December" in text
+    assert "Meeting 5-0" not in text
+    quiet = week_ahead.render(events[:3], [], now=MONDAY, tz=UTC, with_due=False)
     assert "cut short" not in quiet
+
+
+def test_a_read_that_stopped_early_lists_nothing_after_it() -> None:
+    events = [_event("Standup", 0, 9), _event("Board prep", 2, 10), _event("Offsite plan", 4, 9)]
+    cut = (MONDAY + timedelta(days=2)).date()
+    text = week_ahead.render(events, [], now=MONDAY, tz=UTC, with_due=False, cut_after=cut)
+    assert "Board prep" in text and "Offsite plan" not in text
+    assert "Calendar cut short after Wednesday 9 December" in text
+
+
+def test_the_cut_is_the_earliest_last_day_of_a_read_that_filled_its_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.briefing import top_three
+
+    busy = [_event(f"E{i}", 2, 8) for i in range(4)]  # filled a cap of 4 by Wednesday
+    own = [_event("Own", 6, 9)]
+
+    async def _exec(now: object, tz: object, *, days: int = 1) -> list[CalendarEvent]:
+        return busy
+
+    async def _own(now: object, tz: object, *, days: int = 1) -> list[CalendarEvent]:
+        return own
+
+    monkeypatch.setattr(top_three, "_read_executive_calendar", _exec)
+    monkeypatch.setattr(top_three, "_read_own_calendar", _own)
+    monkeypatch.setattr(top_three, "week_read_cap", lambda: 4)
+    week = asyncio.run(week_ahead.read_week_calendar(MONDAY, UTC))
+    assert week is not None
+    assert week.cut_after == (MONDAY + timedelta(days=2)).date()
+    assert len(week.events) == 5

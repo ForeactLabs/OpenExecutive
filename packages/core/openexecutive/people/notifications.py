@@ -157,6 +157,32 @@ def get_notification_settings(
         return NotificationSettings()
 
 
+def read_summaries_strict(person_id: int, *, db_path: Path | None = None) -> Summaries | None:
+    """The person's summaries choice, or None when it can't be read (a
+    locked database). ``get_notification_settings`` reads a failure as the
+    defaults; a caller that must not take a failed read for "daily" (the
+    scheduler retiring the weekly review) reads it here instead."""
+    try:
+        conn = _connect(db_path)
+        try:
+            row = conn.execute(
+                f"SELECT settings_json FROM {TABLE} WHERE person_id = ?",  # noqa: S608
+                (person_id,),
+            ).fetchone()
+        finally:
+            conn.close()
+    except Exception:
+        logger.warning("notifications: couldn't read person %s's summaries", person_id, exc_info=True)
+        return None
+    if row is None:
+        return "daily"
+    try:
+        value = json.loads(row[0]).get("summaries", "daily")
+    except Exception:
+        return None
+    return value if value in ("daily", "weekly") else None
+
+
 def save_notification_settings(
     person_id: int, settings: NotificationSettings, *, db_path: Path | None = None
 ) -> NotificationSettings:
