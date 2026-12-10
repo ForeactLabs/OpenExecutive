@@ -9346,9 +9346,10 @@ integrations:
         saved only when the person presses Save.
       • telegram_chats is per company: the blank-slot sweep (clients.slots._wipe_per_client_tables).
   chat_app_conversations: |
-    A Telegram chat, a Slack or Discord DM and a person's @mentions in
-    one channel are each one endless stream with a fixed base id
-    (telegram:{chat}, slack:dm:{user}, slack:channel:{c}:{user},
+    A Telegram chat (or one topic of a forum group), a Slack or Discord DM
+    and a person's @mentions in one channel are each one endless stream
+    with a fixed base id (telegram:{chat}, telegram:{chat}:t{topic},
+    slack:dm:{user}, slack:channel:{c}:{user},
     discord:dm:{user}, discord:channel:{c}:{user}). memory.conversations
     cuts it into conversations so the Chats page shows each one, titled,
     instead of one chat that never ends, and replayed history starts
@@ -10023,6 +10024,17 @@ integrations:
     only on replay; the fixed acknowledgement is sent to that chat.
     ``_replay_held`` re-runs ``_process_and_reply`` once the chat is on the
     roster.
+    Forum topics (#1260 part 1): a message with is_topic_message true is
+    its topic's own stream, telegram:{chat}:t{topic} (stream_id), with its
+    own lock, and everything the turn sends (reply, cards, the inbound
+    resolver's ack, the error line, the /new answer) carries
+    message_thread_id so it lands in that topic instead of General. A
+    plain group's reply thread also carries message_thread_id, so the
+    flag, not the field, decides; General has none and stays
+    telegram:{chat}. Access is unchanged: the roster gate, channel_ref and
+    is_dm still name the chat. Linking a topic to a department (outbound
+    posts) is part 2; topics stay outbound-only for routing (maintainer's
+    call on #1260).
   google_chat: Webhook + service-account auth.
   setup_status: |
     GET /setup/status (api/routes/setup_status.py; checks in
