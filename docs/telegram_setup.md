@@ -80,6 +80,8 @@ Access is roster-driven. The bot only answers a chat whose ID matches the `teleg
 
 The easy way: ask the person to send the bot any message, then pick them by name under **Telegram** on their People page. For a department's group, add the bot to the group, send any message there, and pick it under **Telegram group** in the department's **Channels** settings. The bot remembers chats only when `TELEGRAM_WEBHOOK_SECRET` is set.
 
+**Groups with topics.** In a group with topics turned on, the bot answers in the topic the message was posted in, and each topic is a conversation of its own (`/new` there starts over only that topic). Access is still the group's: linking the group gives the bot every topic in it. Everyone in a group can read every topic, so a topic is not a private space. Use a separate group for anything only some people should see.
+
 To find a chat ID, message the bot once and check the API logs for:
 
 ```
