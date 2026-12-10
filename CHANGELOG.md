@@ -9,6 +9,13 @@ From 0.3.0 on, entries are written by release-please from the titles of the
 merged pull requests (`feat` → Added, `fix` → Fixed). The open release PR holds
 the next entry; edit it there before merging if a line needs rewording.
 
+## [0.8.5](https://github.com/ForeactLabs/OpenExecutive/compare/v0.8.4...v0.8.5) (2026-12-10)
+
+
+### Fixed
+
+* **integrations:** answer Telegram topic messages in their topic ([#1266](https://github.com/ForeactLabs/OpenExecutive/issues/1266)) ([c02b2df](https://github.com/ForeactLabs/OpenExecutive/commit/c02b2df57926d7808f29772740f8e97ae2a101e9))
+
 ## [0.8.4](https://github.com/ForeactLabs/OpenExecutive/compare/v0.8.3...v0.8.4) (2026-12-09)
 
 
