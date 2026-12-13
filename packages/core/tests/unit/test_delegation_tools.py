@@ -576,8 +576,18 @@ def test_a_redraft_stays_in_the_mailbox_of_the_draft_it_replaces(
     first = _run(session, {"intent": "Yes to Oct 5.", "to": [DANA], "mailbox": "Work"})
     assert first["status"] == "drafted" and opened == [key]
     opened.clear()
+    from openexecutive.delegation import redrafts
+
+    asked: list[str] = []
+
+    async def named(pid: int, email: str, client: Any, words: str, now: Any = None) -> str:
+        asked.append(words)
+        return key  # the draft "Dana" names is in Work
+
+    monkeypatch.setattr(redrafts, "named_mailbox", named)
     redo = _run(session, {"intent": "Shorter.", "to": [DANA], "replaces": "Dana"})
     assert redo["status"] == "drafted", redo
+    assert asked == ["Dana"]
     # Opened first in their default, then moved to Work, where the draft it
     # replaces is: the new one keeps that From.
     assert opened[-1] == key and redo["mailbox"] == "Work"

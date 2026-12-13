@@ -257,6 +257,31 @@ def _names_draft(words: str, message: Any) -> bool:
     return all(t in hay for t in terms)
 
 
+async def named_mailbox(person_id: int, email: str, client: Any, words: str, now: datetime | None = None) -> str:
+    """The key of the mailbox holding the one open chat draft ``words``
+    name (as ``replace_named`` would find it; ``client`` opens their first
+    mailbox), or "" when the words name none or more than one."""
+    from openexecutive.delegation.mailboxes import key_by_id
+
+    now = now or datetime.now(UTC)
+    if not words.strip():
+        return ""
+    try:
+        rows = drafts.open_chat_drafts_of(person_id, since=now - timedelta(days=NAMED_DAYS))
+    except Exception:
+        logger.warning("redrafts: couldn't read the open drafts", exc_info=True)
+        return ""
+    keys: list[str] = []
+    for row in rows:
+        box = client if not row.mailbox_id else _row_client(person_id, row)
+        if box is None:
+            continue
+        readable, found = await _read(box, row)
+        if readable and found is not None and _names_draft(words, found.message):
+            keys.append(key_by_id(person_id, email, row.mailbox_id))
+    return keys[0] if len(keys) == 1 else ""
+
+
 async def replace_named(
     person_id: int,
     client: Any,

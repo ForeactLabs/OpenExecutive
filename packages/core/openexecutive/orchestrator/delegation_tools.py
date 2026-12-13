@@ -924,27 +924,26 @@ async def _drafted(
     })
 
 
-def _redraft_mailbox(writer: _Writer, tool_input: dict[str, Any]) -> _Writer:
+async def _redraft_mailbox(writer: _Writer, tool_input: dict[str, Any]) -> _Writer:
     """For a redraft (``replaces``) with no mailbox named, the mailbox of
-    their latest open draft in this conversation, so the new one keeps its
-    From and replaces it there; else ``writer`` as it is."""
-    from openexecutive.delegation import drafts, mailboxes
+    the one draft it names, so the new one keeps its From and replaces it
+    there; else ``writer`` as it is."""
+    from openexecutive.delegation import redrafts
     from openexecutive.delegation.gmail import gmail_for
     from openexecutive.delegation.settings import DelegationOverride
     from openexecutive.orchestrator.schedule_tools import current_session
 
-    if not str(tool_input.get("replaces") or "").strip() or str(tool_input.get("mailbox") or "").strip():
+    words = str(tool_input.get("replaces") or "").strip()[:200]
+    if not words or str(tool_input.get("mailbox") or "").strip():
         return writer
     override = getattr(current_session.get(), "delegation_override", None)
     if isinstance(override, DelegationOverride) and override.gmail is not None:
         return writer  # a client handed in: the turn stays in it
-    session_id = _session_id(writer)
-    if not session_id or writer.person.id is None:
+    if writer.person.id is None:
         return writer
     try:
-        rows = drafts.open_chat_drafts(person_id=writer.person.id, session_id=session_id)
-        mine = [r for r in rows if r.person_id == writer.person.id]
-        key = mailboxes.key_by_id(writer.person.id, writer.email, mine[0].mailbox_id) if mine else ""
+        first = writer.mailbox if writer.box == writer.email else gmail_for(writer.email)
+        key = await redrafts.named_mailbox(writer.person.id, writer.email, first, words)
     except Exception:
         logger.warning("ghostwrite: couldn't find the redraft's mailbox", exc_info=True)
         return writer
@@ -993,7 +992,6 @@ async def handle_ghostwrite_email(tool_input: dict[str, Any]) -> str:
     writer = _writer(GHOSTWRITE_EMAIL, tool_input, new_email=new_email)
     if isinstance(writer, str):
         return writer
-    writer = _redraft_mailbox(writer, tool_input)
     intent = str(tool_input.get("intent") or "").strip()
     if not intent:
         return _error("Pass `intent`: what the email should say.")
@@ -1036,6 +1034,13 @@ async def handle_ghostwrite_email(tool_input: dict[str, Any]) -> str:
         refused = await _open_mailbox(writer)
         if refused is not None:
             return refused
+        # Read only once the turn is marked theirs (``_open_mailbox``).
+        moved = await _redraft_mailbox(writer, tool_input)
+        if moved is not writer:
+            writer = moved
+            refused = await _open_mailbox(writer)
+            if refused is not None:
+                return refused
         result, saved = await _draft(writer, intent, tool_input)
         return result
     except GmailAuthError:
