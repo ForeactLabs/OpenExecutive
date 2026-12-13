@@ -43,13 +43,16 @@ export default function MailboxesCard() {
   if (!list || list.mailboxes.length === 0) return null;
   const several = list.mailboxes.length > 1;
 
-  const run = async (id: string, change: () => Promise<OwnMailboxes>) => {
+  // True when the change was saved, so a form can stay open on a failure.
+  const run = async (id: string, change: () => Promise<OwnMailboxes>): Promise<boolean> => {
     setBusy(id);
     setError(null);
     try {
       setList(await change());
+      return true;
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : "Couldn't change that mailbox.");
+      return false;
     } finally {
       setBusy(null);
     }
@@ -109,8 +112,8 @@ function MailboxRow({
   box: OwnMailbox;
   several: boolean;
   busy: boolean;
-  onChange: (update: { name?: string; default?: true; checking?: boolean }) => Promise<void>;
-  onRemove: () => Promise<void>;
+  onChange: (update: { name?: string; default?: true; checking?: boolean }) => Promise<boolean>;
+  onRemove: () => Promise<boolean>;
 }) {
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState(box.name);
@@ -159,7 +162,9 @@ function MailboxRow({
           className="mt-3 flex flex-wrap items-center gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            void onChange({ name: name.trim() }).then(() => setNaming(false));
+            void onChange({ name: name.trim() }).then((saved) => {
+              if (saved) setNaming(false);
+            });
           }}
         >
           <input

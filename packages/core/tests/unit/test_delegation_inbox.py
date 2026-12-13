@@ -1561,3 +1561,31 @@ def test_an_added_mailbox_is_off_until_turned_on_and_on_again_starts_now(owner: 
     assert mailboxes.checking_for(owner.id, OWNER) == []
     mailboxes.set_checking(owner.id, WORK, True, now=NOW.isoformat())
     assert mailboxes.checking_for(owner.id, OWNER)[0].watch_since == NOW.isoformat()
+
+
+def test_removing_an_added_mailbox_closes_its_cards_only(
+    owner: Any, models: dict[str, Any], work: WorkInbox
+) -> None:
+    from openexecutive.delegation import mailboxes
+
+    work.add(_msg("w1", "wt1", to=[WORK]))
+    asyncio.run(inbox.scan_mailboxes(owner, now=NOW))
+    first = FakeInbox()
+    first.add(_msg("m1", "t1"))
+    _scan(owner, first)
+    assert len(inbox.open_cards(owner.id)) == 2
+    assert inbox.close_mailbox_cards(owner, work.email) == 1
+    [left] = inbox.open_cards(owner.id)
+    assert mailboxes.CARD_KEY not in inbox.card_payload(left)
+
+
+def test_a_flagged_mailbox_that_is_gone_rests_instead_of_looping(
+    owner: Any, models: dict[str, Any], work: WorkInbox
+) -> None:
+    from openexecutive.delegation import gmail as gm
+
+    # Its sign-in file goes, but its Check for replies row stays.
+    gm.credential_path(work.email).unlink()
+    assert inbox._mailboxes_due(NOW) == [owner.id]
+    assert asyncio.run(inbox.scan_mailboxes(owner, now=NOW)) == {}
+    assert inbox._mailboxes_due(NOW + timedelta(minutes=1)) == []

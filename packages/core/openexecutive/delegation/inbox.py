@@ -1138,6 +1138,36 @@ def _mailbox_due(person_id: int, address: str, now: datetime) -> bool:
     return next_at is None or next_at <= now
 
 
+def _flagged(person_id: int) -> set[str]:
+    """Every added mailbox address ``_mailboxes_due`` could flag for
+    ``person_id``: its checking rows and the keys on its unconfirmed sends,
+    as stored, whether or not the mailbox can still be reached."""
+    from openexecutive.memory.decision_ledger import STATUS_EXECUTING
+
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            f"SELECT mailbox FROM {MAILBOXES_TABLE} WHERE person_id = ? AND checking = 1",  # noqa: S608
+            (person_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+    out = {str(row["mailbox"]) for row in rows}
+    for card in open_cards(person_id):
+        if card.status == STATUS_EXECUTING:
+            address = gmail_key_mailbox(str(card_payload(card).get(mailboxes.CARD_KEY) or ""))
+            if address:
+                out.add(address)
+    return out
+
+
+def _rest(person_id: int, addresses: set[str], until: datetime) -> None:
+    """Not due again before ``until``: a flagged mailbox with nothing that
+    can be done waits the interval like one that was looked at."""
+    for address in addresses:
+        _MAILBOX_NEXT[(person_id, address)] = until
+
+
 async def scan_mailboxes(person: Any, *, now: datetime | None = None) -> dict[str, str]:
     """Look at ``person``'s added mailboxes: each one with Check for replies
     on, when it is due, the way ``scan_person`` looks at their first; and,
@@ -1157,6 +1187,10 @@ async def scan_mailboxes(person: Any, *, now: datetime | None = None) -> dict[st
             (box, box.checking) for box in boxes
             if _mailbox_due(person.id, box.address, moment) and (box.checking or box.key in sending)
         ]
+        # Flagged but gone from their list (removed, or their email changed):
+        # rests the interval, so it isn't flagged again on every tick.
+        idle = {a for a in _flagged(person.id) if _mailbox_due(person.id, a, moment)}
+        _rest(person.id, idle - {box.address for box, _ in work}, moment + _interval())
         if not work:
             return looked
         if not can_delegate(person) or not is_enabled(person.id) or _client_slot_active():
@@ -1919,6 +1953,19 @@ def _close_card(person_id: int, card_id: int, message_id: str, reason: str, outc
     return True
 
 
+def close_mailbox_cards(person: Any, key: str) -> int:
+    """Close ``person``'s open cards made from the mailbox ``key`` once it
+    is gone from their list: nothing can settle or send them any more.
+    Their drafts stay in that mailbox. Returns how many closed."""
+    closed = 0
+    for card in open_cards(person.id):
+        payload = card_payload(card)
+        if mailboxes.key_of(person.email, payload) != key:
+            continue
+        closed += int(_close_card(person.id, card.id, str(payload.get("message_id") or ""), "mailbox_removed", CLOSED))
+    return closed
+
+
 async def reconcile(person: Any, client: Any, *, now: datetime, own: set[str]) -> int:
     """Close the person's open cards that Gmail settled; returns how many."""
     from openexecutive.delegation.gmail import GmailError
@@ -2169,8 +2216,11 @@ async def _scan_due(person_ids: list[int], now: datetime, mailbox_ids: list[int]
             if person_id in person_ids:
                 _update_watch(person_id, status="act_as_me_off", last_poll_at=now.isoformat())
                 _LAST_SETTLE[person_id] = now
-            for box in mailboxes.checking_for(person_id, getattr(person, "email", None)) if person else ():
-                _MAILBOX_NEXT[(person_id, box.address)] = now + _interval()
+            if person_id in added:
+                try:
+                    _rest(person_id, _flagged(person_id), now + _interval())
+                except Exception:
+                    logger.warning("delegation.inbox: couldn't rest person %s's mailboxes", person_id, exc_info=True)
             continue
         if person_id in person_ids:
             await scan_person(person, now=now)

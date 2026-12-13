@@ -1766,6 +1766,13 @@ async def delete_delegation_mailbox(request: Request, mailbox_id: str) -> Mailbo
     except OSError as exc:
         logger.warning("delegation: couldn't remove mailbox %s for person %s", box.id, person_id, exc_info=True)
         raise _refuse(503, "mailbox_remove_failed", "Couldn't remove that mailbox just now. Try again.") from exc
+    if not box.first:
+        from openexecutive.delegation import inbox
+
+        try:
+            inbox.close_mailbox_cards(person, box.key)
+        except Exception:
+            logger.warning("delegation: couldn't close a removed mailbox's cards", exc_info=True)
     _audit(
         "delegation_mailbox_removed",
         f"Person {person_id} removed one of their mailboxes",
