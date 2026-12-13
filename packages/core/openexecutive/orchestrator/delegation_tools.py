@@ -924,6 +924,35 @@ async def _drafted(
     })
 
 
+def _redraft_mailbox(writer: _Writer, tool_input: dict[str, Any]) -> _Writer:
+    """For a redraft (``replaces``) with no mailbox named, the mailbox of
+    their latest open draft in this conversation, so the new one keeps its
+    From and replaces it there; else ``writer`` as it is."""
+    from openexecutive.delegation import drafts, mailboxes
+    from openexecutive.delegation.gmail import gmail_for
+    from openexecutive.delegation.settings import DelegationOverride
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    if not str(tool_input.get("replaces") or "").strip() or str(tool_input.get("mailbox") or "").strip():
+        return writer
+    override = getattr(current_session.get(), "delegation_override", None)
+    if isinstance(override, DelegationOverride) and override.gmail is not None:
+        return writer  # a client handed in: the turn stays in it
+    session_id = _session_id(writer)
+    if not session_id or writer.person.id is None:
+        return writer
+    try:
+        rows = drafts.open_chat_drafts(person_id=writer.person.id, session_id=session_id)
+        mine = [r for r in rows if r.person_id == writer.person.id]
+        key = mailboxes.key_by_id(writer.person.id, writer.email, mine[0].mailbox_id) if mine else ""
+    except Exception:
+        logger.warning("ghostwrite: couldn't find the redraft's mailbox", exc_info=True)
+        return writer
+    if not key or key == writer.box:
+        return writer
+    return _Writer(writer.pinned, writer.person, writer.email, gmail_for(key), key)
+
+
 def mailboxes_id(key: str) -> str:
     from openexecutive.delegation import mailboxes
 
@@ -955,16 +984,16 @@ async def handle_ghostwrite_email(tool_input: dict[str, Any]) -> str:
     from openexecutive.delegation.ghostwriter import ComposeError
     from openexecutive.delegation.gmail import STATUS_MESSAGES, GmailAuthError, GmailError
 
-    # A brand-new email starts in their default mailbox; a reply, a forward
-    # or a redraft stays in the mailbox its mail is in (their first, unless
-    # named).
+    # A brand-new email starts in their default mailbox; a reply or a
+    # forward stays in the mailbox its mail is in (their first, unless
+    # named); a redraft stays in the mailbox of the draft it replaces.
     new_email = not any(
-        str(tool_input.get(k) or "").strip()
-        for k in ("find", "thread_id", "forward", "forward_message_id", "replaces")
+        str(tool_input.get(k) or "").strip() for k in ("find", "thread_id", "forward", "forward_message_id")
     )
     writer = _writer(GHOSTWRITE_EMAIL, tool_input, new_email=new_email)
     if isinstance(writer, str):
         return writer
+    writer = _redraft_mailbox(writer, tool_input)
     intent = str(tool_input.get("intent") or "").strip()
     if not intent:
         return _error("Pass `intent`: what the email should say.")

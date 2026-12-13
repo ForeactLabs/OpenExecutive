@@ -477,7 +477,7 @@ def test_a_saved_draft_names_its_row(roster: SimpleNamespace, composer: list[str
 WORK = "olivia@work.example"
 
 
-def _added_mailbox(monkeypatch: pytest.MonkeyPatch, opened: list[str]) -> str:
+def _added_mailbox(monkeypatch: pytest.MonkeyPatch, opened: list[str], *, default_work: bool = True) -> str:
     """Their added mailbox WORK, named "Work": the key the tools open."""
     from openexecutive.delegation import gmail as gm
     from openexecutive.delegation import mailboxes
@@ -488,8 +488,9 @@ def _added_mailbox(monkeypatch: pytest.MonkeyPatch, opened: list[str]) -> str:
 
     def resolve(person_id: int, email: str | None, wanted: str | None) -> Any:
         said = (wanted or "").strip().lower()
-        # Work is where their new emails start.
-        return work if said in {"work", WORK, ""} else None
+        if not said:
+            return work if default_work else first  # where their new emails start
+        return work if said in {"work", WORK} else None
 
     def client(k: str) -> FakeMailbox:
         opened.append(k)
@@ -499,6 +500,9 @@ def _added_mailbox(monkeypatch: pytest.MonkeyPatch, opened: list[str]) -> str:
     monkeypatch.setattr(mailboxes, "list_for", lambda *a, **k: [first, work])
     monkeypatch.setattr(mailboxes, "several", lambda *a, **k: True)
     monkeypatch.setattr(mailboxes, "label_for", lambda pid, email, k: "Work" if k == key else OWNER)
+    monkeypatch.setattr(
+        mailboxes, "key_by_id", lambda pid, email, b: key if b == gm.email_key(WORK) else ("" if b else email),
+    )
     monkeypatch.setattr(gm, "gmail_for", client)
     return key
 
@@ -559,6 +563,26 @@ def test_a_card_turn_on_an_added_mailbox_records_its_drafts_there(
     assert result["status"] == "drafted", result
     row = drafts.get_row(result["draft_row"])
     assert row is not None and row.mailbox_id == gm.email_key(WORK)
+
+
+def test_a_redraft_stays_in_the_mailbox_of_the_draft_it_replaces(
+    roster: SimpleNamespace, composer: list[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.delegation import drafts
+
+    opened: list[str] = []
+    key = _added_mailbox(monkeypatch, opened, default_work=False)
+    session = _live_session()
+    first = _run(session, {"intent": "Yes to Oct 5.", "to": [DANA], "mailbox": "Work"})
+    assert first["status"] == "drafted" and opened == [key]
+    opened.clear()
+    redo = _run(session, {"intent": "Shorter.", "to": [DANA], "replaces": "Dana"})
+    assert redo["status"] == "drafted", redo
+    # Opened first in their default, then moved to Work, where the draft it
+    # replaces is: the new one keeps that From.
+    assert opened[-1] == key and redo["mailbox"] == "Work"
+    row = drafts.get_row(redo["draft_row"])
+    assert row is not None and row.mailbox_id == drafts.get_row(first["draft_row"]).mailbox_id  # type: ignore[union-attr]
 
 
 def test_a_mailbox_they_do_not_have_is_refused_naming_theirs(

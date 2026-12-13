@@ -33,7 +33,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from openexecutive.delegation import drafts
+from openexecutive.delegation import drafts, mailboxes
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +118,18 @@ def _same_mailbox(client: Any, row: drafts.DraftRow) -> bool:
     return row.mailbox_id == id_of(str(getattr(client, "email", "") or ""))
 
 
+def _row_client(person_id: int, row: drafts.DraftRow) -> Any:
+    """A client for the mailbox ``row``'s draft was saved in, or None when
+    that mailbox isn't on their list now."""
+    from openexecutive.delegation.gmail import gmail_for, normalize_email
+    from openexecutive.people.store import get_person
+
+    person = get_person(person_id)
+    email = normalize_email(getattr(person, "email", "") or "")
+    key = mailboxes.key_by_id(person_id, email, row.mailbox_id) if email else ""
+    return gmail_for(key) if key else None
+
+
 async def replace_earlier(
     person_id: int,
     client: Any,
@@ -194,7 +206,6 @@ async def clear_after_send(
         return 0
     if not rows:
         return 0
-    from openexecutive.delegation import mailboxes
     from openexecutive.delegation.gmail import gmail_for, normalize_email
     from openexecutive.people.store import get_person
 
@@ -272,21 +283,23 @@ async def replace_named(
     except Exception:
         logger.warning("redrafts: couldn't read the open drafts", exc_info=True)
         return []
-    named: list[tuple[drafts.DraftRow, Any]] = []
+    # Each earlier draft is read, and taken out, in the mailbox it was saved in.
+    named: list[tuple[drafts.DraftRow, Any, Any]] = []
     for row in rows:
-        if not _same_mailbox(client, row):
+        box = client if _same_mailbox(client, row) else _row_client(person_id, row)
+        if box is None:
             continue
-        readable, found = await _read(client, row)
+        readable, found = await _read(box, row)
         if readable and found is not None and _names_draft(words, found.message):
-            named.append((row, found))
+            named.append((row, found, box))
     if len(named) != 1:
         if named:
             logger.info("redrafts: %d drafts matched the named words; deleting none", len(named))
         return []
     outcomes: list[str] = []
-    for row, found in named:
+    for row, found, box in named:
         try:
-            outcome = await _retire(client, row, found, now)
+            outcome = await _retire(box, row, found, now)
         except Exception:
             logger.warning("redrafts: couldn't delete draft row %s", row.id, exc_info=True)
             continue

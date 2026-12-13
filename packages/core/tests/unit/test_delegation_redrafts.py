@@ -135,6 +135,21 @@ def test_after_a_send_a_draft_is_cleared_in_the_mailbox_it_was_saved_in(monkeypa
     assert key in opened
 
 
+def test_a_named_replacement_takes_out_the_draft_in_its_own_mailbox(monkeypatch: pytest.MonkeyPatch) -> None:
+    owner = _owner()
+    first, work = Mailbox(), Mailbox()
+    work.add("d1", [DANA], subject="Pine View LOIs")
+    drafts.record(
+        owner, source=drafts.SOURCE_CHAT, thread_id="t1", draft_id="d1", message_id="m-d1", now=NOW,
+        session_id="s-friday", mailbox_id="c" * 16,
+    )
+    first.add("d2", [DANA], subject="BOV on Big Sky")
+    new_row = _record(owner, "d2", "s-monday")
+    monkeypatch.setattr(redrafts, "_row_client", lambda pid, row: work if row.mailbox_id else None)
+    outcomes = asyncio.run(redrafts.replace_named(owner, first, row_id=new_row, words="pine view", now=NOW))
+    assert outcomes == ["deleted"] and work.deleted == ["d1"] and first.deleted == []
+
+
 def test_a_send_about_something_else_clears_nothing() -> None:
     owner = _owner()
     mailbox = Mailbox()
