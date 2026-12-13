@@ -955,10 +955,12 @@ async def handle_ghostwrite_email(tool_input: dict[str, Any]) -> str:
     from openexecutive.delegation.ghostwriter import ComposeError
     from openexecutive.delegation.gmail import STATUS_MESSAGES, GmailAuthError, GmailError
 
-    # A brand-new email starts in their default mailbox; a reply or forward
-    # stays in the mailbox its mail is in (their first, unless named).
+    # A brand-new email starts in their default mailbox; a reply, a forward
+    # or a redraft stays in the mailbox its mail is in (their first, unless
+    # named).
     new_email = not any(
-        str(tool_input.get(k) or "").strip() for k in ("find", "thread_id", "forward_message_id")
+        str(tool_input.get(k) or "").strip()
+        for k in ("find", "thread_id", "forward", "forward_message_id", "replaces")
     )
     writer = _writer(GHOSTWRITE_EMAIL, tool_input, new_email=new_email)
     if isinstance(writer, str):

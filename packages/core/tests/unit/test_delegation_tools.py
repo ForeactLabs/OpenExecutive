@@ -585,6 +585,10 @@ def test_with_no_mailbox_named_a_new_email_starts_in_their_default_and_a_reply_i
     reply = _run(_live_session(), {"intent": "Yes to Oct 5.", "thread_id": "t1"})
     assert reply["status"] == "drafted", reply
     assert opened == [OWNER] and reply["mailbox"] == OWNER
+    opened.clear()
+    forward = _run(_live_session(), {"intent": "FYI.", "forward": "t1", "to": [DANA]})
+    assert forward["status"] == "drafted", forward
+    assert opened == [OWNER]
     row = drafts.get_row(reply["draft_row"])
     assert row is not None and not row.mailbox_id
 
