@@ -586,15 +586,16 @@ async def settle_waiting(
             continue  # a mailbox no longer on their list: nothing to look in
         client = gmail if gmail is not None and not box_id else gmail_for(mailbox)
         rows = [row for row in waiting if row[5] == box_id]
-        gone += await _settle_rows(pid, email, client, rows, now, db_path)
+        gone += await _settle_rows(pid, mailbox, client, rows, now, db_path)
     return gone
 
 
 async def _settle_rows(
-    pid: int, email: str, client: Any, waiting: list[tuple[int, str, str, str, bool, str]],
+    pid: int, own: str, client: Any, waiting: list[tuple[int, str, str, str, bool, str]],
     now: datetime, db_path: Path | None,
 ) -> int:
-    """``settle_waiting`` for the drafts of one mailbox (``client``)."""
+    """``settle_waiting`` for the drafts of one mailbox (``client``, whose
+    key ``own`` says which of their addresses is theirs there)."""
     from openexecutive.delegation.gmail import GmailError
     from openexecutive.delegation.gmail import valid_id as gmail_id
 
@@ -609,7 +610,7 @@ async def _settle_rows(
         try:
             found = await client.get_draft(draft_id)
             if found is not None and not (
-                valid_id(thread_id) and await _answered_since(client, thread_id, email, created_at)
+                valid_id(thread_id) and await _answered_since(client, thread_id, own, created_at)
             ):
                 message = getattr(found, "message", None)
                 recipients = [*getattr(message, "to", []), *getattr(message, "cc", [])]

@@ -236,6 +236,32 @@ async def test_a_reply_draft_stops_waiting_once_they_answered_in_the_thread() ->
     assert (1, answered) not in drafts._seen
 
 
+async def test_a_draft_in_an_added_mailbox_stops_waiting_once_they_answered_from_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.delegation import gmail as gm
+    from openexecutive.delegation import mailboxes
+
+    box_id, work = "a" * 16, "owner@work.example"
+    key = gm.mailbox_key(PERSON.email, work)
+    drafts.record(1, source=drafts.SOURCE_CHAT, thread_id="t1", draft_id="d1", message_id="m-d1",
+                  now=NOW - timedelta(hours=3), mailbox_id=box_id)
+    after = (NOW - timedelta(hours=1)).isoformat()
+
+    class Box:
+        async def get_draft(self, draft_id: str) -> Any:
+            return SimpleNamespace(draft_id=draft_id, message=None)
+
+        async def get_thread(self, thread_id: str) -> Any:
+            # They answered from the Work address themselves.
+            return SimpleNamespace(messages=[SimpleNamespace(from_addr=work, labels=["SENT"], received_at=after)])
+
+    monkeypatch.setattr(mailboxes, "key_by_id", lambda pid, email, b: key if b == box_id else email)
+    monkeypatch.setattr(gm, "gmail_for", lambda k: Box())
+    assert await drafts.settle_waiting(PERSON, now=NOW) == 1
+    assert drafts._waiting(1, NOW - timedelta(days=1), None) == []
+
+
 async def test_one_persons_pass_keeps_anothers_details() -> None:
     _record(1, drafts.SOURCE_CHAT, None, "d1")
     _record(2, drafts.SOURCE_CHAT, None, "d2")
