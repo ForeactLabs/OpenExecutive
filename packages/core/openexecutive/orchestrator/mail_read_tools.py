@@ -297,6 +297,21 @@ WHAT_CAME_IN_TOOL: dict[str, Any] = {
     },
 }
 
+# Which of their own mailboxes, when they have more than one: the name they
+# gave it or its address, as a search result's `mailbox` says.
+MAILBOX_PROPERTY: dict[str, Any] = {
+    "type": "string",
+    "description": (
+        "Which of their mailboxes, when they have more than one: its name (e.g. 'Work') "
+        "or address, as `mailbox` on a search result says. Leave it out for their default one."
+    ),
+}
+for _tool in (
+    SEARCH_MY_EMAIL_TOOL, READ_MY_EMAIL_TOOL, MY_EMAIL_AWAITING_REPLY_TOOL,
+    READ_MY_EMAIL_ATTACHMENT_TOOL, SAVE_MY_EMAIL_ATTACHMENT_TOOL,
+):
+    _tool["input_schema"]["properties"]["mailbox"] = MAILBOX_PROPERTY
+
 MAIL_READ_TOOLS: list[dict[str, Any]] = [
     MY_CALENDAR_TOOL,
     MY_EMAIL_AWAITING_REPLY_TOOL,
@@ -374,6 +389,7 @@ async def _run(
     slot: tuple[str, int, str],
     read: Callable[[Any], Awaitable[str]],
     check: Callable[[Any], str | None] | None = None,
+    tool_input: dict[str, Any] | None = None,
 ) -> str:
     """The shared fence: whose mailbox, ``check`` on the input (before a slot
     is spent on it), this turn's cap, the mailbox opened privately, then
@@ -382,7 +398,9 @@ async def _run(
     from openexecutive.orchestrator.delegation_tools import _open_mailbox, _writer
 
     creator = AS_CREATOR.get()
-    writer = creator if creator is not None else _writer(tool_name)
+    # ``tool_input`` given: the mailbox it names, else their default one;
+    # none: their first one.
+    writer = creator if creator is not None else _writer(tool_name, tool_input)
     if isinstance(writer, str):
         return writer
     refused = check(writer) if check is not None else None
@@ -409,7 +427,7 @@ async def _open_creators_mailbox(writer: Any) -> str | None:
 
     writer.pinned.touched_mail = writer.pinned.read_mail = True
     writer.pinned.mail_vetted = False  # re-vetted only by the loop's check_mail_read
-    status = await gmail_status(writer.email, gmail=writer.mailbox)
+    status = await gmail_status(writer.box, gmail=writer.mailbox)
     if status != "connected":
         return _error(STATUS_MESSAGES[status], status=status)
     return None
@@ -469,23 +487,41 @@ async def handle_search_my_email(tool_input: dict[str, Any]) -> str:
     days = _bounded(tool_input.get("days"), INBOX_DAYS, MAX_DAYS)
     limit = _bounded(tool_input.get("max_results"), MAX_RESULTS, MAX_RESULTS)
 
+    async def look(client: Any) -> list[tuple[dict[str, str], str]]:
+        if not query:
+            return await _recent_inbox(client, days, limit)
+        found = await client.search_threads(query, max_results=limit)
+        return [
+            (
+                {
+                    "thread_id": t.id,
+                    "subject": one_line(t.subject, 160),
+                    "from": one_line(t.sender, 160),
+                    "date": one_line(t.date, 60),
+                },
+                _verified(t.sender, getattr(t, "sender_authenticated", False)),
+            )
+            for t in found
+        ]
+
     async def read(writer: Any) -> str:
-        if query:
-            found = await writer.mailbox.search_threads(query, max_results=limit)
-            listed = [
-                (
-                    {
-                        "thread_id": t.id,
-                        "subject": one_line(t.subject, 160),
-                        "from": one_line(t.sender, 160),
-                        "date": one_line(t.date, 60),
-                    },
-                    _verified(t.sender, getattr(t, "sender_authenticated", False)),
-                )
-                for t in found
-            ]
+        boxes = _every_mailbox(writer, tool_input)
+        if not boxes:
+            listed = await look(writer.mailbox)
         else:
-            listed = await _recent_inbox(writer.mailbox, days, limit)
+            # No mailbox named and they have several: each one connected is
+            # searched, and every thread says which it is in.
+            from openexecutive.delegation.gmail import GmailError
+
+            listed = []
+            for box, client in boxes:
+                try:
+                    found = await look(client)
+                except GmailError:
+                    logger.info("search_my_email: one of their mailboxes couldn't be read", exc_info=True)
+                    continue
+                for entry, address in found:
+                    listed.append(({**entry, "mailbox": box.label}, address))
         threads = [entry for entry, _ in listed]
         for entry, address in listed:
             if address:
@@ -501,9 +537,35 @@ async def handle_search_my_email(tool_input: dict[str, Any]) -> str:
                     if query else f"Nothing reached their inbox in the last {days} days."
                 ),
             })
-        return json.dumps({"status": "ok", "threads": threads, "note": _DATA_NOTE})
+        note = _DATA_NOTE + (_MAILBOX_NOTE if boxes else "")
+        return json.dumps({"status": "ok", "threads": threads, "note": note})
 
-    return await _run(SEARCH_MY_EMAIL, ("searches", SEARCHES_PER_TURN, "searches"), read)
+    return await _run(SEARCH_MY_EMAIL, ("searches", SEARCHES_PER_TURN, "searches"), read, None, tool_input)
+
+
+_MAILBOX_NOTE = (
+    " Each thread says which of their mailboxes it is in: pass that as `mailbox` "
+    "with its thread_id to read it, reply to it or open its files."
+)
+
+
+def _every_mailbox(writer: Any, tool_input: dict[str, Any]) -> list[tuple[Any, Any]]:
+    """Each of their connected mailboxes with a client, when none is named
+    and they have more than one; else empty (the one already open is
+    searched). A mailbox that can't be opened is passed over."""
+    from openexecutive.delegation import mailboxes
+    from openexecutive.delegation.gmail import gmail_for
+
+    if AS_CREATOR.get() is not None or str(tool_input.get("mailbox") or "").strip():
+        return []
+    try:
+        if writer.person.id is None or not mailboxes.several(writer.email):
+            return []
+        boxes = mailboxes.list_for(writer.person.id, writer.email)
+    except Exception:
+        logger.warning("search_my_email: couldn't list their mailboxes", exc_info=True)
+        return []
+    return [(box, writer.mailbox if box.key == writer.box else gmail_for(box.key)) for box in boxes]
 
 
 def _render_thread(messages: list[Any], first: int, own: str) -> str:
@@ -607,7 +669,7 @@ async def handle_read_my_email(tool_input: dict[str, Any]) -> str:
             "shown_from": first,
             "thread": _render_thread(shown, first, writer.email),
             "attachments": await _attachment_list(writer.mailbox, shown, first),
-            "link": mailbox_link(writer.email, thread_id=thread.id, message_id=shown[-1].id),
+            "link": mailbox_link(writer.box, thread_id=thread.id, message_id=shown[-1].id),
             "note": _DATA_NOTE + _YOURS_NOTE,
         })
 
@@ -616,6 +678,7 @@ async def handle_read_my_email(tool_input: dict[str, Any]) -> str:
         ("threads_read", THREADS_PER_TURN, "thread reads"),
         read,
         lambda writer: _id_refusal(writer, thread_id, "thread"),
+        tool_input,
     )
 
 
@@ -721,9 +784,11 @@ async def handle_my_email_awaiting_reply(tool_input: dict[str, Any]) -> str:
     days = _bounded(tool_input.get("days"), AWAITING_DAYS, MAX_DAYS)
 
     async def read(writer: Any) -> str:
+        from openexecutive.delegation import mailboxes
+
         now = datetime.now(UTC)
         mailbox = writer.mailbox
-        own = {writer.email, *await mailbox.send_as_addresses()}
+        own = {writer.email, *mailboxes.own_addresses(writer.email), *await mailbox.send_as_addresses()}
         exec_address = normalize_email(get_settings().exec_email_address)
         candidates: list[tuple[Any, list[str], datetime]] = []
         seen: set[str] = set()
@@ -776,7 +841,7 @@ async def handle_my_email_awaiting_reply(tool_input: dict[str, Any]) -> str:
             ),
         })
 
-    return await _run(MY_EMAIL_AWAITING_REPLY, ("searches", SEARCHES_PER_TURN, "searches"), read)
+    return await _run(MY_EMAIL_AWAITING_REPLY, ("searches", SEARCHES_PER_TURN, "searches"), read, None, tool_input)
 
 
 def _suffix(name: str) -> str:
@@ -878,6 +943,7 @@ async def handle_read_my_email_attachment(tool_input: dict[str, Any]) -> str:
         ("attachments_read", ATTACHMENTS_PER_TURN, "attachment reads"),
         read,
         lambda writer: _id_refusal(writer, message_id, "message"),
+        tool_input,
     )
 
 
@@ -961,6 +1027,7 @@ async def handle_save_my_email_attachment(tool_input: dict[str, Any]) -> str:
         ("files_saved", SAVES_PER_TURN, "file copies"),
         read,
         check,
+        tool_input,
     )
 
 

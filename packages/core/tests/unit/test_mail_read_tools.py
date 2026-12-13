@@ -196,6 +196,35 @@ def test_a_search_returns_one_line_summaries(roster: SimpleNamespace) -> None:
     assert "\n" not in full["threads"][1]["subject"]
 
 
+def test_with_several_mailboxes_a_search_looks_in_each_and_says_which(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.delegation import gmail as gm
+    from openexecutive.delegation import mailboxes
+
+    work_key = gm.mailbox_key(OWNER, "olivia@work.example")
+    first = Mailbox(search=[ThreadSummary(id="t1", subject="Pilot", sender="Dana", date="Mon")])
+    work = Mailbox(search=[ThreadSummary(id="w1", subject="Pilot budget", sender="Sam", date="Tue")])
+    broken = Mailbox()
+    broken.fail = gm.GmailError("down")
+    boxes = [
+        SimpleNamespace(key=OWNER, label=OWNER),
+        SimpleNamespace(key=work_key, label="Work"),
+        SimpleNamespace(key=gm.mailbox_key(OWNER, "liv@home.example"), label="Home"),
+    ]
+    monkeypatch.setattr(mailboxes, "several", lambda *a, **k: True)
+    monkeypatch.setattr(mailboxes, "list_for", lambda *a, **k: boxes)
+    monkeypatch.setattr(gm, "gmail_for", lambda key: work if key == work_key else broken)
+    result = _search(_session(first), {"query": "pilot"})
+    assert result["status"] == "ok"
+    # The one that couldn't be read is passed over; the others are labelled.
+    assert [(t["thread_id"], t["mailbox"]) for t in result["threads"]] == [("t1", OWNER), ("w1", "Work")]
+    assert "pass that as `mailbox`" in result["note"]
+    # Naming one searches only the mailbox that was opened.
+    named = _search(_session(first), {"query": "pilot", "mailbox": "Work"})
+    assert [t["thread_id"] for t in named["threads"]] == ["t1"] and "mailbox" not in named["threads"][0]
+
+
 def test_a_search_remembers_which_senders_the_mail_service_authenticated(roster: SimpleNamespace) -> None:
     mailbox = Mailbox(search=[
         ThreadSummary(id="t1", subject="Pilot", sender="Exec <Exec@Co.Example>", date="Mon",

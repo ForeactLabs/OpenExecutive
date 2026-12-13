@@ -110,6 +110,14 @@ def _audit(person_id: int, summary: str, outcomes: list[str]) -> None:
         logger.warning("redrafts: couldn't audit", exc_info=True)
 
 
+def _same_mailbox(client: Any, row: drafts.DraftRow) -> bool:
+    """Whether ``row``'s draft was saved in the mailbox ``client`` opens: a
+    redraft only ever takes out drafts in its own mailbox."""
+    from openexecutive.delegation.mailboxes import id_of
+
+    return row.mailbox_id == id_of(str(getattr(client, "email", "") or ""))
+
+
 async def replace_earlier(
     person_id: int,
     client: Any,
@@ -138,7 +146,7 @@ async def replace_earlier(
     wanted = {a.strip().lower() for a in to if a.strip()}
     outcomes: list[str] = []
     for row in rows:
-        if row.person_id != person_id:
+        if row.person_id != person_id or not _same_mailbox(client, row):
             continue
         readable, found = await _read(client, row)
         if not readable:
@@ -186,6 +194,7 @@ async def clear_after_send(
         return 0
     if not rows:
         return 0
+    from openexecutive.delegation import mailboxes
     from openexecutive.delegation.gmail import gmail_for, normalize_email
     from openexecutive.people.store import get_person
 
@@ -197,9 +206,11 @@ async def clear_after_send(
         if not email:
             continue
         mine = client is not None and client_person_id in (None, person_id)
-        mailbox = client if mine else gmail_for(email)
+        first = client if mine else gmail_for(email)
         outcomes: list[str] = []
         for row in (r for r in rows if r.person_id == person_id):
+            # Each draft is read in the mailbox it was saved in.
+            mailbox = first if not row.mailbox_id else gmail_for(mailboxes.key_by_id(person_id, email, row.mailbox_id))
             readable, found = await _read(mailbox, row)
             if not readable:
                 continue
@@ -260,6 +271,8 @@ async def replace_named(
         return []
     named: list[tuple[drafts.DraftRow, Any]] = []
     for row in rows:
+        if not _same_mailbox(client, row):
+            continue
         readable, found = await _read(client, row)
         if readable and found is not None and _names_draft(words, found.message):
             named.append((row, found))

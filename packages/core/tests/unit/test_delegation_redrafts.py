@@ -94,6 +94,27 @@ def test_the_executives_own_send_clears_the_drafts_it_replaced() -> None:
     assert drafts.count_waiting(owner, NOW) == 3
 
 
+def test_a_redraft_only_takes_out_drafts_in_its_own_mailbox() -> None:
+    from openexecutive.delegation.gmail import email_key, mailbox_key
+
+    owner = _owner()
+    mailbox = Mailbox()
+    mailbox.add("d1", [DANA])
+    _record(owner, "d1", "s1")  # their first mailbox
+    mailbox.add("d2", [DANA])
+    drafts.record(
+        owner, source=drafts.SOURCE_CHAT, thread_id="t1", draft_id="d2", message_id="m-d2", now=NOW,
+        session_id="s1", mailbox_id=email_key("olivia@work.example"),
+    )  # the same email, saved in their Work mailbox
+    mailbox.add("d3", [DANA])
+    new_row = _record(owner, "d3", "s1")
+    mailbox.email = mailbox_key(OWNER, "olivia@work.example")  # type: ignore[attr-defined]
+    gone = asyncio.run(redrafts.replace_earlier(
+        owner, mailbox, row_id=new_row, thread_id="t1", session_id="s1", to=[DANA], subject="Pilot dates", now=NOW,
+    ))
+    assert gone == 1 and mailbox.deleted == ["d2"]
+
+
 def test_a_send_about_something_else_clears_nothing() -> None:
     owner = _owner()
     mailbox = Mailbox()
