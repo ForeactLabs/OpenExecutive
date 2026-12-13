@@ -77,6 +77,11 @@ _DDL: tuple[str, ...] = (
     "  mailbox TEXT NOT NULL,"
     "  name TEXT NOT NULL DEFAULT '',"
     "  is_default INTEGER NOT NULL DEFAULT 0,"
+    # An added mailbox's own Check for replies (the first one's is the inbox
+    # watch's switch), since when, and how its last check went.
+    "  checking INTEGER NOT NULL DEFAULT 0,"
+    "  watch_since TEXT,"
+    "  status TEXT,"
     "  updated_at TEXT,"
     "  PRIMARY KEY (person_id, mailbox)"
     ")",
@@ -540,6 +545,15 @@ def _add_reminder_session_id(conn: sqlite3.Connection) -> None:
         conn.commit()
 
 
+def _add_mailbox_checking(conn: sqlite3.Connection) -> None:
+    """Give a mailboxes table made before Check for replies its columns."""
+    columns = {row[1] for row in conn.execute(f"PRAGMA table_info({MAILBOXES_TABLE})")}
+    for name, ddl in (("checking", "INTEGER NOT NULL DEFAULT 0"), ("watch_since", "TEXT"), ("status", "TEXT")):
+        if name not in columns:
+            conn.execute(f"ALTER TABLE {MAILBOXES_TABLE} ADD COLUMN {name} {ddl}")
+    conn.commit()
+
+
 def ensure_schema(conn: sqlite3.Connection) -> None:
     """Create the tables if missing. Idempotent."""
     for statement in _DDL:
@@ -557,3 +571,4 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     _add_text_send_at(conn)
     _add_text_conversation_note(conn)
     _add_reminder_session_id(conn)
+    _add_mailbox_checking(conn)
