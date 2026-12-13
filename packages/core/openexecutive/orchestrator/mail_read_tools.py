@@ -708,7 +708,10 @@ async def handle_read_my_email(tool_input: dict[str, Any]) -> str:
             return json.dumps({"status": "not_found", "detail": "That thread has no messages."})
         shown = messages[-READ_MESSAGES:]
         first = len(messages) - len(shown) + 1
-        if messages:  # a thread that is only their draft is not mail they read
+        # A thread that is only their draft is not mail they read; what they
+        # read before is listed from their first mailbox, so only its reads
+        # are noted.
+        if messages and writer.box == writer.email:
             _remember_read(writer, thread.id, messages[0])
         _note_senders(writer, [_sender(m) for m in shown])
         shown = shown + drafts

@@ -476,6 +476,18 @@ def test_a_thread_read_once_can_be_found_again_in_a_new_conversation(roster: Sim
     assert [r.thread_id for r in stored] == ["t1"]
 
 
+def test_a_read_in_an_added_mailbox_is_not_noted_under_their_first(roster: SimpleNamespace) -> None:
+    from openexecutive.delegation import gmail as gm
+    from openexecutive.delegation import mail_reads
+
+    session = _thread_session(_msg(1, DANA, "Hi"))
+    # A client that opens their Work mailbox, as gmail_for's clients keep it.
+    session.delegation_override.gmail.email = gm.mailbox_key(OWNER, "olivia@work.example")
+    session.delegation_override.gmail.opened = "olivia@work.example"
+    assert _read(session, {"thread_id": "t1"})["status"] == "ok"
+    assert mail_reads.recent(roster.principal, OWNER) == []
+
+
 def test_words_that_match_nothing_say_to_search(roster: SimpleNamespace) -> None:
     session = _thread_session(_msg(1, DANA, "Hi"))
     _read(session, {"thread_id": "t1"})
