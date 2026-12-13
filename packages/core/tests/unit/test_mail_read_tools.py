@@ -235,6 +235,11 @@ def test_with_several_mailboxes_a_search_looks_in_each_and_says_which(
     assert "pass that as `mailbox`" in result["note"]
     assert result["not_searched"] == ["Home", "Other"] and "weren't searched" in result["not_searched_note"]
     assert other_key in checked and work_key in checked
+    # A card's unattended work turn stays in the card's mailbox.
+    card_turn = _session(first)
+    card_turn.delegation_override = replace(card_turn.delegation_override, inbox_work=True)
+    pinned = _search(card_turn, {"query": "pilot"})
+    assert [t["thread_id"] for t in pinned["threads"]] == ["t1"] and "mailbox" not in pinned["threads"][0]
     # One limit across all of them, taken from each in turn.
     capped = _search(_session(first), {"query": "pilot", "max_results": 1})
     assert [t["thread_id"] for t in capped["threads"]] == ["t1"]

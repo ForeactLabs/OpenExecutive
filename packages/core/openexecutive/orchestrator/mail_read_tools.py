@@ -591,6 +591,16 @@ _MAILBOX_NOTE = (
 )
 
 
+def _card_turn() -> bool:
+    """Whether this is an unattended turn on one card's mail (its work turn,
+    or mail tied to something known): it stays in that card's mailbox."""
+    from openexecutive.delegation.settings import DelegationOverride
+    from openexecutive.orchestrator.schedule_tools import current_session
+
+    override = getattr(current_session.get(), "delegation_override", None)
+    return isinstance(override, DelegationOverride) and override.inbox_work
+
+
 def _every_mailbox(writer: Any, tool_input: dict[str, Any]) -> list[tuple[Any, Any]]:
     """Each of their connected mailboxes with a client, when none is named
     and they have more than one; else empty (the one already open is
@@ -598,7 +608,7 @@ def _every_mailbox(writer: Any, tool_input: dict[str, Any]) -> list[tuple[Any, A
     from openexecutive.delegation import mailboxes
     from openexecutive.delegation.gmail import gmail_for
 
-    if AS_CREATOR.get() is not None or str(tool_input.get("mailbox") or "").strip():
+    if AS_CREATOR.get() is not None or str(tool_input.get("mailbox") or "").strip() or _card_turn():
         return []
     try:
         if writer.person.id is None or not mailboxes.several(writer.email):
