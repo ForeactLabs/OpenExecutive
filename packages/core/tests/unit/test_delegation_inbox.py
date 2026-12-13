@@ -1604,3 +1604,25 @@ def test_one_email_in_two_of_their_mailboxes_is_answered_once(
     asyncio.run(inbox.scan_mailboxes(owner, now=NOW))
     assert len(inbox.open_cards(owner.id)) == 1 and work.specs == []
     assert _ledger(db)["w9"] == ("skipped", "copy_in_other_mailbox")
+
+
+def test_a_copy_left_for_later_or_skipped_elsewhere_still_gets_answered(
+    db: Path, owner: Any, models: dict[str, Any], work: WorkInbox
+) -> None:
+    # The first mailbox's copy is left for a later look; the work copy is
+    # answered, and the first one's retry then stands down.
+    first_copy = _msg("m1", "t1", cc=(WORK,))
+    inbox._claim(owner.id, first_copy, relation="contact", outcome=inbox.RETRY, now=NOW)
+    copy_ = _msg("w9", "wt9", cc=(WORK,))
+    copy_.message_id_header = first_copy.message_id_header
+    work.add(copy_)
+    asyncio.run(inbox.scan_mailboxes(owner, now=NOW))
+    assert len(work.specs) == 1
+    assert not inbox._claim(owner.id, first_copy, relation="contact", outcome=inbox.PROCESSING, now=NOW)
+    assert _ledger(db)["m1"] == ("skipped", "copy_in_other_mailbox")
+    # A skip for one mailbox's own reason doesn't hold the other copy.
+    other = _msg("m2", "t2")
+    elsewhere = _msg("w2", "wt2")
+    elsewhere.message_id_header = other.message_id_header
+    inbox._claim(owner.id, elsewhere, relation="", outcome=inbox.SKIPPED, reason="invite_added_mailbox", now=NOW)
+    assert inbox._claim(owner.id, other, relation="contact", outcome=inbox.PROCESSING, now=NOW)

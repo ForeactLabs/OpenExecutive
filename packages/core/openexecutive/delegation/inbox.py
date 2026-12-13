@@ -380,10 +380,13 @@ def _claim(
     header = str(getattr(message, "message_id_header", "") or "").strip() or None
     conn = _connect(db_path)
     try:
+        # Only a copy another mailbox really dealt with counts: one left for a
+        # later look (RETRY) or skipped for a reason of that mailbox's own
+        # (an invite there, mail from before its switch) leaves this one free.
         if header is not None and conn.execute(
             f"SELECT 1 FROM {INBOX_MESSAGES_TABLE} WHERE person_id = ? AND header_id = ? "  # noqa: S608
-            "AND message_id != ? LIMIT 1",
-            (person_id, header, message.id),
+            "AND message_id != ? AND outcome NOT IN (?, ?) LIMIT 1",
+            (person_id, header, message.id, RETRY, SKIPPED),
         ).fetchone():
             # The same email, already looked at in another of their mailboxes
             # (each gives it its own ids): recorded here as that, and never
@@ -395,6 +398,11 @@ def _claim(
                 "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (person_id, message.id, message.thread_id, message.received_at or None, outcome, reason,
                  header, moment, moment),
+            )
+            conn.execute(
+                f"UPDATE {INBOX_MESSAGES_TABLE} SET outcome = ?, reason = ?, updated_at = ? "  # noqa: S608
+                "WHERE person_id = ? AND message_id = ? AND outcome = ?",
+                (outcome, reason, moment, person_id, message.id, RETRY),
             )
             conn.commit()
             return False
@@ -1213,9 +1221,10 @@ async def scan_mailboxes(person: Any, *, now: datetime | None = None) -> dict[st
         if not work:
             return looked
         if not can_delegate(person) or not is_enabled(person.id) or _client_slot_active():
+            paused = "client_slot" if can_delegate(person) and is_enabled(person.id) else "act_as_me_off"
             for box, checking in work:
                 if checking:
-                    mailboxes.record_status(person.id, box.address, "act_as_me_off")
+                    mailboxes.record_status(person.id, box.address, paused)
                 _MAILBOX_NEXT[(person.id, box.address)] = moment + _interval()
             return looked
     except Exception:
