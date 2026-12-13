@@ -303,7 +303,8 @@ MAILBOX_PROPERTY: dict[str, Any] = {
     "type": "string",
     "description": (
         "Which of their mailboxes, when they have more than one: its name (e.g. 'Work') "
-        "or address, as `mailbox` on a search result says. Leave it out for their default one."
+        "or address, as `mailbox` on a search result says. Left out, a search looks in all of "
+        "them and anything else uses their first one."
     ),
 }
 for _tool in (
@@ -506,6 +507,7 @@ async def handle_search_my_email(tool_input: dict[str, Any]) -> str:
 
     async def read(writer: Any) -> str:
         boxes = _every_mailbox(writer, tool_input)
+        skipped: list[str] = []
         if not boxes:
             listed = await look(writer.mailbox)
         else:
@@ -519,6 +521,7 @@ async def handle_search_my_email(tool_input: dict[str, Any]) -> str:
                     found = await look(client)
                 except GmailError:
                     logger.info("search_my_email: one of their mailboxes couldn't be read", exc_info=True)
+                    skipped.append(box.label)
                     continue
                 for entry, address in found:
                     listed.append(({**entry, "mailbox": box.label}, address))
@@ -529,8 +532,14 @@ async def handle_search_my_email(tool_input: dict[str, Any]) -> str:
             else:
                 writer.pinned.mail_verified.pop(entry["thread_id"], None)
         _note_senders(writer, [t["from"] for t in threads])
+        # Mailboxes that couldn't be read: the search didn't look there, so
+        # it never says the mail isn't there.
+        missed = (
+            {"not_searched": skipped, "not_searched_note": _NOT_SEARCHED_NOTE} if skipped else {}
+        )
         if not threads:
             return json.dumps({
+                **missed,
                 "status": "not_found",
                 "detail": (
                     "Nothing in their mailbox matches. Try other words or a longer newer_than."
@@ -538,9 +547,16 @@ async def handle_search_my_email(tool_input: dict[str, Any]) -> str:
                 ),
             })
         note = _DATA_NOTE + (_MAILBOX_NOTE if boxes else "")
-        return json.dumps({"status": "ok", "threads": threads, "note": note})
+        return json.dumps({"status": "ok", "threads": threads, "note": note, **missed})
 
     return await _run(SEARCH_MY_EMAIL, ("searches", SEARCHES_PER_TURN, "searches"), read, None, tool_input)
+
+
+_NOT_SEARCHED_NOTE = (
+    "These of their mailboxes couldn't be read just now, so they weren't searched: "
+    "say so, and that it may need connecting again on Handled > Your email, "
+    "rather than that the mail isn't there."
+)
 
 
 _MAILBOX_NOTE = (

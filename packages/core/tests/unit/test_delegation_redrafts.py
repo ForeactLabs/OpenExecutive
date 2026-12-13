@@ -115,6 +115,26 @@ def test_a_redraft_only_takes_out_drafts_in_its_own_mailbox() -> None:
     assert gone == 1 and mailbox.deleted == ["d2"]
 
 
+def test_after_a_send_a_draft_is_cleared_in_the_mailbox_it_was_saved_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.delegation import gmail as gm
+    from openexecutive.delegation import mailboxes
+
+    owner = _owner()
+    first, work = Mailbox(), Mailbox()
+    work.add("d1", [DANA])
+    box_id, key = "c" * 16, gm.mailbox_key(OWNER, "olivia@work.example")
+    drafts.record(
+        owner, source=drafts.SOURCE_CHAT, thread_id="t1", draft_id="d1", message_id="m-d1", now=NOW,
+        session_id="s1", mailbox_id=box_id,
+    )
+    monkeypatch.setattr(mailboxes, "key_by_id", lambda pid, email, b: key if b == box_id else "")
+    opened: list[str] = []
+    monkeypatch.setattr(gm, "gmail_for", lambda k: opened.append(k) or (work if k == key else first))
+    gone = asyncio.run(redrafts.clear_after_send("s1", {DANA}, subject="Re: Pilot dates", now=NOW))
+    assert gone == 1 and work.deleted == ["d1"] and first.deleted == []
+    assert key in opened
+
+
 def test_a_send_about_something_else_clears_nothing() -> None:
     owner = _owner()
     mailbox = Mailbox()

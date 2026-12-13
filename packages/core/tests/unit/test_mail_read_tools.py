@@ -220,6 +220,7 @@ def test_with_several_mailboxes_a_search_looks_in_each_and_says_which(
     # The one that couldn't be read is passed over; the others are labelled.
     assert [(t["thread_id"], t["mailbox"]) for t in result["threads"]] == [("t1", OWNER), ("w1", "Work")]
     assert "pass that as `mailbox`" in result["note"]
+    assert result["not_searched"] == ["Home"] and "weren't searched" in result["not_searched_note"]
     # Naming one searches only the mailbox that was opened.
     named = _search(_session(first), {"query": "pilot", "mailbox": "Work"})
     assert [t["thread_id"] for t in named["threads"]] == ["t1"] and "mailbox" not in named["threads"][0]

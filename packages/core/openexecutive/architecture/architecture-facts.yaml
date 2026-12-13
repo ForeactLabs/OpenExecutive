@@ -12149,7 +12149,7 @@ delegation:
     (inbox.close_mailbox_cards, mailbox_removed); flagged-but-gone mailboxes
     rest the interval (_flagged/_rest).
     Chat: ghostwrite_email and the mail reads take an optional "mailbox"
-    (name/address/id via mailboxes.resolve; none = default; unknown = error
+    (name/address/id via mailboxes.resolve; none = default for a new email, first for replies/reads; unknown = error
     listing theirs; _writer/_which_mailbox). search_my_email with several
     and none named searches each (_every_mailbox) and labels threads with
     "mailbox". delegation_drafts.mailbox_id (schema._add_draft_mailbox) keeps

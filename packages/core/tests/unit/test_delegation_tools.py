@@ -483,12 +483,13 @@ def _added_mailbox(monkeypatch: pytest.MonkeyPatch, opened: list[str]) -> str:
     from openexecutive.delegation import mailboxes
 
     key = gm.mailbox_key(OWNER, WORK)
-    work = SimpleNamespace(key=key, name="Work", address=WORK, label="Work")
-    first = SimpleNamespace(key=OWNER, name="", address=OWNER, label=OWNER)
+    work = SimpleNamespace(key=key, name="Work", address=WORK, label="Work", first=False)
+    first = SimpleNamespace(key=OWNER, name="", address=OWNER, label=OWNER, first=True)
 
     def resolve(person_id: int, email: str | None, wanted: str | None) -> Any:
         said = (wanted or "").strip().lower()
-        return work if said in {"work", WORK} else (first if not said else None)
+        # Work is where their new emails start.
+        return work if said in {"work", WORK, ""} else None
 
     def client(k: str) -> FakeMailbox:
         opened.append(k)
@@ -556,17 +557,21 @@ def test_a_mailbox_they_do_not_have_is_refused_naming_theirs(
     assert "Work (olivia@work.example)" in result["error"] and OWNER in result["error"]
 
 
-def test_with_no_mailbox_named_a_draft_goes_in_their_default(
+def test_with_no_mailbox_named_a_new_email_starts_in_their_default_and_a_reply_in_their_first(
     roster: SimpleNamespace, composer: list[str], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from openexecutive.delegation import drafts
 
     opened: list[str] = []
-    _added_mailbox(monkeypatch, opened)
-    result = _run(_live_session(), {"intent": "Yes to Oct 5.", "to": [DANA]})
-    assert result["status"] == "drafted", result
-    assert opened == [OWNER] and result["mailbox"] == OWNER
-    row = drafts.get_row(result["draft_row"])
+    key = _added_mailbox(monkeypatch, opened)
+    new = _run(_live_session(), {"intent": "Yes to Oct 5.", "to": [DANA]})
+    assert new["status"] == "drafted", new
+    assert opened == [key] and new["mailbox"] == "Work"
+    opened.clear()
+    reply = _run(_live_session(), {"intent": "Yes to Oct 5.", "thread_id": "t1"})
+    assert reply["status"] == "drafted", reply
+    assert opened == [OWNER] and reply["mailbox"] == OWNER
+    row = drafts.get_row(reply["draft_row"])
     assert row is not None and not row.mailbox_id
 
 

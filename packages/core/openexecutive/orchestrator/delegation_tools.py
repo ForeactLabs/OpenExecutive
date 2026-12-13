@@ -178,8 +178,8 @@ GHOSTWRITE_EMAIL_TOOL: dict[str, Any] = {
                 "description": (
                     "Which of their mailboxes to write in, when they have more than one: "
                     "its name (e.g. 'Work') or address. A reply goes in the mailbox its "
-                    "thread is in (a search result's `mailbox`). Leave it out for their "
-                    "default one, unless they named one."
+                    "thread is in (a search result's `mailbox`). Left out, a new email "
+                    "starts in their default one and a reply or forward uses their first."
                 ),
             },
             "forward_message_id": {
@@ -352,13 +352,19 @@ class _Writer:
         return self.key or self.email
 
 
-def _which_mailbox(person: Any, email: str, wanted: Any) -> str:
-    """The key of the person's mailbox ``wanted`` names (name or address),
-    else their default one; their address when they have no list. Raises
-    ValueError, naming their mailboxes, when ``wanted`` matches none."""
+def _which_mailbox(person: Any, email: str, wanted: Any, *, new_email: bool = False) -> str:
+    """The key of the person's mailbox ``wanted`` names (name or address).
+    With none named: for a brand-new email their default one (where new
+    emails start); for anything else (a reply, a read by id) their first
+    one, as before they had several. Their address when they have no list.
+    Raises ValueError, naming their mailboxes, when ``wanted`` matches none."""
     from openexecutive.delegation import mailboxes
 
     said = str(wanted or "").strip()[:200]
+    if not said and not new_email:
+        boxes = mailboxes.list_for(person.id, email)
+        if not boxes or any(b.first for b in boxes):
+            return email
     box = mailboxes.resolve(person.id, email, said)
     if box is not None:
         return box.key
@@ -370,10 +376,13 @@ def _which_mailbox(person: Any, email: str, wanted: Any) -> str:
     return email
 
 
-def _writer(tool_name: str = GHOSTWRITE_EMAIL, tool_input: dict[str, Any] | None = None) -> _Writer | str:
+def _writer(
+    tool_name: str = GHOSTWRITE_EMAIL, tool_input: dict[str, Any] | None = None, *, new_email: bool = False,
+) -> _Writer | str:
     """The speaker and their mailbox for this call (the one ``mailbox`` in
-    ``tool_input`` names, else their default one; with no ``tool_input``
-    their first one), or the refusal to return."""
+    ``tool_input`` names; else their default one for a brand-new email and
+    their first one for anything else; with no ``tool_input`` their first
+    one), or the refusal to return."""
     from openexecutive.delegation.gmail import gmail_for, normalize_email
     from openexecutive.delegation.settings import (
         DelegationOverride,
@@ -405,7 +414,7 @@ def _writer(tool_name: str = GHOSTWRITE_EMAIL, tool_input: dict[str, Any] | None
         # calendar, what they already read).
         return _Writer(pinned, person, email, mailbox if mailbox is not None else gmail_for(email), email)
     try:
-        key = _which_mailbox(person, email, (tool_input or {}).get("mailbox"))
+        key = _which_mailbox(person, email, (tool_input or {}).get("mailbox"), new_email=new_email)
     except ValueError as exc:
         return _error(str(exc))
     return _Writer(pinned, person, email, gmail_for(key), key)
@@ -940,7 +949,12 @@ async def handle_ghostwrite_email(tool_input: dict[str, Any]) -> str:
     from openexecutive.delegation.ghostwriter import ComposeError
     from openexecutive.delegation.gmail import STATUS_MESSAGES, GmailAuthError, GmailError
 
-    writer = _writer(GHOSTWRITE_EMAIL, tool_input)
+    # A brand-new email starts in their default mailbox; a reply or forward
+    # stays in the mailbox its mail is in (their first, unless named).
+    new_email = not any(
+        str(tool_input.get(k) or "").strip() for k in ("find", "thread_id", "forward_message_id")
+    )
+    writer = _writer(GHOSTWRITE_EMAIL, tool_input, new_email=new_email)
     if isinstance(writer, str):
         return writer
     intent = str(tool_input.get("intent") or "").strip()
