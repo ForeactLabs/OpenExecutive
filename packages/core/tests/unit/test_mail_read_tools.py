@@ -207,20 +207,37 @@ def test_with_several_mailboxes_a_search_looks_in_each_and_says_which(
     work = Mailbox(search=[ThreadSummary(id="w1", subject="Pilot budget", sender="Sam", date="Tue")])
     broken = Mailbox()
     broken.fail = gm.GmailError("down")
+    other_key = gm.mailbox_key(OWNER, "liv@other.example")
+    other = Mailbox(search=[ThreadSummary(id="o1", subject="Someone else's", sender="X", date="Wed")])
     boxes = [
-        SimpleNamespace(key=OWNER, label=OWNER),
-        SimpleNamespace(key=work_key, label="Work"),
-        SimpleNamespace(key=gm.mailbox_key(OWNER, "liv@home.example"), label="Home"),
+        SimpleNamespace(key=OWNER, label=OWNER, address=OWNER),
+        SimpleNamespace(key=work_key, label="Work", address="olivia@work.example"),
+        SimpleNamespace(key=gm.mailbox_key(OWNER, "liv@home.example"), label="Home", address="liv@home.example"),
+        SimpleNamespace(key=other_key, label="Other", address="liv@other.example"),
     ]
+    checked: list[str] = []
+
+    async def status(key: str, *, gmail: Any = None) -> str:
+        checked.append(key)
+        # Its sign-in now opens another account.
+        return "mismatch" if key == other_key else "connected"
+
+    clients = {work_key: work, other_key: other}
     monkeypatch.setattr(mailboxes, "several", lambda *a, **k: True)
     monkeypatch.setattr(mailboxes, "list_for", lambda *a, **k: boxes)
-    monkeypatch.setattr(gm, "gmail_for", lambda key: work if key == work_key else broken)
+    monkeypatch.setattr(gm, "gmail_for", lambda key: clients.get(key, broken))
+    monkeypatch.setattr(gm, "gmail_status", status)
     result = _search(_session(first), {"query": "pilot"})
     assert result["status"] == "ok"
-    # The one that couldn't be read is passed over; the others are labelled.
+    # One that couldn't be read, or whose sign-in opens another account, is
+    # passed over and named; the others are labelled.
     assert [(t["thread_id"], t["mailbox"]) for t in result["threads"]] == [("t1", OWNER), ("w1", "Work")]
     assert "pass that as `mailbox`" in result["note"]
-    assert result["not_searched"] == ["Home"] and "weren't searched" in result["not_searched_note"]
+    assert result["not_searched"] == ["Home", "Other"] and "weren't searched" in result["not_searched_note"]
+    assert other_key in checked and work_key in checked
+    # One limit across all of them, taken from each in turn.
+    capped = _search(_session(first), {"query": "pilot", "max_results": 1})
+    assert [t["thread_id"] for t in capped["threads"]] == ["t1"]
     # Naming one searches only the mailbox that was opened.
     named = _search(_session(first), {"query": "pilot", "mailbox": "Work"})
     assert [t["thread_id"] for t in named["threads"]] == ["t1"] and "mailbox" not in named["threads"][0]

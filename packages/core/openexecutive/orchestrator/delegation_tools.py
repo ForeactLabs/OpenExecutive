@@ -409,10 +409,16 @@ def _writer(
     if person is None or person.id is None:
         return _error("I can't tell whose mailbox this is. Do not retry.")
     email = normalize_email(person.email)
-    if mailbox is not None or tool_input is None:
-        # A test's mailbox, or a tool that works in their first one (their
-        # calendar, what they already read).
-        return _Writer(pinned, person, email, mailbox if mailbox is not None else gmail_for(email), email)
+    if mailbox is not None:
+        # A client handed in (a card's work turn opens the mailbox the card
+        # came from; a test's own): its key is the mailbox it opens.
+        from openexecutive.delegation.mailboxes import client_key
+
+        return _Writer(pinned, person, email, mailbox, client_key(mailbox, email))
+    if tool_input is None:
+        # A tool that works in their first one (their calendar, what they
+        # already read).
+        return _Writer(pinned, person, email, gmail_for(email), email)
     try:
         key = _which_mailbox(person, email, (tool_input or {}).get("mailbox"), new_email=new_email)
     except ValueError as exc:

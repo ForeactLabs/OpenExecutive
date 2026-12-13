@@ -547,6 +547,20 @@ def test_a_reply_in_an_added_mailbox_knows_their_own_messages_there(
     assert "you_replied_last" in result["flags"]
 
 
+def test_a_card_turn_on_an_added_mailbox_records_its_drafts_there(
+    roster: SimpleNamespace, composer: list[str],
+) -> None:
+    from openexecutive.delegation import drafts
+    from openexecutive.delegation import gmail as gm
+
+    work = FakeMailbox(opened=WORK)
+    work.email = gm.mailbox_key(OWNER, WORK)  # type: ignore[attr-defined]  # as gmail_for's clients keep it
+    result = _run(_session(work), {"intent": "Yes to Oct 5.", "thread_id": "t1"})
+    assert result["status"] == "drafted", result
+    row = drafts.get_row(result["draft_row"])
+    assert row is not None and row.mailbox_id == gm.email_key(WORK)
+
+
 def test_a_mailbox_they_do_not_have_is_refused_naming_theirs(
     roster: SimpleNamespace, composer: list[str], monkeypatch: pytest.MonkeyPatch,
 ) -> None:

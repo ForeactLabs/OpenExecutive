@@ -513,18 +513,30 @@ async def handle_search_my_email(tool_input: dict[str, Any]) -> str:
         else:
             # No mailbox named and they have several: each one connected is
             # searched, and every thread says which it is in.
-            from openexecutive.delegation.gmail import GmailError
+            from openexecutive.delegation.gmail import GmailError, gmail_status
 
+            # A name two of their mailboxes share labels them by address.
+            names = [box.label for box, _ in boxes]
             listed = []
             for box, client in boxes:
+                label = box.label if names.count(box.label) == 1 else box.address
+                # The same check the mailbox opened for this call passed:
+                # a sign-in that opens another account, or the Executive's
+                # own, is never searched.
+                if box.key != writer.box and await gmail_status(box.key, gmail=client) != "connected":
+                    skipped.append(label)
+                    continue
                 try:
                     found = await look(client)
                 except GmailError:
                     logger.info("search_my_email: one of their mailboxes couldn't be read", exc_info=True)
-                    skipped.append(box.label)
+                    skipped.append(label)
                     continue
                 for entry, address in found:
-                    listed.append(({**entry, "mailbox": box.label}, address))
+                    listed.append(({**entry, "mailbox": label}, address))
+            # Newest first across mailboxes is not known here: keep the
+            # tool's one limit, taking from each mailbox in turn.
+            listed = _interleave(listed, limit)
         threads = [entry for entry, _ in listed]
         for entry, address in listed:
             if address:
@@ -550,6 +562,20 @@ async def handle_search_my_email(tool_input: dict[str, Any]) -> str:
         return json.dumps({"status": "ok", "threads": threads, "note": note, **missed})
 
     return await _run(SEARCH_MY_EMAIL, ("searches", SEARCHES_PER_TURN, "searches"), read, None, tool_input)
+
+
+def _interleave(listed: list[tuple[dict[str, str], str]], limit: int) -> list[tuple[dict[str, str], str]]:
+    """At most ``limit`` of ``listed``, one from each mailbox in turn."""
+    by_box: dict[str, list[tuple[dict[str, str], str]]] = {}
+    for item in listed:
+        by_box.setdefault(item[0]["mailbox"], []).append(item)
+    out: list[tuple[dict[str, str], str]] = []
+    queues = list(by_box.values())
+    while len(out) < limit and any(queues):
+        for queue in queues:
+            if queue and len(out) < limit:
+                out.append(queue.pop(0))
+    return out
 
 
 _NOT_SEARCHED_NOTE = (
