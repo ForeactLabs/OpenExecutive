@@ -250,6 +250,12 @@ def remove(person_id: int, box: Mailbox, *, directory: Path | None = None, db_pa
     """Take ``box`` off the person's list: its sign-in file and its name go.
     Its mail stays where it is; the Executive just stops reaching it."""
     mail.credential_path(box.key, directory=directory).unlink(missing_ok=True)
+    if box.first:
+        # A copy of the same mailbox added beside the first (never listed:
+        # the first one shows) goes too, or it would show up once this is gone.
+        shadow = mail.mailbox_key(box.key, box.address)
+        if shadow != box.key:
+            mail.credential_path(shadow, directory=directory).unlink(missing_ok=True)
     with _connect(db_path) as conn:
         conn.execute(
             f"DELETE FROM {MAILBOXES_TABLE} WHERE person_id = ? AND mailbox = ?",

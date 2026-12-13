@@ -230,6 +230,30 @@ def test_removing_a_mailbox_deletes_its_sign_in(creds: Path) -> None:
     assert [(b.address, b.default) for b in mailboxes.list_for(1, EMAIL)] == [(EMAIL, True)]
 
 
+def test_removing_the_first_mailbox_takes_a_copy_added_beside_it(creds: Path) -> None:
+    first = _google(creds, WORK)
+    copy = _google(creds, WORK, added=True)
+    assert [b.address for b in mailboxes.list_for(1, EMAIL)] == [WORK]
+    mailboxes.remove(1, mailboxes.list_for(1, EMAIL)[0])
+    assert not first.exists() and not copy.exists()
+    assert mailboxes.list_for(1, EMAIL) == []
+
+
+@pytest.mark.parametrize("script_name", ["connect-own-gmail", "connect-own-outlook"])
+def test_add_never_lands_on_the_first_mailbox(creds: Path, script_name: str) -> None:
+    script = _script(script_name)
+    # Nothing connected yet: only their own address is the first one's place.
+    assert "without --add" in script.add_conflict(creds, EMAIL, EMAIL.upper())
+    assert script.add_conflict(creds, EMAIL, WORK) == ""
+    # Their first mailbox opens WORK: adding WORK again, or their own
+    # address (whose file is the first one's), is refused.
+    _google(creds, WORK)
+    assert script.first_mailbox(creds, EMAIL) == WORK
+    assert "already your first mailbox" in script.add_conflict(creds, EMAIL, WORK)
+    assert "without --add" in script.add_conflict(creds, EMAIL, EMAIL)
+    assert script.add_conflict(creds, EMAIL, HOME) == ""
+
+
 def test_find_takes_only_an_id() -> None:
     assert mailboxes.find(1, EMAIL, "../etc") is None
 

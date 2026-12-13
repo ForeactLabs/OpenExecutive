@@ -108,6 +108,31 @@ def credential_file(directory: pathlib.Path, email: str, *, added: str | None = 
     return directory / f"{email_key(email)}.json"
 
 
+def first_mailbox(directory: pathlib.Path, email: str) -> str:
+    """The address your first mailbox's file opens (its ``mailbox``, else
+    ``email``), or "" with no first file — must match delegation.gmail.mailbox_of."""
+    path = directory / f"{email_key(email)}.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    mailbox = str(data.get("mailbox") or "").strip().lower() if isinstance(data, dict) else ""
+    return mailbox or email.strip().lower()
+
+
+def add_conflict(directory: pathlib.Path, email: str, opened: str) -> str:
+    """Why ``opened`` can't be added beside your first mailbox, or "". Your
+    own address is always your first mailbox's place, and a mailbox already
+    there isn't added twice."""
+    address, own = opened.strip().lower(), email.strip().lower()
+    if address == own:
+        return (f"{address} is your own address, which is your first mailbox's place: "
+                "run it again without --add to connect it there.")
+    if address == first_mailbox(directory, email):
+        return f"{address} is already your first mailbox."
+    return ""
+
+
 def write_credential(
     directory: pathlib.Path, email: str, payload: dict[str, Any], *, added: str | None = None,
 ) -> pathlib.Path:
@@ -224,6 +249,8 @@ def main() -> int:
     directory = pathlib.Path(
         os.environ.get("DELEGATION_GOOGLE_CREDENTIALS_DIR") or pathlib.Path.cwd() / "delegation-credentials"
     )
+    if args.add and (conflict := add_conflict(directory, email, opened)):
+        sys.exit(f"error: {conflict}")
     path = write_credential(
         directory, email,
         credential_payload(email, refresh_token, client_id, stored_tenant, personal=personal, graph_scopes=graph_scopes, mailbox=opened),
