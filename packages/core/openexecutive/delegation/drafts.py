@@ -582,7 +582,7 @@ async def settle_waiting(
     gone = 0
     for box_id in sorted({row[5] for row in waiting}):
         mailbox = mailboxes.key_by_id(pid, email, box_id)
-        if box_id and mailbox == email:
+        if not mailbox:
             continue  # a mailbox no longer on their list: nothing to look in
         client = gmail if gmail is not None and not box_id else gmail_for(mailbox)
         rows = [row for row in waiting if row[5] == box_id]

@@ -268,11 +268,14 @@ def resolve(
 
 def key_by_id(person_id: int, person_email: str | None, mailbox_id: str | None) -> str:
     """The key of the person's added mailbox ``mailbox_id`` (a draft row
-    keeps its id, never its address); their first one for none, or for one
-    no longer on their list."""
+    keeps its id, never its address); their first one for none. "" for an
+    id no longer on their list: its draft is in a mailbox not connected
+    now, never to be looked for in another."""
     owner = mail.normalize_email(person_email)
-    box = find(person_id, owner, mailbox_id or "") if mailbox_id else None
-    return box.key if box is not None else owner
+    if not mailbox_id:
+        return owner
+    box = find(person_id, owner, mailbox_id)
+    return box.key if box is not None else ""
 
 
 def id_of(key: str) -> str:

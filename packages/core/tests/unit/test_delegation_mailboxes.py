@@ -279,9 +279,10 @@ def test_a_draft_row_keeps_the_mailbox_id_and_finds_its_key_again(creds: Path) -
     assert mailboxes.id_of(work) == gm.email_key(WORK)
     assert mailboxes.key_by_id(1, EMAIL, mailboxes.id_of(work)) == work
     assert mailboxes.key_by_id(1, EMAIL, None) == EMAIL
-    # A mailbox removed since, or an id that is not one, opens their first.
-    assert mailboxes.key_by_id(1, EMAIL, gm.email_key(HOME)) == EMAIL
-    assert mailboxes.key_by_id(1, EMAIL, "../x") == EMAIL
+    # A mailbox removed since, or an id that is not one, opens none: never
+    # their first instead.
+    assert mailboxes.key_by_id(1, EMAIL, gm.email_key(HOME)) == ""
+    assert mailboxes.key_by_id(1, EMAIL, "../x") == ""
 
 
 def test_find_takes_only_an_id() -> None:

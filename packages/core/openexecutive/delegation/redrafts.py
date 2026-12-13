@@ -210,7 +210,10 @@ async def clear_after_send(
         outcomes: list[str] = []
         for row in (r for r in rows if r.person_id == person_id):
             # Each draft is read in the mailbox it was saved in.
-            mailbox = first if not row.mailbox_id else gmail_for(mailboxes.key_by_id(person_id, email, row.mailbox_id))
+            key = mailboxes.key_by_id(person_id, email, row.mailbox_id) if row.mailbox_id else email
+            if not key:
+                continue  # its mailbox isn't connected now: left as it is
+            mailbox = first if not row.mailbox_id else gmail_for(key)
             readable, found = await _read(mailbox, row)
             if not readable:
                 continue

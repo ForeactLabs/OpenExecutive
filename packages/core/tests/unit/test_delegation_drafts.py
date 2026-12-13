@@ -156,7 +156,7 @@ async def test_each_draft_is_looked_up_in_the_mailbox_it_was_saved_in(monkeypatc
                   mailbox_id=gone_id)  # a mailbox removed since
     assert drafts.get_row(2).mailbox_id == work_id  # type: ignore[union-attr]
     monkeypatch.setattr(
-        mailboxes, "key_by_id", lambda pid, email, box: work_key if box == work_id else PERSON.email,
+        mailboxes, "key_by_id", lambda pid, email, box: work_key if box == work_id else ("" if box else PERSON.email),
     )
     first, work = _Mailbox(present={"d1"}), _Mailbox(present=set())
     opened: list[str] = []

@@ -86,6 +86,22 @@ def test_it_sends_the_draft_as_written_and_records_it(db: Path, owner: Any) -> N
     assert mailbox.sent == ["d1"]
 
 
+def test_a_draft_whose_mailbox_is_gone_is_never_looked_for_in_another(db: Path, owner: Any) -> None:
+    import sqlite3
+
+    from openexecutive.delegation import chat_draft_card
+
+    mailbox, row = _chat_draft(owner)
+    with sqlite3.connect(db) as conn:  # saved in an added mailbox since removed
+        conn.execute("UPDATE delegation_drafts SET mailbox_id = ? WHERE id = ?", ("c" * 16, row))
+    assert _refused(owner, row, mailbox).code == "gmail_not_connected"
+    with pytest.raises(SendRefused):
+        asyncio.run(chat_draft_card.state(owner, row, caller=LOCAL, gmail=mailbox, now=NOW))
+    # Its row stays waiting: it is still in that mailbox if they reconnect it.
+    fresh = drafts.get_row(row)
+    assert fresh is not None and not fresh.gone_at and mailbox.sent == []
+
+
 def test_one_sent_before_sent_at_was_kept_still_counts(db: Path, owner: Any) -> None:
     """A chat draft sent before ``sent_at`` existed has only the moment its
     send was claimed: it still shows as sent then. One that left their Drafts

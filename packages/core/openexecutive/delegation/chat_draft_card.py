@@ -75,8 +75,9 @@ async def _client(person: Any, gmail: Any, row: Any = None) -> Any:
 
     # The mailbox the draft was saved in (their first one, or an added one).
     email = mailboxes.key_by_id(person.id, normalize_email(person.email), row.mailbox_id if row is not None else None)
-    client = gmail if gmail is not None else gmail_for(email)
-    status = await gmail_status(email, gmail=client)
+    client: Any = gmail if gmail is not None else gmail_for(email) if email else None
+    # Its mailbox gone from their list: not connected, never another one.
+    status = await gmail_status(email, gmail=client) if email else "not_configured"
     if status != "connected":
         raise SendRefused(409, BLOCKING_CODES.get(status, "gmail_error"), STATUS_MESSAGES[status])
     return client
