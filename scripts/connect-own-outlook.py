@@ -7,8 +7,10 @@ never through the MCP gateway the model can reach. This mints the credential
 it uses: a Microsoft sign-in as you (device code: open the link it prints and
 type the code, from any browser), asking only for your profile and mail
 (read, write drafts, and send the drafts you approve), and writes one file
-named from a hash of your address. A person has one mailbox for Act as me:
-this replaces a Gmail file for the same address. With --calendar it also
+named from a hash of your address. Without --add this is your first
+mailbox, and replaces a Gmail file for the same address; with --add it is
+connected beside the ones you have (in a folder named like your file, with
+``.d`` on the end — copy the folder too). With --calendar it also
 asks for your calendar (Calendars.ReadWrite), for Read my calendar: it reads
 your calendar, and answers a meeting invite as you when you tap Accept or
 Decline on its card (or accepts one on its own under Handle it for me).
@@ -96,12 +98,26 @@ def credential_payload(
     }
 
 
-def write_credential(directory: pathlib.Path, email: str, payload: dict[str, Any]) -> pathlib.Path:
-    """Write the file with owner-only permissions (0700 directory, 0600 file)."""
+def credential_file(directory: pathlib.Path, email: str, *, added: str | None = None) -> pathlib.Path:
+    """Where the file goes — must match delegation.gmail.credential_path: your
+    first mailbox under your own address, an ``added`` one (--add) in your
+    own folder beside it, named from its address."""
+    address = (added or "").strip().lower()
+    if address and address != email.strip().lower():
+        return directory / f"{email_key(email)}.d" / f"{email_key(address)}.json"
+    return directory / f"{email_key(email)}.json"
+
+
+def write_credential(
+    directory: pathlib.Path, email: str, payload: dict[str, Any], *, added: str | None = None,
+) -> pathlib.Path:
+    """Write the file with owner-only permissions (0700 directories, 0600 file)."""
     directory.mkdir(parents=True, exist_ok=True)
     os.chmod(directory, 0o700)
-    path = directory / f"{email_key(email)}.json"
-    fd, tmp = tempfile.mkstemp(dir=directory, prefix=f".{path.name}.", suffix=".tmp")
+    path = credential_file(directory, email, added=added)
+    path.parent.mkdir(exist_ok=True)
+    os.chmod(path.parent, 0o700)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, indent=2)
     os.replace(tmp, path)
@@ -175,6 +191,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--email", required=True, help="Your own Outlook address (as on your People entry)")
     parser.add_argument("--calendar", action="store_true", help="Also allow your calendar: read it, and answer invites you accept or decline (Read my calendar)")
+    parser.add_argument("--add", action="store_true", help="Add this mailbox to the ones you already connected, instead of replacing your first one")
     args = parser.parse_args()
     graph_scopes = (*GRAPH_SCOPES, CALENDAR_SCOPE) if args.calendar else GRAPH_SCOPES
     email = args.email.strip().lower()
@@ -210,10 +227,11 @@ def main() -> int:
     path = write_credential(
         directory, email,
         credential_payload(email, refresh_token, client_id, stored_tenant, personal=personal, graph_scopes=graph_scopes, mailbox=opened),
+        added=opened if args.add else None,
     )
     print(f"Saved {path}")
     print("Copy it into the API's DELEGATION_GOOGLE_CREDENTIALS_DIR (Docker: /data/delegation_google/),")
-    print("then open Delegate → Act as me. Do not commit it.")
+    print("then open Handled → Your email. Do not commit it.")
     return 0
 
 
