@@ -484,6 +484,7 @@ def _plan(writer: _Writer, thread: Any, tool_input: dict[str, Any], roster: dict
     """Recipients and headers for the draft — a reply to ``thread`` or a new
     email to ``to`` — or the refusal to return."""
     from openexecutive.delegation.ghostwriter import asks_if_ai
+    from openexecutive.delegation.gmail import mailbox_of
 
     cc = _cc(tool_input)
     if isinstance(cc, str):
@@ -497,7 +498,7 @@ def _plan(writer: _Writer, thread: Any, tool_input: dict[str, Any], roster: dict
             named = checked_to
         message_id = tool_input.get("message_id")
         plan = plan_reply(
-            thread, writer.email, tool_input.get("reply_all") is True,
+            thread, writer.box, tool_input.get("reply_all") is True,
             to=named, message_id=message_id.strip() if isinstance(message_id, str) and message_id.strip() else None,
         )
         if isinstance(plan, str):
@@ -506,7 +507,9 @@ def _plan(writer: _Writer, thread: Any, tool_input: dict[str, Any], roster: dict
             plan["not_in_people"] = not_in_people(named, writer.pinned.speaker_text, roster)
         if asks_if_ai(plan["last_text"]):
             plan["flags"].append("asks_if_ai")
-        added = [a for a in cc if a not in plan["to"] and a not in plan["cc"] and a != writer.email]
+        # Their own addresses (the mailbox writing it, and their first) are never copied.
+        own = {writer.email, mailbox_of(writer.box)}
+        added = [a for a in cc if a not in plan["to"] and a not in plan["cc"] and a not in own]
         plan["cc"] = [*plan["cc"], *added]
         if added:
             plan["not_in_people"] = [*plan.get("not_in_people", []), *not_in_people(added, writer.pinned.speaker_text, roster)]
@@ -648,8 +651,8 @@ async def _draft(writer: _Writer, intent: str, tool_input: dict[str, Any]) -> tu
     composed = await compose(
         writer_name=" ".join(names) or writer.email,
         voice_block=render_voice_block(stored.profile, first_name=names[0] if names else "them"),
-        thread_text=thread_text(thread, writer.email) if thread is not None else None,
-        writer_said=writer_said(thread, writer.email) if thread is not None else None,
+        thread_text=thread_text(thread, writer.box) if thread is not None else None,
+        writer_said=writer_said(thread, writer.box) if thread is not None else None,
         writer_noted=notes_for_draft(writer.person.id, recipients),
         reply_subject=plan["subject"],
         intent=intent,

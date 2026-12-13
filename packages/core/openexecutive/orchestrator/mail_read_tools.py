@@ -667,7 +667,7 @@ async def handle_read_my_email(tool_input: dict[str, Any]) -> str:
             "messages_in_thread": len(messages),
             "drafts_shown": len(drafts),
             "shown_from": first,
-            "thread": _render_thread(shown, first, writer.email),
+            "thread": _render_thread(shown, first, writer.box),
             "attachments": await _attachment_list(writer.mailbox, shown, first),
             "link": mailbox_link(writer.box, thread_id=thread.id, message_id=shown[-1].id),
             "note": _DATA_NOTE + _YOURS_NOTE,

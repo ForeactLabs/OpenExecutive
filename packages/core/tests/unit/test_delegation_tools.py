@@ -525,6 +525,27 @@ def test_a_draft_is_written_in_the_mailbox_they_name(
     assert row is not None and row.mailbox_id == gm.email_key(WORK)
 
 
+def test_a_reply_in_an_added_mailbox_knows_their_own_messages_there(
+    roster: SimpleNamespace, composer: list[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.delegation import gmail as gm
+
+    opened: list[str] = []
+    key = _added_mailbox(monkeypatch, opened)
+    work = FakeMailbox(opened=WORK)
+    work.threads["t1"].messages[0].to = [WORK, "pat@northpeak.example"]
+    work.threads["t1"].messages.append(_msg(2, WORK, "Checking with the team.", labels=["SENT"]))
+    monkeypatch.setattr(gm, "gmail_for", lambda k: opened.append(k) or work)
+    result = _run(_live_session(), {"intent": "Yes to Oct 5.", "thread_id": "t1", "reply_all": True, "mailbox": "Work"})
+    assert result["status"] == "drafted", result
+    assert opened == [key]
+    spec = work.drafts[0]
+    # Their own later message in Work is theirs: the reply goes to Dana, and
+    # never copies their own Work address.
+    assert spec.to == [DANA] and WORK not in spec.cc and "pat@northpeak.example" in spec.cc
+    assert "you_replied_last" in result["flags"]
+
+
 def test_a_mailbox_they_do_not_have_is_refused_naming_theirs(
     roster: SimpleNamespace, composer: list[str], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
