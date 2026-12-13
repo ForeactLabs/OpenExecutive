@@ -1589,3 +1589,18 @@ def test_a_flagged_mailbox_that_is_gone_rests_instead_of_looping(
     assert inbox._mailboxes_due(NOW) == [owner.id]
     assert asyncio.run(inbox.scan_mailboxes(owner, now=NOW)) == {}
     assert inbox._mailboxes_due(NOW + timedelta(minutes=1)) == []
+
+
+def test_one_email_in_two_of_their_mailboxes_is_answered_once(
+    db: Path, owner: Any, models: dict[str, Any], work: WorkInbox
+) -> None:
+    first = FakeInbox()
+    first.add(_msg("m1", "t1", cc=(WORK,)))
+    # The same email (same Message-ID), with the work mailbox's own ids.
+    copy_ = _msg("w9", "wt9", cc=(WORK,))
+    copy_.message_id_header = "<m1@x.example>"
+    work.add(copy_)
+    assert _scan(owner, first).drafted == 1
+    asyncio.run(inbox.scan_mailboxes(owner, now=NOW))
+    assert len(inbox.open_cards(owner.id)) == 1 and work.specs == []
+    assert _ledger(db)["w9"] == ("skipped", "copy_in_other_mailbox")

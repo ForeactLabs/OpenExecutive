@@ -12143,6 +12143,11 @@ delegation:
     invite_added_mailbox). sign_in_notice: key_owner finds the person, the
     notice names the added mailbox, row keyed by the whole key. People
     emails reject ":" (PersonCreate/PersonPatch validator, clean_aliases).
+    Ledger column header_id (Message-ID, schema._add_inbox_header_id): _claim
+    skips a copy of an email already recorded from another mailbox
+    (copy_in_other_mailbox). DELETE closes the removed mailbox's open cards
+    (inbox.close_mailbox_cards, mailbox_removed); flagged-but-gone mailboxes
+    rest the interval (_flagged/_rest).
     Web: MailboxesCard on Handled > Your email. Chat drafts, mail tools,
     From choice still use the first mailbox.
   invites: |

@@ -377,16 +377,35 @@ def _claim(
     """Record ``message`` once; False when it already was (another scan). A
     message left for a later scan (``RETRY``) is claimed again."""
     moment = now.isoformat()
+    header = str(getattr(message, "message_id_header", "") or "").strip() or None
     conn = _connect(db_path)
     try:
+        if header is not None and conn.execute(
+            f"SELECT 1 FROM {INBOX_MESSAGES_TABLE} WHERE person_id = ? AND header_id = ? "  # noqa: S608
+            "AND message_id != ? LIMIT 1",
+            (person_id, header, message.id),
+        ).fetchone():
+            # The same email, already looked at in another of their mailboxes
+            # (each gives it its own ids): recorded here as that, and never
+            # answered twice.
+            outcome, reason = SKIPPED, "copy_in_other_mailbox"
+            conn.execute(
+                f"INSERT OR IGNORE INTO {INBOX_MESSAGES_TABLE} "  # noqa: S608
+                "(person_id, message_id, thread_id, received_at, outcome, reason, header_id, created_at, "
+                "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (person_id, message.id, message.thread_id, message.received_at or None, outcome, reason,
+                 header, moment, moment),
+            )
+            conn.commit()
+            return False
         cur = conn.execute(
             f"INSERT OR IGNORE INTO {INBOX_MESSAGES_TABLE} "  # noqa: S608 — constant table name
             "(person_id, message_id, thread_id, received_at, sender_key, relation, outcome, reason, "
-            "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "header_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 person_id, message.id, message.thread_id, message.received_at or None,
                 _sender_key(message.from_addr) if message.from_addr else None, relation or None,
-                outcome, reason, moment, moment,
+                outcome, reason, header, moment, moment,
             ),
         )
         if cur.rowcount != 1:

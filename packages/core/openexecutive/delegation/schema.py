@@ -554,6 +554,20 @@ def _add_mailbox_checking(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def _add_inbox_header_id(conn: sqlite3.Connection) -> None:
+    """Give the inbox ledger the email's own Message-ID, so one email that
+    reached two of a person's mailboxes (each with its own ids) is answered
+    once."""
+    columns = {row[1] for row in conn.execute(f"PRAGMA table_info({INBOX_MESSAGES_TABLE})")}
+    if "header_id" not in columns:
+        conn.execute(f"ALTER TABLE {INBOX_MESSAGES_TABLE} ADD COLUMN header_id TEXT")
+    conn.execute(
+        f"CREATE INDEX IF NOT EXISTS idx_{INBOX_MESSAGES_TABLE}_header "
+        f"ON {INBOX_MESSAGES_TABLE}(person_id, header_id)"
+    )
+    conn.commit()
+
+
 def ensure_schema(conn: sqlite3.Connection) -> None:
     """Create the tables if missing. Idempotent."""
     for statement in _DDL:
@@ -572,3 +586,4 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     _add_text_conversation_note(conn)
     _add_reminder_session_id(conn)
     _add_mailbox_checking(conn)
+    _add_inbox_header_id(conn)
