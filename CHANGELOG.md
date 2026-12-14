@@ -9,6 +9,15 @@ From 0.3.0 on, entries are written by release-please from the titles of the
 merged pull requests (`feat` → Added, `fix` → Fixed). The open release PR holds
 the next entry; edit it there before merging if a line needs rewording.
 
+## [0.8.7](https://github.com/ForeactLabs/OpenExecutive/compare/v0.8.6...v0.8.7) (2026-12-13)
+
+
+### Added
+
+* **delegation:** check each added mailbox for replies and answer from it ([#1272](https://github.com/ForeactLabs/OpenExecutive/issues/1272)) ([fa9e9f4](https://github.com/ForeactLabs/OpenExecutive/commit/fa9e9f4c8d1a2efb1da08a59d76cfc2f6e483ac4))
+* **delegation:** let a person connect more than one of their own mailboxes ([#1270](https://github.com/ForeactLabs/OpenExecutive/issues/1270)) ([19a454e](https://github.com/ForeactLabs/OpenExecutive/commit/19a454eedf0cc51d65b249b054cabe3c46e1463e))
+* **delegation:** write and read in any of their mailboxes from chat ([#1273](https://github.com/ForeactLabs/OpenExecutive/issues/1273)) ([9108bdc](https://github.com/ForeactLabs/OpenExecutive/commit/9108bdcab6fb1f949adf9542e9c65c06a1202b8c))
+
 ## [0.8.6](https://github.com/ForeactLabs/OpenExecutive/compare/v0.8.5...v0.8.6) (2026-12-13)
 
 
