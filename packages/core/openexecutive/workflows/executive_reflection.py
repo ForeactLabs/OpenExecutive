@@ -517,6 +517,9 @@ class ExecutiveReflectionWorkflow(Workflow):
         # (server resolves the channel id), so the model can't pass — or
         # fabricate — a channel id. Mirrors executive_research's synthesis.
         _excluded_dm = {"send_slack_dm", "send_discord_dm", "send_telegram_message"}
+        # Reflection must not edit the roster: the local model invented
+        # placeholder people ("John Doe") and duplicated real ones every run.
+        _excluded_dm |= {"upsert_person", "archive_person"}
         tools = sorted(
             (t for t in _ALL_SKILL_TOOLS if t["name"] not in _excluded_dm),
             key=lambda t: t["name"],

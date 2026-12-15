@@ -312,6 +312,20 @@ async def handle_upsert_person(tool_input: dict[str, Any]) -> str:
                 "is_principal can only be changed via the authenticated /people API"
             )
 
+    else:
+        # Creating: refuse a second active row with the same name. Models
+        # (notably small local ones) call this without person_id and pile up
+        # copies of the same person; make them update the existing row.
+        same = [
+            p for p in people_store.list_people()
+            if p.full_name.strip().casefold() == full_name.casefold()
+        ]
+        if same:
+            return _bad(
+                f"{full_name!r} already exists as person_id={same[0].id}; "
+                "pass that person_id to update it instead of creating a duplicate"
+            )
+
     preferred_channel = tool_input.get("preferred_channel", "any")
     if preferred_channel not in _VALID_PREFERRED_CHANNELS:
         return _bad(
