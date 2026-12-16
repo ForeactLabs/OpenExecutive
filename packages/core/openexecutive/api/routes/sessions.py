@@ -1289,20 +1289,27 @@ def _fallback_title(messages: list[dict[str, Any]]) -> str:
 
 
 _JOB_STILL_RUNNING = "A job is still running in this chat. Move it once it has posted its result."
-_JOB_WAITING = "A job in this chat is waiting on Approve. Approve or skip it, then move the chat."
+_JOB_WAITING = "A job in this chat is waiting on Approve or about to start. Move the chat once it's decided or has posted its result."
+_JOB_UNKNOWN = "Couldn't check this chat's jobs just now. Try again in a moment."
 
 
 async def _python_job_in(session_id: str) -> str | None:
     """Why the chat can't move yet, for a Python job that posts into it
     (``workflows/python_job_later.py``), or None. A job carried on in the
-    background, and one still waiting on Approve, keep this chat's id (its
+    background, and one whose card is still open, keep this chat's id (its
     row and live task, or its card's held input), so after a move it would
-    post into the old chat, without the moved request it is answering."""
+    post into the old chat, without the moved request it is answering. When
+    that can't be read, it can't move either."""
     from openexecutive.workflows import python_job_later
 
-    if await asyncio.to_thread(python_job_later.running, session_id):
+    try:
+        job = await asyncio.to_thread(python_job_later.posts_into, session_id)
+    except Exception:
+        logger.warning("move: couldn't read this chat's python jobs", exc_info=True)
+        return _JOB_UNKNOWN
+    if job == python_job_later.RUNNING:
         return _JOB_STILL_RUNNING
-    if await asyncio.to_thread(python_job_later.held, session_id):
+    if job == python_job_later.HELD:
         return _JOB_WAITING
     return None
 

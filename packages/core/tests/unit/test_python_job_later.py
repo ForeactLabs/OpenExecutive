@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -977,7 +978,7 @@ def test_an_approved_job_that_cant_be_recorded_never_starts(db: Path, monkeypatc
     assert ran == [] and coro.cr_frame is None  # closed, never run
 
 
-def test_held_finds_a_job_card_still_waiting_that_posts_into_the_chat(db: Path) -> None:
+def test_a_job_card_still_open_posts_into_the_chat(db: Path) -> None:
     # A card keeps the chat its job posts into in the held input, alone or as
     # one of several steps; a decided card no longer posts anywhere.
     from openexecutive.memory import episodic
@@ -991,16 +992,16 @@ def test_held_finds_a_job_card_still_waiting_that_posts_into_the_chat(db: Path) 
             )
 
     key = python_job.HELD_CHAT_KEY
-    assert python_job_later.held("chat-1", db_path=db) is False
+    assert python_job_later.posts_into("chat-1", db_path=db) is None
     card({"tool": python_job.TOOL_NAME, "input": {"code": "x", key: "chat-1"}}, status="rejected")
     card({"tool": python_job.TOOL_NAME, "input": {"code": "x", key: "chat-9"}})
-    assert python_job_later.held("chat-1", db_path=db) is False
+    assert python_job_later.posts_into("chat-1", db_path=db) is None
     card({"tool": python_job.TOOL_NAME, "steps": [{"code": "a"}, {"code": "b", key: "chat-1"}]})
-    assert python_job_later.held("chat-1", db_path=db) is True
-    assert python_job_later.held("chat-2", db_path=db) is False
+    assert python_job_later.posts_into("chat-1", db_path=db) == python_job_later.HELD
+    assert python_job_later.posts_into("chat-2", db_path=db) is None
 
 
-def test_held_counts_an_approved_job_not_yet_running_and_only_job_cards(db: Path) -> None:
+def test_an_approved_job_not_yet_running_counts_and_only_job_cards(db: Path) -> None:
     # Approved (executing) waits for its files before its running row is
     # written, so it still posts into the chat; another tool's input keeps
     # whatever the model wrote, so its `_chat` says nothing.
@@ -1016,6 +1017,24 @@ def test_held_counts_an_approved_job_not_yet_running_and_only_job_cards(db: Path
 
     key = python_job.HELD_CHAT_KEY
     card({"tool": "send_email", "input": {"to": "x", key: "chat-5"}}, "proposed")
-    assert python_job_later.held("chat-5", db_path=db) is False
+    assert python_job_later.posts_into("chat-5", db_path=db) is None
     card({"tool": python_job.TOOL_NAME, "input": {"code": "x", key: "chat-6"}}, "executing")
-    assert python_job_later.held("chat-6", db_path=db) is True
+    assert python_job_later.posts_into("chat-6", db_path=db) == python_job_later.HELD
+    # Then its running row, before the card closes: running wins.
+    python_job_later._record(python_job_later._Job("j6", "chat-6", 7, "report", 0.0))
+    assert python_job_later.posts_into("chat-6", db_path=db) == python_job_later.RUNNING
+
+
+def test_a_chat_whose_jobs_cant_be_read_is_not_moved(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Read failure raises rather than say "none": a move would strand a result.
+    from openexecutive.api.routes import sessions
+
+    def broken(*_a: Any, **_k: Any) -> Any:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(python_job_later, "_conn", broken)
+    with pytest.raises(sqlite3.OperationalError):
+        python_job_later.posts_into("chat-7", db_path=db)
+    assert asyncio.run(sessions._python_job_in("chat-7")) == sessions._JOB_UNKNOWN

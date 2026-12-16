@@ -299,8 +299,7 @@ def test_a_chat_with_a_job_still_running_is_not_moved(
     sid = _sentry_then_stripe(people["alex"])
     held = session_store.load_messages(sid)
     monkeypatch.setattr(
-        python_job_later, "running",
-        lambda s, db_path=None: [{"label": "report", "started_at": "now"}] if s == sid else [],
+        python_job_later, "posts_into", lambda s, db_path=None: python_job_later.RUNNING if s == sid else None
     )
     resp = client.post(f"/sessions/{sid}/move", json={"from_reply_id": _reply_ids(sid)[1]}, headers=ALEX)
     assert resp.status_code == 409 and "still running" in resp.json()["detail"]
@@ -318,11 +317,11 @@ def test_a_job_that_starts_while_the_move_is_written_up_stops_it(
     held = session_store.load_messages(sid)
     checks: list[str] = []
 
-    def running(s: str, db_path: object = None) -> list[dict[str, str]]:
+    def posts_into(s: str, db_path: object = None) -> str | None:
         checks.append(s)
-        return [{"label": "report", "started_at": "now"}] if len(checks) > 1 else []
+        return python_job_later.RUNNING if len(checks) > 1 else None
 
-    monkeypatch.setattr(python_job_later, "running", running)
+    monkeypatch.setattr(python_job_later, "posts_into", posts_into)
     resp = client.post(f"/sessions/{sid}/move", json={"from_reply_id": _reply_ids(sid)[1]}, headers=ALEX)
     assert resp.status_code == 409 and "still running" in resp.json()["detail"]
     assert len(checks) == 2 and len(llm) == 1
@@ -338,7 +337,9 @@ def test_a_chat_with_a_job_waiting_on_approve_is_not_moved(
 
     sid = _sentry_then_stripe(people["alex"])
     held = session_store.load_messages(sid)
-    monkeypatch.setattr(python_job_later, "held", lambda s, db_path=None: s == sid)
+    monkeypatch.setattr(
+        python_job_later, "posts_into", lambda s, db_path=None: python_job_later.HELD if s == sid else None
+    )
     resp = client.post(f"/sessions/{sid}/move", json={"from_reply_id": _reply_ids(sid)[1]}, headers=ALEX)
     assert resp.status_code == 409 and "waiting on Approve" in resp.json()["detail"]
     assert session_store.load_messages(sid) == held and llm == []

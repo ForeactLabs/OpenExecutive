@@ -2691,12 +2691,15 @@ memory:
     chats only, like Try again, and the owner's alone, like rename.
     No move while a Python job will post into the chat: one carrying on in
     the background keeps the chat id in its python_jobs_running row and live
-    task, and a card waiting on Approve keeps it in its held input
+    task, and an open run_python_job card (proposed, or executing: approved
+    but not yet running) keeps it in its held input
     (python_job.HELD_CHAT_KEY), so a move would leave the result in the old
     chat without the moved request. The route answers 409 instead of
     rewriting those (the live job is immutable and the card's idempotency
     key hashes its input), checked before the title call and again under the
-    turn lock.
+    turn lock. python_job_later.posts_into reads both in one statement (one
+    snapshot: Approve writes the running row before it closes the card), and
+    a read that fails refuses the move too.
   chat_alongside: |
     Parallel work, the person's choice. Sending a message while the
     Executive is still working in a chat asks Add to this (POST /chat/add,

@@ -628,32 +628,39 @@ def running(session_id: str, db_path: Path | None = None) -> list[dict[str, Any]
     return [{"label": label, "started_at": started} for label, started in rows]
 
 
-def held(session_id: str, db_path: Path | None = None) -> bool:
-    """Whether a job asked in this chat still waits on Approve. Its card
-    keeps the chat it posts into (``python_job.HELD_CHAT_KEY`` in the held
-    input), searched anywhere in the payload since a card can hold several
-    steps. Only a job's own card counts: only its ``_chat`` is the server's
-    (another tool's input keeps whatever the model wrote). Approved but not
-    yet running counts too (``executing``): its running row is written only
-    once its files are gathered. False when it can't be read, as ``running``
-    gives none."""
-    from openexecutive.memory import episodic
+RUNNING = "running"
+HELD = "held"
+
+
+def posts_into(session_id: str, db_path: Path | None = None) -> str | None:
+    """Whether a job will still post into this chat: ``RUNNING`` (carried on
+    in the background, its result not posted yet), ``HELD`` (its card still
+    open), or None.
+
+    A held job's card keeps the chat it posts into (``python_job.HELD_CHAT_KEY``
+    in the held input), searched anywhere in the payload since a card can hold
+    several steps. Only a job's own card counts: only its ``_chat`` is the
+    server's (another tool's input keeps whatever the model wrote). Approved
+    but not yet running counts too (``executing``): its running row is written
+    only once its files are gathered.
+
+    One statement, so one snapshot: Approve writes the running row before it
+    closes the card, so a job between the two is never missed. Raises when it
+    can't be read, so a caller about to move the chat can refuse rather than
+    strand a result."""
     from openexecutive.memory.decision_ledger import OPEN_STATUSES
     from openexecutive.workflows.python_job import HELD_CHAT_KEY, TOOL_NAME
 
-    try:
-        with episodic._get_conn(db_path or episodic.DB_PATH) as conn:
-            row = conn.execute(
-                "SELECT 1 FROM decision_instances AS d, json_tree(d.proposed_payload_json) AS t "
-                f"WHERE d.status IN ({', '.join('?' for _ in OPEN_STATUSES)}) "  # noqa: S608
-                "AND json_extract(d.proposed_payload_json, '$.tool') = ? "
-                "AND t.key = ? AND t.value = ? LIMIT 1",
-                (*OPEN_STATUSES, TOOL_NAME, HELD_CHAT_KEY, session_id),
-            ).fetchone()
-    except Exception:
-        logger.warning("python job: couldn't read held jobs", exc_info=True)
-        return False
-    return row is not None
+    with _conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT EXISTS (SELECT 1 FROM python_jobs_running WHERE session_id = ? AND stuck = 0), "
+            "EXISTS (SELECT 1 FROM decision_instances AS d, json_tree(d.proposed_payload_json) AS t "
+            f"WHERE d.status IN ({', '.join('?' for _ in OPEN_STATUSES)}) "  # noqa: S608
+            "AND json_extract(d.proposed_payload_json, '$.tool') = ? "
+            "AND t.key = ? AND t.value = ?)",
+            (session_id, *OPEN_STATUSES, TOOL_NAME, HELD_CHAT_KEY, session_id),
+        ).fetchone()
+    return RUNNING if row[0] else HELD if row[1] else None
 
 
 def recover(db_path: Path | None = None) -> int:
