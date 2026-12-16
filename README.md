@@ -9,7 +9,7 @@ Open Executive is designed to transform leadership and management. Highly config
 
 It meets people where they already work, with integrations for Slack, Discord, Telegram, Google Chat, email, Google Workspace, Microsoft 365 (Outlook mail and calendar, OneDrive), Notion, Confluence and any MCP-compatible AI tool, with more on the roadmap. Open Executive will always be open source.
 
-A managed cloud offering is now available at (https://openexecutive.ai). 
+A managed cloud offering is now available at (https://openexecutive.ai). You can use our models or bring your own. It has pre-built connections for Microsoft and Google office and communications tools.  
 
 
 ## Demo
