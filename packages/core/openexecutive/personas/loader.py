@@ -7,7 +7,13 @@ DB row restores the built-in. Pure-custom slugs (no built-in) are fully deleted
 when their DB row is removed.
 
 Active persona selection is stored on the agent_overrides row for "executive"
-as voice_persona_slug. NULL resolves to "default".
+as voice_persona_slug. NULL resolves to "default" (shown as "Direct").
+
+Three built-in voices ship: Direct (``default``), Supportive and Analytical.
+A slug that names no voice (such as a removed one) falls back to Direct. A
+built-in voice's frontmatter may also carry a one-line ``description`` and a
+short ``sample`` reply for the picker. Voice files hold disposition only; response-length rules live in
+``prompts/executive_persona.py``.
 """
 from __future__ import annotations
 
@@ -33,6 +39,9 @@ class PersonaMeta(BaseModel):
     display_name: str
     is_builtin: bool
     is_customized: bool
+    # Picker copy from the built-in's frontmatter ("" for custom voices).
+    description: str = ""
+    sample: str = ""
 
 
 class Persona(BaseModel):
@@ -42,6 +51,8 @@ class Persona(BaseModel):
     is_builtin: bool
     is_customized: bool
     source_notes: str = ""
+    description: str = ""
+    sample: str = ""
 
 
 def _parse_md(path: Path) -> dict[str, Any]:
@@ -68,6 +79,8 @@ def _load_builtins() -> dict[str, Persona]:
             is_builtin=True,
             is_customized=False,
             source_notes=data.get("source_notes", ""),
+            description=str(data.get("description", "")).strip(),
+            sample=str(data.get("sample", "")).strip(),
         )
     return out
 
@@ -120,6 +133,8 @@ def list_personas(db_path: Path | None = None) -> list[PersonaMeta]:
             display_name=db_rows[slug]["display_name"] if slug in db_rows else builtin.display_name,
             is_builtin=True,
             is_customized=slug in db_rows,
+            description=builtin.description,
+            sample=builtin.sample,
         ))
 
     for slug, row in db_rows.items():
@@ -152,6 +167,8 @@ def get_persona(slug: str, db_path: Path | None = None) -> Persona | None:
             is_builtin=slug in builtins,
             is_customized=True,
             source_notes=builtin.source_notes if builtin else "",
+            description=builtin.description if builtin else "",
+            sample=builtin.sample if builtin else "",
         )
 
     if slug in builtins:

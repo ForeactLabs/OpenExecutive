@@ -417,14 +417,13 @@ async def test_enrichment_persisted_and_in_alert_body(
     db: Path, install_fake_source, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     promoted: list[Any] = []
-    monkeypatch.setattr(mp, "schedule_evaluation", lambda e: promoted.append(e))
+    monkeypatch.setattr(mp, "schedule_evaluation", lambda e, **_: promoted.append(e))
     monkeypatch.setattr(mp, "build_company_context", lambda db_path=None: "CTX")
 
     async def fake_enrich(signal, item, *, company_ctx):
         return SignalEnrichment(
             relevance_score=0.9,
             why_it_matters="Threatens our AWS-dependent launch",
-            matched_initiative="Launch",
         )
 
     monkeypatch.setattr(mp, "enrich_signal", fake_enrich)
@@ -451,7 +450,7 @@ async def test_relevance_gate_suppresses(
     db: Path, install_fake_source, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     promoted: list[Any] = []
-    monkeypatch.setattr(mp, "schedule_evaluation", lambda e: promoted.append(e))
+    monkeypatch.setattr(mp, "schedule_evaluation", lambda e, **_: promoted.append(e))
     monkeypatch.setattr(mp, "build_company_context", lambda db_path=None: "CTX")
 
     async def fake_enrich(signal, item, *, company_ctx):
@@ -480,7 +479,7 @@ async def test_enrichment_fail_open_still_promotes(
     db: Path, install_fake_source, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     promoted: list[Any] = []
-    monkeypatch.setattr(mp, "schedule_evaluation", lambda e: promoted.append(e))
+    monkeypatch.setattr(mp, "schedule_evaluation", lambda e, **_: promoted.append(e))
     monkeypatch.setattr(mp, "build_company_context", lambda db_path=None: "CTX")
 
     async def fake_enrich(signal, item, *, company_ctx):
@@ -505,7 +504,7 @@ async def test_per_row_enrich_opt_out_falsy(
     db: Path, install_fake_source, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """config_json.enrich = 0 (falsy JSON) disables enrichment for that row."""
-    monkeypatch.setattr(mp, "schedule_evaluation", lambda e: None)
+    monkeypatch.setattr(mp, "schedule_evaluation", lambda e, **_: None)
     monkeypatch.setattr(mp, "build_company_context", lambda db_path=None: "CTX")
 
     called = {"n": 0}
@@ -629,7 +628,7 @@ async def test_query_material_hit_graded_clears_medium_floor(
     floor (the adapter's flat-LOW would otherwise be suppressed_below_floor),
     and reach triage with the graded hint."""
     promoted: list[Any] = []
-    monkeypatch.setattr(mp, "schedule_evaluation", lambda e: promoted.append(e))
+    monkeypatch.setattr(mp, "schedule_evaluation", lambda e, **_: promoted.append(e))
     monkeypatch.setattr(mp, "build_company_context", lambda db_path=None: "CTX")
 
     async def fake_enrich(signal, item, *, company_ctx):
@@ -640,9 +639,10 @@ async def test_query_material_hit_graded_clears_medium_floor(
     monkeypatch.setattr(mp, "enrich_signal", fake_enrich)
 
     install_fake_query_source([_query_signal()])
+    # Every change as a card, so the 0.6 read is a card, not a brief line.
     wl_id = ms.insert_watchlist_item(
         slug="q-funding", signal_type="query", target="humanoid VC funding",
-        severity_floor=AlertSeverity.MEDIUM, db_path=db,
+        severity_floor=AlertSeverity.MEDIUM, trigger={"every_change": True}, db_path=db,
     )
 
     written = await mp.run_external_monitor_scan(db_path=db)
@@ -657,13 +657,14 @@ async def test_query_material_hit_graded_clears_medium_floor(
 
 
 @pytest.mark.asyncio
-async def test_query_low_relevance_still_suppressed_below_floor(
+async def test_query_low_relevance_hit_is_noted_unless_every_change_is_asked(
     db: Path, install_fake_query_source, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A low-relevance query hit stays LOW after grading, so a medium floor
-    still filters it as noise — grading rescues material hits, not all of them."""
+    """A hit far from the company is only noted on the watch. A watch that
+    asks for every change passes it on with a low hint; one that asks for big
+    changes only holds it back."""
     promoted: list[Any] = []
-    monkeypatch.setattr(mp, "schedule_evaluation", lambda e: promoted.append(e))
+    monkeypatch.setattr(mp, "schedule_evaluation", lambda e, **_: promoted.append(e))
     monkeypatch.setattr(mp, "build_company_context", lambda db_path=None: "CTX")
 
     async def fake_enrich(signal, item, *, company_ctx):
@@ -672,15 +673,39 @@ async def test_query_low_relevance_still_suppressed_below_floor(
     monkeypatch.setattr(mp, "enrich_signal", fake_enrich)
 
     install_fake_query_source([_query_signal()])
-    wl_id = ms.insert_watchlist_item(
-        slug="q-funding", signal_type="query", target="humanoid VC funding",
-        severity_floor=AlertSeverity.MEDIUM, db_path=db,
+    far_id = ms.insert_watchlist_item(
+        slug="q-far", signal_type="query", target="humanoid VC funding",
+        db_path=db,
     )
-
     await mp.run_external_monitor_scan(db_path=db)
 
     assert promoted == []
+    sigs = ms.list_signals_for_watchlist(far_id, db_path=db)
+    assert sigs[0]["processed_outcome"] == OUTCOME_SUPPRESSED_LOW_RELEVANCE
+    ms.set_enabled(far_id, False, db_path=db)
+
+    install_fake_query_source([_query_signal(dedup_key="query:every")])
+    wl_id = ms.insert_watchlist_item(
+        slug="q-funding", signal_type="query", target="humanoid VC funding",
+        trigger={"every_change": True}, db_path=db,
+    )
+    await mp.run_external_monitor_scan(db_path=db)
+
+    assert len(promoted) == 1
+    assert "Severity hint: low" in promoted[0].body
     sigs = ms.list_signals_for_watchlist(wl_id, db_path=db)
+    assert sigs[0]["processed_outcome"] == OUTCOME_ALERTED
+
+    install_fake_query_source([_query_signal(dedup_key="query:other")])
+    big_id = ms.insert_watchlist_item(
+        slug="q-big", signal_type="query", target="humanoid VC funding",
+        trigger={"only_big": True}, db_path=db,
+    )
+    ms.mark_polled(wl_id, datetime.now(UTC), db_path=db)
+    await mp.run_external_monitor_scan(db_path=db)
+
+    assert len(promoted) == 1
+    sigs = ms.list_signals_for_watchlist(big_id, db_path=db)
     assert sigs[0]["processed_outcome"] == OUTCOME_SUPPRESSED_BELOW_FLOOR
 
 
@@ -692,7 +717,7 @@ async def test_query_relevance_gate_fires_before_floor(
     pre-floor enrichment — so the outcome is suppressed_low_relevance, not
     suppressed_below_floor (for query, enrichment + its gate run first)."""
     promoted: list[Any] = []
-    monkeypatch.setattr(mp, "schedule_evaluation", lambda e: promoted.append(e))
+    monkeypatch.setattr(mp, "schedule_evaluation", lambda e, **_: promoted.append(e))
     monkeypatch.setattr(mp, "build_company_context", lambda db_path=None: "CTX")
 
     async def fake_enrich(signal, item, *, company_ctx):
@@ -756,3 +781,13 @@ def test_enrichment_column_migration_is_idempotent(
     cols = {row[1] for row in conn.execute("PRAGMA table_info(external_signals)")}
     conn.close()
     assert "enrichment_json" in cols
+
+
+def test_the_watch_notes_set_the_score_when_they_say_what_to_tell() -> None:
+    # A watch set up for one kind of change ("tell me if the usage terms
+    # change") reaches the principal when that change comes, whether or not it
+    # touches the company context; that context decides only without such notes.
+    prompt = me._EnrichmentAgent().get_system_prompt()
+    assert "they set the score" in prompt
+    assert "scores 0.8 or more" in prompt
+    assert "The company context decides only when the notes don't say" in prompt

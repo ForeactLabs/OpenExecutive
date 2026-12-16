@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import DynamicSection from '@/components/architecture/DynamicSection';
+import PageSideNav from '@/components/shell/PageSideNav';
 
 // The section nav is hardcoded so the sidebar renders instantly without
 // waiting for the backend. IDs must match the SECTIONS registry in
@@ -21,6 +22,7 @@ const SECTIONS = [
   { id: 'review', label: 'SME Knowledge Review', sub: 'The pending-review queue, priority ordering, and how rejected/approved items affect retrieval.' },
   { id: 'memory', label: 'Memory System', sub: 'Episodic SQLite memory (decisions, initiatives, advice, scheduled actions) and how it’s surfaced.' },
   { id: 'peer_memory', label: 'Peer Memory (Person + Department)', sub: 'External peer-keyed memory. Per-person scope keyed by Person.id for cross-channel continuity, and per-department scope keyed by department_<slug> for institutional voice. Dialectic prefetch, fire-and-forget sync, peer-graph cross-pollination, per-fixture workspace isolation.' },
+  { id: 'attunement', label: 'Attunement (Open Loops)', sub: 'What each person owes: sender attribution, 👍/👎 feedback, and open loops from anyone on the roster — chased by the nudge engine once due, closed when done.' },
   { id: 'org', label: 'Org Structure', sub: 'Departments, goals, checklists, cadences; people registry; authority gates and channel resolution (Discord/Telegram/email).' },
   { id: 'audit', label: 'Audit Log', sub: 'Searchable, append-only record of chat turns, specialist consults, tool calls, scheduled actions, alerts, and inbound integrations.' },
   { id: 'schemas', label: 'Data Schemas', sub: 'Key Pydantic models and database tables — the shape of the data flowing through the system.' },
@@ -32,9 +34,9 @@ const SECTIONS = [
   { id: 'api', label: 'API Reference', sub: 'The FastAPI HTTP surface — endpoints grouped by router.' },
   { id: 'mcp_server', label: 'MCP Server', sub: 'Open Executive exposed as an MCP server — company context as resources and the specialist council as tools, over Streamable-HTTP at /mcp for external agents.' },
   { id: 'user_guide', label: 'User Guide Surface', sub: "The /guide page — plain-language, per-feature overviews served from static prebuilt JSON, sharing this page's loader and renderer but separate from this technical reference." },
-  { id: 'talent', label: 'Talent / Executive Search', sub: 'The in-house hiring vertical: engagements (searches), candidates, the ChromaDB matching graph, and the draft-and-approve recruiting workflows — surfaced in the /talent UI.' },
-  { id: 'staff_onboarding', label: 'Staff Onboarding', sub: 'Role-tailored onboarding for new hires: reusable templates, per-hire plans with phased task checklists, the role_onboarding brief workflow, a bounded ramp drip, and chat + /today integration.' },
   { id: 'clients', label: 'Client Companies (Slots)', sub: 'Multi-client mode for fractional executives: named save files of the full company context, one active at a time, with save-back switching and per-client MCP tool configs.' },
+  { id: 'delegation', label: 'Act as Me (Delegation)', sub: "The one place the Executive writes as a person instead of itself: drafts in the principal's own Gmail, in their voice, offered only on their own verified turn and never sent." },
+  { id: 'browser', label: 'Browser Extension', sub: "The Executive uses each person's own Chrome through the Open Executive extension: a per-person step relay, the browser tools, hand-over to the person, and how Approvals applies." },
 ];
 
 interface SectionMeta {
@@ -108,8 +110,13 @@ export default function ArchitecturePage() {
   const totalCount = SECTIONS.length;
 
   return (
-    <div className="flex flex-1 min-h-0 bg-surface text-fg overflow-hidden">
-      <aside className="w-52 flex-shrink-0 border-r border-line flex flex-col bg-surface-elevated">
+    <div className="flex flex-col md:flex-row flex-1 min-h-0 bg-surface text-fg overflow-hidden">
+      <PageSideNav
+        label="Section"
+        current={SECTIONS.find((s) => s.id === activeSection)?.label}
+        closeKey={activeSection}
+        className="md:w-52 bg-surface-elevated"
+      >
         <div className="px-3 py-4">
           <p className="px-2 text-[10px] font-semibold uppercase tracking-widest text-fg-subtle mb-2">
             Architecture
@@ -124,11 +131,12 @@ export default function ArchitecturePage() {
                 <a
                   key={id}
                   href={`#${id}`}
+                  data-closes-nav
                   onClick={(e) => {
                     e.preventDefault();
                     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                   }}
-                  className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs transition-colors ${
+                  className={`flex items-center gap-2 px-2 py-2.5 md:py-1.5 rounded-lg text-sm md:text-xs transition-colors ${
                     activeSection === id
                       ? 'bg-indigo-500/10 text-indigo-400'
                       : 'text-fg-muted hover:text-fg hover:bg-surface-overlay/60'
@@ -154,10 +162,10 @@ export default function ArchitecturePage() {
             A map of how the running system is built — components, data flow, and the invariants that hold it together.
           </p>
         </div>
-      </aside>
+      </PageSideNav>
 
-      <main className="flex-1 overflow-y-auto">
-        <div className="max-w-4xl mx-auto px-8 py-10 space-y-20">
+      <main className="flex-1 min-h-0 min-w-0 overflow-y-auto">
+        <div className="max-w-4xl mx-auto px-4 py-6 sm:px-8 sm:py-10 space-y-12 sm:space-y-20">
           <div className="space-y-4">
             <div>
               <h1 className="text-2xl font-bold text-fg">Open Executive — Architecture</h1>

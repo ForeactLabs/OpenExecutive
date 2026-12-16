@@ -1,0 +1,254 @@
+"""The Approve card a held step waits on (``hold``), and who is speaking
+(``speaker``).
+
+``orchestrator.levels`` decides whether a step runs or waits, for the owner
+and teammates alike; a step that waits becomes a decision (class
+``department_action``) with a card on its approver's Today, and approving it
+carries out that exact call on the server (``api.routes.decisions``). The
+name is historical: departments no longer hold anything of their own.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from openexecutive.departments.models import AuthorityLevel
+from openexecutive.orchestrator import card_details, take_the_lead
+from openexecutive.people.models import Person
+
+logger = logging.getLogger(__name__)
+
+DECISION_CLASS = "department_action"
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """Why a step waits and who approves it."""
+
+    run: bool
+    department: str = ""
+    level: str = ""
+    approver_person_id: int | None = None
+    reason: str = ""
+
+
+def speaker(session: Any) -> Person | None:
+    """The team member talking on this turn when it is theirs to gate: a
+    turn someone is in (not an unattended run, not one private to the
+    principal) whose caller is a team member other than the principal, not
+    archived. None otherwise. Who is asking is ``levels.asking``'s answer.
+    A roster that can't be read is no answer either way, so it holds: the
+    caller is treated as a team member."""
+    from openexecutive.orchestrator import levels
+
+    who = levels.asking(session)
+    if who.who == levels.TEAMMATE:
+        return who.person  # type: ignore[no-any-return]
+    if who.who != levels.OUTSIDER:
+        return None
+    person_id = getattr(session, "caller_person_id", None)
+    if who.unsure and person_id is not None:
+        return Person(id=int(person_id), full_name="", kind="team")
+    if who.matched or who.unsure:
+        return None
+    # On nobody's People entry: signed in on the web (an archived teammate
+    # still allowed in, an allowlisted email), or a sender a chat channel
+    # couldn't match (Google Chat lets those through). Not the principal, so
+    # not ungated either: they wait like someone in no department. Email is
+    # left out: whoever writes in is never on People, and its replies go
+    # through the mailbox's own gates. So is another AI app signed in as no
+    # one.
+    if who.via in ("email", "app", ""):
+        return None
+    return Person(id=None, full_name="", kind="team")
+
+
+def _headline(person: Any, who: str, plain: str, *, approver: int | None) -> str:
+    """A held step's card title: what it does ("Email Dana Price"), said
+    once (the card's chip already says it needs an OK), with who asked only
+    when the card is someone else's: a teammate's ask on an approver's list.
+    A reply to a contact's mail is no ask of theirs, so it isn't put in
+    their name; why it waited is on the card's next line."""
+    plain = plain[:1].upper() + plain[1:]
+    pid = getattr(person, "id", None)
+    if pid is not None and pid != approver and getattr(person, "kind", "team") == "team" \
+            and not getattr(person, "is_principal", False):
+        return f"{who} asked: {plain}"
+    return plain
+
+
+def hold(
+    person: Person,
+    tool: str,
+    tool_input: dict[str, Any],
+    verdict: Verdict,
+    *,
+    mcp: bool,
+    session_id: str | None = None,
+    db_path: Path | None = None,
+    held: bool = False,
+    more: list[dict[str, Any]] | None = None,
+    offers: list[dict[str, str]] | None = None,
+    own_ask: bool = False,
+) -> int:
+    """Make a held action a decision for its approver, with a card on Today.
+    The same action still waiting is that card, not a new one. ``held``: the
+    owner's level put it on a card (``orchestrator.levels``), so Approve may
+    carry out any step the Executive runs, not only a send. ``more``: further
+    calls of the same tool held with it; the one card lists them all and its
+    Approve carries out each in order (``take_the_lead.carry_out``).
+    ``offers``: Goes rules that would let it go next time
+    (``take_the_lead.rule_offers``), for the card's "Next time" box."""
+    from openexecutive.alerts.models import PRIVATE_ALERT_TAG, AlertSeverity
+    from openexecutive.alerts.store import insert_alert
+    from openexecutive.audit import log_event
+    from openexecutive.memory.decision_ledger import (
+        DECISION_ALERT_SOURCE,
+        create_decision_instance,
+        decision_alert_external_id,
+        decision_instance_tag,
+        get_live_by_idem,
+    )
+
+    tool_input = take_the_lead.as_held(tool, tool_input)
+    more = [take_the_lead.as_held(tool, step) for step in more] if more else more
+    base = "department_action:" + hashlib.sha256(
+        # Someone on no People entry is told apart by their chat.
+        json.dumps(
+            [
+                person.id if person.id is not None else f"session:{session_id}", tool,
+                take_the_lead.same_step(tool, tool_input, mcp=mcp), mcp,
+            ]
+            + (["held"] if held else [])
+            + ([[take_the_lead.same_step(tool, step, mcp=mcp) for step in more]] if more else [])
+            # A card the asker's tap carries out approved is never merged
+            # with one held on a turn that wasn't sure they asked.
+            + (["own_ask"] if own_ask else []),
+            sort_keys=True, default=str,
+        ).encode()
+    ).hexdigest()[:32]
+    idem: str | None = None
+    for attempt in range(_HOLD_KEY_TRIES):
+        key = f"{base}:{attempt}"
+        waiting = get_live_by_idem(key, db_path=db_path)
+        if waiting is not None:
+            return waiting.id
+        if not take_the_lead._idem_used(key, db_path=db_path):
+            idem = key
+            break
+    steps = [tool_input, *(more or [])]
+    private = take_the_lead._is_principal(verdict.approver_person_id)
+    # What it would say quotes the conversation: a card on the team's Today
+    # shows only the plain line; the approver opens the decision for the rest.
+    each = [take_the_lead.summarize(tool, step, mcp=mcp) for step in steps]
+    each_shown = each if private else [
+        take_the_lead.summarize(tool, step, mcp=mcp, quote=False) for step in steps
+    ]
+    summary, shown = each[0], each_shown[0]
+    # The title says what it does in a few words ("Email Dana Price"); the
+    # message itself shows in full under it.
+    plain = take_the_lead.title(tool, tool_input, mcp=mcp, private=private)
+    plain = plain[:1].upper() + plain[1:]  # the title and the button say it alike
+    listed = ""
+    if more:
+        summary = f"{each[0]} and {len(more)} more like it"
+        shown = f"{each_shown[0]} and {len(more)} more like it"
+        plain = f"{plain} and {len(more)} more like it"
+        listed = "\n".join(f"- {line}" for line in each_shown)
+    who = person.full_name or (
+        "Someone on the team" if person.id is not None else "Someone who isn't on People"
+    )
+    escalated = verdict.level == AuthorityLevel.ESCALATE.value
+    payload = {
+        "tool": tool, "input": tool_input, "mcp": mcp, "summary": summary,
+        "requested_by_person_id": person.id, "requested_by": who,
+        **take_the_lead.documents_for(verdict.approver_person_id),
+        **take_the_lead.private_turn_for(),
+        # Who what it makes is private to, as on the Executive's own cards.
+        **take_the_lead.kept_for(),
+        # A text from someone's own phone: whose phone, and who it reaches.
+        # What they wrote only on a card for one reply: several replies
+        # answer different people.
+        **take_the_lead.own_device_for(
+            tool, tool_input, card_of=None if more else verdict.approver_person_id,
+        ),
+        "department": verdict.department, "level": verdict.level, "reason": verdict.reason,
+        # A card for several calls can't be edited field by field.
+        "fields": [] if more else take_the_lead.editable_fields(tool, tool_input, mcp=mcp),
+        # Everything the call says, in full: the card shows this before it
+        # can be approved, since the summary keeps only the start.
+        "details": card_details.plain_steps(tool, steps),
+        **({"held": True} if held else {}),
+        # The turn was sure its asker asked (``levels._their_own_ask``):
+        # their tap on their own card is the OK for it (``carry_out``).
+        **({"own_ask": True} if own_ask else {}),
+        **({"steps": steps} if more else {}),
+        **({"offers": offers} if offers and not more else {}),
+    }
+    decision_id = create_decision_instance(
+        decision_class=DECISION_CLASS,
+        department=verdict.department or "executive",
+        originating_session_id=session_id,
+        proposed_payload=payload,
+        idempotency_key=idem,
+        gate_mode="escalate" if escalated else "propose",
+        approver_person_id=verdict.approver_person_id,
+        confidence=None,
+        db_path=db_path,
+    )
+    external_id = decision_alert_external_id(decision_id)
+    from openexecutive.alerts import one_card
+
+    try:
+        # One card per topic (alerts.one_card): what this turn already
+        # raised joins it, and it replaces an older reply on the same thread.
+        thread, step = one_card.held_topic(tool, steps, mcp=mcp)
+        with one_card.about(thread=thread, step=step):
+            insert_alert(
+                source=DECISION_ALERT_SOURCE,
+                external_id=external_id,
+                severity=AlertSeverity.HIGH.value if escalated else AlertSeverity.MEDIUM.value,
+                headline=_headline(person, who, plain, approver=verdict.approver_person_id)[:160],
+                body=f"{listed or shown}\n\nIt waited because {verdict.reason}.",
+                suggested_action=shown,
+                # The button names the step ("Email Dana Price"); a long
+                # one, or several, keeps Approve.
+                action_label="" if more else plain,
+                topic_tags=[
+                    decision_instance_tag(decision_id),
+                    f"decision_class:{DECISION_CLASS}",
+                    *([f"department:{verdict.department}"] if verdict.department else []),
+                    *([PRIVATE_ALERT_TAG] if private else []),
+                ],
+                dedup_key=external_id,
+                routed_to_person_id=verdict.approver_person_id,
+            )
+    except Exception:
+        logger.exception("department_gate: couldn't put decision %d on Today", decision_id)
+    from openexecutive.orchestrator.session import note_step_held
+
+    note_step_held()
+    log_event(
+        "department_action_held",
+        f"Held for approval: {take_the_lead.summarize(tool, tool_input, mcp=mcp, quote=False)}",
+        actor=f"person:{person.id}" if person.id is not None else "user",
+        details={
+            "decision_id": decision_id, "tool": tool, "mcp": mcp,
+            "requested_by_person_id": person.id, "department": verdict.department,
+            "level": verdict.level, "approver_person_id": verdict.approver_person_id,
+            "reason": verdict.reason,
+        },
+        department=verdict.department or None,
+        # The principal's, or the approver's alone: it names who asked and
+        # what for.
+        private=private,
+        private_to_person=None if private else verdict.approver_person_id,
+    )
+    return decision_id
+
+
+_HOLD_KEY_TRIES = 50

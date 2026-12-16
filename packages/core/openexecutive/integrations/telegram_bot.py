@@ -4,14 +4,19 @@ import asyncio
 import hmac
 import logging
 import re
+import weakref
 from typing import Any
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 
 from openexecutive.config import get_settings
+from openexecutive.orchestrator.people_tools import audit_rows_on_senders_turn
 
 logger = logging.getLogger(__name__)
+
+# (file_id, filename, content_type, voice_note)
+TelegramFile = tuple[str, str, str, bool]
 router = APIRouter()
 
 _TELEGRAM_API = "https://api.telegram.org/bot{token}/{method}"
@@ -22,17 +27,58 @@ _MAX_MSG_LEN = 2000
 # Module-level client — reused across requests to avoid per-call TLS handshakes.
 _http_client: httpx.AsyncClient | None = None
 
-# Per-chat lock so two messages from the same chat serialize — without this,
-# concurrent handlers both load stale history and write interleaved turns.
-_chat_locks: dict[int, asyncio.Lock] = {}
+# Per-stream lock so two messages from the same chat (or the same topic of a
+# forum group) serialize — without this, concurrent handlers both load stale
+# history and write interleaved turns. Topics are separate conversations, so
+# they don't wait on each other. Weak values: a lock lives while a turn holds
+# or awaits it, so the map doesn't keep one per stream ever seen (a forged
+# topic id on an unverified webhook would otherwise grow it for good).
+_chat_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
 
 
-def _chat_lock(chat_id: int) -> asyncio.Lock:
-    lock = _chat_locks.get(chat_id)
+def _chat_lock(chat_id: int, topic_id: int | None = None) -> asyncio.Lock:
+    key = stream_id(chat_id, topic_id)
+    lock = _chat_locks.get(key)
     if lock is None:
         lock = asyncio.Lock()
-        _chat_locks[chat_id] = lock
+        _chat_locks[key] = lock
     return lock
+
+
+def stream_id(chat_id: int, topic_id: int | None = None) -> str:
+    """The base session id of a chat's conversation stream
+    (``memory.conversation_ids``): ``telegram:{chat_id}``, or
+    ``telegram:{chat_id}:t{topic_id}`` for a topic of a forum group, so each
+    topic is a conversation of its own. The ``t`` keeps a topic apart from
+    the chat's later conversations once ids are flattened for Honcho
+    (``telegram:-100:t5`` and ``telegram:-100~5`` would otherwise both
+    become ``telegram_-100_5``)."""
+    base = f"telegram:{chat_id}"
+    return base if topic_id is None else f"{base}:t{topic_id}"
+
+
+# Telegram's message ids (a topic is named by its first message's) are
+# 32-bit signed integers.
+_MAX_TOPIC_ID = 2**31 - 1
+
+
+def _topic_id(message: dict[str, Any]) -> int | None:
+    """The forum topic a group message was posted in, or None. Telegram also
+    sets ``message_thread_id`` on a reply thread in a plain group, so only
+    ``is_topic_message`` marks a topic. General has no thread id: it stays the
+    group's own stream, as before topics."""
+    if message.get("is_topic_message") is not True:
+        return None
+    thread = message.get("message_thread_id")
+    if isinstance(thread, bool) or not isinstance(thread, int) or not 0 < thread <= _MAX_TOPIC_ID:
+        return None
+    return thread
+
+
+def _in_topic(payload: dict[str, Any], topic_id: int | None) -> dict[str, Any]:
+    """``payload`` addressed to ``topic_id`` when there is one: without it
+    Telegram posts to a forum group's General topic."""
+    return payload if topic_id is None else {**payload, "message_thread_id": topic_id}
 
 
 def _get_http_client() -> httpx.AsyncClient:
@@ -73,21 +119,43 @@ def _split_message(text: str) -> list[str]:
     return [c for c in chunks if c]
 
 
-async def send_message(token: str, chat_id: int, text: str) -> str | None:
+async def send_message(token: str, chat_id: int, text: str, *, topic_id: int | None = None) -> str | None:
     """Send one or more messages to a Telegram chat, splitting if needed.
+    ``topic_id`` posts into that topic of a forum group.
 
     Returns the Telegram message_id of the last chunk sent (best-effort —
     ``None`` if no chunk delivered or the response lacks one), so callers can
     link an outbound DM to a later reply. Existing callers ignore the return."""
+    from openexecutive.utils.markdown_telegram import markdown_to_telegram_html
+
     client = _get_http_client()
     last_message_id: str | None = None
     for chunk in _split_message(text):
         if not chunk:
             continue
+        # No link previews: Telegram's server would fetch a link in the
+        # text on its own, and a reply can quote mail a sender wrote to
+        # carry data out in one.
+        base: dict[str, Any] = _in_topic(
+            {"chat_id": chat_id, "link_preview_options": {"is_disabled": True}}, topic_id
+        )
+        # The reply is Markdown, which Telegram shows as typed: send it as
+        # Telegram's HTML instead. Should Telegram refuse that (an entity it
+        # can't parse, or escaping that pushed it over the length cap), the
+        # chunk goes again as the plain text it was before. Only a 400 is a
+        # refusal of the message itself: a 429 or 5xx would fail again (or,
+        # after a 5xx that was delivered anyway, send the reply twice).
         resp = await client.post(
             _tg_url(token, "sendMessage"),
-            json={"chat_id": chat_id, "text": chunk},
+            json={**base, "text": markdown_to_telegram_html(chunk), "parse_mode": "HTML"},
         )
+        if resp.status_code == 400:
+            logger.warning(
+                "Telegram sendMessage (HTML) failed, sending as plain text: %s %s",
+                resp.status_code,
+                resp.text,
+            )
+            resp = await client.post(_tg_url(token, "sendMessage"), json={**base, "text": chunk})
         if resp.is_error:
             logger.error(
                 "Telegram sendMessage failed: %s %s", resp.status_code, resp.text
@@ -100,6 +168,131 @@ async def send_message(token: str, chat_id: int, text: str) -> str | None:
         except (ValueError, TypeError, AttributeError):
             pass
     return last_message_id
+
+
+async def send_card(
+    token: str, chat_id: int, decision_id: int, text: str, *,
+    options: tuple[tuple[str, str], ...], raise_on_error: bool = False, topic_id: int | None = None,
+) -> None:
+    """Send an approval card as a message with its buttons, one to a row,
+    the Executive's pick first and Skip last (``channel_cards.card_options``).
+    Plain text: the card quotes what the Executive proposed, which may come
+    from someone's mail."""
+
+    resp = await _get_http_client().post(
+        _tg_url(token, "sendMessage"),
+        json=_in_topic({
+            "chat_id": chat_id,
+            "text": text[:_MAX_MSG_LEN],
+            "link_preview_options": {"is_disabled": True},
+            "reply_markup": _keyboard(options),
+        }, topic_id),
+    )
+    if resp.is_error:
+        logger.error("Telegram: sending card %d failed: %s %s", decision_id, resp.status_code, resp.text)
+        if raise_on_error:
+            raise RuntimeError(f"telegram sendMessage failed: {resp.status_code}")
+
+
+def _keyboard(options: tuple[tuple[str, str], ...]) -> dict[str, Any]:
+    return {"inline_keyboard": [[{"text": label, "callback_data": data}] for label, data in options]}
+
+
+async def _send_cards(token: str, chat_id: int, cards: list[int], topic_id: int | None = None) -> None:
+    from openexecutive.integrations import channel_cards
+
+    for decision_id in cards[: channel_cards.MAX_CARDS]:
+        try:
+            text = await asyncio.to_thread(channel_cards.card_text, decision_id)
+            if text:
+                options = await asyncio.to_thread(channel_cards.card_options, decision_id, text)
+                await send_card(token, chat_id, decision_id, text, options=options, topic_id=topic_id)
+        except Exception:
+            logger.exception("Telegram: couldn't send card %d", decision_id)
+
+
+async def _handle_card_tap(
+    *, callback_id: str, chat_id: int, message_id: int, card_text: str, data: str, token: str,
+) -> None:
+    """A tap on one of a card's buttons. The webhook checked that
+    only Telegram can call it and that the tapper is the private chat's own
+    person; the chat must be someone on the roster, and
+    ``decisions.resolve_in_chat`` decides whether the card is theirs."""
+    from openexecutive.audit import log_event as audit_log
+    from openexecutive.integrations import channel_cards
+    from openexecutive.people.store import find_person_by_telegram_chat_id
+
+    client = _get_http_client()
+    parsed = channel_cards.parse_choice(data)
+    person = await asyncio.to_thread(find_person_by_telegram_chat_id, str(chat_id))
+    if parsed is None or person is None:
+        try:
+            await client.post(
+                _tg_url(token, "answerCallbackQuery"),
+                json={"callback_query_id": callback_id, "text": "This card is no longer there."},
+            )
+        except Exception:
+            logger.exception("Telegram: couldn't answer a tap on chat %s", chat_id)
+        return
+    decision_id = parsed.decision_id
+    tapped = await channel_cards.tap(parsed, person)
+    line = tapped.line
+    name = channel_cards.CHOICE_NAMES[parsed.choice]
+    await asyncio.to_thread(
+        audit_log,
+        "integration_inbound",
+        f"Telegram card {decision_id}: tapped {name.capitalize()}: {line[:120]}",
+        actor="telegram",
+        details={"channel": "telegram", "chat_id": chat_id, "decision_id": decision_id,
+                 "choice": name, "outcome": channel_cards.outcome_of(line), "person_id": person.id},
+    )
+    try:
+        await client.post(
+            _tg_url(token, "answerCallbackQuery"),
+            json={"callback_query_id": callback_id, "text": line[:190]},
+        )
+        if line == channel_cards.BUSY:
+            # The tap still deciding it updates the card.
+            return
+        edit: dict[str, Any] = {
+            "chat_id": chat_id, "message_id": message_id, "link_preview_options": {"is_disabled": True},
+        }
+        if tapped.options:
+            # Still waiting, with new words: shown again with its buttons.
+            edit["text"] = channel_cards.with_line(tapped.text, line)[:_MAX_MSG_LEN]
+            edit["reply_markup"] = _keyboard(tapped.options)
+        else:
+            # The card keeps what it said, with the outcome under it and no buttons.
+            edit["text"] = channel_cards.with_line(card_text, line)[:_MAX_MSG_LEN]
+        await client.post(_tg_url(token, "editMessageText"), json=edit)
+    except Exception:
+        logger.exception("Telegram: couldn't update card %d after the tap", decision_id)
+
+
+def _card_tap(callback: Any) -> dict[str, Any] | None:
+    """The fields of a card button tap that proves who made it, or None: a
+    private chat, tapped by that chat's own Telegram user."""
+    if not isinstance(callback, dict):
+        return None
+    message = callback.get("message")
+    sender = callback.get("from")
+    if not isinstance(message, dict) or not isinstance(sender, dict):
+        return None
+    chat = message.get("chat")
+    if not isinstance(chat, dict) or chat.get("type") != "private":
+        return None
+    chat_id = chat.get("id")
+    if not isinstance(chat_id, int) or isinstance(chat_id, bool) or chat_id <= 0 or sender.get("id") != chat_id:
+        return None
+    if not isinstance(callback.get("id"), str) or not isinstance(message.get("message_id"), int):
+        return None
+    return {
+        "callback_id": callback["id"],
+        "chat_id": chat_id,
+        "message_id": message["message_id"],
+        "card_text": str(message.get("text") or ""),
+        "data": str(callback.get("data") or ""),
+    }
 
 
 async def _get_telegram_file_bytes(token: str, file_id: str) -> tuple[str, bytes]:
@@ -123,24 +316,50 @@ async def _get_telegram_file_bytes(token: str, file_id: str) -> tuple[str, bytes
     return file_path, data
 
 
+def _find_telegram_sender(chat_id: str) -> object:
+    from openexecutive.people.store import find_person_by_telegram_chat_id
+
+    return find_person_by_telegram_chat_id(chat_id)
+
+
+# The rows this handler writes before the turn binds its session (the inbound
+# row, the knowledge retrieval, alert triage) are private when the principal
+# sent the message from a verified chat and they name one of their contacts.
+@audit_rows_on_senders_turn(
+    "telegram",
+    sender_ref=lambda args: str(args["chat_id"]),
+    find_sender=_find_telegram_sender,
+)
 async def _process_and_reply(
     message_text: str,
     sender_name: str,
     chat_id: int,
     message_id: int,
     token: str,
-    attachment_file_ids: list[tuple[str, str, str]] | None = None,
+    attachment_file_ids: list[TelegramFile] | None = None,
+    reply_context: str = "",
+    topic_id: int | None = None,
 ) -> None:
     """Handle one inbound Telegram message.
 
-    ``attachment_file_ids`` is a list of ``(file_id, filename, content_type)``
-    tuples for any files or photos attached to the message.
+    ``attachment_file_ids`` is a list of ``(file_id, filename, content_type,
+    voice_note)`` tuples for any files or photos attached to the message.
+    ``reply_context`` is the message it answers (``_reply_context``): added
+    for the Executive's turn and its history, not for a workflow's waiting
+    question or alert triage, which read the person's own words.
+    ``topic_id`` is the forum topic it was posted in (``_topic_id``): the
+    topic is its own conversation, and every reply goes back into it.
     """
-    # Deterministic per-chat session id — stamped on every audit row (inbound,
+    # Per-conversation session id — stamped on every audit row (inbound,
     # chat_turn, specialist_consult, tool_invocation) so a single request can
     # be followed end-to-end in /audit. Must match the value used when the
-    # Session is constructed below.
-    session_id = f"telegram:{chat_id}"
+    # Session is constructed below. The chat (or its topic) is one stream,
+    # `stream_id`, cut into conversations after a quiet gap or a /new
+    # (memory.conversations).
+    from openexecutive.integrations.conversations import conversation_for
+
+    stream = stream_id(chat_id, topic_id)
+    session_id = await asyncio.to_thread(conversation_for, stream)
 
     from openexecutive.audit import log_event as audit_log
     audit_log(
@@ -152,46 +371,45 @@ async def _process_and_reply(
             "channel": "telegram",
             "chat_id": chat_id,
             "message_id": message_id,
+            **({"topic_id": topic_id} if topic_id is not None else {}),
             "sender": sender_name,
             "text_len": len(message_text),
         },
     )
     # WaitForHuman inbound resolver — check BEFORE alert triage.
-    try:
-        from openexecutive.people.store import find_person_by_telegram_chat_id
-        from openexecutive.workflows.inbound_resolver import resolve_inbound_message
-        from openexecutive.workflows.resumer import apply_resolution
+    from openexecutive.people.store import find_person_by_telegram_chat_id
+    from openexecutive.workflows.inbound_resolver import resolve_and_acknowledge
 
-        person = find_person_by_telegram_chat_id(str(chat_id))
-        if person is not None and person.id is not None:
-            resolution = await resolve_inbound_message(
-                channel="telegram",
-                channel_ref=str(chat_id),
-                from_person_id=person.id,
-                text=message_text,
-                message_id=str(message_id),
-                in_reply_to="",
-            )
-            if resolution is not None and resolution.run_id:
-                success = await apply_resolution(resolution.run_id, resolution)
-                if success:
-                    await send_message(token, chat_id, "Got it — your response has been recorded.")
-                    return
-    except Exception:
-        logger.exception("Telegram: inbound resolver check failed")
+    async def _send_ack(text: str) -> None:
+        await send_message(token, chat_id, text, topic_id=topic_id)
+
+    _tg_person = find_person_by_telegram_chat_id(str(chat_id))
+    if (
+        _tg_person is not None
+        and _tg_person.id is not None
+        and await resolve_and_acknowledge(
+            channel="telegram",
+            channel_ref=str(chat_id),
+            person_id=_tg_person.id,
+            text=message_text,
+            send=_send_ack,
+            message_id=str(message_id),
+            in_reply_to="",
+            session_ids=[session_id],
+        )
+    ):
+        return
 
     # Fork into alert triage pipeline (fire-and-forget, same pattern as other integrations).
     try:
-        from openexecutive.alerts.models import AlertEvent
-        from openexecutive.alerts.pipeline import schedule_evaluation
+        from openexecutive.alerts.pipeline import schedule_chat_message_evaluation
 
-        schedule_evaluation(
-            AlertEvent(
-                source="telegram",
-                external_id=str(message_id),
-                body=message_text,
-                user=sender_name,
-            )
+        schedule_chat_message_evaluation(
+            source="telegram",
+            external_id=str(message_id),
+            body=message_text,
+            sender=_tg_person,
+            fallback_name=sender_name,
         )
     except Exception:
         logger.exception("Telegram: failed to schedule alert evaluation")
@@ -203,14 +421,16 @@ async def _process_and_reply(
         try:
             from openexecutive.integrations.attachments import build_attachment_output
 
-            for file_id, filename, content_type in attachment_file_ids:
+            for file_id, filename, content_type, voice_note in attachment_file_ids:
                 try:
                     _file_path, data = await _get_telegram_file_bytes(token, file_id)
                     # build_attachment_output works on bytes directly — we
                     # don't need AttachmentItem/process_attachments here since
                     # Telegram requires a separate getFile API call rather than
                     # a direct URL download.
-                    att_text, img_blocks = build_attachment_output(filename, data, content_type)
+                    att_text, img_blocks = await build_attachment_output(
+                        filename, data, content_type, voice_note=voice_note
+                    )
                     if att_text:
                         message_text = (
                             f"{att_text}\n\n{message_text}" if message_text else att_text
@@ -223,74 +443,58 @@ async def _process_and_reply(
         except Exception:
             logger.exception("Telegram: attachment processing setup failed")
 
-    from openexecutive.knowledge.retriever import retrieve
-    from openexecutive.memory.episodic import format_for_prompt
-    from openexecutive.memory.session_store import (
-        create_session,
-        load_messages,
-        save_message,
-        update_session_timestamp,
-    )
-    from openexecutive.onboarding.profile_builder import load_or_create_profile
-    from openexecutive.orchestrator.executive import Executive
-    from openexecutive.orchestrator.mcp_gateway import get_active_gateway
-    from openexecutive.orchestrator.session import Session
+    # The person's own words (and any file text) search knowledge and name
+    # the conversation; the quote is for the turn and its history.
+    own_text = message_text
+    if reply_context:
+        from openexecutive.integrations.reply_context import with_context
 
-    response: str | None = None
-    async with _chat_lock(chat_id):
+        message_text = with_context(reply_context, message_text)
+
+    from openexecutive.integrations import channel_turn
+
+    async with _chat_lock(chat_id, topic_id):
+        # Again under the lock: a /new queued behind an earlier turn may have
+        # started the next conversation since this message was picked up.
+        session_id = await asyncio.to_thread(conversation_for, stream)
         try:
-            profile = load_or_create_profile()
-            session = Session(
-                session_id=session_id,
-                company_profile=profile if not profile.is_empty() else None,
-            )
-            history = load_messages(session_id)
-            if history:
-                session.conversation_history = history
-            # Record this channel_ref as user-initiated so the Executive may
-            # schedule follow-ups back to this chat.
-            session.seen_channel_refs.add(("telegram", str(chat_id)))
-            retrieved_context = retrieve(query=message_text)
-            episodic_context = format_for_prompt(session_id=session_id)
-
-            # Look up the OE Person record so Honcho can key per-person
-            # memory off Person.id (shared across channels). No match →
-            # person_id stays None and the Honcho layer no-ops.
+            # No match leaves the turn with no person: nothing is kept under
+            # their name, and the chat shows in the principal's list.
             from openexecutive.people.store import find_person_by_telegram_chat_id
-            person = find_person_by_telegram_chat_id(str(chat_id))
-            person_id = person.id if person else None
 
-            # Hydrate with the context of any recent outbound DM oe sent this
-            # chat, so a reply oe solicited from another session lands with its
-            # backstory. Injected into the model's copy only — message_text is
-            # persisted to history below and must stay free of the one-shot
-            # block. One-shot consumed inside the helper.
-            #
-            # Gated to 1:1 private chats (positive chat_id; Telegram groups and
-            # channels are negative) so private outbound context can never be
-            # pulled into a group — mirrors the Discord is_dm / Slack mode=="dm"
-            # guards.
-            chat_user_message = message_text
-            if chat_id > 0:
-                from openexecutive.integrations.inbound_hydration import (
-                    hydrate_user_message,
-                )
-
-                chat_user_message = hydrate_user_message(
+            person = await asyncio.to_thread(find_person_by_telegram_chat_id, str(chat_id))
+            # Telegram private chats are 1:1 (a positive chat id); groups and
+            # channels are negative. Only a private chat gets the person's
+            # open cards and the backstory of a message sent to them earlier.
+            private = chat_id > 0
+            result = await channel_turn.run(
+                channel_turn.ChannelTurn(
                     channel="telegram",
                     channel_ref=str(chat_id),
-                    user_message=message_text,
+                    session_id=session_id,
+                    own_text=own_text,
+                    turn_text=message_text,
+                    person=person,
+                    is_dm=private,
+                    # The quote is not the person's words: memory keeps their own.
+                    memory_text=own_text if reply_context else None,
+                    # This chat wrote to the Executive, so it may schedule
+                    # follow-ups back to it.
+                    reply_ref=("telegram", str(chat_id)) if private else None,
+                    image_blocks=att_image_blocks or None,
+                    # A private chat on a webhook only Telegram can call shows
+                    # the reply's cards with Approve and Skip buttons.
+                    offers_cards=True,
                 )
-
-            response = await Executive(mcp_gateway=get_active_gateway()).chat(
-                user_message=chat_user_message,
-                session=session,
-                retrieved_context=retrieved_context,
-                episodic_context=episodic_context,
-                attachment_blocks=att_image_blocks or None,
-                person_id=person_id,
             )
-            await send_message(token, chat_id, response)
+            response = result.response
+            from openexecutive.orchestrator.disclosure import with_chat_line
+
+            await send_message(
+                token, chat_id, with_chat_line(response, f"telegram:{session_id}"), topic_id=topic_id
+            )
+            if result.cards:
+                await _send_cards(token, chat_id, result.cards, topic_id)
         except Exception:
             logger.exception("Telegram: handler error for message %s", message_id)
             try:
@@ -298,41 +502,200 @@ async def _process_and_reply(
                     token,
                     chat_id,
                     "I encountered an error processing your request. Please try again.",
+                    topic_id=topic_id,
                 )
             except Exception:
                 logger.exception("Telegram: also failed to send error reply")
             return
 
-        # Persist only after a successful reply. Failures here must not trigger
-        # a user-facing error — the user already got their answer.
-        #
-        # Channel sessions are owned by the resolved sender if mapped to a
-        # Person, otherwise fall back to the principal so unrostered channel
-        # threads still appear in the operator's sidebar (instead of becoming
-        # invisible NULL-owner rows).
-        from openexecutive.people.store import find_principal_person
-        session_owner_id = person_id
-        if session_owner_id is None:
-            principal = find_principal_person()
-            session_owner_id = principal.id if principal is not None else None
-        try:
-            create_session(
-                session_id,
-                f"Telegram {sender_name}",
-                session.created_at.isoformat(),
-                caller_person_id=session_owner_id,
-            )
-            save_message(session_id, "user", message_text)
-            save_message(session_id, "assistant", response)
-            update_session_timestamp(session_id)
-        except Exception:
-            logger.exception(
-                "Telegram: failed to persist turn for session %s", session_id
-            )
+        # Kept only after the reply is sent.
+        if await asyncio.to_thread(
+            channel_turn.save_turn,
+            session_id=session_id,
+            title=f"Telegram {sender_name}",
+            created_at=result.session.created_at.isoformat(),
+            owner_person_id=result.person_id,
+            user_text=message_text,
+            assistant_text=response,
+            sender_person_id=result.person_id,
+        ):
+            from openexecutive.integrations.conversations import title_after_turn
+
+            title_after_turn(session_id, own_text, response)
+
+
+async def _start_fresh_and_reply(chat_id: int, token: str, topic_id: int | None = None) -> None:
+    """Answer /new: start a new conversation in this chat (or only in this
+    topic of a forum group) and say so."""
+    from openexecutive.integrations.conversations import start_fresh
+    from openexecutive.people.store import find_person_by_telegram_chat_id
+
+    async with _chat_lock(chat_id, topic_id):
+        person = await asyncio.to_thread(find_person_by_telegram_chat_id, str(chat_id))
+        reply = await asyncio.to_thread(
+            start_fresh, stream_id(chat_id, topic_id), person.id if person is not None else None
+        )
+    try:
+        await send_message(token, chat_id, reply, topic_id=topic_id)
+    except Exception:
+        logger.exception("Telegram: failed to confirm /new for chat %s", chat_id)
 
 
 # Known bot commands that should be stripped before passing to the Executive.
 _COMMAND_RE = re.compile(r"^/(start|help|ask)(?:@\w+)?\s*", re.IGNORECASE)
+
+
+def _message_content(message: dict[str, Any]) -> tuple[str, list[TelegramFile]]:
+    """A Telegram message's text (known bot commands stripped) and its
+    attachments as ``(file_id, filename, content_type, voice_note)``. Downloads happen
+    later, in ``_process_and_reply``, so the webhook stays fast."""
+    text: str = message.get("text", "") or message.get("caption", "")
+    text = text.strip()
+    # Only strip known bot commands (/start, /help, /ask), not arbitrary slash-prefixed content.
+    text = _COMMAND_RE.sub("", text).strip()
+
+    attachment_file_ids: list[TelegramFile] = []
+
+    # Single document (any file type).
+    doc = message.get("document")
+    if doc:
+        file_id = doc.get("file_id", "")
+        filename = doc.get("file_name") or f"file_{file_id}"
+        content_type = doc.get("mime_type") or ""
+        if file_id:
+            attachment_file_ids.append((file_id, filename, content_type, False))
+
+    # Photos — Telegram sends an array of sizes; pick the largest.
+    photos = message.get("photo")
+    if photos and isinstance(photos, list) and photos:
+        largest = max(photos, key=lambda p: p.get("file_size", 0))
+        file_id = largest.get("file_id", "")
+        if file_id:
+            attachment_file_ids.append((file_id, f"photo_{file_id}.jpg", "image/jpeg", False))
+
+    # A voice note or a round video note, recorded in Telegram, is the
+    # sender's own speech; an audio file (a recorded call, a clip) is a
+    # file's words, read like a document.
+    for key, default_name, default_type, voice_note in (
+        ("voice", "voice.ogg", "audio/ogg", True),
+        ("video_note", "video_note.mp4", "video/mp4", True),
+        ("audio", "audio.mp3", "audio/mpeg", False),
+    ):
+        media = message.get(key)
+        if isinstance(media, dict) and media.get("file_id"):
+            filename = media.get("file_name") or default_name
+            content_type = media.get("mime_type") or default_type
+            if key == "video_note":
+                # Its sound is what matters; the speech service takes mp4.
+                content_type = "audio/mp4"
+            attachment_file_ids.append((media["file_id"], filename, content_type, voice_note))
+    return text, attachment_file_ids
+
+
+def _reply_context(message: dict[str, Any], token: str = "") -> str:
+    """The message this one answers, when the person used Telegram's Reply
+    (``integrations.reply_context``); "" otherwise. A highlighted part of it
+    (Telegram's quote) is used in place of the whole. ``token`` names this
+    bot (its id is the part before the colon), so another bot's post in a
+    group isn't taken for the Executive's."""
+    from openexecutive.integrations import reply_context
+
+    replied = message.get("reply_to_message")
+    if not isinstance(replied, dict):
+        return ""
+    quote = message.get("quote")
+    quoted = quote.get("text") if isinstance(quote, dict) else None
+    if not isinstance(quoted, str) or not quoted.strip():
+        quoted = replied.get("text") or replied.get("caption") or ""
+    if not isinstance(quoted, str) or not quoted.strip():
+        kinds = (
+            ("photo", "a photo"), ("document", "a file"), ("voice", "a voice note"),
+            ("video_note", "a video note"), ("audio", "an audio file"), ("video", "a video"),
+        )
+        quoted = next((f"[{label}]" for key, label in kinds if replied.get(key)), "")
+    raw_sender = replied.get("from")
+    sender: dict[str, Any] = raw_sender if isinstance(raw_sender, dict) else {}
+    raw_from = message.get("from")
+    from_user: dict[str, Any] = raw_from if isinstance(raw_from, dict) else {}
+    writer = reply_context.whose(
+        by_executive=sender.get("is_bot") is True
+        and str(sender.get("id")) == token.partition(":")[0],
+        by_sender=sender.get("id") is not None and sender.get("id") == from_user.get("id"),
+        name=" ".join(filter(None, [sender.get("first_name"), sender.get("last_name")])),
+    )
+    return reply_context.quote(writer, quoted)
+
+
+async def _hold_unknown_sender(
+    *,
+    message_text: str,
+    sender_name: str,
+    chat_id: int,
+    message_id: int,
+    token: str,
+    attachment_file_ids: list[TelegramFile],
+) -> None:
+    """Hold a private-chat message from someone off the roster for the
+    principal to confirm (``integrations.roster_intake``) and tell them it
+    arrived. One of the principal's contacts gets nothing: contacts have no
+    chat access."""
+    from openexecutive.integrations import roster_intake
+    from openexecutive.people.store import find_person_by_telegram_chat_id
+
+    if await asyncio.to_thread(
+        find_person_by_telegram_chat_id, str(chat_id), include_contacts=True
+    ):
+        return
+
+    async def _ack(text: str) -> None:
+        await send_message(token, chat_id, text)
+
+    await roster_intake.intake(
+        "telegram", str(chat_id),
+        external_id=str(message_id),
+        payload={
+            "message_text": message_text,
+            "sender_name": sender_name,
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "attachment_file_ids": [list(a) for a in attachment_file_ids],
+        },
+        preview=message_text,
+        display_name=sender_name if not sender_name.startswith("chat:") else "",
+        send_ack=_ack,
+    )
+
+
+async def _replay_held(message: Any, _request: Any) -> bool:
+    """Replay a message held while its chat was off the roster."""
+    token = get_settings().telegram_bot_token
+    payload = message.payload
+    if not token or not payload.get("chat_id"):
+        return False
+    # Messages held before voice notes were told apart carry three fields.
+    attachments: list[TelegramFile] = [
+        (str(a[0]), str(a[1]), str(a[2]), len(a) == 4 and a[3] is True)
+        for a in payload.get("attachment_file_ids") or []
+        if isinstance(a, (list, tuple)) and len(a) in (3, 4)
+    ]
+    await _process_and_reply(
+        message_text=str(payload.get("message_text") or ""),
+        sender_name=str(payload.get("sender_name") or ""),
+        chat_id=int(payload["chat_id"]),
+        message_id=int(payload.get("message_id") or 0),
+        token=token,
+        attachment_file_ids=attachments or None,
+    )
+    return True
+
+
+def _register_replayer() -> None:
+    from openexecutive.integrations.roster_intake import register_replayer
+
+    register_replayer("telegram", _replay_held)
+
+
+_register_replayer()
 
 
 @router.post("/webhook/telegram", status_code=200)
@@ -344,6 +707,14 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks) 
 
     # Verify the secret token Telegram sends in the header (set when registering the webhook).
     if settings.telegram_webhook_secret:
+        if not settings.telegram_webhook_secret_valid:
+            # Telegram can never send such a value (setWebhook refuses it), so
+            # the only request that could match it is a forged one.
+            logger.warning(
+                "Telegram: TELEGRAM_WEBHOOK_SECRET is not a value Telegram can send "
+                "(1-256 of A-Z a-z 0-9 _ -); refusing every update until it is fixed"
+            )
+            raise HTTPException(status_code=401, detail="Invalid webhook secret")
         sent = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
         if not hmac.compare_digest(sent, settings.telegram_webhook_secret):
             logger.warning("Telegram: webhook secret mismatch")
@@ -354,6 +725,25 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks) 
         body = await request.json()
     except Exception:
         logger.warning("Telegram: failed to parse JSON body")
+        return {}
+
+    # Remember the chat by name for the People and department pickers
+    # (Telegram has no API that lists them). Only on a webhook whose secret
+    # was checked above: without one, anyone could post a made-up update.
+    if settings.telegram_webhook_secret and isinstance(body, dict):
+        from openexecutive.integrations.telegram_chats import record_from_update
+
+        record_from_update(body)
+
+    # A tap on a card's Approve or Skip button (integrations.channel_cards).
+    # Only on a webhook Telegram alone can call: otherwise anyone could post
+    # a tap naming someone's chat.
+    if "callback_query" in body:
+        from openexecutive.integrations.channel_cards import telegram_proves_taps
+
+        tap = _card_tap(body.get("callback_query"))
+        if tap is not None and telegram_proves_taps():
+            background_tasks.add_task(_handle_card_tap, token=settings.telegram_bot_token, **tap)
         return {}
 
     # Only handle regular messages (ignore channel posts, edited messages, etc.)
@@ -395,36 +785,42 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks) 
                 "outcome": "rejected_unknown_sender",
             },
         )
+        # A private chat, on a webhook only Telegram can call: hold the
+        # message for the principal to confirm and tell the sender it
+        # arrived. A group (everyone in it) or an unverified webhook (anyone
+        # could forge the update) stays silent, as before.
+        chat = message.get("chat") or {}
+        if (
+            chat.get("type") == "private"
+            and settings.telegram_webhook_secret
+            and settings.telegram_webhook_secret_valid
+        ):
+            text, attachment_file_ids = _message_content(message)
+            if text or attachment_file_ids:
+                background_tasks.add_task(
+                    _hold_unknown_sender,
+                    message_text=text,
+                    sender_name=sender_name,
+                    chat_id=chat_id,
+                    message_id=message_id,
+                    token=settings.telegram_bot_token,
+                    attachment_file_ids=attachment_file_ids,
+                )
         return {}
 
-    text: str = message.get("text", "") or message.get("caption", "")
-    text = text.strip()
-    # Only strip known bot commands (/start, /help, /ask), not arbitrary slash-prefixed content.
-    text = _COMMAND_RE.sub("", text).strip()
-
-    # Collect attachment metadata (file_id, filename, content_type).
-    # Downloads happen inside _process_and_reply so this handler stays fast.
-    attachment_file_ids: list[tuple[str, str, str]] = []
-
-    # Single document (any file type).
-    doc = message.get("document")
-    if doc:
-        file_id = doc.get("file_id", "")
-        filename = doc.get("file_name") or f"file_{file_id}"
-        content_type = doc.get("mime_type") or ""
-        if file_id:
-            attachment_file_ids.append((file_id, filename, content_type))
-
-    # Photos — Telegram sends an array of sizes; pick the largest.
-    photos = message.get("photo")
-    if photos and isinstance(photos, list) and photos:
-        largest = max(photos, key=lambda p: p.get("file_size", 0))
-        file_id = largest.get("file_id", "")
-        if file_id:
-            attachment_file_ids.append((file_id, f"photo_{file_id}.jpg", "image/jpeg"))
+    text, attachment_file_ids = _message_content(message)
 
     # Require either text or at least one attachment to proceed.
     if not text and not attachment_file_ids:
+        return {}
+
+    from openexecutive.integrations.conversations import is_new_conversation_command
+
+    topic_id = _topic_id(message)
+    if not attachment_file_ids and is_new_conversation_command(text):
+        background_tasks.add_task(
+            _start_fresh_and_reply, chat_id=chat_id, token=settings.telegram_bot_token, topic_id=topic_id
+        )
         return {}
 
     background_tasks.add_task(
@@ -435,5 +831,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks) 
         message_id=message_id,
         token=settings.telegram_bot_token,
         attachment_file_ids=attachment_file_ids or None,
+        reply_context=_reply_context(message, settings.telegram_bot_token or ""),
+        topic_id=topic_id,
     )
     return {}

@@ -30,6 +30,8 @@ def settings_with_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
         slack_bot_token = "xoxb-test"
         discord_bot_token = "discord-test"
         telegram_bot_token = "tg-test"
+        knowledge_chat_max_chars = 6000
+        knowledge_chat_builtin = False
 
     monkeypatch.setattr("openexecutive.config.get_settings", lambda: _S())
 
@@ -76,6 +78,37 @@ def test_send_writes_linkage_when_session_active(
     assert row.outbound_message_id == "discord-msg-1"
 
 
+@pytest.mark.parametrize(("speaker", "kept"), [(7, False), (42, True)])
+def test_a_teammates_chat_is_not_quoted_to_someone_else(
+    isolated_db: Path, monkeypatch: pytest.MonkeyPatch, speaker: int, kept: bool
+) -> None:
+    # A teammate's own conversation is theirs alone: their message to
+    # someone else is linked, but with no excerpt of their chat.
+    monkeypatch.setattr(
+        "openexecutive.people.store.find_person_by_discord_id",
+        lambda _id: MagicMock(id=42),
+    )
+    monkeypatch.setattr(
+        "openexecutive.orchestrator.people_tools.teammate_turn_owner", lambda _s: speaker
+    )
+    current_session.set(MagicMock(session_id="slack:dm:U_BEN"))
+
+    with patch(
+        "openexecutive.integrations.discord_bot.send_dm",
+        new=AsyncMock(return_value="discord-msg-1"),
+    ):
+        asyncio.run(
+            schedule_tools.handle_send_discord_dm(
+                {"discord_user_id": "alex-123", "text": "Ben asks whether Q3 is final"}
+            )
+        )
+
+    row = _find(isolated_db)
+    assert row is not None
+    assert row.outbound_text == "Ben asks whether Q3 is final"
+    assert row.originating_session_id == ("slack:dm:U_BEN" if kept else None)
+
+
 def test_send_writes_no_linkage_without_session(
     isolated_db: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -103,7 +136,7 @@ async def test_discord_dm_inbound_hydrates_from_linkage() -> None:
     """A DM reply is passed to Executive.chat with the hydration helper's
     output, while the pristine text is persisted."""
     send_fn = AsyncMock()
-    session_mock = MagicMock(seen_channel_refs=set())
+    session_mock = MagicMock()
 
     def _fake_hydrate(*, channel: str, channel_ref: str, user_message: str) -> str:
         assert channel == "discord_dm"
@@ -114,7 +147,6 @@ async def test_discord_dm_inbound_hydrates_from_linkage() -> None:
         patch("openexecutive.people.store.find_person_by_discord_id", return_value=MagicMock(id=42)),
         patch("openexecutive.alerts.pipeline.schedule_evaluation"),
         patch("openexecutive.knowledge.retriever.retrieve", return_value=""),
-        patch("openexecutive.memory.episodic.format_for_prompt", return_value=""),
         patch("openexecutive.onboarding.profile_builder.load_or_create_profile") as mock_profile,
         patch("openexecutive.orchestrator.executive.Executive") as MockExec,
         patch("openexecutive.orchestrator.mcp_gateway.get_active_gateway", return_value=None),

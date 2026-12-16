@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from openexecutive.memory import episodic
 from openexecutive.orchestrator.schedule_tools import (
     handle_lookup_person,
     handle_send_discord_dm,
@@ -26,6 +27,13 @@ def isolated_people_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     db_path = tmp_path / "episodic.db"
     monkeypatch.setattr(people_store, "DB_PATH", db_path)
     people_store.initialize_db()
+    # A send also records itself on the activity rail and in the audit log,
+    # both through the default ./episodic_memory.db. Run from tmp_path with
+    # that schema in place: otherwise the tests write a stray DB into the
+    # working directory (breaking later modules on the same worker) and the
+    # rail's "persist failed" audit row becomes the last audit call.
+    monkeypatch.chdir(tmp_path)
+    episodic.initialize_db(tmp_path / "episodic_memory.db")
     return db_path
 
 
@@ -219,6 +227,28 @@ def test_lookup_person_caps_at_5_matches() -> None:
     assert len(result["matches"]) == 5
 
 
+def test_lookup_person_several_matches_say_name_the_address() -> None:
+    people_store.upsert_person(full_name="Alex Rivera", email="alex@example.com")
+    people_store.upsert_person(full_name="Alex Moreno", email="amoreno@example.org")
+
+    several = _call(handle_lookup_person, {"query": "alex"})
+    one = _call(handle_lookup_person, {"query": "rivera"})
+
+    assert len(several["matches"]) == 2
+    assert "email address" in several["note"]
+    assert "note" not in one
+
+
+def test_lookup_person_several_role_matches_have_no_note() -> None:
+    people_store.upsert_person(full_name="Priya Nair", role="Engineer")
+    people_store.upsert_person(full_name="Sam Ortiz", role="Engineer")
+
+    result = _call(handle_lookup_person, {"query": "engineer"})
+
+    assert len(result["matches"]) == 2
+    assert "note" not in result
+
+
 def test_lookup_person_bad_args_returns_error() -> None:
     result = _call(handle_lookup_person, {})
     assert "error" in result
@@ -316,7 +346,16 @@ def test_send_discord_dm_happy_path_audits_and_returns_sent() -> None:
             {"discord_user_id": "123456789012345678", "text": "standup at 10"},
         )
 
-    assert result == {"status": "sent", "discord_user_id": "123456789012345678"}
+    # The payload also names the channel, address and provider message id, so
+    # a caller that must correlate a later inbound reply (the wait-for-human
+    # gate) can do so without re-deriving them.
+    assert result == {
+        "status": "sent",
+        "discord_user_id": "123456789012345678",
+        "channel": "discord",
+        "channel_ref": "123456789012345678",
+        "message_id": "",
+    }
     fake_send.assert_awaited_once_with("123456789012345678", "standup at 10")
     # Audit log records the outbound send with ok=True.
     assert mock_audit.called

@@ -17,6 +17,7 @@ import {
   createFixture,
   deleteFixture,
 } from "@/lib/api";
+import { PageSpinner, Spinner } from "@/components/ui/Spinner";
 
 const RESET_CONFIRM_TOKEN = "RESET";
 
@@ -242,9 +243,9 @@ export default function DemoPage() {
   async function handleReset() {
     setBusy(true);
     try {
-      const r = await resetAllState();
+      await resetAllState();
       setToast({
-        message: `Reset complete — ${r.departments_seeded} default departments seeded, snapshot wiped`,
+        message: "Reset complete — snapshot wiped",
         kind: "success",
       });
       setResetOpen(false);
@@ -438,7 +439,7 @@ export default function DemoPage() {
       {/* Body */}
       <div className="px-6 py-6 max-w-4xl mx-auto">
         {loading && (
-          <p className="text-sm text-fg-muted">Loading fixtures…</p>
+          <PageSpinner label="Loading fixtures" />
         )}
         {error && (
           <p className="text-sm text-red-400">
@@ -481,7 +482,7 @@ export default function DemoPage() {
         {/* Snapshot CTA when no fixture is active */}
         {!loading && !status.active_fixture && !error && fixtures.length > 0 && (
           <div className="mb-5 rounded-xl border border-line bg-surface-elevated px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
-            <p className="text-xs text-fg-muted flex-1 min-w-0">
+            <p className="text-xs text-fg-muted flex-1 basis-56">
               {status.has_snapshot ? (
                 <>Snapshot of your company exists. Loading a fixture will replace state; unload restores from the snapshot.</>
               ) : (
@@ -639,7 +640,7 @@ export default function DemoPage() {
                                   </span>
                                   {p.is_principal && (
                                     <span className="text-[9px] uppercase tracking-wide px-1 py-px rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 whitespace-nowrap">
-                                      Principal
+                                      Owner
                                     </span>
                                   )}
                                   {p.role && (
@@ -667,9 +668,8 @@ export default function DemoPage() {
                       } disabled:opacity-50 disabled:cursor-not-allowed`}
                     >
                       {isLoading ? (
-                        <span className="flex items-center justify-center gap-1.5">
-                          <span className="inline-block w-3 h-3 border border-current border-t-transparent rounded-full animate-spin" />
-                          Loading…
+                        <span className="flex items-center justify-center">
+                          <Spinner />
                         </span>
                       ) : isActive ? (
                         "Reload"
@@ -705,8 +705,8 @@ export default function DemoPage() {
                   </h3>
                   <p className="text-xs text-fg-muted mt-1 leading-relaxed">
                     Clears your live company data <em>and</em> the snapshot.
-                    Re-seeds the 8 default specialist departments so you start
-                    from a sensible blank slate. There is no undo.
+                    You start from a blank slate with no departments, as on a
+                    new install. There is no undo.
                   </p>
                 </div>
                 {!resetOpen && (

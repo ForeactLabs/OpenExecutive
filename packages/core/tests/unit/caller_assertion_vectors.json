@@ -1,0 +1,44 @@
+{
+  "about": "Signed-caller test vectors, checked by packages/core/tests/unit/test_caller_assertion.py and packages/ui/scripts/callerAssertion.test.mjs. The key is the RFC 8032 section 7.1 TEST 1 key, which is public: never use it for anything real.",
+  "test_signing_key": "rfc8032-test1:nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A",
+  "public_keys": "rfc8032-test1:11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+  "cases": [
+    {
+      "kind": "user",
+      "email": "Olivia@Co.Example",
+      "method": "post",
+      "target": "/chat",
+      "now_ms": 1790000000123,
+      "jti": "AAAAAAAAAAAAAAAAAAAAAAAA",
+      "token": "v1.eyJhdWQiOiJvcGVuZXhlY3V0aXZlLWFwaSIsImV4cCI6MTc5MDAwMDEyMCwiaWF0IjoxNzkwMDAwMDAwLCJqdGkiOiJBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJraWQiOiJyZmM4MDMyLXRlc3QxIiwia2luZCI6InVzZXIiLCJtIjoiUE9TVCIsInAiOiIvY2hhdCIsInN1YiI6Im9saXZpYUBjby5leGFtcGxlIn0.xaaKu__9rkAERw6m8BA6dCqjBRTJNWxxNHJ0Rr_oZYSXqcYrj-oYs3a6Mg592htK7bVTAp4pK5P6N3sxwM4tBg"
+    },
+    {
+      "kind": "operator",
+      "email": "",
+      "method": "GET",
+      "target": "/audit/logs?limit=5&q=a+b",
+      "now_ms": 1790000060999,
+      "jti": "operator-vector-000001",
+      "token": "v1.eyJhdWQiOiJvcGVuZXhlY3V0aXZlLWFwaSIsImV4cCI6MTc5MDAwMDE4MCwiaWF0IjoxNzkwMDAwMDYwLCJqdGkiOiJvcGVyYXRvci12ZWN0b3ItMDAwMDAxIiwia2lkIjoicmZjODAzMi10ZXN0MSIsImtpbmQiOiJvcGVyYXRvciIsIm0iOiJHRVQiLCJwIjoiL2F1ZGl0L2xvZ3M_bGltaXQ9NSZxPWErYiIsInN1YiI6IiJ9.ZqB7WSu_8o4dJlcpXwnDdQNTgA5dmCPIJZCL656ypVTO0vnioYcpPoqjaLBmte2E7NQT7CQl9OCdrirN0w5wDQ"
+    },
+    {
+      "kind": "user",
+      "email": "zo\u00eb@co.example",
+      "method": "DELETE",
+      "target": "/documents/My%20Doc.pdf",
+      "now_ms": 1790000120000,
+      "jti": "unicode_vector_0000002",
+      "token": "v1.eyJhdWQiOiJvcGVuZXhlY3V0aXZlLWFwaSIsImV4cCI6MTc5MDAwMDI0MCwiaWF0IjoxNzkwMDAwMTIwLCJqdGkiOiJ1bmljb2RlX3ZlY3Rvcl8wMDAwMDAyIiwia2lkIjoicmZjODAzMi10ZXN0MSIsImtpbmQiOiJ1c2VyIiwibSI6IkRFTEVURSIsInAiOiIvZG9jdW1lbnRzL015JTIwRG9jLnBkZiIsInN1YiI6Inpvw6tAY28uZXhhbXBsZSJ9.YIe4FzWwaD1plPZAZDjxycarjVphp4upD9vzPQpiVWaVtkd362G3N238KCoGAQ9MpTCJ8AMTV5jghq6VLfMCAA"
+    },
+    {
+      "kind": "user",
+      "email": "olivia@co.example",
+      "method": "POST",
+      "target": "/chat",
+      "now_ms": 1790000180000,
+      "jti": "host_surface_vector_0003",
+      "surface": "host",
+      "token": "v1.eyJhdWQiOiJvcGVuZXhlY3V0aXZlLWFwaSIsImV4cCI6MTc5MDAwMDMwMCwiaWF0IjoxNzkwMDAwMTgwLCJqdGkiOiJob3N0X3N1cmZhY2VfdmVjdG9yXzAwMDMiLCJraWQiOiJyZmM4MDMyLXRlc3QxIiwia2luZCI6InVzZXIiLCJtIjoiUE9TVCIsInAiOiIvY2hhdCIsInN1YiI6Im9saXZpYUBjby5leGFtcGxlIiwic3VyZmFjZSI6Imhvc3QifQ.GZd3qpair4n8IsYTLqWIbgSpzIQcGIinP9WUldy3DfaoeyOaHIoXWLzLPaQCgsPrFdjO33VPVvXhpbeiVALcBg"
+    }
+  ]
+}

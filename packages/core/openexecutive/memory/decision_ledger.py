@@ -7,8 +7,22 @@ powers the Proposals UI and the promotion evaluator (Build 3).
 
 Status state-machine (valid transitions only; enforced by compare-and-set):
   proposed → approved_unchanged | approved_with_edit | rejected | auto_no_response | failed
+  proposed → executing → approved_unchanged | approved_with_edit | failed
+                       → executed     (an auto_execute row acted on its own:
+                                       Handle it for me's replies)
+                       → proposed     (release_claim: nothing was done)
+  proposed | executing → closed_externally  (settled outside the app)
   executed  → reversed | failed        (auto-execute path, Build 3)
   approved_* → reversed
+
+``executing`` is for an approval with an effect outside the app that must
+happen once (sending an email): the approver claims the row
+(``claim_for_execution``) BEFORE acting, so of two taps only one acts, and
+finishes it after. A failure that leaves it unclear whether the effect
+happened keeps it ``executing`` for a reconciler, never retried blindly.
+``closed_externally`` records that something outside the app settled it (the
+draft was sent or deleted in Gmail, the person replied, it expired); its
+reason goes in ``reversal_reason``.
 """
 from __future__ import annotations
 
@@ -41,6 +55,14 @@ STATUS_REJECTED = "rejected"
 STATUS_AUTO_NO_RESPONSE = "auto_no_response"
 STATUS_REVERSED = "reversed"
 STATUS_FAILED = "failed"
+STATUS_EXECUTING = "executing"
+STATUS_CLOSED_EXTERNALLY = "closed_externally"
+
+# Still open: waiting on someone, or being carried out right now.
+OPEN_STATUSES: tuple[str, ...] = (STATUS_PROPOSED, STATUS_EXECUTING)
+# A step that never happened: asking for the same thing again is a new step
+# under the same key (``create_decision_instance``). One that went keeps it.
+FREES_KEY: tuple[str, ...] = (STATUS_REJECTED, STATUS_AUTO_NO_RESPONSE, STATUS_FAILED)
 
 # Severity values for circuit-breaker detection.
 SEVERITY_NONE = ""
@@ -53,6 +75,14 @@ SEVERITY_HIGH = "high"
 DECISION_ALERT_SOURCE = "decision_scheduling"
 DECISION_INSTANCE_TAG_PREFIX = "decision_instance:"
 
+# The cards for one held step: a step Approvals held (orchestrator.levels,
+# a department's: orchestrator.department_gate) and one Your rules, Careful
+# or In training held (orchestrator.take_the_lead). The one list of them:
+# every page and app shows both alike, under the reply in the chat that
+# held them (``api.routes.decisions.get_decision`` says ``held_step``), so
+# no screen checks a card's kind on its own.
+HELD_STEP_CLASSES = frozenset({"department_action", "take_the_lead_action"})
+
 
 def decision_alert_external_id(instance_id: int) -> str:
     """The alerts.external_id (and dedup_key) for instance ``instance_id``."""
@@ -62,6 +92,44 @@ def decision_alert_external_id(instance_id: int) -> str:
 def decision_instance_tag(instance_id: int) -> str:
     """The topic tag carrying the decision_instance id on a briefing alert."""
     return f"{DECISION_INSTANCE_TAG_PREFIX}{instance_id}"
+
+
+def put_on_needs_you(
+    instance_id: int,
+    decision_class: str,
+    *,
+    headline: str,
+    body: str,
+    suggested_action: str,
+    approver_person_id: int | None,
+    severity: str = "medium",
+    private: bool = False,
+    extra_tags: tuple[str, ...] = (),
+) -> None:
+    """Put a waiting decision on its approver's Needs you (web and phone),
+    with Approve and Skip: the companion alert the decisions route clears
+    when it is answered. ``private`` keeps it to the approver. Raises what
+    the alerts store raises; callers decide whether that breaks them."""
+    from openexecutive.alerts.models import PRIVATE_ALERT_TAG
+    from openexecutive.alerts.store import insert_alert
+
+    external_id = decision_alert_external_id(instance_id)
+    insert_alert(
+        source=DECISION_ALERT_SOURCE,
+        external_id=external_id,
+        severity=severity,
+        headline=headline[:160],
+        body=body,
+        suggested_action=suggested_action,
+        topic_tags=[
+            decision_instance_tag(instance_id),
+            f"decision_class:{decision_class}",
+            *extra_tags,
+            *([PRIVATE_ALERT_TAG] if private else []),
+        ],
+        dedup_key=external_id,
+        routed_to_person_id=approver_person_id,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -128,8 +196,12 @@ def create_decision_instance(
 ) -> int:
     """Insert a new decision_instances row and return its id.
 
-    Raises sqlite3.IntegrityError if idempotency_key already exists — callers
-    should catch this and return the existing row instead of double-proposing.
+    ``idempotency_key`` says this step was asked for, or done. A step that
+    never happened (skipped, left to lapse, or failed: ``FREES_KEY``) gives
+    its key up here, so asking for the same thing again makes a new step
+    instead of failing. Raises sqlite3.IntegrityError while an open step, or
+    one that went, holds the key: callers look up the open one first
+    (``get_live_by_idem``) and return it instead of double-proposing.
     """
     now = datetime.now(UTC).isoformat()
     sql = """
@@ -140,12 +212,29 @@ def create_decision_instance(
         VALUES (?,?,?,?,?,?,?,?,?,?)
     """
     with _get_conn(db_path or _db_path()) as conn:
+        if idempotency_key is not None:
+            marks = ",".join("?" * len(FREES_KEY))
+            # A lapsed step asked for again is closed for good: the new
+            # step is that ask now, so Undo can never bring the old one back
+            # beside it (``unlapse``).
+            conn.execute(
+                "UPDATE decision_instances SET idempotency_key = NULL,"
+                " status = CASE WHEN status = ? THEN ? ELSE status END"
+                f" WHERE idempotency_key = ? AND status IN ({marks})",  # noqa: S608 - placeholders only
+                (STATUS_AUTO_NO_RESPONSE, STATUS_CLOSED_EXTERNALLY, idempotency_key, *FREES_KEY),
+            )
         cur = conn.execute(sql, (
             decision_class, now, department, originating_session_id,
             json.dumps(proposed_payload), idempotency_key, gate_mode,
             approver_person_id, confidence, STATUS_PROPOSED,
         ))
-        return cur.lastrowid  # type: ignore[return-value]
+        instance_id: int = cur.lastrowid  # type: ignore[assignment]
+    # Whose chat it came from, kept apart from the conversation so deleting
+    # that later doesn't hand the card to the team (alerts.own_chat).
+    from openexecutive.alerts import own_chat
+
+    own_chat.note_decision(instance_id, originating_session_id, db_path or _db_path())
+    return instance_id
 
 
 def get_decision_instance(
@@ -161,15 +250,49 @@ def get_decision_instance(
     return DecisionInstance(**dict(row))
 
 
+def get_decision_instances(
+    instance_ids: list[int],
+    db_path: Path | None = None,
+) -> dict[int, DecisionInstance]:
+    """The rows with these ids, by id (missing ids are left out)."""
+    ids = sorted({i for i in instance_ids if i})
+    out: dict[int, DecisionInstance] = {}
+    if not ids:
+        return out
+    with _get_conn(db_path or _db_path()) as conn:
+        for start in range(0, len(ids), 500):  # stays under SQLite's variable limit
+            chunk = ids[start:start + 500]
+            marks = ",".join("?" * len(chunk))
+            rows = conn.execute(
+                f"SELECT * FROM decision_instances WHERE id IN ({marks})",  # noqa: S608 — placeholders only
+                chunk,
+            ).fetchall()
+            out.update({int(r["id"]): DecisionInstance(**dict(r)) for r in rows})
+    return out
+
+
+def cards_for_session(session_id: str, db_path: Path | None = None) -> dict[int, str]:
+    """Each card a chat put up, oldest first, with its status."""
+    if not session_id:
+        return {}
+    with _get_conn(db_path or _db_path()) as conn:
+        rows = conn.execute(
+            "SELECT id, status FROM decision_instances WHERE originating_session_id = ? ORDER BY id",
+            (session_id,),
+        ).fetchall()
+    return {int(r[0]): str(r[1]) for r in rows}
+
+
 def get_live_by_idem(
     idempotency_key: str,
     db_path: Path | None = None,
 ) -> DecisionInstance | None:
-    """Return a non-resolved instance with this key, if any."""
+    """Return a non-resolved instance with this key, if any (one being
+    carried out counts: it is not resolved yet)."""
     with _get_conn(db_path or _db_path()) as conn:
         row = conn.execute(
-            "SELECT * FROM decision_instances WHERE idempotency_key = ? AND status = ?",
-            (idempotency_key, STATUS_PROPOSED),
+            "SELECT * FROM decision_instances WHERE idempotency_key = ? AND status IN (?, ?)",
+            (idempotency_key, *OPEN_STATUSES),
         ).fetchone()
     if row is None:
         return None
@@ -208,28 +331,207 @@ def mark_resolved(
         return result.rowcount == 1
 
 
-def mark_reversed(
+def instance_id_of(alert: Any) -> int | None:
+    """The waiting step a Needs you card stands for (``put_on_needs_you``):
+    only a ``DECISION_ALERT_SOURCE`` card whose ``external_id`` is that
+    step's, with its ``decision_instance:<id>`` tag. None on any other card:
+    tags can come from outside (triage reads them off mail), so there the
+    tag is just text."""
+    if getattr(alert, "source", None) != DECISION_ALERT_SOURCE:
+        return None
+    for tag in getattr(alert, "topic_tags", None) or []:
+        tag = str(tag)
+        if not tag.startswith(DECISION_INSTANCE_TAG_PREFIX):
+            continue
+        try:
+            decision = int(tag[len(DECISION_INSTANCE_TAG_PREFIX):])
+        except ValueError:
+            continue
+        if getattr(alert, "external_id", None) == decision_alert_external_id(decision):
+            return decision
+    return None
+
+
+def lapse(instance_id: int, db_path: Path | None = None) -> bool:
+    """The tidy-up settled a waiting step nobody answered
+    (``alerts.lifecycle.settle``): it never happened, like Skip, but nobody
+    said no, so nothing is learned from it. Compare-and-set on proposed."""
+    return mark_resolved(instance_id, STATUS_AUTO_NO_RESPONSE, db_path=db_path)
+
+
+def unlapse(instance_id: int, db_path: Path | None = None) -> bool:
+    """Undo of :func:`lapse`: the step waits again. False when it was not
+    lapsed (someone answered it, or it ran) or the same step was asked for
+    again since (a later row of its class with the same payload), so one
+    ask never waits twice."""
+    with _get_conn(db_path or _db_path()) as conn:
+        result = conn.execute(
+            "UPDATE decision_instances SET status = ?, resolved_at = NULL, resolver_person_id = NULL "
+            "WHERE id = ? AND status = ? AND NOT EXISTS ("
+            " SELECT 1 FROM decision_instances later"
+            " WHERE later.id > decision_instances.id"
+            " AND later.decision_class = decision_instances.decision_class"
+            " AND later.proposed_payload_json = decision_instances.proposed_payload_json)",
+            (STATUS_PROPOSED, instance_id, STATUS_AUTO_NO_RESPONSE),
+        )
+        return result.rowcount == 1
+
+
+def claim_for_execution(
     instance_id: int,
     *,
-    reason: str = "",
+    resolver_person_id: int | None = None,
     db_path: Path | None = None,
 ) -> bool:
-    """Mark an approved/executed instance as reversed."""
+    """proposed → executing, compare-and-set. True for the one caller that
+    claimed it; everyone else gets False and must not act."""
+    with _get_conn(db_path or _db_path()) as conn:
+        result = conn.execute(
+            "UPDATE decision_instances SET status = ?, resolver_person_id = ? "
+            "WHERE id = ? AND status = ?",
+            (STATUS_EXECUTING, resolver_person_id, instance_id, STATUS_PROPOSED),
+        )
+        return result.rowcount == 1
+
+
+_FINISHED_STATUSES = frozenset({
+    STATUS_APPROVED_UNCHANGED, STATUS_APPROVED_WITH_EDIT, STATUS_EXECUTED, STATUS_FAILED,
+})
+
+
+def finish_execution(
+    instance_id: int,
+    status: str,
+    *,
+    final_payload: dict[str, Any] | None = None,
+    external_event_id: str | None = None,
+    db_path: Path | None = None,
+) -> bool:
+    """executing → approved_unchanged | approved_with_edit | executed |
+    failed, compare-and-set. The resolver was recorded when it was claimed
+    (none for ``executed``: nobody tapped, the class's mode acted)."""
+    if status not in _FINISHED_STATUSES:
+        raise ValueError(f"not a status an execution finishes in: {status!r}")
+    now = datetime.now(UTC).isoformat()
+    with _get_conn(db_path or _db_path()) as conn:
+        result = conn.execute(
+            """
+            UPDATE decision_instances
+            SET status = ?, resolved_at = ?, final_payload_json = ?, external_event_id = ?
+            WHERE id = ? AND status = ?
+            """,
+            (
+                status, now,
+                json.dumps(final_payload) if final_payload is not None else None,
+                external_event_id,
+                instance_id, STATUS_EXECUTING,
+            ),
+        )
+        return result.rowcount == 1
+
+
+def release_claim(
+    instance_id: int, db_path: Path | None = None, *, proposed_payload: dict[str, Any] | None = None,
+) -> bool:
+    """executing → proposed, compare-and-set: nothing was done, so the
+    decision is back where it was, waiting on someone. With
+    ``proposed_payload``, it waits with that payload, set in the same write
+    (an edit made on the tap that didn't go), so nobody can claim it in
+    between with the old one."""
+    sql = "UPDATE decision_instances SET status = ?, resolver_person_id = NULL"
+    params: tuple[Any, ...] = (STATUS_PROPOSED,)
+    if proposed_payload is not None:
+        sql += ", proposed_payload_json = ?"
+        params = (*params, json.dumps(proposed_payload))
+    with _get_conn(db_path or _db_path()) as conn:
+        result = conn.execute(f"{sql} WHERE id = ? AND status = ?", (*params, instance_id, STATUS_EXECUTING))
+        return result.rowcount == 1
+
+
+def hand_back(instance_id: int, proposed_payload: dict[str, Any], db_path: Path | None = None) -> bool:
+    """An ``auto_execute`` row that will not act on its own after all becomes
+    an ordinary ``propose`` row, waiting on its approver, with the payload
+    saying why. Compare-and-set on proposed + auto_execute, so a row that
+    was claimed, acted on or closed meanwhile is left alone."""
+    with _get_conn(db_path or _db_path()) as conn:
+        result = conn.execute(
+            "UPDATE decision_instances SET gate_mode = 'propose', proposed_payload_json = ? "
+            "WHERE id = ? AND status = ? AND gate_mode = 'auto_execute'",
+            (json.dumps(proposed_payload), instance_id, STATUS_PROPOSED),
+        )
+        return result.rowcount == 1
+
+
+def update_open_payload(
+    instance_id: int,
+    proposed_payload: dict[str, Any],
+    *,
+    expected_json: str | None = None,
+    db_path: Path | None = None,
+) -> bool:
+    """Replace the payload of a row still waiting on someone (proposed),
+    compare-and-set: a row claimed, acted on or closed meanwhile is left
+    alone. With ``expected_json`` (the row's ``proposed_payload_json`` as it
+    was read), only while it is still that, so two writers never overwrite
+    each other's change."""
+    sql = "UPDATE decision_instances SET proposed_payload_json = ? WHERE id = ? AND status = ?"
+    params: tuple[Any, ...] = (json.dumps(proposed_payload), instance_id, STATUS_PROPOSED)
+    if expected_json is not None:
+        sql += " AND proposed_payload_json = ?"
+        params = (*params, expected_json)
+    with _get_conn(db_path or _db_path()) as conn:
+        result = conn.execute(sql, params)
+        return result.rowcount == 1
+
+
+def close_externally(
+    instance_id: int,
+    *,
+    reason: str,
+    db_path: Path | None = None,
+) -> bool:
+    """proposed | executing → closed_externally, compare-and-set: something
+    outside the app settled it. ``reason`` is a short code, kept in
+    ``reversal_reason``."""
     now = datetime.now(UTC).isoformat()
     with _get_conn(db_path or _db_path()) as conn:
         result = conn.execute(
             """
             UPDATE decision_instances
             SET status = ?, resolved_at = ?, reversal_reason = ?
-            WHERE id = ? AND status IN (?,?,?,?)
+            WHERE id = ? AND status IN (?, ?)
             """,
-            (
-                STATUS_REVERSED, now, reason,
-                instance_id,
-                STATUS_APPROVED_UNCHANGED, STATUS_APPROVED_WITH_EDIT,
-                STATUS_EXECUTED, STATUS_PROPOSED,
-            ),
+            (STATUS_CLOSED_EXTERNALLY, now, reason[:200], instance_id, *OPEN_STATUSES),
         )
+        return result.rowcount == 1
+
+
+def mark_reversed(
+    instance_id: int,
+    *,
+    reason: str = "",
+    decision_class: str | None = None,
+    db_path: Path | None = None,
+) -> bool:
+    """Mark an approved/executed instance as reversed. With
+    ``decision_class``, only an instance of that class: a caller that
+    reverses one kind of decision can never reverse another."""
+    now = datetime.now(UTC).isoformat()
+    sql = (
+        "UPDATE decision_instances SET status = ?, resolved_at = ?, reversal_reason = ? "
+        "WHERE id = ? AND status IN (?,?,?,?)"
+    )
+    params: tuple[Any, ...] = (
+        STATUS_REVERSED, now, reason,
+        instance_id,
+        STATUS_APPROVED_UNCHANGED, STATUS_APPROVED_WITH_EDIT,
+        STATUS_EXECUTED, STATUS_PROPOSED,
+    )
+    if decision_class is not None:
+        sql += " AND decision_class = ?"
+        params = (*params, decision_class)
+    with _get_conn(db_path or _db_path()) as conn:
+        result = conn.execute(sql, params)
         return result.rowcount == 1
 
 
@@ -277,6 +579,8 @@ def list_instances(
     decision_class: str,
     *,
     status: str | None = None,
+    approver_person_id: int | None = None,
+    resolved_since: str | None = None,
     limit: int = 100,
     db_path: Path | None = None,
 ) -> list[DecisionInstance]:
@@ -285,10 +589,76 @@ def list_instances(
     if status is not None:
         sql += " AND status = ?"
         params.append(status)
+    if approver_person_id is not None:
+        sql += " AND approver_person_id = ?"
+        params.append(approver_person_id)
+    if resolved_since is not None:
+        sql += " AND resolved_at >= ?"
+        params.append(resolved_since)
     sql += " ORDER BY created_at DESC LIMIT ?"
     params.append(limit)
     with _get_conn(db_path or _db_path()) as conn:
         rows = conn.execute(sql, params).fetchall()
+    return [DecisionInstance(**dict(r)) for r in rows]
+
+
+def threads_with_source(
+    decision_class: str, approver_person_id: int, source: str, *, db_path: Path | None = None,
+) -> set[str]:
+    """The ``thread_id`` of every ``decision_class`` card of
+    ``approver_person_id`` whose payload ``source`` is ``source``, whatever
+    its status, however old."""
+    sql = (
+        "SELECT json_extract(proposed_payload_json, '$.thread_id') FROM decision_instances "
+        "WHERE decision_class = ? AND approver_person_id = ? "
+        "AND json_valid(proposed_payload_json) AND json_extract(proposed_payload_json, '$.source') = ?"
+    )
+    with _get_conn(db_path or _db_path()) as conn:
+        rows = conn.execute(sql, (decision_class, approver_person_id, source)).fetchall()
+    return {str(r[0]) for r in rows if r[0]}
+
+
+def list_for_approver_since(
+    decision_classes: list[str],
+    approver_person_id: int,
+    since: str,
+    *,
+    limit: int = 2000,
+    db_path: Path | None = None,
+) -> list[DecisionInstance]:
+    """``approver_person_id``'s cards of ``decision_classes`` created or
+    settled at or after ``since``, newest first: what went on its own and
+    what waited for them lately (Delegate → Approvals)."""
+    if not decision_classes:
+        return []
+    path = db_path or _db_path()
+    if not path.exists():
+        return []
+    marks = ",".join("?" * len(decision_classes))
+    with _get_conn(path) as conn:
+        rows = conn.execute(
+            f"SELECT * FROM decision_instances WHERE decision_class IN ({marks}) "  # noqa: S608 — marks only
+            "AND approver_person_id = ? AND (created_at >= ? OR resolved_at >= ?) "
+            "ORDER BY created_at DESC LIMIT ?",
+            (*decision_classes, approver_person_id, since, since, limit),
+        ).fetchall()
+    return [DecisionInstance(**dict(r)) for r in rows]
+
+
+def list_for_person_since(
+    person_id: int, since: str, *, limit: int = 50, db_path: Path | None = None,
+) -> list[DecisionInstance]:
+    """Steps that waited on ``person_id`` (approver) or that they answered
+    (resolver), made or settled at or after ``since``, newest first."""
+    path = db_path or _db_path()
+    if not path.exists():
+        return []
+    with _get_conn(path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM decision_instances WHERE (approver_person_id = ? OR resolver_person_id = ?)"
+            " AND (created_at >= ? OR resolved_at >= ?) ORDER BY created_at DESC LIMIT ?",
+            (person_id, person_id, since, since, limit),
+        ).fetchall()
     return [DecisionInstance(**dict(r)) for r in rows]
 
 

@@ -1,0 +1,280 @@
+"""GET /memories/facts and POST /memories/facts/{id}/retire — the Pulse
+page's Corrections tab. Anyone signed in sees the standing facts (every
+conversation already does); only the principal sees the quote of their own
+message, and only the principal may retire one."""
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from openexecutive.api.routes import episodic as episodic_route
+from openexecutive.memory import episodic, facts
+
+
+@pytest.fixture(autouse=True)
+def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[list[dict[str, Any]]]:
+    monkeypatch.setattr(episodic, "DB_PATH", tmp_path / "facts.db")
+    rows: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "openexecutive.audit.log_event",
+        lambda event_type, summary, **kw: rows.append({"event_type": event_type, **kw}),
+    )
+    yield rows
+
+
+def _client(monkeypatch: pytest.MonkeyPatch, *, principal: bool) -> TestClient:
+    monkeypatch.setattr(episodic_route, "_caller_is_principal", lambda request: principal)
+    app = FastAPI()
+    app.include_router(episodic_route.router)
+    return TestClient(app)
+
+
+def _seed() -> tuple[int, int, int]:
+    old, _ = facts.record_fact(subject="Units", statement="Maple House has 52 units.", source_quote="52")
+    new, _ = facts.record_fact(subject="Units", statement="Maple House has 48 units.",
+                               source_quote="Maple House is 48 units, not 52", source_channel="web",
+                               session_id="s-principal", turn_id="t-1", recorded_by_person_id=1)
+    prof, _ = facts.record_fact(kind="profile", subject="Company profile — Headcount",
+                                statement="Headcount set to 42", source_quote="we're 42 now")
+    return old.id, new.id, prof.id
+
+
+def test_the_principal_sees_everything_with_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    old, new, prof = _seed()
+    body = _client(monkeypatch, principal=True).get("/memories/facts").json()
+    assert body["can_retire"] is True
+    by_id = {f["id"]: f for f in body["facts"]}
+    assert set(by_id) == {old, new, prof}
+    assert by_id[new]["kind"] == "correction" and by_id[new]["status"] == "active"
+    assert by_id[new]["source_quote"] == "Maple House is 48 units, not 52"
+    assert by_id[new]["session_id"] == "s-principal" and by_id[new]["recorded_by_person_id"] == 1
+    assert by_id[old]["status"] == "superseded" and by_id[old]["superseded_by"] == new
+    active = _client(monkeypatch, principal=True).get("/memories/facts?include_inactive=false").json()
+    assert {f["id"] for f in active["facts"]} == {new, prof}
+
+
+def test_a_teammate_sees_the_facts_but_not_the_principals_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, new, _ = _seed()
+    facts.retire_fact(new, reason="annex sold, keep quiet")
+    body = _client(monkeypatch, principal=False).get("/memories/facts").json()
+    assert body["can_retire"] is False
+    assert body["facts"] and all(f["source_quote"] == "" for f in body["facts"])
+    assert all(
+        f["session_id"] is None and f["turn_id"] is None and f["recorded_by_person_id"] is None
+        for f in body["facts"]
+    )
+    # Only what is in force: no retired or replaced text, whatever is asked.
+    assert all(f["status"] == "active" for f in body["facts"])
+    assert "52 units" not in str(body) and "48 units" not in str(body)
+    mine = _client(monkeypatch, principal=True).get("/memories/facts").json()
+    assert any(f["retired_reason"] == "annex sold, keep quiet" for f in mine["facts"])
+
+
+def test_only_the_principal_retires(monkeypatch: pytest.MonkeyPatch, db: list[dict[str, Any]]) -> None:
+    _, new, prof = _seed()
+    assert _client(monkeypatch, principal=False).post(f"/memories/facts/{new}/retire").status_code == 403
+    assert facts.render_facts_for_prompt() != ""
+
+    client = _client(monkeypatch, principal=True)
+    res = client.post(f"/memories/facts/{new}/retire", json={"reason": "annex sold"})
+    assert res.status_code == 200 and res.json()["status"] == "retired"
+    assert res.json()["retired_reason"] == "annex sold"
+    assert facts.render_facts_for_prompt() == ""
+    assert [r["event_type"] for r in db] == ["fact_retired"]
+    assert "annex sold" not in str(db)
+    # It names what was retired: the principal's alone, never on /audit for
+    # a teammate who can no longer read the fact itself.
+    assert db[0]["private"] is True
+    assert client.post(f"/memories/facts/{new}/retire").status_code == 409
+    # Profile rows are the audit trail of a profile edit, not something to retire.
+    assert client.post(f"/memories/facts/{prof}/retire").status_code == 404
+    assert client.post("/memories/facts/999/retire").status_code == 404
+
+
+def test_a_teammate_never_gets_the_principals_session_or_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, new, _ = _seed()
+    body = _client(monkeypatch, principal=False).get("/memories/facts").json()
+    row = next(f for f in body["facts"] if f["id"] == new)
+    assert row["statement"] == "Maple House has 48 units." and row["status"] == "active"
+    assert row["session_id"] is None and row["turn_id"] is None
+    assert row["recorded_by_person_id"] is None and row["source_quote"] == ""
+
+
+def test_a_failed_audit_row_is_logged_not_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, new, _ = _seed()
+    warned: list[tuple[Any, ...]] = []
+
+    def broken(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("audit down")
+
+    monkeypatch.setattr("openexecutive.audit.log_event", broken)
+    # The logger itself, not caplog: another test's logging setup can stop
+    # propagation to caplog's handler in a full run.
+    monkeypatch.setattr(episodic_route.logger, "warning", lambda *a, **k: warned.append(a))
+    res = _client(monkeypatch, principal=True).post(f"/memories/facts/{new}/retire")
+    assert res.status_code == 200 and res.json()["status"] == "retired"
+    assert warned and warned[0][0] % warned[0][1:] == "fact_retired audit row failed"
+    # The fact's text never reaches the log line.
+    assert "Maple House" not in str(warned)
+
+
+# --------------------------------------------------------------------------- #
+# Teammates' facts: attribution, their own retires, waiting decisions
+# --------------------------------------------------------------------------- #
+
+SAM, KIM = 7, 8
+
+
+def _as_teammate(monkeypatch: pytest.MonkeyPatch, person_id: int) -> TestClient:
+    monkeypatch.setattr(episodic_route, "_caller_id", lambda request: person_id)
+    return _client(monkeypatch, principal=False)
+
+
+def _teammate_fact(person_id: int, name: str, *, subject: str = "Cedar Court") -> int:
+    row, _ = facts.record_fact(
+        subject=subject, statement=f"{subject} per {name}.", source_quote=f"{name} said it",
+        recorded_by_person_id=person_id, recorded_by_role="teammate", recorded_by_name=name,
+        session_id=f"s-{name}",
+    )
+    return row.id
+
+
+def _copied_decision(subject: str) -> int:
+    """A decision copied in from mail before nothing waited (set aside on the next open)."""
+    row, _ = facts.record_fact(subject=subject, statement=f"{subject} decided.", source_quote="q",
+                               decision=True, source_channel="decisions:email")
+    with facts._conn() as conn:
+        conn.execute("UPDATE facts SET status='proposed' WHERE id=?", (row.id,))
+    return row.id
+
+
+def test_a_teammate_sees_attribution_and_what_they_may_retire(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, principals, _ = _seed()
+    sams = _teammate_fact(SAM, "Sam Lee")
+    kims = _teammate_fact(KIM, "Kim Park", subject="Maple House")
+    waiting = _copied_decision("Elm Yard")
+    body = _as_teammate(monkeypatch, SAM).get("/memories/facts").json()
+    by_id = {f["id"]: f for f in body["facts"]}
+    assert waiting not in by_id
+    assert by_id[kims]["recorded_by_name"] == "Kim Park" and by_id[kims]["recorded_by_role"] == "teammate"
+    # Their own quote is theirs to see; nobody's ids or anyone else's quote.
+    assert by_id[sams]["source_quote"] == "Sam Lee said it" and by_id[kims]["source_quote"] == ""
+    assert by_id[principals]["source_quote"] == ""
+    assert all(f["session_id"] is None and f["recorded_by_person_id"] is None for f in body["facts"])
+    assert body["retirable_ids"] == [sams]
+
+
+def test_a_teammate_retires_only_their_own(monkeypatch: pytest.MonkeyPatch, db: list[dict[str, Any]]) -> None:
+    _, principals, _ = _seed()
+    sams = _teammate_fact(SAM, "Sam Lee")
+    kims = _teammate_fact(KIM, "Kim Park", subject="Maple House")
+    client = _as_teammate(monkeypatch, SAM)
+    assert client.post(f"/memories/facts/{principals}/retire").status_code == 403
+    assert client.post(f"/memories/facts/{kims}/retire").status_code == 403
+    assert client.post(f"/memories/facts/{sams}/retire").json()["status"] == "retired"
+    [row] = [r for r in db if r["event_type"] == "fact_retired"]
+    assert row["private"] is True and row["details"]["by"] == "teammate"
+
+
+def test_a_teammates_fact_replaces_the_principals_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    mine, _ = facts.record_fact(subject="Cedar Court", statement="Cedar Court has 36 units.", source_quote="q")
+    sams = _teammate_fact(SAM, "Sam Lee")
+    assert facts.get_fact(sams).status == "active"  # type: ignore[union-attr]
+    assert facts.get_fact(mine.id).status == "superseded"  # type: ignore[union-attr]
+    assert _as_teammate(monkeypatch, SAM).get("/memories/facts").json()["retirable_ids"] == [sams]
+
+
+def test_nothing_waits_for_the_principals_ok(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A decision copied in from mail is set aside, not handed to anyone to
+    approve, and there is no route to approve one."""
+    copied = _copied_decision("Cedar Court")
+    client = _client(monkeypatch, principal=True)
+    [row] = [f for f in client.get("/memories/facts").json()["facts"] if f["id"] == copied]
+    assert row["status"] == "declined"
+    assert client.post(f"/memories/facts/{copied}/approve").status_code in (404, 405)
+
+
+def test_an_approved_fact_is_the_principals_to_retire(
+    monkeypatch: pytest.MonkeyPatch, db: list[dict[str, Any]],
+) -> None:
+    sams = _teammate_fact(SAM, "Sam Lee")
+    with facts._conn() as conn:
+        conn.execute("UPDATE facts SET approved_at='2026-09-29' WHERE id=?", (sams,))
+    client = _as_teammate(monkeypatch, SAM)
+    assert client.get("/memories/facts").json()["retirable_ids"] == []
+    assert client.post(f"/memories/facts/{sams}/retire").status_code == 403
+    own = _teammate_fact(SAM, "Sam Lee", subject="Oak Row")
+    assert client.post(f"/memories/facts/{own}/retire").status_code == 200
+    [row] = [r for r in db if r["event_type"] == "fact_retired"]
+    assert row["details"]["caller_person_id"] == SAM
+
+
+def test_history_does_not_crowd_out_a_teammates_active_facts(monkeypatch: pytest.MonkeyPatch) -> None:
+    live = _teammate_fact(SAM, "Sam Lee", subject="Oak Row")
+    for n in range(5):
+        facts.record_fact(subject="Units", statement=f"Maple House has {50 + n} units.", source_quote="q")
+    body = _as_teammate(monkeypatch, SAM).get("/memories/facts?limit=2").json()
+    ids = [f["id"] for f in body["facts"]]
+    assert len(ids) == 2 and all(facts.get_fact(i).status == "active" for i in ids)  # type: ignore[union-attr]
+    assert live in ids
+
+
+# --------------------------------------------------------------------------- #
+# Edit (POST /memories/facts/{id}/edit)
+# --------------------------------------------------------------------------- #
+
+
+def test_the_principal_edits_a_fact_and_the_old_wording_is_kept(
+    monkeypatch: pytest.MonkeyPatch, db: list[dict[str, Any]],
+) -> None:
+    _, new, prof = _seed()
+    client = _client(monkeypatch, principal=True)
+    res = client.post(f"/memories/facts/{new}/edit", json={"statement": "Maple House has 50 units."})
+    assert res.status_code == 200
+    edited = res.json()
+    assert edited["statement"] == "Maple House has 50 units." and edited["subject"] == "Units"
+    assert edited["kind"] == "correction" and edited["previous_statement"] == "Maple House has 48 units."
+    assert "Units: Maple House has 50 units. (corrects: Maple House has 48 units.)" in facts.render_facts_for_prompt()
+    replaced = facts.get_fact(new)
+    assert replaced is not None and replaced.status == "superseded"
+    assert [r["event_type"] for r in db] == ["fact_edited"] and db[0]["private"] is True
+    # A replaced fact, a profile row and an empty edit are refused.
+    assert client.post(f"/memories/facts/{new}/edit", json={"statement": "x y"}).status_code == 409
+    assert client.post(f"/memories/facts/{prof}/edit", json={"statement": "42"}).status_code == 404
+    assert client.post(f"/memories/facts/{edited['id']}/edit", json={"statement": "  "}).status_code == 422
+
+
+def test_a_teammate_edits_only_their_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, new, _ = _seed()
+    monkeypatch.setattr(episodic_route, "_caller_id", lambda request: 7)
+    client = _client(monkeypatch, principal=False)
+    assert client.post(f"/memories/facts/{new}/edit", json={"statement": "Maple House has 50 units."}).status_code == 403
+    theirs, _ = facts.record_fact(subject="Cedar Court", statement="Cedar Court has 38 units.", source_quote="q",
+                                  recorded_by_role="teammate", recorded_by_name="Sam Lee",
+                                  recorded_by_person_id=7)
+    res = client.post(f"/memories/facts/{theirs.id}/edit", json={"statement": "Cedar Court has 40 units."})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["statement"] == "Cedar Court has 40 units." and body["recorded_by_name"] == "Sam Lee"
+
+
+def test_only_the_principal_changes_or_removes_a_decision(monkeypatch: pytest.MonkeyPatch) -> None:
+    kept, _ = facts.record_fact(subject="Expense cards", statement="Going with Brex.", source_quote="",
+                                decision=True, department="finance")
+    teammate = _client(monkeypatch, principal=False)
+    assert teammate.patch(f"/memories/decisions/{kept.id}", json={"summary": "Going with Ramp."}).status_code == 403
+    assert teammate.delete(f"/memories/decisions/{kept.id}").status_code == 403
+    assert [d.summary for d in episodic.list_decisions()] == ["Going with Brex."]
+
+    principal = _client(monkeypatch, principal=True)
+    res = principal.patch(f"/memories/decisions/{kept.id}", json={"summary": "Going with Ramp."})
+    assert res.status_code == 200 and res.json()["summary"] == "Going with Ramp."
+    assert principal.delete(f"/memories/decisions/{res.json()['id']}").status_code == 204
+    assert episodic.list_decisions() == []

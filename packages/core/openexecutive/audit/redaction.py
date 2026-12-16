@@ -14,6 +14,15 @@ from typing import Any
 _INPUT_LEN = 140
 _RESULT_LEN = 300
 
+# How much of an exception we keep when recording a failure in an audit
+# `details.error`. Long enough to name the failure, short enough to keep an
+# audit row scannable. Shared so the orchestrator, the chat tools and the
+# inbound adapters cannot drift to three different lengths (they had).
+# Note this is the AUDIT cap: what the model is handed for a crashed tool is
+# the exception's type only, never its message — see
+# `orchestrator.executive._tool_error_result`.
+ERROR_DETAIL_LEN = 300
+
 # Tool names whose input AND output are never logged verbatim. Their result
 # preview is replaced with "<redacted>". Match is substring, case-insensitive,
 # so both `authenticate` and `mcp_plugin_productivity_slack__authenticate`
@@ -30,11 +39,61 @@ _SENSITIVE_SUBSTRINGS = (
     "apikey",
     # Email/chat content tools — bodies are too long and may contain PII.
     "get_gmail_message_content",
+    # The rest of Gmail's readers: a thread, a batch, a search listing
+    # (subjects and senders) and an attachment.
+    "gmail_thread",
+    "gmail_threads",
+    "gmail_messages_content",
+    "search_gmail_messages",
+    "gmail_attachment",
     "read_file_content",
     "download_file_content",
     "get_thread",
     "search_threads",
     "get_event",
+    # Microsoft 365 (ms-365-mcp-server) mail/calendar readers — hyphenated
+    # names, so the underscore entries above do not match them. Graph list/get
+    # responses carry full bodies, attendee lists and inline attachment bytes.
+    # Substrings on purpose: "mail-message" covers get-/list-mail-messages/
+    # update-/…, "folder-messages" the folder-scoped listing (its name has no
+    # "mail-message" run), "calendar-event" the get/list/specific variants.
+    "mail-message",
+    "folder-messages",
+    "mail-attachment",
+    "download-bytes",
+    "calendar-event",
+    "calendar-view",
+    "get-schedule",
+    "find-meeting-times",
+    # Roster tools: on the principal's turn they carry the principal's
+    # contacts (names, kind, addresses), which are private to the principal,
+    # and the audit log is readable by every signed-in user. Redacted for
+    # every call, team or contact, so the redaction itself says nothing; the
+    # tools write their own name-free rows (people_tools._audit).
+    "list_people",
+    "upsert_person",
+    # Act as me: ghostwrite_email carries what someone asked to say in their
+    # own name and returns their draft. The turn's rows are private anyway
+    # (delegation.settings.turn_touched_delegate_mail); this keeps the text
+    # out of them too — the tool writes its own metadata-only row.
+    "ghostwrite",
+    # Act as me: search_my_email, read_my_email, read_my_email_attachment and
+    # my_email_awaiting_reply return the speaker's own mail; my_calendar
+    # their own calendar.
+    "my_email",
+    "my_calendar",
+    # what_came_in returns what reached the speaker lately, with gists of
+    # their own mail (delegation.noticed).
+    "what_came_in",
+    # Always in the loop: recall_history returns the speaker's own notes,
+    # private to them.
+    "recall_history",
+    # search_past_chats returns the speaker's own earlier chats.
+    "search_past_chats",
+    # look_up returns what is linked to a name in the speaker's own memory.
+    "look_up",
+    # recall returns the speaker's own memory: facts, notes, figures, links.
+    "recall",
 )
 
 # Keys inside a tool_input dict whose values are stripped before being

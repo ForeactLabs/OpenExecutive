@@ -1,0 +1,62 @@
+{
+  "manifest_version": 3,
+  "name": "Open Executive",
+  "short_name": "Open Executive",
+  "version": "0.4.24",
+  "description": "Lets your Open Executive get things done on websites for you, and read and send your texts in Google Messages when you turn that on.",
+  "minimum_chrome_version": "116",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Open Executive",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": [
+    "alarms",
+    "tabs",
+    "tabGroups",
+    "storage",
+    "scripting",
+    "debugger"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "site-rules.js",
+        "shared.js",
+        "content.js"
+      ],
+      "run_at": "document_end"
+    },
+    {
+      "matches": [
+        "https://messages.google.com/*"
+      ],
+      "js": [
+        "texts.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "storage": {
+    "managed_schema": "managed_schema.json"
+  }
+}

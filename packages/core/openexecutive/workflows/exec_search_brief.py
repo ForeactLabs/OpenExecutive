@@ -23,13 +23,14 @@ from openexecutive.workflows.base import (
     WorkflowSection,
     WorkflowStepDef,
 )
+from openexecutive.workflows.guides import guide_clause, load_guide
 
 # Map of human-friendly function names → specialist registry keys.
 _FUNCTION_TO_SPECIALIST = {
     "engineering": "cpo",  # closest available — no CTO specialist
     "product": "cpo",
     "marketing": "cmo",
-    "sales": "cmo",  # closest available — no CRO specialist
+    "sales": "sales",
     "operations": "coo",
     "finance": "cfo",
     "strategy": "cso",
@@ -117,6 +118,7 @@ class ExecSearchBriefWorkflow(Workflow):
     )
     section = WorkflowSection.PEOPLE
     estimated_minutes = 4
+    guides = ("role-scorecard",)
 
     def input_model(self) -> type[BaseModel]:
         return ExecSearchBriefInput
@@ -179,6 +181,7 @@ class ExecSearchBriefWorkflow(Workflow):
 
         yield WorkflowEvent(type="step_start", step_id="context", step_title="Load context")
         ctx.profile = load_or_create_profile()
+        ctx.guide = load_guide("role-scorecard")
         ctx.rag = retrieve(
             query=f"executive hiring scorecard interview {ctx.inputs.role_title}",
             specialist_name="chro",
@@ -283,6 +286,7 @@ class _ESCtx:
     def __init__(self, inputs: ExecSearchBriefInput) -> None:
         self.inputs = inputs
         self.profile: CompanyProfile | None = None
+        self.guide: str = ""
         self.rag: str = ""
         self.profile_section: str = ""
         self.function_view: str = ""
@@ -347,6 +351,9 @@ def _build_profile_prompt(ctx: _ESCtx) -> str:
         "For each: how we score 1-5 from the loop.\n\n"
         "Discipline: must-haves and nice-to-haves must be drawn from the "
         "year-one outcomes, not from a generic role template."
+    ) + guide_clause(
+        ctx.guide,
+        "Follow this role-scorecard guide for the role profile and scorecard",
     )
 
 

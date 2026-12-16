@@ -9,13 +9,18 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import shutil
 import sqlite3
 import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
+
+if TYPE_CHECKING:
+    from openexecutive.memory.workspace_settings import WorkspaceSettings
 
 # Matches a relative run_at sentinel like "+30s", "+5m", or "+1h" used by
 # fixture-staged scheduled actions. Resolved against load time so reloads
@@ -74,8 +79,8 @@ _SAFE_NAME_RE = re.compile(r"^[a-z0-9_-]+$")
 #
 # Three separate paths swap live company state, and each maintained its own
 # hand-written table list — so this was fixed in one and still live in the other
-# two. They now all consume this constant: `clients.slots._BLANK_WIPE_TABLES`
-# (client switch into a blank/seed slot), `reset_all_state` (factory reset), and
+# two. A factory reset and a switch into a blank/seed slot now empty every
+# table but RESET_KEEPS (`_delete_every_table`); this constant is for
 # `_apply_state_from_source` (fixture load AND unload). Any new per-company
 # cache table goes here, once.
 #
@@ -93,6 +98,27 @@ PER_CLIENT_CACHE_TABLES: tuple[str, ...] = (
     "person_insights",
 )
 
+# What a reset keeps in the episodic DB. Everything else goes
+# (``reset_all_state``): bookkeeping that says a one-time migration already
+# ran (deleting it would run the migration again over the empty tables), and
+# the instance-level rows a client switch keeps too (``slots._GLOBAL_TABLES``:
+# saved simulator companies, the pause switch and the eval scenarios people
+# wrote). SQLite's own tables (``sqlite_*``) are never
+# touched, so ids are never handed out twice.
+RESET_KEEPS: frozenset[str] = frozenset({
+    "app_migrations",
+    "monitoring_migrations",
+    "facts_meta",
+    "review_meta",
+    "dynamic_workflows_meta",
+    "departments_meta",  # check-ins already moved to company time
+    "delegation_upgrades",
+    "generated_fixtures",
+    "executive_control",
+    "eval_scenarios",
+    "install_owner",  # who runs the install, whichever company is live
+})
+
 # Walk up from this file to find the repo root (contains evals/, fixtures/, etc.)
 # Match on ``fixtures/companies`` specifically — NOT a bare ``fixtures`` dir —
 # so the in-package ``openexecutive/fixtures/`` module (generated-fixture store
@@ -105,6 +131,10 @@ while _REPO_ROOT.parent != _REPO_ROOT:
     _REPO_ROOT = _REPO_ROOT.parent
 
 FIXTURES_ROOT = _REPO_ROOT / "fixtures" / "companies"
+
+
+class FixtureSnapshotError(RuntimeError):
+    """Raised when the company couldn't be saved before a fixture load."""
 
 
 class FixtureNotFoundError(ValueError):
@@ -294,29 +324,36 @@ async def _load_from_dir(
         # save it back to its slot and leave client mode before the fixture
         # replaces everything. Without this, loading a demo would silently
         # destroy the active client's unsaved work.
+        # Whether the live state is the user's own company right now: not a
+        # loaded fixture, not a client (or one we failed to park).
+        sentinel = _fixture_active_sentinel(settings)
+        live_is_users = not sentinel.exists()
         try:
             from openexecutive.clients.slots import park_active_client
 
-            park_active_client(settings)
+            if park_active_client(settings) is not None:
+                live_is_users = False
         except Exception:
+            live_is_users = False
             logger.exception("fixture load: client save-back failed (continuing)")
 
-        # Auto-snapshot user state on first ever fixture load. Use the same
-        # condition as `has_snapshot` so a partial/failed snapshot directory
-        # (mkdir succeeded but profile.yaml never landed) does not permanently
-        # disable auto-snapshot. The sentinel guards the inverse: if a previous
-        # fixture is already active, current state is NOT the user's company.
-        backup_dir = _user_backup_dir(settings)
-        sentinel = _fixture_active_sentinel(settings)
+        # Save the user's own company before the fixture replaces it: on the
+        # first load, and again on every load while the live state is still
+        # theirs, so unload never brings back an older copy. The sentinel
+        # guards the inverse: if a fixture is already active, the live state
+        # is NOT the user's company and the earlier snapshot stays.
+        # A failed snapshot stops the load: unload would otherwise bring back
+        # an older copy over the user's newer work.
         auto_snapshot_taken = False
-        if not (backup_dir / "profile.yaml").exists() and not sentinel.exists():
+        if live_is_users:
             try:
-                snapshot_user_state(settings)
-                auto_snapshot_taken = True
-            except Exception:
-                # Best-effort: do not block the fixture load if snapshot fails
-                # on a truly empty environment. User can call snapshot manually.
-                pass
+                await asyncio.to_thread(snapshot_user_state, settings)
+            except Exception as exc:
+                logger.exception("fixture load: snapshot before load failed")
+                raise FixtureSnapshotError(
+                    "Couldn't save your company before loading. Nothing was changed."
+                ) from exc
+            auto_snapshot_taken = True
 
         summary = await _apply_state_from_source(fixture_dir, settings)
 
@@ -429,6 +466,12 @@ async def _apply_state_from_source(source_dir: Path, settings: Any) -> dict[str,
     from openexecutive.knowledge.store import ChromaDBStore
     from openexecutive.memory.company_profile import CompanyProfile
 
+    # ── 0. Read + validate the optional workspace.yaml before anything is
+    #       swapped; it is applied at 4b. Never raises — a bad value is
+    #       logged and skipped, so it cannot abort the load half-way.
+    workspace_wanted = _read_workspace_file(source_dir / "workspace.yaml")
+    restoring_user_backup = _same_dir(source_dir, _user_backup_dir(settings))
+
     profile_path = source_dir / "profile.yaml"
     profile = (
         CompanyProfile.load_from_yaml(profile_path)
@@ -459,10 +502,30 @@ async def _apply_state_from_source(source_dir: Path, settings: Any) -> dict[str,
         collection=ChromaDBStore.RESEARCH_COLLECTION,
         where={"type": "recent_research"},
     )
+    # Indexed artifacts (orchestrator/artifact_tools.py) are per-company too.
+    store.delete_documents(
+        collection=ChromaDBStore.RESEARCH_COLLECTION,
+        where={"type": "artifact"},
+    )
     store.delete_notion_docs()
+    store.delete_attachment_docs()
     from openexecutive.knowledge.notion_sync import reset_local_state
 
     reset_local_state(profile_path=settings.company_profile_path)
+    # Synced Drive and OneDrive files are per-company too, like Notion's.
+    store.delete_drive_docs()
+    from openexecutive.knowledge import drive_sync
+
+    drive_sync.reset_local_state(profile_path=settings.company_profile_path)
+    store.delete_onedrive_docs()
+    from openexecutive.knowledge import onedrive_sync
+
+    onedrive_sync.reset_local_state(profile_path=settings.company_profile_path)
+    # And synced Confluence pages.
+    store.delete_confluence_docs()
+    from openexecutive.knowledge import confluence_sync
+
+    confluence_sync.reset_local_state(profile_path=settings.company_profile_path)
 
     docs_indexed = 0
     for dest_doc in sorted(company_docs_dir.glob("*.md")):
@@ -478,6 +541,17 @@ async def _apply_state_from_source(source_dir: Path, settings: Any) -> dict[str,
     people_seeded = _seed_people(source_dir / "people.yaml")
     memory_seeded = _seed_episodic_memory(source_dir / "memory.json", settings)
     departments_seeded = _seed_departments(source_dir / "departments.yaml")
+
+    # ── 4b. Workspace settings (solo/team mode, the user's time zone) ─────
+    # A fixture: back to the defaults, then its workspace.yaml if it has one
+    # — unconditional, so a fixture without the file never inherits the
+    # previous company's mode or zone. The user's backup: its workspace.yaml,
+    # or — for a backup that predates the file — the settings are left as
+    # they are rather than reset. No scheduler side effects either way:
+    # scheduled_actions were just rebuilt from memory.json.
+    workspace_applied = _apply_workspace(
+        workspace_wanted, keep_when_missing=restoring_user_backup
+    )
 
     # ── 5. Wipe the external-monitoring layer ──────────────────────────────
     # The watchlist + external_signals tables are NOT part of memory.json or
@@ -529,6 +603,7 @@ async def _apply_state_from_source(source_dir: Path, settings: Any) -> dict[str,
             "fixture: clear_research_run_history failed (non-fatal)"
         )
 
+    forget_company_caches()
     return {
         "display_name": profile.name,
         "profile": profile.model_dump(),
@@ -536,6 +611,7 @@ async def _apply_state_from_source(source_dir: Path, settings: Any) -> dict[str,
         "memory_seeded": memory_seeded,
         "people_seeded": people_seeded,
         "departments_seeded": departments_seeded,
+        "workspace": workspace_applied,
         "monitoring_cleared": monitoring_cleared,
         "research_history_cleared": research_history_cleared,
     }
@@ -567,6 +643,25 @@ async def unload_fixture(settings: Any) -> dict[str, Any]:
             summary_client = None
 
         summary = await _apply_state_from_source(backup, settings)
+        if (backup / "state.db").exists():
+            # The whole saved database goes back over what the files above
+            # seeded, so every table is the user's again, not only the ones
+            # a fixture has. Same restore as a client switch.
+            # Only what isn't any company's stays as it is now: the
+            # operator-level rows a client switch carries (the eval scenarios
+            # people wrote among them). Everything else is the company's:
+            # workflows and the audit trail done while a demo or a client was
+            # live went with it, and the one-time migration markers stay the
+            # saved copy's own, since they describe the data saved with them.
+            from openexecutive.clients.slots import restore_company_db
+
+            await asyncio.to_thread(restore_company_db, backup / "state.db")
+            # Used up: the live data is the user's again and moves on from
+            # here, so a repeated unload must never roll it back to this copy.
+            # The next load or switch takes a fresh one.
+            (backup / "state.db").unlink()
+            forget_company_caches()
+            summary["database_restored"] = True
         if summary_client is not None:
             summary["client_saved"] = summary_client
 
@@ -613,33 +708,74 @@ async def unload_fixture(settings: Any) -> dict[str, Any]:
         return summary
 
 
+def _reregister_surviving_user_knowledge(db_path: Path) -> int:
+    """Register non-shipped knowledge files left on disk after a reset.
+
+    `reset_all_state` wipes `review_items`, but user-authored docs under
+    `knowledge/builtin/` (including `failures/`) and their indexed chunks are
+    not removed. Anything the shipped manifest does not list is the operator's
+    own content, so it goes back as `pending`: withheld from retrieval, and
+    listed in the review queue. Returns the number registered.
+    """
+    from openexecutive.knowledge.loader import BUILTIN_KNOWLEDGE_PATH
+    from openexecutive.knowledge.review_store import (
+        ContentType,
+        ReviewStore,
+        build_item_id,
+    )
+    from openexecutive.knowledge.shipped_manifest import SHIPPED_BUILTIN_FILES
+
+    store = ReviewStore(db_path=db_path)
+    registered = 0
+    for md in sorted(BUILTIN_KNOWLEDGE_PATH.rglob("*.md")):
+        rel = md.relative_to(BUILTIN_KNOWLEDGE_PATH).as_posix()
+        if rel in SHIPPED_BUILTIN_FILES:
+            continue
+        content_type = (
+            ContentType.FAILURE if rel.startswith("failures/") else ContentType.BUILTIN
+        )
+        domain, filename = md.parent.name, md.name
+        store.register(
+            item_id=build_item_id(content_type, domain, filename),
+            content_type=content_type,
+            domain=domain,
+            filename=filename,
+        )
+        registered += 1
+    return registered
+
+
 async def reset_all_state(
-    settings: Any, *, app_state: Any | None = None
+    settings: Any, *, app_state: Any | None = None, keep: frozenset[str] = frozenset()
 ) -> dict[str, Any]:
     """Wipe live state AND the snapshot — return to factory-default.
 
     Intentionally destructive. Unlike unload, there is no path back from
-    this. Re-seeds the 8 default specialist departments after wiping so the
-    user sees a sensible starting org instead of a blank departments page.
+    this. Leaves no departments, like a new install: setup creates only the
+    ones the company has. ``departments_seeded`` in the result is always 0.
 
     ``app_state`` (optional) is FastAPI's ``request.app.state``; when
     provided, the shared ``store`` attribute is swapped *inside* the lock
     so concurrent requests cannot read the old store object after its
     backing collection has been deleted.
 
+    ``keep`` (optional) names tables to keep on top of ``RESET_KEEPS``, as
+    a frozenset so a bare string can't be passed by mistake: a caller that
+    starts a company over but keeps its team passes every people table
+    (``people`` with ``person_emails`` and the rest). Keeping
+    ``workspace_settings`` also keeps its row as it is.
+
     Steps (under the shared destructive-op lock):
       1. Empty live profile.yaml
       2. Delete + recreate company/docs/, clear ChromaDB company collection
-      3. Wipe episodic rows including chat history (chat_messages first,
-         then sessions, then decisions/initiatives/advice_given/
-         scheduled_actions/voice_personas) AND run/audit history
-         (workflow_runs, audit_log, eval_runs) so /jobs and /audit reset
-         too
-      4. DELETE people + child tables (authority scope, availability)
-      5. DELETE departments + Goals, then re-seed 8 default departments
-      5a. Re-bootstrap principal briefs, department cadences, and (if
-          enabled) the nudge-scan heartbeat — without this Today stays
-          blank until the next API restart
+      3. Empty every table in the company DB except ``RESET_KEEPS`` and
+         ``keep``: chats, memory, run and audit history, people, departments
+         and Goals (none are re-created), the whole job queue, and any
+         table added later. The principal's own People row is written back
+         (``_restore_principal``), so the company keeps its owner
+      5a. Reset the workspace settings to the defaults (team, no zone),
+          then seed every recurring job again (``seed_recurring_jobs``) —
+          without this Today stays blank until the next API restart
       6. Remove the _user_backup/ directory entirely (sentinel goes with it)
       7. Swap app.state.store inside the lock so concurrent reads cannot
          hit the deleted-then-recreated collection mid-flight
@@ -648,6 +784,13 @@ async def reset_all_state(
     from openexecutive.memory.company_profile import CompanyProfile
 
     async with _FIXTURE_OP_LOCK:
+        # The principal stays: a reset empties the company, not its owner.
+        # With no principal left, the first signed-in person to ask would be
+        # let set themselves up as the owner (``chat._caller_is_principal_or_unclaimed``
+        # is for a brand-new install only). Read first, so a roster that
+        # can't be read stops the reset before anything is wiped.
+        owner = _principal_to_keep(keep, settings)
+
         # 1. Live profile → empty
         CompanyProfile().save_to_yaml(settings.company_profile_path)
 
@@ -663,142 +806,162 @@ async def reset_all_state(
             collection=ChromaDBStore.RESEARCH_COLLECTION,
             where={"type": "recent_research"},
         )
+        # Indexed artifacts (orchestrator/artifact_tools.py) are per-company too.
+        store.delete_documents(
+            collection=ChromaDBStore.RESEARCH_COLLECTION,
+            where={"type": "artifact"},
+        )
         store.delete_notion_docs()
+        store.delete_attachment_docs()
         from openexecutive.knowledge.notion_sync import reset_local_state
 
         reset_local_state(profile_path=settings.company_profile_path)
+        # Synced Drive and OneDrive files are per-company too, like Notion's.
+        store.delete_drive_docs()
+        from openexecutive.knowledge import drive_sync
 
-        # 2b. Company-authored skills — delete the filesystem directory and
-        # the company-source rows from the shared `skills` ChromaDB
-        # collection. Built-in skills (source='builtin') are preserved so
-        # the box still has its default skill library after a reset.
-        from openexecutive.knowledge.skills_index import SKILLS_COLLECTION
+        drive_sync.reset_local_state(profile_path=settings.company_profile_path)
+        store.delete_onedrive_docs()
+        from openexecutive.knowledge import onedrive_sync
+
+        onedrive_sync.reset_local_state(profile_path=settings.company_profile_path)
+        # And synced Confluence pages.
+        store.delete_confluence_docs()
+        from openexecutive.knowledge import confluence_sync
+
+        confluence_sync.reset_local_state(profile_path=settings.company_profile_path)
+
+        # 2b. Playbooks a company wrote before they were retired, and the
+        # old search index of them.
+        from openexecutive.knowledge.retired_playbooks import OLD_COLLECTION
+
         company_skills_dir: Path = settings.company_profile_path.parent / "skills"
         if company_skills_dir.exists():
             shutil.rmtree(company_skills_dir)
-        store.delete_documents(
-            collection=SKILLS_COLLECTION,
-            where={"source": "company"},
-        )
+        store.drop_collection(OLD_COLLECTION)
+        # Files people attached in chats (orchestrator/conversation_files.py)
+        # and the scripts behind Python-job workflows (workflows/python_job.py):
+        # their rows go in the sweep below, so their files go too.
+        for files_dir in ("conversation_files", "python_jobs"):
+            shutil.rmtree(settings.company_profile_path.parent / files_dir, ignore_errors=True)
 
-        # 3. Episodic rows — includes chat history, voice personas, alerts
-        # state (alerts, mutes, preferences), AND the run/audit
-        # history (workflow_runs, audit_log, eval_runs) so a reset truly
-        # returns the box to factory state. Without the run/audit wipe the
-        # /jobs Runs tab and /audit view kept showing the previous fixture's
-        # executions and made reset look broken.
-        # Order matters under PRAGMA foreign_keys=ON: children before parents
-        # (chat_messages → sessions; external_signals → watchlist). The three
-        # run/audit tables have no
-        # FK relationships into the others, so their position is safe; the
-        # external-monitoring tables (watchlist + external_signals) also live
-        # in this DB and must be wiped so a reset starts with a clean
-        # watchlist instead of the previous company's monitors.
-        from openexecutive.memory.episodic import DB_PATH as EPISODIC_DB_PATH
-        from openexecutive.monitoring import store as monitoring_store
-
-        # Ensure the monitoring schema exists before the DELETE pass — in
-        # production the lifespan inits it, but reset is also called directly
-        # (tests, scripts) against a DB that only has the episodic schema, and
-        # a missing table would raise mid-wipe. Idempotent. Guarded on the DB
-        # already existing so we never *materialise* a DB the caller never
-        # created — that would defeat _delete_all_rows' own exists() short
-        # circuit (and there's nothing to wipe in a DB that isn't there).
-        if EPISODIC_DB_PATH.exists():
-            monitoring_store.initialize_db(EPISODIC_DB_PATH)
-        # Same reasoning for the derived caches in PER_CLIENT_CACHE_TABLES,
-        # which this DELETE pass also covers; the helper is guarded on the
-        # DB existing, exactly like the monitoring init above.
-        _initialize_derived_cache_schemas(EPISODIC_DB_PATH)
-        episodic_cleared = _delete_all_rows(
-            EPISODIC_DB_PATH,
-            (
-                "chat_messages",
-                "sessions",
-                "decisions",
-                "initiatives",
-                "advice_given",
-                "scheduled_actions",
-                "voice_personas",
-                "alerts",
-                "mute_topics",
-                "user_preferences",
-                "workflow_runs",
-                "audit_log",
-                "eval_runs",
-                "external_signals",
-                "watchlist",
-                *PER_CLIENT_CACHE_TABLES,
-            ),
-        )
-
-        # 4. People (child tables first to satisfy FK ordering)
-        from openexecutive.people import store as people_store
-        people_cleared = _delete_all_rows(
-            people_store.DB_PATH,
-            ("person_authority_scope", "person_availability", "people"),
-        )
-
-        # 5. Departments + Goals, then re-seed defaults. ``departments_meta``
-        # carries the "default-departments-already-seeded" sentinel; without
-        # wiping it here, ``seed_default_departments`` short-circuits to a
-        # no-op on any reset after the first ever (the sentinel is set at
-        # API boot via ``api/main.py``), and the box ends up with zero
-        # departments — which then nukes the cadence bootstrap downstream.
+        # 3. Every company table in the episodic DB: chats, memory, decisions,
+        # tasks, alerts, watches, run and audit history, Act as me, Always in
+        # the loop, Take the lead, people and departments, and whatever table
+        # is added later. One sweep instead of a hand-kept list, so a new
+        # table is wiped by default and can't be missed. Kept: the bookkeeping
+        # in RESET_KEEPS, and whatever the caller asks to ``keep``.
+        # People and departments read their own DB_PATH (bound at import); in
+        # a deployment it is the same file, so each distinct file is swept once.
         from openexecutive.departments import store as dept_store
-        _delete_all_rows(
-            dept_store.DB_PATH,
-            ("department_goals", "departments", "departments_meta"),
-        )
-        departments_seeded = dept_store.seed_default_departments()
+        from openexecutive.memory.episodic import DB_PATH as EPISODIC_DB_PATH
+        from openexecutive.people import store as people_store
 
-        # 5a. Re-bootstrap the built-in scheduled actions that
-        # ``api/main.py`` enqueues at process startup. The episodic wipe
-        # above just deleted them, but the bootstrap functions only run on
-        # API boot — without re-calling them here, the box stays "blank
-        # slate" until the next deploy/restart. That's what makes Today
-        # look stuck for the principal: no morning brief, no EoD digest,
-        # no reflection, and no department check-ins.
-        #
-        # All three calls are idempotent (each checks for a pending/running
-        # row before inserting), so calling them again on a freshly-empty
-        # table simply enqueues one row apiece.
-        from openexecutive.config import get_settings
-        from openexecutive.departments.cadence import bootstrap_cadences
-        from openexecutive.scheduler.runner import seed_principal_briefs
 
-        try:
-            seed_principal_briefs()
-        except Exception:
-            logger.exception("reset: seed_principal_briefs failed")
-        try:
-            bootstrap_cadences()
-        except Exception:
-            logger.exception("reset: bootstrap_cadences failed")
-        if get_settings().nudge_scan_enabled:
+        cleared: dict[str, int] = {}
+        for db_path in dict.fromkeys(
+            p.resolve() for p in (EPISODIC_DB_PATH, people_store.DB_PATH, dept_store.DB_PATH)
+        ):
+            for table, count in _delete_every_table(db_path, keep=RESET_KEEPS | set(keep)).items():
+                cleared[table] = cleared.get(table, 0) + count
+        # Right away, so nothing read during the rest of the reset (or after
+        # a later step fails) serves the rows just deleted.
+        forget_company_caches()
+        if owner is not None:
             try:
-                from openexecutive.scheduler.nudge_engine import bootstrap_nudge_scan
-                bootstrap_nudge_scan()
+                _restore_principal(owner)
             except Exception:
-                logger.exception("reset: bootstrap_nudge_scan failed")
-        if get_settings().external_monitor_enabled:
+                # The rest of the reset still runs; the roster is left with
+                # no principal (see ``_restore_principal``).
+                logger.exception("reset: couldn't write the principal back")
+            forget_company_caches()
+
+        # 3c. Knowledge review state (same DB as the episodic rows above). A
+        # "factory reset" that keeps the previous operator's approvals,
+        # rejections and SME annotations is not a factory reset — and a
+        # rejection still suppresses retrieval, so a stale one would silently
+        # withhold knowledge on the new box. Wipe both tables (child first for
+        # FK ordering), then re-register the shipped docs so the reset state is
+        # trusted defaults rather than an empty table.
+        # Resolve the review DB through ``memory.episodic.DB_PATH`` like every
+        # other consumer (``api/routes/review._store``,
+        # ``retriever._default_review_store``). ``review_store.DB_PATH`` is
+        # bound at import, so using it here could wipe a different file than
+        # the one the app reads under a runtime override.
+        from openexecutive.knowledge.review_store import ReviewStore
+        from openexecutive.memory.episodic import DB_PATH as _REVIEW_DB_PATH
+
+        # Guarded like the episodic wipe above: never materialise a DB the
+        # caller never created. ``sqlite3.connect`` creates the file, so an
+        # unguarded initialize_db + sync would leave ~81 rows in a stray DB.
+        if _REVIEW_DB_PATH.exists():
+            # ``_delete_all_rows`` guards a missing FILE but not a missing
+            # TABLE, and nothing guarantees the review schema exists here (a
+            # slot restored before these tables shipped, or a test DB built
+            # table-by-table). ``initialize_db`` is idempotent.
+            ReviewStore.initialize_db(_REVIEW_DB_PATH)
+            _delete_all_rows(
+                _REVIEW_DB_PATH,
+                ("review_annotations", "review_items"),
+            )
             try:
-                from openexecutive.monitoring.pipeline import (
-                    bootstrap_external_monitor_scan,
-                )
-                bootstrap_external_monitor_scan()
+                ReviewStore.sync_builtin_registrations(_REVIEW_DB_PATH)
             except Exception:
-                logger.exception("reset: bootstrap_external_monitor_scan failed")
-        if get_settings().watchlist_research_enabled:
+                logger.exception("reset: sync_builtin_registrations failed")
+            # External (OER) sources too, or they carry no review rows until
+            # the next process restart re-syncs them in the lifespan. Same
+            # selector as api/main.py: only sources ingested onto this disk.
             try:
-                from openexecutive.monitoring.research.scheduler import (
-                    bootstrap_watchlist_research_scan,
-                )
-                bootstrap_watchlist_research_scan()
+                from openexecutive.knowledge.external_sources import load_manifest
+                ingested = [
+                    {"id": src.id, "domains": src.domains}
+                    for src in load_manifest()
+                    if src.cache_dir.exists() and any(src.cache_dir.iterdir())
+                ]
+                if ingested:
+                    ReviewStore.sync_external_registrations(ingested, _REVIEW_DB_PATH)
             except Exception:
-                logger.exception(
-                    "reset: bootstrap_watchlist_research_scan failed"
-                )
+                logger.exception("reset: sync_external_registrations failed")
+
+            # The wipe above deleted every review decision, but this reset does
+            # NOT delete user-authored knowledge files or their Chroma chunks —
+            # they live inside the installed package and survive. Left alone,
+            # a document an SME had REJECTED would come back retrievable with
+            # no review row at all: un-suppressed, and invisible in the queue.
+            #
+            # So re-register everything in the tree that the manifest does not
+            # claim, as `pending` — withheld from retrieval AND visible for a
+            # fresh decision. Deliberately conservative: a previously-approved
+            # upload comes back needing review, which is the safe direction.
+            # Deleting the files instead would make a reset silently destroy
+            # the operator's own work.
+            try:
+                _reregister_surviving_user_knowledge(_REVIEW_DB_PATH)
+            except Exception:
+                logger.exception("reset: re-registering user knowledge failed")
+
+        # 4. People and 5. departments went in the sweep above (unless kept).
+        # A reset leaves no departments, like a new install: setup (or the
+        # Executive's create_goal tool) creates only the ones the company has.
+        departments_seeded = 0
+
+        # 5a. Seed the recurring jobs again. The sweep above emptied the
+        # queue (the company's reminders, follow-ups and open loops go with
+        # it), and the seeds otherwise only run at startup: without this the
+        # box has no brief, check-in, scan or sync until the next restart.
+        # The scheduler's start calls the same function, so the two can't
+        # drift; every seed is idempotent.
+        from openexecutive.memory.workspace_settings import reset_workspace_settings
+        from openexecutive.scheduler.runner import seed_recurring_jobs
+
+        # Factory state is team mode with no zone of its own — reset it
+        # before the seeding below, which reads both.
+        if "workspace_settings" not in keep:
+            try:
+                reset_workspace_settings()
+            except Exception:
+                logger.exception("reset: reset_workspace_settings failed")
+        seed_recurring_jobs()
 
         # 5b. External per-person memory (Honcho) — best-effort. The
         # wrapper swallows its own errors and audits them; the second
@@ -862,9 +1025,122 @@ async def reset_all_state(
         return {
             "reset": True,
             "departments_seeded": departments_seeded,
-            "episodic_cleared": episodic_cleared,
-            "people_cleared": people_cleared,
+            "cleared": cleared,
         }
+
+
+def forget_company_caches() -> None:
+    """Drop every in-memory copy of company data, so the next read sees the
+    tables as a reset, fixture load or client switch just left them: the
+    agent overrides (no expiry of their own), departments and people."""
+    from openexecutive.agents.overrides import invalidate_cache
+    from openexecutive.departments import registry as dept_registry
+    from openexecutive.people import registry as people_registry
+
+    invalidate_cache()
+    dept_registry.invalidate()
+    people_registry.invalidate()
+
+
+# The tables SQLite's full-text search (FTS3/4/5) and R-tree modules keep
+# behind each virtual table, as "<virtual table>_<part>".
+_SHADOW_TABLE_PARTS = (
+    "config", "content", "data", "docsize", "idx", "segdir", "segments",
+    "stat", "node", "parent", "rowid",
+)
+
+
+def _principal_to_keep(keep: Collection[str], settings: Any) -> Any:
+    """The principal's People row to write back after the sweep, or None
+    when the caller keeps the people table anyway, there is no principal, or
+    a simulator company or a client is live (its principal is that
+    company's, not the install owner's). With the owner's own company live,
+    its principal is kept as the install's owner too, so a handover on the
+    People page is what the reset keeps. Raises when the roster can't be
+    read: a reset must not drop an owner it could not see."""
+    if "people" in keep:
+        return None
+    from openexecutive.clients.slots import get_active_client
+    from openexecutive.people import install_owner
+    from openexecutive.people import store as people_store
+
+    # Read directly, not through ``install_owner.away_from_own_company``,
+    # which reads an error as away: here that would drop the owner, so an
+    # error aborts the reset instead.
+    if _fixture_active_sentinel(settings).exists() or get_active_client(settings) is not None:
+        # Only the kept owner may set the company up again
+        # (``chat._caller_is_principal_or_unclaimed``).
+        return None
+    principal = people_store.find_principal_person()
+    if principal is not None and principal.email:
+        install_owner.remember(principal.email)
+    return principal
+
+
+def _restore_principal(owner: Any) -> None:
+    """Write ``owner`` back as the principal: name, role, sign-in address,
+    the other addresses they write from and the chat accounts the Executive
+    reaches them on. Nothing else of the old company comes back: not their
+    departments, channel preference, reply time or authority. Should this
+    fail with the roster already empty, the install's kept owner
+    (``people.install_owner``) is still the only one who may set it up."""
+    from openexecutive.people import store as people_store
+
+    person_id = people_store.upsert_person(
+        full_name=owner.full_name,
+        role=owner.role,
+        is_principal=True,
+        email=owner.email,
+        slack_user_id=owner.slack_user_id,
+        telegram_chat_id=owner.telegram_chat_id,
+        discord_user_id=owner.discord_user_id,
+    )
+    for alias in owner.email_aliases:
+        try:
+            people_store.add_person_email(person_id, alias)
+        except ValueError:
+            logger.warning("reset: couldn't keep one of the principal's other addresses", exc_info=True)
+
+
+def _delete_every_table(db_path: Path, *, keep: Collection[str]) -> dict[str, int]:
+    """DELETE every row of every table in ``db_path`` except those in ``keep``.
+
+    Returns the rows deleted per table. Skips a DB that doesn't exist yet
+    (fresh install). Foreign keys are off for the pass: every table not kept
+    is emptied, so no row is left pointing at one that went, and the order
+    doesn't matter. A kept table that points at a wiped one keeps its rows
+    (the caller kept it on purpose).
+    """
+    if not db_path.exists():
+        return {}
+    counts: dict[str, int] = {}
+    conn = sqlite3.connect(str(db_path))
+    try:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        # A virtual table (full-text search, R-tree) is emptied through itself;
+        # its shadow tables ("<virtual table>_<part>") hold its structure and
+        # break it if emptied directly, so they are skipped. Read from
+        # sqlite_master, which every SQLite version has.
+        rows = conn.execute(
+            "SELECT name, sql FROM sqlite_master"
+            " WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'"
+        ).fetchall()
+        virtual = [
+            name
+            for name, sql in rows
+            if (sql or "").upper().startswith("CREATE VIRTUAL TABLE")
+        ]
+        shadows = {f"{vt}_{part}" for vt in virtual for part in _SHADOW_TABLE_PARTS}
+        tables = [name for name, _sql in rows if name not in shadows]
+        for table in sorted(tables):
+            if table in keep:
+                continue
+            cursor = conn.execute(f'DELETE FROM "{table}"')  # noqa: S608 - name read from sqlite_master
+            counts[table] = int(cursor.rowcount)
+        conn.commit()
+    finally:
+        conn.close()
+    return counts
 
 
 def _delete_all_rows(
@@ -961,7 +1237,7 @@ async def snapshot_user_state_async(
     here so the lock serialises against concurrent load / unload.
     """
     async with _FIXTURE_OP_LOCK:
-        return snapshot_user_state(settings, force=force)
+        return await asyncio.to_thread(snapshot_user_state, settings, force=force)
 
 
 def snapshot_user_state(settings: Any, *, force: bool = False) -> dict[str, Any]:
@@ -986,6 +1262,29 @@ def snapshot_user_state(settings: Any, *, force: bool = False) -> dict[str, Any]
 
     backup_dir = _user_backup_dir(settings)
     backup_dir.mkdir(parents=True, exist_ok=True)
+
+    # ── 0. state.db — the whole company database, every table. The files
+    #       below only hold what a fixture also has; unload puts this copy
+    #       back last, so a table they don't cover (facts, contact notes,
+    #       saved tools, ...) comes back as it was. VACUUM INTO gives a
+    #       consistent copy while other connections hold the DB open. It goes
+    #       first and is written beside the old one, replacing it only once
+    #       complete: a failed copy (a full disk) leaves the whole earlier
+    #       backup as it was, files and database together.
+    from openexecutive.memory.episodic import DB_PATH as EPISODIC_DB_PATH
+
+    state_dst = backup_dir / "state.db"
+    if EPISODIC_DB_PATH.exists():
+        state_tmp = backup_dir / "state.db.tmp"
+        state_tmp.unlink(missing_ok=True)
+        conn = sqlite3.connect(str(EPISODIC_DB_PATH))
+        try:
+            conn.execute("VACUUM INTO ?", (str(state_tmp),))
+        finally:
+            conn.close()
+        os.replace(state_tmp, state_dst)
+    else:
+        state_dst.unlink(missing_ok=True)
 
     # ── 1. profile.yaml ────────────────────────────────────────────────────
     src_profile = settings.company_profile_path
@@ -1019,6 +1318,9 @@ def snapshot_user_state(settings: Any, *, force: bool = False) -> dict[str, Any]
     # ── 5. departments.yaml ───────────────────────────────────────────────
     departments_count = _dump_departments(backup_dir / "departments.yaml")
 
+    # ── 6. workspace.yaml — so unload restores the user's mode and zone ───
+    _dump_workspace(backup_dir / "workspace.yaml")
+
     # Clear active-fixture marker — this state IS the user's company now.
     _fixture_active_sentinel(settings).unlink(missing_ok=True)
 
@@ -1029,6 +1331,115 @@ def snapshot_user_state(settings: Any, *, force: bool = False) -> dict[str, Any]
         "people_snapshotted": people_count,
         "departments_snapshotted": departments_count,
     }
+
+
+def _same_dir(a: Path, b: Path) -> bool:
+    try:
+        return a.resolve() == b.resolve()
+    except OSError:
+        return False
+
+
+def _read_workspace_file(workspace_path: Path) -> WorkspaceSettings | None:
+    """The settings an optional ``workspace.yaml`` asks for (``mode:
+    solo|team``, ``timezone: <IANA zone>``, and the principal's role:
+    ``role_kind``, ``role_title``, ``reports_to``, ``remit``,
+    ``measured_on`` — each optional), or None when there is no file.
+
+    Never raises: an unreadable file, a non-mapping or a value that does not
+    validate is logged and skipped (reading as the default for that field).
+    """
+    import yaml
+
+    from openexecutive.memory.workspace_settings import (
+        ROLE_FIELDS,
+        WORKSPACE_MODES,
+        WorkspaceMode,
+        WorkspaceSettings,
+        validate_role_field,
+        validate_timezone,
+    )
+
+    if not workspace_path.is_file():
+        return None
+    wanted = WorkspaceSettings()
+    try:
+        raw = yaml.safe_load(workspace_path.read_text(encoding="utf-8")) or {}
+    except Exception:
+        logger.exception("fixture: unreadable %s — using the defaults", workspace_path)
+        return wanted
+    if not isinstance(raw, dict):
+        logger.warning("fixture: %s is not a mapping — using the defaults", workspace_path)
+        return wanted
+    mode = raw.get("mode")
+    if mode is not None:
+        if isinstance(mode, str) and mode in WORKSPACE_MODES:
+            wanted.mode = cast(WorkspaceMode, mode)
+        else:
+            logger.warning("fixture: ignoring workspace mode %r", mode)
+    tz = raw.get("timezone")
+    if tz is not None:
+        try:
+            wanted.timezone = validate_timezone(str(tz))
+        except ValueError:
+            logger.warning("fixture: ignoring workspace timezone %r", tz)
+    for field in ROLE_FIELDS:
+        value = raw.get(field)
+        if value is None:
+            continue
+        try:
+            setattr(wanted, field, validate_role_field(field, value))
+        except ValueError:
+            # The field name only: the value is the principal's own text.
+            logger.warning("fixture: ignoring an invalid workspace %s", field)
+    return wanted
+
+
+def _apply_workspace(
+    wanted: WorkspaceSettings | None, *, keep_when_missing: bool
+) -> dict[str, Any]:
+    """Make ``wanted`` (from ``_read_workspace_file``) the live settings and
+    return what is in effect — the mode and zone only. ``wanted is None`` (no
+    file) means the defaults — or, with ``keep_when_missing``, leave the
+    settings as they are. A write failure is logged rather than aborting a
+    half-applied load.
+
+    The returned dict becomes the ``workspace`` key of the load / unload
+    response, which any caller of those routes sees, so the principal's role
+    (who they report to, what they are measured on — shown by ``GET
+    /workspace`` to the principal only) is left out of it. It is still
+    applied.
+    """
+    from openexecutive.memory.workspace_settings import (
+        ROLE_FIELDS,
+        WorkspaceSettings,
+        get_workspace,
+        reset_workspace_settings,
+        restore_workspace_settings,
+    )
+
+    if wanted is None and keep_when_missing:
+        logger.info("fixture: no workspace.yaml in the backup — keeping the current settings")
+    else:
+        try:
+            reset_workspace_settings()
+            if wanted is not None and wanted != WorkspaceSettings():
+                restore_workspace_settings(wanted)
+        except Exception:
+            logger.exception("fixture: applying the workspace settings failed")
+    return get_workspace().model_dump(exclude={*ROLE_FIELDS, "company_domains"})
+
+
+def _dump_workspace(workspace_path: Path) -> None:
+    """Write the live workspace settings in ``workspace.yaml`` form."""
+    import yaml
+
+    from openexecutive.memory.workspace_settings import get_workspace
+
+    workspace_path.write_text(
+        yaml.safe_dump(get_workspace().model_dump(), sort_keys=True),
+        encoding="utf-8",
+    )
 
 
 def _dump_episodic_memory(memory_path: Path) -> dict[str, int]:
@@ -1047,7 +1458,10 @@ def _dump_episodic_memory(memory_path: Path) -> dict[str, int]:
     )
 
     decisions = [d.model_dump(exclude={"id"}) for d in list_decisions()]
-    initiatives = [i.model_dump(exclude={"id"}) for i in list_initiatives()]
+    initiatives = [
+        i.model_dump(exclude={"id", "private_to_person_id", "shared_by_person_id"})
+        for i in list_initiatives()  # the team's: nobody's private ones go in a snapshot
+    ]
     advice = [a.model_dump(exclude={"id"}) for a in list_advice()]
 
     payload = {
@@ -1223,6 +1637,13 @@ def _seed_episodic_memory(memory_path: Path, settings: Any) -> dict[str, int]:
                 ),
             )
         counts["decisions"] = len(decisions)
+        # Decisions are standing facts now: drop the decision facts and the
+        # copied-once marker, so the next facts read copies these rows in.
+        facts_cols = {r[1] for r in conn.execute("PRAGMA table_info(facts)")}
+        if "decision" in facts_cols:
+            conn.execute("DELETE FROM facts WHERE decision = 1")
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='facts_meta'").fetchone():
+            conn.execute("DELETE FROM facts_meta WHERE key = 'decisions_copied_to_facts'")
 
         initiatives = data.get("initiatives", [])
         for row in initiatives:
@@ -1393,6 +1814,15 @@ def _seed_people(people_path: Path) -> int:
             # Child tables first to satisfy foreign-key ordering when PRAGMA
             # foreign_keys=ON. department_slugs are stored as a JSON column on
             # `people` itself (no separate junction table).
+            existing = {
+                r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            }
+            # A fixture's people come with no aliases and nobody waiting.
+            for table in (
+                "roster_ack_log", "roster_request_messages", "roster_requests", "person_emails",
+            ):
+                if table in existing:
+                    conn.execute(f"DELETE FROM {table}")  # noqa: S608 — fixed names
             conn.execute("DELETE FROM person_authority_scope")
             conn.execute("DELETE FROM person_availability")
             conn.execute("DELETE FROM people")

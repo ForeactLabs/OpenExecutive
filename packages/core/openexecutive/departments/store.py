@@ -12,10 +12,8 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import sqlite3
-from collections.abc import Generator
-from contextlib import contextmanager
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -32,6 +30,8 @@ from openexecutive.departments.models import (
     GoalStatus,
     PeriodType,
 )
+from openexecutive.utils import db
+from openexecutive.utils.slug import DEPARTMENT_SLUG_FALLBACK, slugify
 
 logger = logging.getLogger(__name__)
 
@@ -54,18 +54,7 @@ def _resolve_db_path(db_path: Path | None) -> Path:
     return db_path if db_path is not None else DB_PATH
 
 
-@contextmanager
-def _get_conn(db_path: Path | None = None) -> Generator[sqlite3.Connection, None, None]:
-    conn = sqlite3.connect(str(_resolve_db_path(db_path)))
-    conn.row_factory = sqlite3.Row
-    # Foreign keys are off by default in SQLite; we don't rely on FK enforcement
-    # but turning it on keeps invariants visible if a caller violates them.
-    conn.execute("PRAGMA foreign_keys = ON")
-    try:
-        yield conn
-        conn.commit()
-    finally:
-        conn.close()
+_get_conn = db.opener(_resolve_db_path, foreign_keys=True)
 
 
 def _now() -> str:
@@ -73,10 +62,7 @@ def _now() -> str:
 
 
 def _slugify(title: str) -> str:
-    slug = title.lower()
-    slug = re.sub(r"[^a-z0-9]+", "-", slug)
-    slug = slug.strip("-")
-    return slug or "department"
+    return slugify(title, fallback=DEPARTMENT_SLUG_FALLBACK)
 
 
 # --------------------------------------------------------------------------- #
@@ -118,7 +104,7 @@ def initialize_db(db_path: Path | None = None) -> None:
             );
             CREATE TABLE IF NOT EXISTS department_goals (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                department_slug TEXT NOT NULL,
+                department_slug TEXT,
                 period_type TEXT NOT NULL DEFAULT 'quarter',
                 period_value TEXT NOT NULL,
                 key_result TEXT NOT NULL,
@@ -141,6 +127,49 @@ def initialize_db(db_path: Path | None = None) -> None:
         _migrate_add_channel_columns(conn)
         _migrate_add_last_reviewed_at_column(conn)
         _migrate_add_watched_entities_column(conn)
+        _migrate_goals_stand_alone(conn)
+        _cadences_to_company_time(conn)
+
+
+# Marks a database whose department check-in times were moved from UTC to
+# the company's time zone (``_cadences_to_company_time``).
+_LOCAL_CADENCES = "cadences_in_company_time"
+
+
+def _cadences_to_company_time(conn: sqlite3.Connection) -> None:
+    """Once per database: rewrite the check-in times saved while they were
+    read in UTC as the same times in the company's time zone, which is how
+    they are read now (``workspace_settings.get_user_timezone``). The first process to mark
+    the database does it, in the same transaction. Best effort: a row it
+    can't read stays as it is."""
+    from openexecutive.workflows.dynamic_cadence import from_utc
+
+    try:
+        from openexecutive.memory.workspace_settings import get_user_timezone
+
+        # Read before marking: a zone that can't be read now leaves the
+        # move for the next start, never marked done as a no-op.
+        zone = get_user_timezone()
+    except Exception:
+        logger.warning("departments: couldn't read the company's time zone; check-ins stay for now", exc_info=True)
+        return
+    marked = conn.execute(
+        "INSERT OR IGNORE INTO departments_meta (key, value) VALUES (?, ?)", (_LOCAL_CADENCES, _now())
+    )
+    if marked.rowcount != 1:
+        return
+    for slug, body in conn.execute("SELECT slug, cadences_json FROM departments").fetchall():
+        try:
+            cadences = json.loads(body or "{}")
+            if not isinstance(cadences, dict) or not cadences:
+                continue
+            moved = {k: from_utc(v, zone) if isinstance(v, str) and v else v for k, v in cadences.items()}
+            if moved != cadences:
+                conn.execute(
+                    "UPDATE departments SET cadences_json = ? WHERE slug = ?", (json.dumps(moved), slug)
+                )
+        except Exception:
+            logger.warning("departments: couldn't move %r's check-in to company time", slug, exc_info=True)
 
 
 def _migrate_add_last_reviewed_at_column(conn: sqlite3.Connection) -> None:
@@ -177,11 +206,18 @@ def _migrate_add_channel_columns(conn: sqlite3.Connection) -> None:
     concurrent boot race are treated as success.
     """
     existing = {row["name"] for row in conn.execute("PRAGMA table_info(departments)")}
-    for col in ("slack_channel_id", "discord_channel_id", "telegram_chat_id"):
+    for col in ("slack_channel_id", "discord_channel_id", "telegram_chat_id", "google_chat_space"):
         if col in existing:
             continue
         try:
             conn.execute(f"ALTER TABLE departments ADD COLUMN {col} TEXT")
+        except sqlite3.OperationalError as exc:
+            if "duplicate column" not in str(exc).lower():
+                raise
+    # The topic of the Telegram group a forum group's posts go to.
+    if "telegram_topic_id" not in existing:
+        try:
+            conn.execute("ALTER TABLE departments ADD COLUMN telegram_topic_id INTEGER")
         except sqlite3.OperationalError as exc:
             if "duplicate column" not in str(exc).lower():
                 raise
@@ -208,6 +244,58 @@ def _migrate_add_watched_entities_column(conn: sqlite3.Connection) -> None:
         if "duplicate column" not in str(exc).lower():
             raise
 
+
+def _migrate_goals_stand_alone(conn: sqlite3.Connection) -> None:
+    """Let a goal exist without a department, and give it an owner.
+
+    Drops NOT NULL on ``department_goals.department_slug`` (a table rebuild,
+    as ``_migrate_specialist_key_nullable`` does for departments) and adds
+    ``owner_person_id``. Existing goals keep their department; their owner
+    stays NULL, which reads as the department's lead (``goals.effective_owner_id``),
+    so nothing needs back-filling and a lead change still moves them.
+    """
+    cols = {c["name"]: c for c in conn.execute("PRAGMA table_info(department_goals)")}
+    if not cols:
+        return
+    slug_col = cols.get("department_slug")
+    if slug_col is not None and slug_col["notnull"] == 1:
+        logger.info("departments: letting goals exist without a department")
+        if conn.in_transaction:
+            conn.commit()
+        conn.execute("PRAGMA foreign_keys = OFF")
+        try:
+            names = ", ".join(c for c in cols)
+            conn.executescript(f"""
+                BEGIN;
+                CREATE TABLE department_goals_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    department_slug TEXT,
+                    period_type TEXT NOT NULL DEFAULT 'quarter',
+                    period_value TEXT NOT NULL,
+                    key_result TEXT NOT NULL,
+                    target TEXT NOT NULL,
+                    current TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'on_track',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    last_reviewed_at TEXT,
+                    FOREIGN KEY (department_slug) REFERENCES departments(slug)
+                );
+                INSERT INTO department_goals_new ({names}) SELECT {names} FROM department_goals;
+                DROP TABLE department_goals;
+                ALTER TABLE department_goals_new RENAME TO department_goals;
+                CREATE INDEX IF NOT EXISTS idx_goals_dept ON department_goals(department_slug);
+                COMMIT;
+            """)
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(department_goals)")}
+    if "owner_person_id" not in existing:
+        try:
+            conn.execute("ALTER TABLE department_goals ADD COLUMN owner_person_id INTEGER")
+        except sqlite3.OperationalError as exc:
+            if "duplicate column" not in str(exc).lower():
+                raise
 
 def _migrate_okrs_to_goals(conn: sqlite3.Connection) -> None:
     """Rename department_okrs → department_goals; add period_type column.
@@ -327,17 +415,11 @@ def _row_to_config(row: sqlite3.Row) -> DepartmentConfig:
         cadences = json.loads(row["cadences_json"]) or {}
     except (ValueError, TypeError):
         cadences = {}
-    # A future migration or hand-edited DB row could carry an unknown
-    # authority_level token; default to the safest level (propose_only) and
-    # warn rather than 500ing every read of `list_departments`.
-    try:
-        authority_level = AuthorityLevel(row["authority_level"])
-    except ValueError:
-        logger.warning(
-            "departments: unknown authority_level=%r on slug=%s — defaulting to propose_only",
-            row["authority_level"], row["slug"],
-        )
-        authority_level = AuthorityLevel.PROPOSE_ONLY
+    # The stored authority_level ("How it acts") no longer decides anything:
+    # every read says the level the department's work runs at now.
+    from openexecutive.departments.authority import department_level
+
+    authority_level = department_level(row["slug"])
     # Channel columns are nullable and were added via additive ALTER in
     # _migrate_add_channel_columns; row indexing via sqlite3.Row tolerates
     # missing columns by raising IndexError, so use getattr-style access.
@@ -368,11 +450,22 @@ def _row_to_config(row: sqlite3.Row) -> DepartmentConfig:
         slack_channel_id=_opt_col("slack_channel_id"),
         discord_channel_id=_opt_col("discord_channel_id"),
         telegram_chat_id=_opt_col("telegram_chat_id"),
+        telegram_topic_id=_opt_int_col(row, "telegram_topic_id"),
+        google_chat_space=_opt_col("google_chat_space"),
         watched_entities=(
             [str(e) for e in watched if isinstance(e, str) and e.strip()]
             if isinstance(watched, list) else []
         ),
     )
+
+
+def _opt_int_col(row: sqlite3.Row, name: str) -> int | None:
+    """An INTEGER column added by a migration: None when absent or NULL."""
+    try:
+        value = row[name]
+    except (IndexError, KeyError):
+        return None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def _row_to_goal(row: sqlite3.Row) -> Goal:
@@ -385,9 +478,14 @@ def _row_to_goal(row: sqlite3.Row) -> Goal:
         last_reviewed_at = row["last_reviewed_at"] or ""
     except (IndexError, KeyError):
         last_reviewed_at = ""
+    try:
+        owner = row["owner_person_id"]
+    except (IndexError, KeyError):
+        owner = None
     return Goal(
         id=int(row["id"]),
-        department_slug=row["department_slug"],
+        department_slug=row["department_slug"] or None,
+        owner_person_id=int(owner) if owner is not None else None,
         period_type=row["period_type"],
         period_value=row["period_value"],
         key_result=row["key_result"],
@@ -435,6 +533,11 @@ def _mark_defaults_seeded(conn: sqlite3.Connection, now: str) -> None:
 
 def seed_default_departments(db_path: Path | None = None) -> int:
     """Insert the 8 default departments on first run only.
+
+    Nothing calls this at startup any more: a new install starts with no
+    departments, and setup (``onboarding.commit``) or the Executive's
+    ``create_goal`` tool creates only the ones the company has. It remains for
+    tests and tooling that want the full catalogue in one call.
 
     Seeding happens exactly once per database, tracked by the
     ``default_departments_seeded`` row in ``departments_meta``. After that
@@ -545,6 +648,8 @@ def update_department(
     slack_channel_id: str | None | object = _UNSET,
     discord_channel_id: str | None | object = _UNSET,
     telegram_chat_id: str | None | object = _UNSET,
+    telegram_topic_id: int | None | object = _UNSET,
+    google_chat_space: str | None | object = _UNSET,
     watched_entities: list[str] | None = None,
     db_path: Path | None = None,
 ) -> bool:
@@ -584,14 +689,39 @@ def update_department(
         fields.append(("discord_channel_id", discord_channel_id))
     if telegram_chat_id is not _UNSET:
         fields.append(("telegram_chat_id", telegram_chat_id))
+    # A topic id names a topic of one group only. Both rules read the row as
+    # it is when this one statement runs, so a PATCH racing another cannot
+    # leave a topic on a group it was not picked for.
+    exprs: list[tuple[str, tuple[object, ...]]] = []
+    if telegram_topic_id is not _UNSET and telegram_topic_id is not None:
+        if telegram_chat_id is _UNSET:
+            # Only on the group already set.
+            exprs.append((
+                "telegram_topic_id = CASE WHEN COALESCE(telegram_chat_id, '') != '' THEN ? ELSE NULL END",
+                (telegram_topic_id,),
+            ))
+        else:
+            fields.append(("telegram_topic_id", telegram_topic_id if telegram_chat_id else None))
+    elif telegram_topic_id is None:
+        fields.append(("telegram_topic_id", None))
+    elif telegram_chat_id is not _UNSET:
+        # A new or cleared group drops the topic; the same group keeps it.
+        exprs.append((
+            "telegram_topic_id = CASE WHEN telegram_chat_id IS ? THEN telegram_topic_id ELSE NULL END",
+            (telegram_chat_id,),
+        ))
+    if google_chat_space is not _UNSET:
+        fields.append(("google_chat_space", google_chat_space))
     if watched_entities is not None:
         fields.append(("watched_entities_json", json.dumps(list(watched_entities))))
-    if not fields:
+    if not fields and not exprs:
         # Nothing to update; confirm the row exists so the route can 404.
         return get_department(slug, db_path) is not None
     fields.append(("updated_at", _now()))
-    set_clause = ", ".join(f"{name} = ?" for name, _ in fields)
-    values = [value for _, value in fields] + [slug]
+    # SQLite evaluates every SET expression against the row before the
+    # update, so the topic rules above see the old telegram_chat_id.
+    set_clause = ", ".join([sql for sql, _ in exprs] + [f"{name} = ?" for name, _ in fields])
+    values = [v for _, params in exprs for v in params] + [value for _, value in fields] + [slug]
     with _get_conn(db_path) as conn:
         cursor = conn.execute(
             f"UPDATE departments SET {set_clause} WHERE slug = ?", values
@@ -603,16 +733,35 @@ def update_department(
 # Goal CRUD
 # --------------------------------------------------------------------------- #
 
+
 def list_goals(
-    department_slug: str, db_path: Path | None = None
+    department_slug: str | None, db_path: Path | None = None
 ) -> list[Goal]:
+    """A department's goals, or (``None``) the goals with no department."""
     if not _resolve_db_path(db_path).exists():
         return []
     with _get_conn(db_path) as conn:
-        rows = conn.execute(
-            "SELECT * FROM department_goals WHERE department_slug = ? ORDER BY id",
-            (department_slug,),
-        ).fetchall()
+        if department_slug is None:
+            rows = conn.execute(
+                "SELECT * FROM department_goals "
+                "WHERE department_slug IS NULL OR department_slug = '' ORDER BY id"
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM department_goals WHERE department_slug = ? ORDER BY id",
+                (department_slug,),
+            ).fetchall()
+    return [_row_to_goal(r) for r in rows]
+
+
+def list_all_goals(db_path: Path | None = None) -> list[Goal]:
+    """Every goal, with or without a department, oldest first."""
+    if not _resolve_db_path(db_path).exists():
+        return []
+    with _get_conn(db_path) as conn:
+        if not _table_exists(conn, "department_goals"):
+            return []
+        rows = conn.execute("SELECT * FROM department_goals ORDER BY id").fetchall()
     return [_row_to_goal(r) for r in rows]
 
 
@@ -628,7 +777,7 @@ def get_goal(goal_id: int, db_path: Path | None = None) -> Goal | None:
 
 def _mirror_goal_to_honcho(
     *,
-    department_slug: str,
+    department_slug: str | None,
     period_type: str,
     period_value: str,
     key_result: str,
@@ -646,13 +795,15 @@ def _mirror_goal_to_honcho(
     by the time this runs, and a Honcho failure must not break the goal
     mutation.
     """
+    if not department_slug:
+        # The notes timeline is per department; a goal with none has no peer.
+        return
     try:
         from openexecutive.memory.honcho_client import append_department_note
 
-        body = (
-            f"Goal {transition} ({period_type} {period_value}): {key_result}\n"
-            f"Target: {target}"
-        )
+        body = f"Goal {transition} ({period_type} {period_value}): {key_result}"
+        if target:
+            body += f"\nTarget: {target}"
         if current:
             body += f"\nCurrent: {current}"
         if status:
@@ -669,7 +820,7 @@ def _mirror_goal_to_honcho(
 
 
 def insert_goal(
-    department_slug: str,
+    department_slug: str | None,
     *,
     period_value: str,
     key_result: str,
@@ -677,18 +828,23 @@ def insert_goal(
     period_type: PeriodType = "quarter",
     current: str = "",
     status: GoalStatus = "on_track",
+    owner_person_id: int | None = None,
     db_path: Path | None = None,
 ) -> int:
+    """Add a goal. ``department_slug`` None = a goal with no department;
+    ``owner_person_id`` None = the department's lead, else the principal."""
     now = _now()
+    department_slug = department_slug or None
     with _get_conn(db_path) as conn:
         cursor = conn.execute(
             """
             INSERT INTO department_goals
-              (department_slug, period_type, period_value, key_result, target, current, status,
-               created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+              (department_slug, owner_person_id, period_type, period_value, key_result,
+               target, current, status, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (department_slug, period_type, period_value, key_result, target, current, status, now, now),
+            (department_slug, owner_person_id, period_type, period_value, key_result,
+             target, current, status, now, now),
         )
         goal_id = int(cursor.lastrowid or 0)
     _mirror_goal_to_honcho(
@@ -714,9 +870,14 @@ def update_goal(
     current: str | None = None,
     status: GoalStatus | None = None,
     last_reviewed_at: str | None = None,
+    owner_person_id: int | None | object = _UNSET,
+    department_slug: str | None | object = _UNSET,
     db_path: Path | None = None,
 ) -> bool:
     """Update content fields on a goal row.
+
+    ``owner_person_id`` and ``department_slug`` move the goal: pass ``None``
+    to clear (no owner of its own / no department), leave them out to keep.
 
     Bumps `updated_at` whenever any content field changes (period/KR/target/
     current/status). The new `last_reviewed_at` kwarg (Phase B) lets a
@@ -746,6 +907,10 @@ def update_goal(
         fields.append(("current", current))
     if status is not None:
         fields.append(("status", status))
+    if owner_person_id is not _UNSET:
+        fields.append(("owner_person_id", owner_person_id))
+    if department_slug is not _UNSET:
+        fields.append(("department_slug", department_slug or None))
     if not fields:
         # No content edit. If the caller supplied last_reviewed_at, route
         # through record_goal_review instead so we don't bump updated_at.
@@ -754,7 +919,9 @@ def update_goal(
             existing = get_goal(goal_id, db_path)
             if existing is None:
                 return False
-            return record_goal_review(
+            # A done goal is not reviewed, so there is nothing to stamp; it
+            # still exists, which is what this function reports.
+            return existing.status == "done" or record_goal_review(
                 goal_id,
                 status=existing.status,
                 last_reviewed_at=last_reviewed_at,
@@ -807,8 +974,9 @@ def record_goal_review(
     a principal renaming the KR on Tuesday and OE re-grading it on
     Wednesday must be distinguishable.
 
-    Always overwrites — the workflow re-grades every Goal each cycle,
-    and the audit row carries the prior value for the diff trail. The
+    Overwrites every status but ``done`` — the workflow re-grades every
+    open Goal each cycle, and the audit row carries the prior value for
+    the diff trail. The
     Honcho mirror fires after the SQL commit with ``transition="reviewed"``
     so the dept peer's notes timeline captures cadence reviews
     distinctly from content edits.
@@ -817,7 +985,9 @@ def record_goal_review(
     """
     with _get_conn(db_path) as conn:
         cursor = conn.execute(
-            "UPDATE department_goals SET status = ?, last_reviewed_at = ? WHERE id = ?",
+            # A goal a person marked done while the review ran stays done.
+            "UPDATE department_goals SET status = ?, last_reviewed_at = ? "
+            "WHERE id = ? AND status != 'done'",
             (status, last_reviewed_at, goal_id),
         )
         updated = cursor.rowcount > 0
@@ -851,13 +1021,17 @@ def create_department(
     title: str,
     *,
     mission: str = "",
+    specialist_key: str | None = None,
     db_path: Path | None = None,
 ) -> DepartmentState:
     """Insert a new custom department and return its initial state.
 
     The slug is derived from the title. If a collision exists, a numeric suffix
-    is appended (-2, -3, …). specialist_key is always NULL for user-created
-    departments. Raises ValueError if title is blank after stripping.
+    is appended (-2, -3, …). ``specialist_key`` is NULL unless the caller
+    passes one — the UI and onboarding never do; the Executive's
+    ``create_goal`` tool does when a new area is named after a specialist's
+    domain (see ``specialist_key_for_area``). Raises ValueError if title is
+    blank after stripping.
     """
     title = title.strip()
     if not title:
@@ -865,6 +1039,14 @@ def create_department(
 
     base_slug = _slugify(title)
     now = _now()
+    # A department named after one of the catalogue areas ("Finance", "HR")
+    # starts from that area's charter, so it reads the same as it would have
+    # when all eight were created up front. An explicit mission still wins.
+    catalogue = default_charter_for(title)
+    scope: list[str] = list(catalogue.scope) if catalogue else []
+    out_of_scope: list[str] = list(catalogue.out_of_scope) if catalogue else []
+    if not mission.strip() and catalogue is not None:
+        mission = catalogue.mission
 
     with _get_conn(db_path) as conn:
         slug = base_slug
@@ -882,12 +1064,15 @@ def create_department(
                   (slug, title, specialist_key,
                    charter_mission, charter_scope_json, charter_out_of_scope_json,
                    authority_level, cadences_json, updated_at)
-                VALUES (?, ?, NULL, ?, '[]', '[]', ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     slug,
                     title,
+                    specialist_key or None,
                     mission,
+                    json.dumps(scope),
+                    json.dumps(out_of_scope),
                     AuthorityLevel.PROPOSE_ONLY.value,
                     json.dumps({"check_in": DEFAULT_CHECK_IN_CADENCE}),
                     now,
@@ -904,6 +1089,65 @@ def create_department(
     return state
 
 
+def match_department(
+    name: str, departments: Iterable[DepartmentConfig]
+) -> DepartmentConfig | None:
+    """The department ``name`` refers to, or None.
+
+    ``name`` may be a slug ("finance", "board_comms") or a title ("People &
+    Talent"): it matches a department whose slug equals it as given or as
+    ``create_department`` would slug it, else one whose title matches
+    case-insensitively. Slug matches win over title matches, so a title that
+    happens to slug to another department's slug still finds that one.
+    Shared by onboarding's additive department step and the ``create_goal``
+    chat tool, so both resolve a name the same way.
+    """
+    raw = name.strip()
+    if not raw:
+        return None
+    configs = list(departments)
+    slugs = {raw.lower(), _slugify(raw)}
+    for config in configs:
+        if config.slug in slugs:
+            return config
+    title = raw.lower()
+    for config in configs:
+        if config.title.strip().lower() == title:
+            return config
+    return None
+
+
+# An area named after a specialist's domain gets that specialist, so a goal
+# filed under a new "Sales" area — or a "Finance" area recreated after the
+# default was deleted — is reviewed by the matching specialist. Keyed by slug:
+# the default departments' slugs and slugged titles, plus Sales, the one
+# specialist with no default department.
+_AREA_SPECIALISTS: dict[str, str] = {
+    **{slug: key for slug, _title, key, _charter in DEFAULT_DEPARTMENTS},
+    **{_slugify(title): key for _slug, title, key, _charter in DEFAULT_DEPARTMENTS},
+    "sales": "sales",
+}
+
+
+_CATALOGUE_CHARTERS: dict[str, DepartmentCharter] = {
+    **{slug: charter for slug, _title, _key, charter in DEFAULT_DEPARTMENTS},
+    **{_slugify(title): charter for _slug, title, _key, charter in DEFAULT_DEPARTMENTS},
+}
+
+
+def default_charter_for(title: str) -> DepartmentCharter | None:
+    """The catalogue charter for an area called ``title`` ("Finance",
+    "People & Talent", "hr"), or None when it is not one of the eight."""
+    return _CATALOGUE_CHARTERS.get(_slugify(title))
+
+
+def specialist_key_for_area(title: str) -> str | None:
+    """The specialist a new area called ``title`` obviously belongs to
+    ("Finance" → ``cfo``, "Sales" → ``sales``), or None for anything else —
+    that area stays informational (no specialist, no check-in review)."""
+    return _AREA_SPECIALISTS.get(_slugify(title))
+
+
 def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
     return conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
@@ -911,9 +1155,11 @@ def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
 
 
 def delete_department(slug: str, db_path: Path | None = None) -> bool:
-    """Delete a department and all its Goals. Returns True if deleted, False if not found.
+    """Delete a department. Returns True if deleted, False if not found.
 
-    Goals are deleted explicitly first because the schema has no ON DELETE CASCADE clause.
+    Its goals are kept, with no department: a goal stands on its own, so
+    removing the grouping must not lose the work it tracks. Goals without an
+    owner of their own were the lead's; they become the principal's.
     Pending ``dept_cadence`` scheduled actions for this department are cancelled in
     the same transaction so a deleted department stops firing check-in alerts. All
     three writes run together.
@@ -935,8 +1181,19 @@ def delete_department(slug: str, db_path: Path | None = None) -> bool:
                 "WHERE kind = 'dept_cadence' AND department = ? AND status = 'pending'",
                 (slug,),
             )
+        head = conn.execute(
+            "SELECT head_person_id FROM departments WHERE slug = ?", (slug,)
+        ).fetchone()
+        if head is not None and head["head_person_id"] is not None:
+            # The lead owned these through the department; keep it that way.
+            conn.execute(
+                "UPDATE department_goals SET owner_person_id = ? "
+                "WHERE department_slug = ? AND owner_person_id IS NULL",
+                (head["head_person_id"], slug),
+            )
         conn.execute(
-            "DELETE FROM department_goals WHERE department_slug = ?", (slug,)
+            "UPDATE department_goals SET department_slug = NULL WHERE department_slug = ?",
+            (slug,),
         )
         cursor = conn.execute(
             "DELETE FROM departments WHERE slug = ?", (slug,)

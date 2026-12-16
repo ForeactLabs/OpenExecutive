@@ -14,12 +14,18 @@ os.environ.setdefault("ANTHROPIC_API_KEY", "sk-test-not-used")
 
 from openexecutive.agents import overrides as ov_mod  # noqa: E402
 from openexecutive.api.routes import agents as agents_route  # noqa: E402
+from openexecutive.people import store as people_store  # noqa: E402
 
 
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     db = tmp_path / "agents.db"
     monkeypatch.setattr(ov_mod, "DB_PATH", db)
+    # Changing an agent is the principal's, or anyone's while no one is: an
+    # empty roster of its own, so a stray ./episodic_memory.db can't decide.
+    people_db = tmp_path / "people.db"
+    monkeypatch.setattr(people_store, "DB_PATH", people_db)
+    people_store.initialize_db(people_db)
     ov_mod.invalidate_cache()
     app = FastAPI()
     app.include_router(agents_route.router)
@@ -32,6 +38,18 @@ def test_list_models_returns_allowed_models(client: TestClient) -> None:
     assert res.status_code == 200
     assert "claude-opus-5" in res.json()
     assert "claude-sonnet-5" in res.json()
+
+
+def test_list_model_options_returns_grouped_allowlist(client: TestClient) -> None:
+    flat = client.get("/agents/models").json()
+    res = client.get("/agents/models/options", params={"agent_id": "cso"})
+    assert res.status_code == 200
+    body = res.json()
+    assert [o["id"] for o in body] == flat
+    opus = next(o for o in body if o["id"] == "claude-opus-5-5")
+    assert opus["provider"] == "anthropic"
+    assert opus["label"] == "Claude Opus 5.5"
+    assert set(opus) == {"id", "provider", "provider_label", "route", "label"}
 
 
 def test_list_agents_returns_all_specialists(client: TestClient) -> None:
@@ -268,3 +286,110 @@ def test_executive_test_endpoint_uses_draft_prompt(client: TestClient) -> None:
     assert kw["system"][0]["text"] == "DRAFT_EXEC_PROMPT"
     # Test endpoint must not persist.
     assert client.get("/agents/executive").json()["has_override"] is False
+
+
+def test_patch_instructions_shown_separately_from_prompt(client: TestClient) -> None:
+    res = client.patch("/agents/cfo", json={"instructions": "Quote figures in EUR."})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["instructions"] == "Quote figures in EUR."
+    assert "instructions" in body["overridden_fields"]
+    # The prompt editor still shows the built-in prompt, not prompt + instructions.
+    assert body["prompt"] == body["prompt_default"]
+    assert "prompt" not in body["overridden_fields"]
+
+
+def test_patch_blank_instructions_clears_them(client: TestClient) -> None:
+    client.patch("/agents/cfo", json={"instructions": "Quote figures in EUR."})
+    body = client.patch("/agents/cfo", json={"instructions": "   "}).json()
+    assert body["instructions"] is None
+    assert "instructions" not in body["overridden_fields"]
+
+
+def test_patch_rejects_overlong_instructions(client: TestClient) -> None:
+    res = client.patch(
+        "/agents/cfo",
+        json={"instructions": "x" * (agents_route.INSTRUCTIONS_MAX_CHARS + 1)},
+    )
+    assert res.status_code == 422
+
+
+def test_executive_detail_returns_instructions(client: TestClient) -> None:
+    client.patch("/agents/executive", json={"instructions": "Sign off as Ada."})
+    body = client.get("/agents/executive").json()
+    assert body["instructions"] == "Sign off as Ada."
+    assert "instructions" in body["overridden_fields"]
+
+
+def test_test_endpoint_appends_draft_instructions(client: TestClient) -> None:
+    create_mock = AsyncMock(
+        return_value=SimpleNamespace(content=[SimpleNamespace(type="text", text="ok")])
+    )
+    fake_provider = SimpleNamespace(messages_create=create_mock)
+    with patch("openexecutive.agents.base.get_provider", return_value=fake_provider):
+        res = client.post(
+            "/agents/cso/test",
+            json={"query": "Hi", "prompt": "DRAFT_PROMPT", "instructions": "Use EUR."},
+        )
+    assert res.status_code == 200, res.text
+    text = create_mock.await_args.kwargs["system"][0]["text"]
+    assert text == ov_mod.append_instructions("DRAFT_PROMPT", "Use EUR.")
+    assert client.get("/agents/cso").json()["has_override"] is False
+
+
+def test_test_endpoint_uses_saved_instructions_when_draft_omits_them(
+    client: TestClient,
+) -> None:
+    client.patch("/agents/cso", json={"instructions": "Saved."})
+    create_mock = AsyncMock(
+        return_value=SimpleNamespace(content=[SimpleNamespace(type="text", text="ok")])
+    )
+    fake_provider = SimpleNamespace(messages_create=create_mock)
+    with patch("openexecutive.agents.base.get_provider", return_value=fake_provider):
+        res = client.post("/agents/cso/test", json={"query": "Hi", "prompt": "P"})
+    assert res.status_code == 200, res.text
+    text = create_mock.await_args.kwargs["system"][0]["text"]
+    assert text == ov_mod.append_instructions("P", "Saved.")
+
+
+def test_executive_test_endpoint_appends_instructions(client: TestClient) -> None:
+    create_mock = AsyncMock(
+        return_value=SimpleNamespace(content=[SimpleNamespace(type="text", text="ok")])
+    )
+    fake_provider = SimpleNamespace(messages_create=create_mock)
+    with patch("openexecutive.providers.get_provider", return_value=fake_provider):
+        res = client.post(
+            "/agents/executive/test",
+            json={"query": "Hello", "prompt": "EXEC", "instructions": "Sign off as Ada."},
+        )
+    assert res.status_code == 200, res.text
+    text = create_mock.await_args.kwargs["system"][0]["text"]
+    assert text == ov_mod.append_instructions("EXEC", "Sign off as Ada.")
+
+
+def test_executive_pushback_model_follows_the_setting_until_picked(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PUSHBACK_MODEL", "claude-opus-5-5")
+    body = client.get("/agents/executive").json()
+    assert body["pushback_model"] == "claude-opus-5-5"
+    assert body["pushback_model_default"] == "claude-opus-5-5"
+
+    res = client.patch("/agents/executive", json={"pushback_model": "off"})
+    assert res.status_code == 200, res.text
+    assert res.json()["pushback_model"] == "off"
+    assert "pushback_model" in res.json()["overridden_fields"]
+
+    res = client.patch("/agents/executive", json={"pushback_model": "claude-sonnet-5-5"})
+    assert res.json()["pushback_model"] == "claude-sonnet-5-5"
+
+    # null clears the pick: back to PUSHBACK_MODEL.
+    res = client.patch("/agents/executive", json={"pushback_model": None})
+    assert res.json()["pushback_model"] == "claude-opus-5-5"
+
+
+def test_pushback_model_must_be_allowed_and_executive_only(client: TestClient) -> None:
+    res = client.patch("/agents/executive", json={"pushback_model": "no-such-model"})
+    assert res.status_code == 400
+    res = client.patch("/agents/cso", json={"pushback_model": "claude-opus-5-5"})
+    assert res.status_code == 400

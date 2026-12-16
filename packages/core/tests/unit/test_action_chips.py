@@ -29,8 +29,6 @@ from openexecutive.orchestrator.action_chips import (
         "lookup_person",
         "ask_about_person",
         "list_people",
-        "search_skills",
-        "load_skill",
         "search_tools",
         "web_search",
     ],
@@ -97,6 +95,33 @@ def test_schedule_followup_chip() -> None:
     assert "slack_dm" in chip["summary"]
 
 
+def test_schedule_followup_chip_reads_a_time_without_offset_as_company_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run_at with no offset is the company's time, as the tool stores it:
+    30 minutes ahead in New York is "in 30m", not hours off or "just now"."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from openexecutive.memory import workspace_settings
+
+    zone = ZoneInfo("America/New_York")
+    monkeypatch.setattr(workspace_settings, "get_user_timezone", lambda: zone)
+    soon = (datetime.now(zone) + timedelta(minutes=31)).replace(tzinfo=None)
+    chip = summarize_action(
+        tool_name="schedule_followup",
+        tool_input={
+            "run_at": soon.isoformat(timespec="minutes"),
+            "channel": "slack_dm",
+            "channel_ref": "U123",
+            "intent": "check on Q3",
+        },
+        tool_result=json.dumps({"status": "scheduled", "id": 42}),
+    )
+    assert chip is not None
+    assert "in 30m" in chip["summary"] or "in 29m" in chip["summary"]
+
+
 def test_suggest_workflow_chip() -> None:
     chip = summarize_action(
         tool_name="suggest_workflow",
@@ -135,66 +160,35 @@ def test_set_department_head_chip_with_link() -> None:
     assert chip["link"] == "/departments/marketing"
 
 
-def test_set_candidate_stage_chip_with_link() -> None:
+def test_chip_suppressed_on_not_found() -> None:
+    # The generic `status: not_found` suppression: a write that matched no row
+    # changed nothing, so it must not paint a green ✓. Here archive_person
+    # against an id that doesn't exist (people_tools returns that shape).
     chip = summarize_action(
-        tool_name="set_candidate_stage",
-        tool_input={"candidate_id": 12, "stage": "interviewed"},
-        tool_result=json.dumps({"status": "ok", "candidate_id": 12, "stage": "interviewed"}),
-    )
-    assert chip is not None
-    assert chip["summary"] == "Moved candidate #12 → interviewed"
-    assert chip["link"] == "/talent/candidates/12"
-
-
-def test_create_engagement_chip_with_link() -> None:
-    chip = summarize_action(
-        tool_name="create_engagement",
-        tool_input={"role_title": "VP Drilling", "department": "Drilling"},
-        tool_result=json.dumps({"status": "ok", "engagement": {"id": 9}}),
-    )
-    assert chip is not None
-    assert chip["summary"] == "Opened search: VP Drilling"
-    # In-house model: the chip links to the searches list, not a client page.
-    assert chip["link"] == "/talent/searches"
-
-
-def test_create_candidate_chip_with_link() -> None:
-    chip = summarize_action(
-        tool_name="create_candidate",
-        tool_input={"engagement_id": 9, "full_name": "Dana Wells"},
-        tool_result=json.dumps({"status": "ok", "candidate": {"id": 3}}),
-    )
-    assert chip is not None
-    assert chip["summary"] == "Added candidate Dana Wells"
-    assert chip["link"] == "/talent/engagements/9"
-
-
-def test_create_candidate_chip_suppressed_on_not_found() -> None:
-    # The generic `status: not_found` suppression still applies — here a
-    # create_candidate against an engagement that doesn't exist returns no ✓.
-    chip = summarize_action(
-        tool_name="create_candidate",
-        tool_input={"engagement_id": 9999, "full_name": "Ghost"},
-        tool_result=json.dumps({"status": "not_found", "engagement_id": 9999}),
+        tool_name="archive_person",
+        tool_input={"person_id": 9999},
+        tool_result=json.dumps({"status": "not_found", "person_id": 9999}),
     )
     assert chip is None
 
 
-def test_start_talent_workflow_chip() -> None:
+@pytest.mark.parametrize(
+    ("tool_name", "tool_input"),
+    [
+        ("upsert_person", {"full_name": "Mallory"}),
+        ("archive_person", {"person_id": 3}),
+        ("set_department_head", {"department_slug": "legal", "person_id": 3}),
+    ],
+)
+def test_chip_suppressed_when_roster_change_is_refused(
+    tool_name: str, tool_input: dict
+) -> None:
+    # A roster change asked for by someone other than the principal is refused
+    # (people_tools returns `status: refused`), so no "Updated …" ✓ chip.
     chip = summarize_action(
-        tool_name="start_talent_workflow",
-        tool_input={"workflow": "candidate_screen", "inputs": {"engagement_id": 1, "candidate_id": 2}},
-        tool_result=json.dumps({"ok": True, "run_id": "abc"}),
-    )
-    assert chip is not None
-    assert chip["summary"] == "Ran candidate screen"
-
-
-def test_start_talent_workflow_chip_suppressed_on_error() -> None:
-    chip = summarize_action(
-        tool_name="start_talent_workflow",
-        tool_input={"workflow": "candidate_screen", "inputs": {}},
-        tool_result=json.dumps({"error": "invalid inputs"}),
+        tool_name=tool_name,
+        tool_input=tool_input,
+        tool_result=json.dumps({"status": "refused", "detail": "owner only"}),
     )
     assert chip is None
 
@@ -206,7 +200,7 @@ def test_run_workflow_chip_with_link() -> None:
         tool_result=json.dumps({"ok": True, "run_id": "run123", "artifact": "# Deck"}),
     )
     assert chip is not None
-    assert chip["summary"] == "Ran board prep workflow"
+    assert chip["summary"] == "Ran Board Prep Deck"
     assert chip["link"] == "/jobs/runs/run123"
 
 
@@ -217,7 +211,7 @@ def test_run_workflow_chip_awaiting_human() -> None:
         tool_result=json.dumps({"status": "awaiting_human", "run_id": "r9", "person_id": 3}),
     )
     assert chip is not None
-    assert chip["summary"] == "Started comp refresh — awaiting sign-off"
+    assert chip["summary"] == "Started Compensation Refresh — awaiting sign-off"
 
 
 def test_run_workflow_chip_suppressed_on_error() -> None:
@@ -232,11 +226,43 @@ def test_run_workflow_chip_suppressed_on_error() -> None:
 def test_create_alert_chip() -> None:
     chip = summarize_action(
         tool_name="create_alert",
-        tool_input={"headline": "Burn trending high", "severity": "high"},
-        tool_result=json.dumps({"alert_id": 9}),
+        tool_input={"subject": "Burn trending high", "body": "Runway under 9 months."},
+        tool_result=json.dumps({"status": "alert_scheduled", "subject": "Burn trending high"}),
     )
     assert chip is not None
-    assert "Burn trending high" in chip["summary"]
+    assert chip["summary"] == "Flagged for review: Burn trending high"
+    assert chip["target"] == "Burn trending high"
+    assert chip["link"] == "/"
+
+
+def test_create_alert_chip_without_subject_still_says_what_it_is() -> None:
+    chip = summarize_action(
+        tool_name="create_alert",
+        tool_input={"body": "Something to look at."},
+        tool_result=json.dumps({"status": "alert_scheduled"}),
+    )
+    assert chip is not None
+    assert chip["summary"] == "Flagged for review"
+
+
+@pytest.mark.parametrize("status", ["ask_in_reply", "sender_has_open_card"])
+def test_create_alert_that_raised_nothing_gets_no_chip(status: str) -> None:
+    chip = summarize_action(
+        tool_name="create_alert",
+        tool_input={"subject": "Which plan?", "body": "Two plans.", "needs": "answer"},
+        tool_result=json.dumps({"status": status, "message": "Nothing was raised."}),
+    )
+    assert chip is None
+
+
+def test_remind_me_chip_shows_what_will_be_sent() -> None:
+    chip = summarize_action(
+        tool_name="remind_me",
+        tool_input={"text": "Reply to Dana", "when": "2026-10-09T10:00"},
+        tool_result=json.dumps({"status": "set", "when": "Fri Oct 9, 10:00", "text": "Reply to [link]"}),
+    )
+    assert chip is not None
+    assert chip["summary"] == "Reminder set for Fri Oct 9, 10:00: Reply to [link]"
 
 
 def test_send_department_message_chip() -> None:
@@ -282,12 +308,35 @@ def test_call_tool_chip_uses_underlying_name() -> None:
     assert chip is not None
     # `tool` field reflects the actual MCP tool, not "call_tool" — UI can map.
     assert chip["tool"] == "google_workspace__send_gmail_message"
-    assert "google_workspace__send_gmail_message" in chip["summary"]
+    # The chip reads in plain words, never the raw server__tool name.
+    assert chip["summary"] == "Sent an email"
 
 
 # ---------------------------------------------------------------------------
 # Error paths — no chip when the tool failed.
 # ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("result", [
+    "Tool error: Error calling tool 'create_doc': An unexpected error occurred in create_doc: "
+    "Google turned off saving in that folder. Tap Allow saving again.",
+    "Error calling tool 'create_drive_file': API error in create_drive_file: <HttpError 403>",
+    "Error: the server is not connected",
+])
+def test_failed_connected_tool_has_no_chip(result: str) -> None:
+    """A connected tool's failure comes back as text: no "Created a doc" over it."""
+    for name in ("google_workspace__create_doc", "google_workspace__create_drive_file"):
+        chip = summarize_action(tool_name="call_tool", tool_input={"name": name, "arguments": {}}, tool_result=result)
+        assert chip is None
+
+
+def test_connected_tool_result_opening_with_errors_still_has_a_chip() -> None:
+    chip = summarize_action(
+        tool_name="call_tool",
+        tool_input={"name": "google_workspace__create_doc", "arguments": {"title": "Errors in Q3"}},
+        tool_result="Errors in Q3 doc created. Link: https://docs.google.com/document/d/abc",
+    )
+    assert chip is not None and chip["summary"] == "Created a doc"
+
 
 def test_failed_send_suppresses_chip() -> None:
     chip = summarize_action(
@@ -320,7 +369,7 @@ def test_failed_schedule_suppresses_chip() -> None:
 def test_non_json_result_still_surfaces() -> None:
     chip = summarize_action(
         tool_name="create_alert",
-        tool_input={"headline": "Hello"},
+        tool_input={"subject": "Hello", "body": "Hi"},
         tool_result="alert created successfully",  # raw text, not JSON
     )
     assert chip is not None
@@ -338,26 +387,39 @@ def test_non_json_result_still_surfaces() -> None:
 # of SIDE_EFFECTING_TOOLS, or it's a silent omission (the user fires the
 # tool and the chip never renders).
 _KNOWN_READ_ONLY_TOOLS: frozenset[str] = frozenset({
+    # correction_tools
+    "list_followups",
     # schedule_tools
     "lookup_person",
+    "find_alerts",
     # people_tools
     "list_people",
     "ask_about_person",
+    # open_loop_tools
+    "list_open_loops",
+    # artifact_tools
+    "list_artifacts",
+    "get_artifact",
     # department_tools
     "list_department_goals",
-    # skills_tools
-    "search_skills",
-    "load_skill",
     # mcp_gateway
     "search_tools",
-    # talent_tools — pipeline reads (writes are in SIDE_EFFECTING_TOOLS)
-    "list_engagements",
-    "list_candidates",
-    "get_candidate",
-    "match_candidates",
-    "list_offers",
     # workflow_run_tools — catalog read (run_workflow is in SIDE_EFFECTING_TOOLS)
     "list_workflows",
+    # workflow_authoring_tools — a draft saves nothing (save_workflow is side-effecting)
+    "draft_workflow",
+    # mail_read_tools — reads of the speaker's own mailbox (Act as me)
+    "my_calendar",
+    "search_my_email",
+    "read_my_email",
+    "read_my_email_attachment",
+    "my_email_awaiting_reply",
+    "my_email_read_before",
+    "what_came_in",
+    # app_control — a list of what the person may change
+    "find_in_app",
+    # text_tools — the person's own texts (send_text is side-effecting)
+    "read_texts",
 })
 
 
@@ -367,26 +429,42 @@ def _all_registered_tool_names() -> set[str]:
     Kept here as a helper so both drift tests use the exact same source
     of truth — drift between them would defeat the guard.
     """
+    from openexecutive.orchestrator.app_control import APP_TOOL_HANDLERS
     from openexecutive.orchestrator.artifact_tools import DRAFT_ARTIFACT_TOOL_HANDLERS
     from openexecutive.orchestrator.broadcast_tools import BROADCAST_TOOL_HANDLERS
+    from openexecutive.orchestrator.calendar_tools import CALENDAR_TOOL_HANDLERS
+    from openexecutive.orchestrator.correction_tools import CORRECTION_TOOL_HANDLERS
+    from openexecutive.orchestrator.decision_tools import DECISION_TOOL_HANDLERS
+    from openexecutive.orchestrator.delegation_tools import DELEGATION_TOOL_HANDLERS
     from openexecutive.orchestrator.department_tools import DEPARTMENT_TOOL_HANDLERS
+    from openexecutive.orchestrator.fact_tools import FACT_TOOL_HANDLERS
     from openexecutive.orchestrator.mcp_gateway import MCP_TOOL_NAMES
+    from openexecutive.orchestrator.open_loop_tools import OPEN_LOOP_TOOL_HANDLERS
     from openexecutive.orchestrator.people_tools import PEOPLE_TOOL_HANDLERS
     from openexecutive.orchestrator.schedule_tools import SCHEDULE_TOOL_HANDLERS
-    from openexecutive.orchestrator.skills_tools import SKILL_TOOL_HANDLERS
-    from openexecutive.orchestrator.talent_tools import TALENT_TOOL_HANDLERS
+    from openexecutive.orchestrator.text_tools import TEXT_TOOL_HANDLERS
+    from openexecutive.orchestrator.workflow_authoring_tools import WORKFLOW_AUTHORING_TOOL_HANDLERS
     from openexecutive.orchestrator.workflow_run_tools import WORKFLOW_RUN_TOOL_HANDLERS
 
     return (
         set(SCHEDULE_TOOL_HANDLERS)
         | set(PEOPLE_TOOL_HANDLERS)
+        | set(OPEN_LOOP_TOOL_HANDLERS)
+        | set(CORRECTION_TOOL_HANDLERS)
         | set(DEPARTMENT_TOOL_HANDLERS)
-        | set(SKILL_TOOL_HANDLERS)
+        | set(DECISION_TOOL_HANDLERS)
+        | set(FACT_TOOL_HANDLERS)
         | set(BROADCAST_TOOL_HANDLERS)
+        | set(CALENDAR_TOOL_HANDLERS)
         | set(DRAFT_ARTIFACT_TOOL_HANDLERS)
         | set(MCP_TOOL_NAMES)
-        | set(TALENT_TOOL_HANDLERS)
         | set(WORKFLOW_RUN_TOOL_HANDLERS)
+        | set(WORKFLOW_AUTHORING_TOOL_HANDLERS)
+        | set(APP_TOOL_HANDLERS)
+        # Act as me: its own registry, offered per turn (never _ALL_SKILL_TOOLS).
+        | set(DELEGATION_TOOL_HANDLERS)
+        # Texts: from the person's own phone, through their browser.
+        | set(TEXT_TOOL_HANDLERS)
         # `create_alert` is in chat module rather than a HANDLERS dict.
         | {"create_alert"}
     )
@@ -418,3 +496,110 @@ def test_no_silent_omission_from_side_effecting_tools() -> None:
         f"(to emit a chip) or _KNOWN_READ_ONLY_TOOLS (to deliberately skip): "
         f"{sorted(unclassified)}"
     )
+
+
+# ---------------------------------------------------------------------------
+# Meetings: booked, or waiting on an approval card
+# ---------------------------------------------------------------------------
+
+def test_a_proposed_meeting_chip_carries_its_card_for_its_approver() -> None:
+    chip = summarize_action(
+        tool_name="create_calendar_event",
+        tool_input={"title": "Block for John"},
+        tool_result=json.dumps({"status": "proposed", "decision_instance_id": 17, "approve_here": True}),
+    )
+    assert chip is not None
+    assert chip["summary"] == "Waiting for your approval: Block for John"
+    assert chip["decision_id"] == 17
+
+
+def test_a_proposed_meeting_for_someone_else_has_no_card() -> None:
+    chip = summarize_action(
+        tool_name="create_calendar_event",
+        tool_input={"title": "Sync"},
+        tool_result=json.dumps({"status": "already_proposed", "decision_instance_id": 4, "approve_here": False}),
+    )
+    assert chip is not None
+    assert chip["summary"] == "Sent for approval: Sync"
+    assert "decision_id" not in chip
+
+
+def test_a_booked_meeting_says_booked() -> None:
+    chip = summarize_action(
+        tool_name="create_instant_meeting",
+        tool_input={"title": "Quick call"},
+        tool_result=json.dumps({"status": "created", "decision_instance_id": 5, "event_id": "e"}),
+    )
+    assert chip is not None and chip["summary"] == "Booked: Quick call"
+    assert "decision_id" not in chip
+
+
+def test_a_held_send_carries_its_card() -> None:
+    chip = summarize_action(
+        tool_name="send_slack_dm",
+        tool_input={"channel_ref": "U1", "text": "hi"},
+        tool_result=json.dumps({"status": "waiting_for_approval", "decision_instance_id": 9}),
+    )
+    assert chip is not None and chip["summary"] == "Waiting for approval"
+    # It carries its card, so the chat shows Approve under the reply.
+    assert chip["decision_id"] == 9 and chip["link"] == "/today"
+
+
+def test_a_cancelled_meeting_says_so() -> None:
+    chip = summarize_action(
+        tool_name="cancel_calendar_event",
+        tool_input={"decision_instance_id": 3},
+        tool_result=json.dumps({"status": "cancelled", "decision_instance_id": 3}),
+    )
+    assert chip is not None and chip["summary"] == "Cancelled the meeting"
+
+
+def test_a_message_chip_names_the_person_never_their_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from openexecutive.people import store
+
+    monkeypatch.setattr(store, "get_person", lambda pid: SimpleNamespace(full_name="Sam Rivera") if pid == 1 else None)
+    chip = summarize_action(tool_name="message_person", tool_input={"person_id": 1, "text": "hi"},
+                            tool_result=json.dumps({"ok": True}))
+    assert chip is not None and chip["summary"] == "Messaged Sam Rivera" and "#" not in chip["summary"]
+    chip = summarize_action(tool_name="message_person", tool_input={"person_id": 99, "text": "hi"},
+                            tool_result=json.dumps({"ok": True}))
+    assert chip is not None and chip["summary"] == "Messaged a person"
+
+
+def test_a_text_chip_says_only_what_the_browser_confirmed(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.orchestrator import text_tools
+
+    # Who comes from send_text's own result: the chip reads no database.
+    def _no_lookup(_tool_input: object) -> str:
+        raise AssertionError("the chip looked the recipient up again")
+
+    monkeypatch.setattr(text_tools, "recipient_words", _no_lookup)
+    ask = {"conversation_id": "c1", "text": "running late"}
+
+    def chip_for(result: dict[str, object]) -> dict[str, object] | None:
+        return summarize_action(tool_name="send_text", tool_input=ask, tool_result=json.dumps(result))
+
+    sent = chip_for({"status": "sent", "send_id": 1, "who": "Dana Ruiz"})
+    assert sent is not None and sent["summary"] == "Texted Dana Ruiz" and sent["link"] == "/texts"
+    assert sent["send_id"] == 1
+    on_way = chip_for({"status": "on_its_way", "send_id": 2, "who": "Dana Ruiz"})
+    assert on_way is not None and on_way["summary"] == "Text to Dana Ruiz on its way" and on_way["pending"] is True
+    unsure = chip_for({"status": "unsure", "send_id": 3, "who": "Dana Ruiz"})
+    assert unsure is not None and unsure["summary"] == "Not sure the text to Dana Ruiz went" and unsure["unsure"] is True
+    assert "unsure" not in sent and "unsure" not in on_way
+    nameless = chip_for({"status": "sent", "send_id": 4})
+    assert nameless is not None and nameless["summary"] == "Texted someone"
+    booked = summarize_action(
+        tool_name="send_text", tool_input={**ask, "at": "2026-12-01T09:00:00-05:00"},
+        tool_result=json.dumps({"status": "booked", "send_id": 5, "who": "Dana Ruiz"}),
+    )
+    assert booked is not None and booked["summary"] == "Text to Dana Ruiz booked on Tue Dec 1 at 9:00 AM"
+    assert booked["booked"] is True and "booked" not in sent
+    # Held by Approvals: its card rides on the chip.
+    held = chip_for({"status": "waiting_for_approval", "decision_instance_id": 12})
+    assert held is not None and held["summary"] == "Waiting for approval" and held["decision_id"] == 12
+    # Nothing went: no chip.
+    assert chip_for({"error": "Their browser couldn't send it."}) is None
+    assert chip_for({"status": "something_else"}) is None

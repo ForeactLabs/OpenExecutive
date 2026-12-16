@@ -10,6 +10,7 @@ import asyncio
 import base64
 import json
 import os
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -36,11 +37,11 @@ def isolated_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture()
-def session_with_telegram_ref() -> Session:
+def session_with_telegram_ref() -> Iterator[Session]:
     s = Session()
-    s.seen_channel_refs.add(("telegram", "42"))
-    current_session.set(s)
-    return s
+    token = current_session.set(s)
+    yield s
+    current_session.reset(token)
 
 
 def _future_iso(seconds: int = 600) -> str:
@@ -72,6 +73,11 @@ def test_happy_path_with_prefilled_inputs(
     )
     assert payload["status"] == "scheduled"
     assert payload["workflow_name"] == "board_prep"
+    from openexecutive.memory.episodic import get_scheduled_action
+    from openexecutive.workflows import WORKFLOW_REGISTRY
+
+    row = get_scheduled_action(payload["id"])
+    assert row is not None and row.title == f"Suggest the {WORKFLOW_REGISTRY['board_prep'].title} workflow"
     assert "deep_link" in payload
     assert payload["deep_link"].endswith(
         # base64url of {"quarter_label":"Q2 2026"} sorted, no padding
@@ -132,17 +138,17 @@ def test_rejects_extra_keys_in_prefilled_inputs(
     assert "bogus_field" in payload["error"]
 
 
-def test_rejects_unseen_channel_ref(session_with_telegram_ref: Session) -> None:
+def test_any_channel_ref_is_accepted(session_with_telegram_ref: Session) -> None:
     payload = _call(
         {
             "workflow_name": "board_prep",
             "run_at": _future_iso(),
             "channel": "telegram",
-            "channel_ref": "999",  # not in seen_channel_refs
+            "channel_ref": "999",  # never came up in this chat
             "reason": "x",
         }
     )
-    assert "not seen in this session" in payload["error"]
+    assert "error" not in payload
 
 
 def test_rejects_past_run_at(session_with_telegram_ref: Session) -> None:
@@ -350,3 +356,20 @@ def test_ui_base_url_validator_rejects_bad_schemes() -> None:
     # Happy path still works.
     s = Settings(UI_BASE_URL="https://app.example.com")  # type: ignore[call-arg]
     assert s.ui_base_url == "https://app.example.com"
+
+
+def test_the_row_keeps_who_asked_for_it(session_with_telegram_ref: Session) -> None:
+    """The scheduler runs a teammate's row as that teammate
+    (`scheduler.runner._run_teammate_followup`), so the row must say who."""
+    from openexecutive.memory.episodic import get_scheduled_action
+
+    session_with_telegram_ref.caller_person_id = 7
+    payload = _call({
+        "workflow_name": "board_prep",
+        "run_at": _future_iso(),
+        "channel": "telegram",
+        "channel_ref": "42",
+        "reason": "Board meets soon.",
+    })
+    row = get_scheduled_action(payload["id"])
+    assert row is not None and row.created_by_person_id == 7

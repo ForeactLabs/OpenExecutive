@@ -3,16 +3,19 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sqlite3
-from collections.abc import Generator
-from contextlib import contextmanager
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from openexecutive.alerts.models import (
     Alert,
     MuteTopic,
 )
+from openexecutive.utils import db
+from openexecutive.utils.text_search import words_clause
 
 logger = logging.getLogger(__name__)
 
@@ -28,16 +31,7 @@ def _resolve_db_path(db_path: Path | None) -> Path:
     return db_path if db_path is not None else DB_PATH
 
 
-@contextmanager
-def _get_conn(db_path: Path | None = None) -> Generator[sqlite3.Connection, None, None]:
-    conn = sqlite3.connect(str(_resolve_db_path(db_path)))
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    try:
-        yield conn
-        conn.commit()
-    finally:
-        conn.close()
+_get_conn = db.opener(_resolve_db_path, foreign_keys=True)
 
 
 def initialize_db(db_path: Path | None = None) -> None:
@@ -84,6 +78,39 @@ def initialize_db(db_path: Path | None = None) -> None:
             ("superseded_by_alert_id", "INTEGER"),
             ("snoozed_until", "TEXT"),
             ("suggested_workflow", "TEXT NOT NULL DEFAULT ''"),
+            # Artifact formats (orchestrator/artifact_formats.py). Only
+            # meaningful for source='artifact' rows; `body` holds the stored
+            # text for the format, the link url/label live beside it, and
+            # `supersedes_id` is the composite id of the version this row
+            # revised ('alert:<n>' / 'run:<hex>').
+            ("artifact_format", "TEXT NOT NULL DEFAULT 'markdown'"),
+            ("artifact_url", "TEXT"),
+            ("artifact_link_label", "TEXT"),
+            ("supersedes_id", "TEXT"),
+            # Whose document a drafted artifact is: the person whose
+            # conversation published it (orchestrator/artifact_records.py).
+            # NULL on a draft = the principal's.
+            ("owner_person_id", "INTEGER"),
+            # What the card needs from its reader (Alert.needs).
+            ("needs", "TEXT NOT NULL DEFAULT ''"),
+            ("question", "TEXT NOT NULL DEFAULT ''"),
+            ("choices", "TEXT NOT NULL DEFAULT '[]'"),
+            # The step Approve does, in a few words for its button ("Send
+            # the reply"). Written with ``suggested_action`` and cleared when
+            # that changes without one, so it never names an older step.
+            ("action_label", "TEXT NOT NULL DEFAULT ''"),
+            # Tidy-up (alerts.lifecycle.settle): when the Executive settled
+            # this card on its own, and why, in plain words. The reader's
+            # Tidied up list reads these; Undo (``reopen_alert``) clears them.
+            ("tidied_at", "TEXT"),
+            ("tidied_reason", "TEXT NOT NULL DEFAULT ''"),
+            # The ask that made this card (alerts.origin): the person whose
+            # turn it was, their own words, and the web chat it came from
+            # ('' when they asked in another app). NULL person = no one's
+            # ask (a watch, the mail, a scheduled run).
+            ("origin_person_id", "INTEGER"),
+            ("origin_ask", "TEXT NOT NULL DEFAULT ''"),
+            ("origin_session_id", "TEXT NOT NULL DEFAULT ''"),
         ):
             if col not in existing:
                 try:
@@ -91,6 +118,13 @@ def initialize_db(db_path: Path | None = None) -> None:
                 except sqlite3.OperationalError as exc:
                     if "duplicate column" not in str(exc).lower():
                         raise
+        if "owner_person_id" not in existing:
+            # Drafts written before ownership went to the principal's queue:
+            # whoever they were routed to keeps them.
+            conn.execute(
+                "UPDATE alerts SET owner_person_id = routed_to_person_id "
+                "WHERE source = 'artifact' AND owner_person_id IS NULL"
+            )
         conn.executescript("""
 
             CREATE TABLE IF NOT EXISTS mute_topics (
@@ -110,6 +144,25 @@ def initialize_db(db_path: Path | None = None) -> None:
             );
 
         """)
+        # Who approved which card, and what came of it (alerts/approvals.py).
+        from openexecutive.alerts.approvals import ensure_schema as ensure_approvals_schema
+
+        ensure_approvals_schema(conn)
+        # Plans changed from a reply on the card (alerts/replan.py).
+        from openexecutive.alerts.replan import ensure_schema as ensure_replan_schema
+
+        ensure_replan_schema(conn)
+
+
+# An Approve button's words: a few, on one line.
+ACTION_LABEL_MAX = 40
+
+
+def clean_label(text: str) -> str:
+    """``text`` as a button's words: one line, no end stop, at most
+    ``ACTION_LABEL_MAX`` characters, else "" (the card keeps Approve)."""
+    label = " ".join(str(text or "").split()).rstrip(".!")
+    return label if 0 < len(label) <= ACTION_LABEL_MAX else ""
 
 
 def _now() -> str:
@@ -121,7 +174,132 @@ def _row_to_alert(row: sqlite3.Row) -> Alert:
     d["topic_tags"] = json.loads(d.get("topic_tags") or "[]")
     d["channels_attempted"] = json.loads(d.get("channels_attempted") or "[]")
     d["channels_delivered"] = json.loads(d.get("channels_delivered") or "[]")
+    d["choices"] = json.loads(d.get("choices") or "[]")
     return Alert(**d)
+
+
+# An id the Executive works with ("person:12"), which is never a card's words.
+_PERSON_ID = re.compile(r"(\s*)\(\s*person:(\d+)\s*\)|\bperson:(\d+)\b")
+
+
+def _names_not_ids(text: str) -> str:
+    """Card words with no person ids in them: "Dana (person:12)" reads
+    "Dana", and an id with no name before it ("person:12", "with
+    (person:12)") reads as that person's name ("a teammate" when they can't
+    be found)."""
+    if not text or "person:" not in text:
+        return text
+
+    def named(person_id: str) -> str:
+        try:
+            from openexecutive.people.registry import get_person
+
+            person = get_person(int(person_id), include_contacts=True)
+            return (person.full_name if person is not None else "") or ""
+        except Exception:
+            return ""
+
+    def name(match: re.Match[str]) -> str:
+        if match.group(2) is None:
+            return named(match.group(3)) or "a teammate"
+        # In brackets after a name, the name already says who.
+        who = named(match.group(2))
+        before = text[: match.start()].split()
+        last = before[-1].strip(",.;:").lower() if before else ""
+        if who:
+            said = last and last in who.lower().split()
+        else:
+            said = bool(before) and before[-1][:1].isupper() and not text[: match.start()].rstrip().endswith((".", ":"))
+        return "" if said else f"{match.group(1)}{who or 'a teammate'}"
+
+    return _PERSON_ID.sub(name, text)
+
+
+# A web address in a card's title: the text carries it whole. The title
+# drops it ("a Google Sheet", not the sheet's address), but keeps a short
+# form when it ends in a number ("github.com/…/41"), so two cards about
+# different issues or runs still read as two.
+_TITLE_LINK = re.compile(r"\s*(?:\(\s*<?(https?://[^\s)>]+)>?\s*\)|<?(https?://[^\s)>]+)>?)")
+
+
+_LINK_VERBS = frozenset({"edit", "view", "preview", "open", "copy", "comments", "share", "details", "overview"})
+
+
+def _short_link(match: re.Match[str]) -> str:
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(match.group(1) or match.group(2))
+    steps = [p for p in parts.path.split("/") if p]
+    # The page's own id, not what is done with it ("/d/1AbC/edit").
+    while steps and steps[-1].lower() in _LINK_VERBS:
+        steps.pop()
+    last = steps[-1] if steps else ""
+    # Kept when it names one thing (an issue number, a doc id, a page
+    # slug with an id): two cards about different things stay two.
+    if not re.fullmatch(r"[\w-]{1,200}", last) or not re.search(r"\d", last):
+        return " "
+    tail = last if len(last) <= 12 else f"…{last[-8:]}"
+    short = f"{parts.netloc.lower().removeprefix('www.')}/…/{tail}"
+    return f" ({short})" if match.group(1) else f" {short}"
+
+
+def _first_name(person_id: int | None) -> str:
+    if person_id is None:
+        return ""
+    try:
+        from openexecutive.people.registry import get_person
+
+        person = get_person(int(person_id), include_contacts=True)
+    except Exception:
+        return ""
+    return ((person.full_name or "").split() or [""])[0] if person is not None else ""
+
+
+def card_title(headline: str, *, reader_id: int | None = None) -> str:
+    """A card's title as a title: no web address in it (the text keeps
+    it; a numbered one stays in short form), and not opening on its reader's name ("Rufus, Alex wants…" reads
+    "Alex wants…"): the card is already theirs. Never empty when
+    ``headline`` isn't."""
+    title = str(headline or "")
+    if not title.strip():
+        return title
+    if _TITLE_LINK.search(title):
+        bare = " ".join(_TITLE_LINK.sub(_short_link, title).split())
+        bare = re.sub(r"\s+([.,;:!?)])", r"\1", bare)
+        if bare:
+            title = bare
+    name = _first_name(reader_id)
+    if name and title.lstrip().lower().startswith(name.lower() + ","):
+        rest = title.lstrip()[len(name) + 1:].strip()
+        # "Rufus, Alex and Sam: …" lists the reader first: keep it whole.
+        if rest and not _LIST_AFTER.match(rest):
+            title = rest[:1].upper() + rest[1:]
+    return title
+
+
+_LIST_AFTER = re.compile(r"[A-Z][\w'.-]*(?:\s*,|\s+(?:and|or|&)\s)")
+
+
+def body_after_title(body: str, headline: str) -> str:
+    """A card's text without its title said again at the top: "What
+    happened" says only what the title doesn't. The whole text when it
+    says nothing more, or doesn't start with the title."""
+    text = str(body or "")
+    head = " ".join(str(headline or "").split()).rstrip("….")
+    if len(head) < 20:
+        return text
+    flat = " ".join(text.split())
+    if not flat.lower().startswith(head.lower()):
+        return text
+    # Cut where the title's words end in the original text.
+    words, cut = head.split(), 0
+    for word in words:
+        cut = text.lower().find(word.lower(), cut) + len(word)
+    # A title cut short mid-word ("the Q3 bud…") keeps the whole text.
+    if cut < len(text) and text[cut].isalnum():
+        return text
+    rest = text[cut:].lstrip(" .,:;—-…\n")
+    return rest if len(rest.split()) >= 3 else text
 
 
 def insert_alert(
@@ -135,17 +313,55 @@ def insert_alert(
     topic_tags: list[str] | None = None,
     dedup_key: str = "",
     routed_to_person_id: int | None = None,
+    artifact_format: str = "markdown",
+    artifact_url: str | None = None,
+    artifact_link_label: str | None = None,
+    supersedes_id: str | None = None,
+    owner_person_id: int | None = None,
+    needs: str = "",
+    question: str = "",
+    choices: list[str] | None = None,
+    action_label: str = "",
     db_path: Path | None = None,
 ) -> int | None:
-    """Insert a new alert. Returns alert id, or None if a duplicate was skipped."""
+    """Insert a new alert. Returns alert id, or None if a duplicate was skipped.
+    Every card then goes through the one card-per-topic check
+    (``alerts.one_card.place``): it may join an open card on its topic, and a
+    card that joined is closed and never sent (``dispatcher.dispatch_all``)."""
     tags = json.dumps(topic_tags or [])
+    # Only the words the card shows. Its plan (``suggested_action``) is what
+    # Approve carries out, and keeps the id that says exactly who.
+    headline, body, question = _names_not_ids(headline), _names_not_ids(body), _names_not_ids(question)
+    # A title reads as a title, and the text doesn't say it twice.
+    shown = card_title(headline, reader_id=routed_to_person_id)
+    body = body_after_title(body, headline) if shown == headline else body
+    # A link taken out of the title stays on the card: in the text, unless
+    # the card already carries it.
+    kept = " ".join(str(x or "") for x in (body, suggested_action, artifact_url))
+    moved = [u for u in re.findall(r"https?://[^\s)>]+", str(headline or "")) if u not in kept and u not in shown]
+    if moved:
+        body = (str(body or "").rstrip() + "\n\n" + "\n".join(dict.fromkeys(moved))).strip()
+    headline = shown
+    # Made on a person's own turn: the card keeps whose ask it was, so it can
+    # say why it's there (alerts.origin).
+    from openexecutive.alerts.origin import from_turn
+
+    origin = from_turn()
+    # (source, external_id) names one upstream event, so a replay of it is
+    # skipped. A card with no upstream id (one the Executive raised outside
+    # a mail thread) is no replay of anything: it gets an id of its own, or
+    # every such card after the first from that source would be skipped.
+    external_id = str(external_id or "").strip() or f"card:{uuid.uuid4().hex}"
     with _get_conn(db_path) as conn:
         cursor = conn.execute(
             """
             INSERT OR IGNORE INTO alerts
                 (external_id, source, severity, headline, body, suggested_action,
-                 topic_tags, dedup_key, status, created_at, routed_to_person_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unread', ?, ?)
+                 topic_tags, dedup_key, status, created_at, routed_to_person_id,
+                 artifact_format, artifact_url, artifact_link_label, supersedes_id,
+                 owner_person_id, needs, question, choices, action_label,
+                 origin_person_id, origin_ask, origin_session_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unread', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 external_id,
@@ -158,11 +374,34 @@ def insert_alert(
                 dedup_key,
                 _now(),
                 routed_to_person_id,
+                artifact_format,
+                artifact_url,
+                artifact_link_label,
+                supersedes_id,
+                owner_person_id,
+                needs,
+                question,
+                json.dumps(choices or []),
+                clean_label(action_label) if suggested_action.strip() else "",
+                origin.person_id if origin is not None else None,
+                origin.ask if origin is not None else "",
+                origin.session_id if origin is not None else "",
             ),
         )
         if cursor.rowcount == 0:
             return None
-        return cursor.lastrowid
+        alert_id = cursor.lastrowid
+    if alert_id is not None:
+        # One card per topic, whatever wrote it (alerts.one_card).
+        from openexecutive.alerts import one_card
+
+        one_card.place(alert_id, db_path=db_path)
+        # A card that asks something has its tap answers the first time it
+        # is opened, not the second (alerts.card_talk).
+        from openexecutive.alerts import card_talk
+
+        card_talk.fill_new(alert_id, db_path=db_path)
+    return alert_id
 
 
 def update_delivery(
@@ -217,6 +456,60 @@ def list_alerts(
     return [_row_to_alert(r) for r in rows]
 
 
+def _like_escape(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def search_alerts(
+    query: str,
+    limit: int = 10,
+    db_path: Path | None = None,
+    exclude_source: str | None = None,
+    offset: int = 0,
+) -> list[Alert]:
+    """Alerts of any status whose headline or body contains every word of
+    ``query`` (case-insensitive, any order), newest first. A card titled
+    with its line (``alerts.card_talk``) is still found by the title it was
+    made with (a subject, a reference number).
+
+    The match runs in SQL so an old row is as findable as a new one; the
+    words are LIKE-escaped, so ``%`` and ``_`` in a query match literally.
+    An empty query returns nothing rather than the whole store. ``offset``
+    skips that many matches, for paging.
+    """
+    words = query.split()
+    if not words or not _resolve_db_path(db_path).exists():
+        return []
+    clauses: list[str] = []
+    params: list[object] = []
+    # The title a card was made with, once its line took over; the table is
+    # there once any card has options.
+    with _get_conn(db_path) as conn:
+        kept = {r["name"] for r in conn.execute("PRAGMA table_info(alert_card_options)")}
+    first_title = (
+        "(SELECT o.titled_from FROM alert_card_options o WHERE o.alert_id = alerts.id)"
+        if "titled_from" in kept else ""
+    )
+    for word in words:
+        pattern = f"%{_like_escape(word.lower())}%"
+        clauses.append(
+            "(LOWER(headline) LIKE ? ESCAPE '\\' OR LOWER(body) LIKE ? ESCAPE '\\'"
+            + (f" OR LOWER({first_title}) LIKE ? ESCAPE '\\')" if first_title else ")")
+        )
+        params.extend([pattern, pattern, *([pattern] if first_title else [])])
+    if exclude_source:
+        clauses.append("source != ?")
+        params.append(exclude_source)
+    params.extend([limit, max(0, offset)])
+    with _get_conn(db_path) as conn:
+        rows = conn.execute(
+            f"SELECT * FROM alerts WHERE {' AND '.join(clauses)} "
+            "ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+            params,
+        ).fetchall()
+    return [_row_to_alert(r) for r in rows]
+
+
 def recent_alerts(
     limit: int = 20,
     db_path: Path | None = None,
@@ -228,7 +521,13 @@ def recent_alerts(
 
 
 def list_artifact_alerts(
-    limit: int = 200, db_path: Path | None = None, archived: bool = False
+    limit: int = 200,
+    db_path: Path | None = None,
+    archived: bool = False,
+    *,
+    owner_person_id: int | None,
+    include_unowned: bool = False,
+    search: str = "",
 ) -> list[Alert]:
     """Alerts authored via `draft_artifact` (source='artifact'), newest first.
 
@@ -237,20 +536,42 @@ def list_artifact_alerts(
     out of the `/today` queue — surfacing it is the whole point of the
     Artifacts section (the row persists; `set_status` never deletes it).
 
+    Only one person's drafts: those `owner_person_id` owns, plus the ones
+    with no owner when `include_unowned` (the principal's, see
+    `orchestrator/artifact_records.py`). No owner and no unowned is nothing.
+
     `archived` selects which slice to return: the default (False) lists only
     active artifacts (`archived_at IS NULL`); True lists only archived ones,
     so the gallery's Active / Archived views are clean swaps, not supersets.
+
+    `search`, when set, keeps only those whose title, text or link name
+    contains every word of it (any case, any order; `utils.text_search`).
     """
     if not _resolve_db_path(db_path).exists():
+        return []
+    owners: list[str] = []
+    params: list[Any] = []
+    if owner_person_id is not None:
+        owners.append("owner_person_id = ?")
+        params.append(owner_person_id)
+    if include_unowned:
+        owners.append("owner_person_id IS NULL")
+    if not owners:
         return []
     archived_clause = (
         "AND archived_at IS NOT NULL" if archived else "AND archived_at IS NULL"
     )
+    search_clause, search_params = words_clause(
+        ("headline", "body", "COALESCE(artifact_link_label, '')"), search
+    )
+    params.extend(search_params)
+    params.append(limit)
     with _get_conn(db_path) as conn:
         rows = conn.execute(
             f"SELECT * FROM alerts WHERE source = 'artifact' {archived_clause} "
+            f"AND ({' OR '.join(owners)}) {search_clause}"
             "ORDER BY created_at DESC LIMIT ?",
-            (limit,),
+            params,
         ).fetchall()
     return [_row_to_alert(r) for r in rows]
 
@@ -259,6 +580,57 @@ def set_status(alert_id: int, status: str, db_path: Path | None = None) -> bool:
     with _get_conn(db_path) as conn:
         cursor = conn.execute(
             "UPDATE alerts SET status = ? WHERE id = ?", (status, alert_id)
+        )
+        return cursor.rowcount > 0
+
+
+def set_status_if_open(alert_id: int, status: str, db_path: Path | None = None) -> bool:
+    """Move an alert to ``status`` only while it is still open (``unread`` or
+    ``read``). False when it is missing or was answered meanwhile."""
+    with _get_conn(db_path) as conn:
+        cursor = conn.execute(
+            "UPDATE alerts SET status = ? WHERE id = ? AND status IN ('unread', 'read')",
+            (status, alert_id),
+        )
+        return cursor.rowcount > 0
+
+
+def unclear_read(alert_id: int, reason: str, db_path: Path | None = None) -> bool:
+    """Put back a card that left Needs you only because its reader opened it
+    (``resolved``, tidied up for ``reason``): open and ``read`` again, as it
+    was a moment before. False when it is missing or closed any other way."""
+    with _get_conn(db_path) as conn:
+        cursor = conn.execute(
+            "UPDATE alerts SET status = 'read', tidied_at = NULL, tidied_reason = '' "
+            "WHERE id = ? AND status = 'resolved' AND tidied_reason = ?",
+            (alert_id, reason),
+        )
+        return cursor.rowcount > 0
+
+
+def close_open_by_source(source: str, status: str, db_path: Path | None = None) -> int:
+    """Move every still-open (``unread`` or ``read``) alert of ``source`` to
+    ``status``. How many."""
+    if not _resolve_db_path(db_path).exists():
+        return 0
+    with _get_conn(db_path) as conn:
+        cursor = conn.execute(
+            "UPDATE alerts SET status = ? WHERE source = ? AND status IN ('unread', 'read')",
+            (status, source),
+        )
+        return cursor.rowcount
+
+
+def set_snoozed_until(
+    alert_id: int, until: str | None, db_path: Path | None = None
+) -> bool:
+    """Hide an ``unread`` alert from the live queue until ``until`` (ISO), or
+    clear the snooze with ``None``. Returns False when the row is missing or
+    no longer ``unread`` (a closed card has nothing to snooze)."""
+    with _get_conn(db_path) as conn:
+        cursor = conn.execute(
+            "UPDATE alerts SET snoozed_until = ? WHERE id = ? AND status = 'unread'",
+            (until, alert_id),
         )
         return cursor.rowcount > 0
 
@@ -274,15 +646,44 @@ _BULK_MAX_IDS = 5000
 _REOPENABLE_STATUSES = ("resolved", "expired", "dismissed")
 
 
+_FOLLOW_UP_MAX = 4000
+_THEN = "\n\nThen: "
+_FOLLOW_UP_KEEP = 500
+
+
+def _with_follow_up(existing: str, follow_up: str) -> str:
+    """The card's text with ``follow_up`` added last. Past ``_FOLLOW_UP_MAX``
+    the oldest follow-ups go first; the first ask and the newest always stay."""
+    first, *later = (existing or "").split(_THEN)
+    later.append(follow_up)
+    while len(later) > 1 and len(first) + sum(len(_THEN) + len(t) for t in later) > _FOLLOW_UP_MAX:
+        later.pop(0)
+    # The newest follow-up always shows: past the cap it is cut to the room
+    # left, and the first ask gives up its end only to leave it some room.
+    room = _FOLLOW_UP_MAX - len(first) - len(_THEN)
+    if room < _FOLLOW_UP_KEEP:
+        first = first[: _FOLLOW_UP_MAX - len(_THEN) - _FOLLOW_UP_KEEP]
+        room = _FOLLOW_UP_KEEP
+    later[-1] = later[-1][:room]
+    return "".join([first, *(_THEN + t for t in later)]).strip()
+
+
 def coalesce_alert(
     *,
     source: str,
     dedup_key: str,
     severity: str,
     body: str,
+    append: bool = False,
+    needs: str = "",
+    question: str = "",
+    choices: list[str] | None = None,
     db_path: Path | None = None,
 ) -> tuple[int, bool] | None:
     """Fold a repeat of an open alert into the existing row.
+
+    A repeat that says what it needs (``needs``) replaces the
+    card's ask with its own, so the card asks the newest question.
 
     When an ``unread`` alert with the same ``(source, dedup_key)`` exists,
     bump ``occurrence_count`` and ``last_seen_at``, refresh ``body`` (the
@@ -303,7 +704,7 @@ def coalesce_alert(
         # miss the row (read-then-update race) or overwrite each other's body.
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
-            "SELECT id, severity FROM alerts "
+            "SELECT id, severity, body, needs FROM alerts "
             "WHERE source = ? AND dedup_key = ? AND status = 'unread' "
             "ORDER BY created_at DESC LIMIT 1",
             (source, dedup_key),
@@ -314,12 +715,24 @@ def coalesce_alert(
         new_rank = SEVERITY_RANK.get(severity, 0)
         raised = new_rank > current_rank
         effective = severity if raised else str(row["severity"])
+        if append:
+            # A follow-up adds to what was asked first (``AlertEvent.follow_up``),
+            # newest last.
+            body = _with_follow_up(str(row["body"] or ""), body)
         conn.execute(
             "UPDATE alerts SET last_seen_at = ?, "
             "occurrence_count = COALESCE(occurrence_count, 1) + 1, "
             "body = ?, severity = ? WHERE id = ?",
             (_now(), body, effective, int(row["id"])),
         )
+        if needs in ("answer", "choice") and str(row["needs"] or "") in ("answer", "choice"):
+            # Only a card that already asks takes a newer question: a repeat
+            # never turns a held action, an OK, an FYI or a plain card into
+            # a question box, nor drops a question that is still open.
+            conn.execute(
+                "UPDATE alerts SET needs = ?, question = ?, choices = ? WHERE id = ?",
+                (needs, question, json.dumps(choices or []), int(row["id"])),
+            )
     return int(row["id"]), raised
 
 
@@ -331,9 +744,13 @@ def bulk_set_status(
     category: str | None = None,
     only_status: str | None = "unread",
     exclude_sources: tuple[str, ...] = (),
+    exclude_private: bool = False,
     db_path: Path | None = None,
 ) -> list[int]:
     """Set ``status`` on many alerts at once. Returns the ids updated.
+
+    ``exclude_private`` leaves alerts private to the principal
+    (``models.PRIVATE_ALERT_TAG``) untouched — for a caller who is not them.
 
     Selects candidates by explicit ``alert_ids`` and/or ``created_at <
     before`` (ISO), restricted to ``only_status`` (default ``unread``; pass
@@ -372,6 +789,10 @@ def bulk_set_status(
         conn.execute("BEGIN IMMEDIATE")  # select + update under one write lock
         rows = conn.execute(f"SELECT * FROM alerts WHERE {where}", params).fetchall()
         targets = [_row_to_alert(r) for r in rows]
+        if exclude_private:
+            from openexecutive.alerts.models import is_private_alert
+
+            targets = [a for a in targets if not is_private_alert(a)]
         if category:
             from openexecutive.briefing.ranking import categorize
 
@@ -401,20 +822,30 @@ def update_alert_content(
     headline: str | None = None,
     body: str | None = None,
     severity: str | None = None,
+    suggested_action: str | None = None,
+    action_label: str | None = None,
     db_path: Path | None = None,
 ) -> bool:
-    """Rewrite headline / body / severity in place (a ``changed`` verdict)."""
+    """Rewrite headline / body / severity / suggested_action in place (a
+    ``changed`` verdict, or a document's why once it found its use). A new
+    ``suggested_action`` takes ``action_label`` with it, or clears the old
+    one: a button never names a step the card no longer does."""
     sets: list[str] = []
     params: list[object] = []
     if headline is not None:
         sets.append("headline = ?")
-        params.append(headline[:200])
+        params.append(_names_not_ids(headline)[:200])
     if body is not None:
         sets.append("body = ?")
-        params.append(body)
+        params.append(_names_not_ids(body))
     if severity is not None:
         sets.append("severity = ?")
         params.append(severity)
+    if suggested_action is not None:
+        sets.append("suggested_action = ?")
+        params.append(suggested_action)
+        sets.append("action_label = ?")
+        params.append(clean_label(action_label or "") if suggested_action.strip() else "")
     if not sets or not _resolve_db_path(db_path).exists():
         return False
     params.append(alert_id)
@@ -555,10 +986,59 @@ def reopen_alert(
             "UPDATE alerts SET status = 'unread', review_verdict = '', "
             "review_note = '', recommended_move = '', why_now = '', due_at = NULL, "
             "last_reviewed_at = NULL, superseded_by_alert_id = NULL, "
-            "snoozed_until = NULL, suggested_workflow = '', last_seen_at = ? WHERE id = ?",
+            "snoozed_until = NULL, suggested_workflow = '', tidied_at = NULL, "
+            "tidied_reason = '', last_seen_at = ? WHERE id = ?",
             (_now(), alert_id),
         )
         return True
+
+
+def stamp_tidied(
+    alert_ids: list[int], reason: str, *, at: str | None = None, db_path: Path | None = None
+) -> None:
+    """Mark cards the tidy-up settled (``alerts.lifecycle.settle``): when and
+    why, for the reader's Tidied up list."""
+    if not alert_ids or not _resolve_db_path(db_path).exists():
+        return
+    stamp = at or _now()
+    with _get_conn(db_path) as conn:
+        for start in range(0, len(alert_ids), 500):
+            chunk = alert_ids[start : start + 500]
+            conn.execute(
+                f"UPDATE alerts SET tidied_at = ?, tidied_reason = ? "  # noqa: S608 - placeholders only
+                f"WHERE id IN ({','.join('?' * len(chunk))})",
+                (stamp, reason[:300], *chunk),
+            )
+
+
+def list_tidied(
+    since: str,
+    *,
+    reader: int | None,
+    unrouted: bool,
+    unrouted_source: str = "",
+    limit: int = 500,
+    db_path: Path | None = None,
+) -> list[Alert]:
+    """Cards the tidy-up settled since ``since`` (ISO) and nobody has put
+    back, newest first: those routed to ``reader``, the unrouted ones when
+    ``unrouted`` (the principal's), and the unrouted ones of
+    ``unrouted_source`` (a teammate's own ask, which its readers decide),
+    and any of ``unrouted_source`` that ``reader`` raised.
+    Filtered before the limit, so one busy week for the team never crowds
+    out someone's own."""
+    if not _resolve_db_path(db_path).exists():
+        return []
+    with _get_conn(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM alerts WHERE tidied_at IS NOT NULL AND tidied_at >= ? "
+            "AND status != 'unread' AND ((? IS NOT NULL AND routed_to_person_id = ?) "
+            "OR (routed_to_person_id IS NULL AND (? OR source = ?)) "
+            "OR (? IS NOT NULL AND source = ? AND owner_person_id = ?)) "
+            "ORDER BY tidied_at DESC, id DESC LIMIT ?",
+            (since, reader, reader, 1 if unrouted else 0, unrouted_source, reader, unrouted_source, reader, limit),
+        ).fetchall()
+    return [_row_to_alert(r) for r in rows]
 
 
 def get_alert_by_external(
@@ -578,6 +1058,43 @@ def get_alert_by_external(
             (source, external_id),
         ).fetchone()
     return _row_to_alert(row) if row else None
+
+
+def has_open_alert(source: str, dedup_key: str, db_path: Path | None = None) -> bool:
+    """True when an ``unread`` alert with this ``(source, dedup_key)`` exists —
+    the row ``coalesce_alert`` would fold a repeat into. Read-only: lets a
+    caller that re-evaluates every few minutes leave an open card alone
+    instead of bumping its occurrence count each pass."""
+    if not dedup_key or not _resolve_db_path(db_path).exists():
+        return False
+    with _get_conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT 1 FROM alerts WHERE source = ? AND dedup_key = ? "
+            "AND status = 'unread' LIMIT 1",
+            (source, dedup_key),
+        ).fetchone()
+    return row is not None
+
+
+def open_cards_by_chat(person_id: int, db_path: Path | None = None) -> dict[str, int]:
+    """How many open cards each of this person's own web chats left them
+    (``origin_session_id``): what their asks there are waiting on them for.
+    Only cards they answer: one routed to someone else waits on that person.
+    Read-only, for the Working now list (``GET /sessions/working``)."""
+    if not _resolve_db_path(db_path).exists():
+        return {}
+    with _get_conn(db_path) as conn:
+        rows = conn.execute(
+            "SELECT origin_session_id AS sid, COUNT(*) AS n FROM alerts "
+            "WHERE origin_person_id = ? AND origin_session_id != '' "
+            "AND (routed_to_person_id IS NULL OR routed_to_person_id = ?) "
+            "AND status IN ('unread', 'read') AND archived_at IS NULL "
+            # One they put off till later isn't waiting on them now.
+            "AND (snoozed_until IS NULL OR snoozed_until = '' OR snoozed_until <= ?) "
+            "GROUP BY origin_session_id",
+            (person_id, person_id, datetime.now(UTC).isoformat()),
+        ).fetchall()
+    return {str(r["sid"]): int(r["n"]) for r in rows}
 
 
 def set_status_by_external(
@@ -626,7 +1143,13 @@ def delete_alert(alert_id: int, db_path: Path | None = None) -> bool:
         return False
     with _get_conn(db_path) as conn:
         cursor = conn.execute("DELETE FROM alerts WHERE id = ?", (alert_id,))
-        return cursor.rowcount > 0
+        deleted = cursor.rowcount > 0
+    if deleted:
+        # What was said on it goes with it.
+        from openexecutive.alerts import card_talk
+
+        card_talk.forget(alert_id, db_path=db_path)
+    return deleted
 
 
 # --- Mute topics ---

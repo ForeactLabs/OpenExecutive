@@ -122,16 +122,32 @@ def test_zero_ttl_disables_expiry(db: Path) -> None:
     assert not lifecycle.is_expired(a, monitoring_days=3, action_days=0)
 
 
-def test_exempt_sources_never_expire(db: Path) -> None:
+def test_a_snooze_restarts_the_ttl_so_the_card_comes_back(db: Path) -> None:
+    aid = _insert(db, source="stock", severity="low", topic_tags=["external:stock"])
+    _backdate(db, aid, 2)
+    now = datetime.now(UTC)
+    # Snoozed for two days: past the 3-day monitoring TTL counted from creation.
+    alert_store.set_snoozed_until(aid, (now + timedelta(days=2)).isoformat(), db_path=db)
+    a = get_alert(aid, db_path=db)
+    assert a is not None
+    later = now + timedelta(days=2, hours=1)
+    assert not lifecycle.is_expired(a, later, monitoring_days=3, action_days=14)
+    assert lifecycle.is_live(a, later)
+    assert not lifecycle.is_live(a, now)
+
+
+def test_a_drafted_artifact_never_expires_but_a_waiting_step_does(db: Path) -> None:
     art = _insert(db, source="artifact", severity="medium", topic_tags=["artifact"])
     dec = _insert(db, source="decision_scheduling", severity="medium")
     _backdate(db, art, 90)
     _backdate(db, dec, 90)
-    for aid in (art, dec):
-        a = get_alert(aid, db_path=db)
-        assert a is not None
-        assert lifecycle.ttl_days_for(a, monitoring_days=3, action_days=14) is None
-        assert not lifecycle.is_expired(a, monitoring_days=3, action_days=14)
+    a = get_alert(art, db_path=db)
+    assert a is not None
+    assert lifecycle.ttl_days_for(a, monitoring_days=3, action_days=14) is None
+    assert not lifecycle.is_expired(a, monitoring_days=3, action_days=14)
+    d = get_alert(dec, db_path=db)
+    assert d is not None
+    assert lifecycle.is_expired(d, monitoring_days=3, action_days=14)
 
 
 # --------------------------------------------------------------------------- #
@@ -239,6 +255,49 @@ def test_coalesce_alert_bumps_count_last_seen_and_severity(db: Path) -> None:
     assert hit == (aid, False)
     row = get_alert(aid, db_path=db)
     assert row is not None and row.severity == "medium" and row.occurrence_count == 3
+
+
+def test_a_follow_up_adds_to_the_card_instead_of_replacing_it(db: Path) -> None:
+    aid = _insert(db, source="email", dedup_key="email-from:casey@example.com", body="Casey wants two drafts.")
+    hit = coalesce_alert(
+        source="email", dedup_key="email-from:casey@example.com", severity="medium",
+        body="Casey asks if the drafts are ready.", append=True, db_path=db,
+    )
+    assert hit is not None and hit[0] == aid
+    row = get_alert(aid, db_path=db)
+    assert row is not None
+    assert row.body == "Casey wants two drafts.\n\nThen: Casey asks if the drafts are ready."
+
+
+def test_a_long_run_of_follow_ups_keeps_the_first_ask(db: Path) -> None:
+    from openexecutive.alerts.store import _FOLLOW_UP_MAX
+
+    aid = _insert(db, source="email", dedup_key="email-from:casey@example.com", body="Casey wants two drafts.")
+    for i in range(30):
+        coalesce_alert(
+            source="email", dedup_key="email-from:casey@example.com", severity="medium",
+            body=f"Follow-up {i}: " + "more detail " * 20, append=True, db_path=db,
+        )
+    row = get_alert(aid, db_path=db)
+    assert row is not None and row.body is not None
+    assert row.body.startswith("Casey wants two drafts.\n\nThen: ")
+    assert row.body.endswith("Follow-up 29: " + ("more detail " * 20).strip())
+    assert "Follow-up 0:" not in row.body
+    assert len(row.body) <= _FOLLOW_UP_MAX
+
+
+def test_the_newest_follow_up_shows_even_when_the_first_ask_is_long() -> None:
+    from openexecutive.alerts.store import _FOLLOW_UP_MAX, _with_follow_up
+
+    first = "Casey wants two drafts. " + "x" * 3960
+    out = _with_follow_up(first + "\n\nThen: an older note", "Are they ready?")
+    assert out.startswith("Casey wants two drafts.")
+    assert out.endswith("\n\nThen: Are they ready?")
+    assert "older note" not in out
+    assert len(out) <= _FOLLOW_UP_MAX
+
+    huge = _with_follow_up("y" * 5000, "z" * 5000)
+    assert huge.startswith("y") and huge.endswith("z") and len(huge) <= _FOLLOW_UP_MAX
 
 
 def test_coalesce_alert_ignores_closed_rows_and_requires_key(db: Path) -> None:

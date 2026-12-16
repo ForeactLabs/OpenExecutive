@@ -1,0 +1,453 @@
+"""Name the tool round that is currently in flight, for the chat progress line.
+
+The agent loop yields one `_THINKING` sentinel per tool-use iteration, and the
+UI turns that into a single muted line beside the bouncing dots. That line used
+to read "Consulting specialists…" unconditionally, so an MCP call or a calendar
+write looked like a specialist fan-out. This module supplies the label that
+makes it honest: one `activity` SSE event per tool round, naming what actually
+ran.
+
+Sibling of `action_chips.py`, which does the same tool -> phrase mapping in the
+*past* tense for side-effecting calls only. This one is present-progressive and
+covers every tool, read-only included, because the point is to describe work
+that has not finished yet.
+
+Invariant: a real `consult_specialist` round gets exactly one generic label —
+"Consulting specialists…". Individual specialist names are NEVER put in a
+user-facing label (CLAUDE.md: the internal agent architecture is never exposed
+to the user; there is one voice).
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from openexecutive.orchestrator import step_icons, tool_labels
+
+# Shown when a round contains only tools with no entry in `_LABELS`. Going
+# silent is not an option — a round with no label is the exact failure this
+# event exists to fix, and the UI would fall back to its own placeholder. It
+# says what the Executive is doing, never a bare "Working…".
+FALLBACK_LABEL = "Thinking it through…"
+
+# What older servers and clients sent for an unnamed round. Still read as
+# unnamed, so a step list never shows it.
+_LEGACY_FALLBACK = "Working…"
+
+
+def is_unnamed(label: Any) -> bool:
+    """True for an empty label or the unnamed-round one (old or new)."""
+    text = " ".join(str(label or "").split())
+    return not text or text in (FALLBACK_LABEL, _LEGACY_FALLBACK)
+
+SPECIALIST_LABEL = "Consulting specialists…"
+
+# Longest underlying MCP tool name rendered into a label. MCP names are
+# model-authored text on their way to the DOM, so they are capped and stripped
+# here rather than trusted. React escapes the value, but a 4KB name or an
+# embedded newline would still wreck a one-line indicator.
+_MCP_NAME_MAX = 48
+_LABEL_MAX = 60
+_MCP_NAME_UNSAFE = re.compile(r"[^A-Za-z0-9_.:\- ]")
+
+# Canonical tool name -> present-progressive phrase. Every entry ends in an
+# ellipsis and is short enough for one line next to the dots; the drift test in
+# tests/unit/test_activity_labels.py enforces both, and also enforces that every
+# registered Executive tool appears here.
+_LABELS: dict[str, str] = {
+    # Specialist fan-out — deliberately generic. See the module docstring.
+    "consult_specialist": SPECIALIST_LABEL,
+
+    # Skills
+    "search_skills": "Looking through saved skills…",
+    "load_skill": "Opening a saved skill…",
+
+    # Scheduling and outbound messages
+    "schedule_followup": "Scheduling a follow-up…",
+    "suggest_workflow": "Queuing a workflow suggestion…",
+    "send_telegram_message": "Sending a Telegram message…",
+    "send_slack_dm": "Sending a Slack DM…",
+    "send_discord_dm": "Sending a Discord DM…",
+    "message_person": "Sending a message…",
+    "read_texts": "Reading your texts…",
+    "send_text": "Sending a text…",
+    "lookup_person": "Looking up people…",
+    "ack_alert": "Updating a proposal…",
+    "find_alerts": "Looking through the briefing board…",
+    "answer_card": "Answering a card…",
+
+    # Calendar. These write, so none of them says "checking" — the label is
+    # emitted before the call runs and must not promise a read.
+    "create_calendar_event": "Putting time on the calendar…",
+    "create_instant_meeting": "Spinning up a meeting…",
+    "cancel_calendar_event": "Clearing time from the calendar…",
+
+    # People and org chart
+    "list_people": "Looking up people…",
+    "upsert_person": "Updating the people roster…",
+    "archive_person": "Updating the people roster…",
+    "resolve_roster_request": "Updating the people roster…",
+    "set_department_head": "Updating the org chart…",
+    "ask_about_person": "Checking what I know about someone…",
+    "list_open_loops": "Checking what people owe…",
+    "close_open_loop": "Closing a task…",
+    "update_open_loop": "Updating a task…",
+    "reopen_open_loop": "Reopening a task…",
+    "assign_open_loop": "Assigning a task…",
+    "leave_out_of_brief": "Updating your brief…",
+    "list_followups": "Checking follow-ups…",
+    "cancel_followup": "Cancelling a follow-up…",
+    "move_followup": "Moving a follow-up…",
+    "mark_draft_sent": "Marking the draft sent…",
+
+    # Departments
+    "list_department_goals": "Reviewing department goals…",
+    "update_department_goal": "Updating a department goal…",
+    "create_goal": "Adding a goal…",
+    "record_decision_outcome": "Recording how a decision turned out…",
+    "remember_fact": "Noting that for good…",
+    "keep_figure": "Keeping that figure…",
+    "keep_skill": "Saving how I did this…",
+    "open_skill": "Reading how I did this before…",
+    "forget_fact": "Dropping an old fact…",
+    "update_company_profile": "Updating the company profile…",
+
+    # Broadcast channels
+    "send_department_message": "Posting to a department channel…",
+    "send_company_broadcast": "Sending a company-wide note…",
+
+    # Watchlist
+    "add_watchlist_entry": "Adding to the watchlist…",
+    "list_watchlist": "Checking the watchlist…",
+    "list_my_activity": "Checking what I did…",
+    "remove_watchlist_entry": "Updating the watchlist…",
+    "tune_watchlist_entry": "Tuning the watchlist…",
+
+    # Research, alerts, artifacts
+    "run_executive_research": "Researching…",
+    "create_alert": "Flagging something for review…",
+    "run_python_job": "Working on the files…",
+    "save_file": "Saving the file…",
+    "draft_artifact": "Writing that up…",
+    "list_artifacts": "Looking through earlier work…",
+    "get_artifact": "Rereading that document…",
+    "read_document": "Reading a document…",
+
+    # Workflows
+    "draft_workflow": "Drafting a workflow…",
+    "save_workflow": "Saving the workflow…",
+    "list_workflows": "Checking available workflows…",
+    "run_workflow": "Running a workflow…",
+
+    # Ask OE panel form fill
+    "propose_form_values": "Filling in the form…",
+    # How the app itself works (the user guide)
+    "read_user_guide": "Checking the user guide…",
+
+    # Act as me: a draft in the speaker's own Gmail (never sent)
+    "ghostwrite_email": "Drafting an email in your voice…",
+    # Act as me: reads of the speaker's own mailbox
+    # (their wording is shared with the Executive's own mailbox's, `mail_labels`)
+    "search_my_email": f"{tool_labels.mail_labels(tool_labels.YOUR_MAIL, 'search')[1]}…",
+    "read_my_email": f"{tool_labels.mail_labels(tool_labels.YOUR_MAIL, 'read')[1]}…",
+    "read_my_email_attachment": f"{tool_labels.mail_labels(tool_labels.YOUR_MAIL, 'attachment')[1]}…",
+    "save_my_email_attachment": "Saving a file from your email…",
+    "remind_me": "Setting a reminder…",
+    "propose_actions": "Leaving you a card to approve…",
+    "find_in_app": "Looking that up in the app…",
+    "do_in_app": "Making that change…",
+    "open_in_app": "Finding the right screen…",
+    "my_email_awaiting_reply": "Checking what's waiting on a reply…",
+    "my_email_read_before": "Finding the email you mean…",
+    "what_came_in": "Checking what came in…",
+    "my_calendar": "Checking your calendar…",
+
+    # Always in the loop: the speaker's own notes
+    "recall_history": "Checking your notes…",
+    # Earlier chats: the speaker's own
+    "search_past_chats": "Checking our earlier chats…",
+    "look_up": "Looking up what I know…",
+    "recall": "Checking what I know…",
+
+    # MCP gateway. `call_tool` is dynamic and handled in `_label_for`.
+    "search_tools": "Looking for the right tool…",
+    "load_mcp_server": "Connecting a tool server…",
+}
+
+# One `_THINKING` per iteration means exactly one label per iteration, so a
+# mixed round has to collapse. It collapses by rank rather than by joining
+# clauses: the indicator is a single muted line, and two joined phrases both
+# overflow on a narrow panel and read like generated grammar.
+#
+# Lower rank wins. The order tracks what the user most wants to know is
+# happening, which in practice tracks how long the call blocks the turn.
+# Rank 0 is also what keeps a mixed specialist round generic.
+#
+# A tool in no bucket is not unreachable: when nothing in the round is ranked,
+# `_pick` falls back to the first block it can name, so a read like
+# `list_workflows` still gets its own label even alongside a tool the map has
+# never heard of. Ties inside a bucket break on block order, which the
+# Anthropic response preserves, so the choice is deterministic.
+_PRIORITY: tuple[frozenset[str], ...] = (
+    frozenset({"consult_specialist"}),
+    frozenset({"run_executive_research"}),
+    frozenset({"run_workflow", "draft_workflow", "save_workflow"}),
+    frozenset({"call_tool", "load_mcp_server", "search_tools"}),
+    frozenset({
+        "create_calendar_event",
+        "create_instant_meeting",
+        "cancel_calendar_event",
+    }),
+    frozenset({
+        "send_slack_dm",
+        "send_discord_dm",
+        "send_telegram_message",
+        "message_person",
+        "send_text",
+        "read_texts",
+        "send_department_message",
+        "send_company_broadcast",
+        "schedule_followup",
+        "suggest_workflow",
+    }),
+    frozenset({
+        "upsert_person",
+        "archive_person",
+        "resolve_roster_request",
+        "set_department_head",
+        "update_department_goal",
+        "create_goal",
+        "record_decision_outcome",
+        "remember_fact",
+        "forget_fact",
+        "update_company_profile",
+        "keep_figure",
+        "keep_skill",
+        "open_skill",
+        "close_open_loop",
+        "reopen_open_loop",
+        "update_open_loop",
+        "assign_open_loop",
+        "leave_out_of_brief",
+        "cancel_followup",
+        "move_followup",
+        "mark_draft_sent",
+    }),
+    frozenset({
+        "create_alert",
+        "ack_alert",
+        "answer_card",
+        "draft_artifact",
+        "add_watchlist_entry",
+        "remove_watchlist_entry",
+        "tune_watchlist_entry",
+    }),
+    frozenset({
+        "propose_form_values",
+    }),
+)
+
+
+def _mcp_label(tool_input: Any) -> tuple[str, str]:
+    """Label an MCP `call_tool` from the underlying tool it wraps.
+
+    The real tool name lives in `tool_input["name"]` — the same field
+    `action_chips.summarize_action` reads. Both take their wording from
+    `tool_labels`, so the line and the finished chip say the same thing in
+    plain words, never the raw `server__tool` name. The second element stays
+    the (sanitized) raw name so clients can still tell tools apart.
+    """
+    raw = tool_input.get("name") if isinstance(tool_input, dict) else None
+    if not isinstance(raw, str):
+        return f"{tool_labels.GENERIC_DOING}…", "call_tool"
+    name = _MCP_NAME_UNSAFE.sub("", raw).strip()[:_MCP_NAME_MAX].strip()
+    if not name:
+        return f"{tool_labels.GENERIC_DOING}…", "call_tool"
+    # Label from the full name: the 48-char cut is for `tool` only, and a
+    # cut name would miss the table the chip reads (and the two would differ).
+    doing = tool_labels.labels_for(raw, tool_input.get("arguments"))[1]
+    # One line beside the dots: the fallback for an unlisted tool can run
+    # long, so the whole label (ellipsis included) stays within _LABEL_MAX.
+    if len(doing) >= _LABEL_MAX:
+        doing = doing[: _LABEL_MAX - 1].rstrip()
+    return f"{doing}…", name
+
+
+def _label_for(tool_use: dict[str, Any]) -> tuple[str, str]:
+    """Return `(label, canonical_tool_name)` for one tool_use block."""
+    name = tool_use.get("name")
+    if not isinstance(name, str):
+        return FALLBACK_LABEL, ""
+    if name == "call_tool":
+        return _mcp_label(tool_use.get("input"))
+    return _LABELS.get(name) or _extension_label(name, tool_use.get("input")) or FALLBACK_LABEL, name
+
+
+def _extension_label(name: Any, arguments: Any = None) -> str | None:
+    """The activity line of an installed extension's tool
+    (orchestrator/extensions.py) for this call, if it has one."""
+    if not isinstance(name, str) or name in _LABELS:
+        return None
+    from openexecutive.orchestrator import extensions
+
+    return extensions.activity_label(name, arguments)
+
+
+def _app_site(tool_use: dict[str, Any]) -> str:
+    """The website of the connected app this call reaches, for its icon on
+    the step: a gateway call's server (``step_icons.app_site``) or what an
+    extension tool says (``extensions.site_for``); ``""`` for anything else."""
+    name = tool_use.get("name")
+    tool_input = tool_use.get("input")
+    if name == "call_tool":
+        raw = tool_input.get("name") if isinstance(tool_input, dict) else None
+        return step_icons.app_site(raw) if isinstance(raw, str) else ""
+    if not isinstance(name, str):
+        return ""
+    if name in _LABELS:
+        return _own_site(name)
+    from openexecutive.orchestrator import extensions
+
+    # An extension tool's site is only what it says, even with "__" in its
+    # name; a gateway server's comes from the known apps.
+    if extensions.registered(name):
+        return extensions.site_for(name, tool_input)
+    return step_icons.app_site(name) if "__" in name else ""
+
+
+# The Executive's tools on the speaker's own mailbox and calendar (Act as
+# me), which show Gmail's or Outlook's icon by the mailbox they connected.
+_OWN_MAIL = frozenset({
+    "search_my_email",
+    "read_my_email",
+    "read_my_email_attachment",
+    "save_my_email_attachment",
+    "ghostwrite_email",
+    "my_email_awaiting_reply",
+    "my_email_read_before",
+})
+_OWN_CALENDAR = frozenset({"my_calendar"})
+# The company calendar the Executive books on (``CALENDAR_PROVIDER``).
+_COMPANY_CALENDAR = frozenset({"create_calendar_event", "cancel_calendar_event", "create_instant_meeting"})
+# Messages sent through a chat app.
+_CHAT_SITES = {
+    "send_slack_dm": "slack.com",
+    "send_discord_dm": "discord.com",
+    "send_telegram_message": "telegram.org",
+}
+
+
+def _own_site(name: str) -> str:
+    """The site whose icon an Executive tool's step shows: Gmail or Outlook
+    for the speaker's own mail and calendar, the company calendar's
+    service, or the chat app a message went through; ``""`` when it
+    reaches none or which one can't be told."""
+    if name in _CHAT_SITES:
+        return _CHAT_SITES[name]
+    if name in _COMPANY_CALENDAR:
+        from openexecutive.config import get_settings
+
+        return step_icons.calendar_site(str(getattr(get_settings(), "calendar_provider", "") or ""))
+    if name in _OWN_MAIL or name in _OWN_CALENDAR:
+        provider = _speakers_mailbox()
+        return step_icons.mail_site(provider) if name in _OWN_MAIL else step_icons.calendar_site(provider)
+    return ""
+
+
+def _speakers_mailbox() -> str:
+    """Which mailbox the turn's speaker connected (``google`` or
+    ``microsoft``), or ``""`` when they have connected none."""
+    try:
+        from openexecutive.delegation.gmail import credential_path, credential_provider
+        from openexecutive.delegation.settings import DelegationOverride, turn_delegation
+        from openexecutive.orchestrator.schedule_tools import current_session
+        from openexecutive.people.store import get_person
+
+        session = current_session.get()
+        override = getattr(session, "delegation_override", None)
+        if isinstance(override, DelegationOverride):
+            person = override.person
+        else:
+            pinned = turn_delegation(session)
+            person_id = getattr(pinned, "person_id", None)
+            person = get_person(person_id) if person_id is not None else None
+        email = getattr(person, "email", "") or ""
+        if not email or not credential_path(email).exists():
+            return ""
+        return credential_provider(email)
+    except Exception:
+        # An icon is never worth failing the step's line over.
+        return ""
+
+
+def _is_nameable(tool_use: dict[str, Any]) -> bool:
+    name = tool_use.get("name")
+    return name in _LABELS or name == "call_tool" or _extension_label(name) is not None
+
+
+def _pick(tool_uses: list[dict[str, Any]]) -> dict[str, Any]:
+    """Choose the one tool_use block whose label represents the round.
+
+    Ranked tools win first. Failing that, prefer any block we can actually
+    name over block order — otherwise an unlabelled tool sitting in position
+    zero would shadow a nameable one behind it and the round would render
+    the fallback despite having something to say. Only a round where nothing is
+    nameable falls back to the first block.
+    """
+    for bucket in _PRIORITY:
+        for tool_use in tool_uses:
+            if tool_use.get("name") in bucket:
+                return tool_use
+    for tool_use in tool_uses:
+        if _is_nameable(tool_use):
+            return tool_use
+    return tool_uses[0]
+
+
+def fallback_activity(*, iteration: int | None = None) -> dict[str, Any]:
+    """The unnamed-round event, for when a label could not be produced.
+
+    The agent loop pairs every `_THINKING` sentinel with exactly one `activity`
+    event. Yielding nothing here would break that pairing, and a client that
+    keeps the last label it saw would then caption this round with the previous
+    round's work — a stale label is worse than an honest fallback.
+    """
+    payload: dict[str, Any] = {
+        "type": "activity",
+        "label": FALLBACK_LABEL,
+        "tool": "",
+    }
+    if iteration is not None:
+        payload["iteration"] = iteration
+    return payload
+
+
+def summarize_activity(
+    tool_uses: list[dict[str, Any]],
+    *,
+    iteration: int | None = None,
+) -> dict[str, Any] | None:
+    """Build the `activity` SSE event for one tool round, or None.
+
+    `tool_uses` holds the `{"id", "name", "input"}` dicts the agent loop
+    collected from the model's tool_use blocks. Returns None only for an empty
+    round — defensive, since the loop reaches this point only on
+    `stop_reason == "tool_use"`. Anything else always produces an event; an
+    unmapped tool falls back to `FALLBACK_LABEL` rather than going silent.
+
+    The returned dict is the SSE event body; `api/routes/chat.py` forwards it
+    verbatim. It is progress only and is never persisted with the assistant
+    message, unlike an `action_taken` chip.
+    """
+    if not tool_uses:
+        return None
+
+    picked = _pick(tool_uses)
+    label, tool = _label_for(picked)
+    payload: dict[str, Any] = {"type": "activity", "label": label, "tool": tool}
+    site = _app_site(picked)
+    if site:
+        payload["site"] = site
+    if iteration is not None:
+        payload["iteration"] = iteration
+    return payload

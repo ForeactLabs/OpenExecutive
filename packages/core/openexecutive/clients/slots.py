@@ -5,8 +5,8 @@ of one client company:
 
 - ``state.db`` — transactionally-consistent copy of the shared SQLite DB
   (``VACUUM INTO`` on save, online backup API on restore). This carries chat
-  history, scheduled actions, onboarding plans, talent pipeline, departments,
-  people, watchlist — everything the stores keep.
+  history, scheduled actions, departments, people, watchlist — everything the
+  stores keep.
 - ``profile.yaml`` / ``docs/`` / ``skills/`` — the company directory artifacts.
 - ``mcp_servers.json`` — per-client external MCP tools (e.g. one client's
   Crayon credentials). The MCP gateway reads this at process startup, so a
@@ -31,10 +31,12 @@ Invariants:
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import shutil
 import sqlite3
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -42,11 +44,9 @@ from typing import Any
 from openexecutive.cli.fixture_loader import (
     _FIXTURE_OP_LOCK,
     _SAFE_NAME_RE,
+    forget_company_caches,
     get_fixture_status,
     snapshot_user_state,
-)
-from openexecutive.cli.fixture_loader import (
-    PER_CLIENT_CACHE_TABLES as _PER_CLIENT_CACHE_TABLES,
 )
 
 logger = logging.getLogger(__name__)
@@ -58,8 +58,13 @@ logger = logging.getLogger(__name__)
 CLIENT_WORKSPACE_PREFIX = "openexec-client-"
 
 # Tables preserved verbatim across slot restores — operator-level state that
-# does not belong to any one client company.
-_GLOBAL_TABLES = ("generated_fixtures",)
+# does not belong to any one client company. `executive_control` is the
+# global pause switch (scheduler/pause.py): activating a client must never
+# silently un-pause (or re-pause) the Executive. `eval_scenarios` are the
+# scenarios people wrote: the instance's, kept by a reset (RESET_KEEPS) too.
+# `install_owner` is who runs the install whichever company is live
+# (people/install_owner.py).
+_GLOBAL_TABLES = ("generated_fixtures", "executive_control", "eval_scenarios", "install_owner")
 
 # Engagement metadata lives in meta.json — deliberately OUTSIDE the swapped
 # client state, so the practice layer (cockpit, renewal awareness) can see
@@ -81,67 +86,12 @@ ENGAGEMENT_META_FIELDS: frozenset[str] = frozenset(
 
 ENGAGEMENT_STATUSES = ("active", "paused", "winding_down", "completed")
 
-# Per-client tables wiped when activating a *blank* slot (no state.db yet).
-# Ordered children-before-parents for PRAGMA foreign_keys=ON. Existence-guarded
-# at delete time, so stores that haven't initialized on this box are skipped.
-_BLANK_WIPE_TABLES = (
-    # Derived caches first — see PER_CLIENT_CACHE_TABLES for why they must be
-    # wiped by every company-swapping path, not just this one. Neither declares
-    # a foreign key, so head position is free.
-    #
-    # Do not assume person_insights' input_hash makes it self-guarding. The hash
-    # (people.insights.build_insight_input_hash) covers role, is_principal,
-    # status, awaiting_count, awaiting_reply_count, overdue, on_leave_until,
-    # reachable_now, authority_scope, department_slugs, the hour-bucketed
-    # soonest_sla_at / oldest_awaiting_reply_at / next_window_at /
-    # last_contact_at, and the UTC day — every one of them a per-person signal,
-    # and NOT the person's name, the person's id, or the company. The cache key
-    # is person_id, a reused autoincrement PK. So an outgoing principal and a
-    # freshly seeded incoming principal hash identically whenever those signals
-    # coincide: both principals, same role string, no awaiting work, no leave,
-    # same default departments, same UTC day. That is an ordinary steady state
-    # for a seeded slot, not a collision.
-    *_PER_CLIENT_CACHE_TABLES,
-    "chat_messages",
-    "sessions",
-    "decisions",
-    "initiatives",
-    "advice_given",
-    "scheduled_actions",
-    "voice_personas",
-    "alerts",
-    "mute_topics",
-    "user_preferences",
-    "workflow_runs",
-    "audit_log",
-    "eval_runs",
-    "external_signals",
-    "watchlist",
-    "page_watch_state",
-    "outbound_context",
-    "onboarding_tasks",
-    "onboarding_plans",
-    "onboarding_templates",
-    "offers",
-    "candidates",
-    "engagements",
-    "decision_instances",
-    "decision_class_state",
-    "agent_override_history",
-    "agent_overrides",
-    "review_annotations",
-    "review_items",
-    "person_authority_scope",
-    "person_availability",
-    "people",
-    "department_goals",
-    "departments",
-    "departments_meta",
-)
-
-
 class ClientSlotError(ValueError):
     """Base error for slot operations (maps to HTTP 400)."""
+
+
+class ClientSnapshotError(ClientSlotError):
+    """The live company couldn't be saved before a switch (maps to HTTP 500)."""
 
 
 class ClientSlotNotFoundError(ClientSlotError):
@@ -208,7 +158,7 @@ def list_client_slots(settings: Any) -> list[dict[str, Any]]:
             **{field: meta.get(field) for field in ENGAGEMENT_META_FIELDS},
             "has_state": (slot / "state.db").exists(),
             "has_mcp_config": (slot / "mcp_servers.json").exists(),
-            "doc_count": len(list((slot / "docs").glob("*")))
+            "doc_count": sum(1 for p in (slot / "docs").glob("*") if not p.name.startswith("."))
             if (slot / "docs").exists()
             else 0,
         }
@@ -334,13 +284,19 @@ def _save_slot_state(settings: Any, slot: Path) -> dict[str, Any]:
 
 
 def _replace_dir_copy(src: Path, dst: Path) -> int:
-    """Replace ``dst`` with a copy of ``src``. Returns files copied (0 if no src)."""
+    """Replace ``dst`` with a copy of ``src``. Returns files copied (0 if no
+    src), not counting dotfiles or anything under a dot-directory (the
+    documents' record and earlier copies)."""
     if dst.exists():
         shutil.rmtree(dst)
     if not src.exists():
         return 0
     shutil.copytree(src, dst)
-    return sum(1 for p in dst.rglob("*") if p.is_file())
+    return sum(
+        1
+        for p in dst.rglob("*")
+        if p.is_file() and not any(part.startswith(".") for part in p.relative_to(dst).parts)
+    )
 
 
 # ── Restore: slot dir → live state ───────────────────────────────────────────
@@ -358,24 +314,22 @@ async def _restore_slot_state(
 
     # 1. SQLite state — whole-DB restore (or factory wipe for blank slots),
     #    with operator-level tables carried across.
-    preserved = _dump_global_tables()
     if is_blank:
+        preserved = _dump_global_tables()
         _wipe_per_client_tables()
+        _ensure_schemas()
+        _restore_global_tables(preserved)
     else:
-        _restore_db_from_file(slot / "state.db")
-    _ensure_schemas()
-    _restore_global_tables(preserved)
+        restore_company_db(slot / "state.db")
     seeded: dict[str, Any] = {}
     if is_blank:
         # Generated (seed) slots carry people.yaml / departments.yaml /
         # memory.json from the intake draft — apply them with the fixture
         # loader's seeders (people first so memory + department heads can
-        # resolve person ids by name), then layer the boot-time defaults on
-        # top, skipping the default org when the draft supplied one.
+        # resolve person ids by name), then layer the boot-time scheduled
+        # rows on top.
         seeded = _seed_from_slot_files(settings, slot)
-        _reseed_blank_defaults(
-            seed_departments=not bool(seeded.get("departments_seeded"))
-        )
+        _reseed_blank_defaults()
 
     # 2. Company directory artifacts.
     from openexecutive.memory.company_profile import CompanyProfile
@@ -402,6 +356,11 @@ async def _restore_slot_state(
 
     # 3. Vector state — rebuild the company collections from the restored dirs.
     docs_indexed = await _rebuild_vector_state(settings, app_state)
+
+    # 4. Caches of the outgoing company's rows (agent overrides, departments,
+    #    people) — here, so every path that restores a slot drops them,
+    #    the rotation's recovery included.
+    forget_company_caches()
 
     return {
         "display_name": profile.name,
@@ -441,6 +400,34 @@ def _seed_from_slot_files(settings: Any, slot: Path) -> dict[str, Any]:
     return out
 
 
+def restore_company_db(state_src: Path) -> None:
+    """Make a saved copy of the company database live, carrying the
+    operator-level rows (``_GLOBAL_TABLES``) across. Used by a client switch
+    and by unload, which puts the user's own saved database back."""
+    # The copy's queue is as it was when saved: a job running then ran here,
+    # and a job long past its time would fire late. Both are closed, never
+    # run, except a job whose handler is still going, which finishes and
+    # chains as usual; a recurring job among the closed ones is then seeded
+    # afresh at its next time (each seed skips a kind still pending). The
+    # scheduler is held throughout, so no tick claims from the copy before
+    # it is settled.
+    from openexecutive.memory.episodic import settle_restored_queue
+    from openexecutive.scheduler.runner import (
+        hold_claims,
+        in_flight_actions,
+        seed_recurring_jobs,
+    )
+
+    with hold_claims():
+        in_flight = in_flight_actions()
+        preserved = _dump_global_tables()
+        _restore_db_from_file(state_src)
+        _ensure_schemas()
+        _restore_global_tables(preserved)
+        if settle_restored_queue(_episodic_db_path(), in_flight=in_flight):
+            seed_recurring_jobs()
+
+
 def _restore_db_from_file(state_src: Path) -> None:
     """Replace the live DB's content with the slot copy via the backup API.
 
@@ -461,25 +448,14 @@ def _restore_db_from_file(state_src: Path) -> None:
 
 
 def _wipe_per_client_tables() -> None:
-    """Factory-wipe per-client tables (blank-slot activation). Existence-guarded."""
-    db_path = _episodic_db_path()
-    if not db_path.exists():
-        return
-    conn = sqlite3.connect(str(db_path))
-    try:
-        conn.execute("PRAGMA foreign_keys = ON")
-        existing = {
-            row[0]
-            for row in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            ).fetchall()
-        }
-        for table in _BLANK_WIPE_TABLES:
-            if table in existing:
-                conn.execute(f"DELETE FROM {table}")  # noqa: S608 — fixed allowlist
-        conn.commit()
-    finally:
-        conn.close()
+    """Factory-wipe the company tables (blank-slot activation): the same sweep
+    as a factory reset, so a table added later is wiped here too. The
+    operator-level rows (``_GLOBAL_TABLES``) are carried across by the caller.
+    Workflows go too: the outgoing company's are in its slot or in the user's
+    snapshot, and a blank client starts with none."""
+    from openexecutive.cli.fixture_loader import RESET_KEEPS, _delete_every_table
+
+    _delete_every_table(_episodic_db_path(), keep=RESET_KEEPS | set(_GLOBAL_TABLES))
 
 
 def _dump_global_tables() -> dict[str, tuple[list[str], list[tuple[Any, ...]]]]:
@@ -497,7 +473,7 @@ def _dump_global_tables() -> dict[str, tuple[list[str], list[tuple[Any, ...]]]]:
             ).fetchone()
             if not exists:
                 continue
-            cursor = conn.execute(f"SELECT * FROM {table}")  # noqa: S608 — fixed allowlist
+            cursor = conn.execute(f'SELECT * FROM "{table}"')  # noqa: S608 — names from code constants
             cols = [d[0] for d in cursor.description]
             out[table] = (cols, cursor.fetchall())
     finally:
@@ -544,93 +520,100 @@ def _ensure_schemas() -> None:
     from openexecutive.agents.overrides import initialize_overrides_db
     from openexecutive.alerts.store import initialize_db as init_alerts
     from openexecutive.departments.store import initialize_db as init_departments
+    from openexecutive.evals.persistence import initialize_user_scenarios_db
     from openexecutive.fixtures.store import initialize_db as init_fixtures
     from openexecutive.knowledge.review_store import ReviewStore
+    from openexecutive.memory.episodic import cancel_orphaned_talent_reminders
     from openexecutive.memory.episodic import initialize_db as init_episodic
+    from openexecutive.memory.workspace_settings import init_workspace_settings_db
     from openexecutive.monitoring.store import initialize_db as init_monitoring
+    from openexecutive.people.install_owner import initialize_db as initialize_install_owner_db
     from openexecutive.people.store import initialize_db as init_people
-    from openexecutive.staff_onboarding.store import initialize_db as init_onboarding
-    from openexecutive.talent.store import initialize_db as init_talent
+    from openexecutive.scheduler.pause import initialize_pause_db
 
     # Pass the path explicitly everywhere: some initializers bind their
     # DB_PATH default at import time, which would ignore a runtime override.
     db_path = _episodic_db_path()
     init_episodic(db_path)
+    # A parked slot's state.db may predate the talent removal; give it the
+    # same one-shot reminder sweep the live DB gets at boot.
+    try:
+        swept = cancel_orphaned_talent_reminders(db_path)
+    except Exception:
+        logger.exception("client-slots: orphaned-reminder sweep failed")
+    else:
+        if swept:
+            logger.info("client-slots: cancelled %d orphaned talent reminder(s)", swept)
+    try:
+        from openexecutive.memory.conversations import split_existing_streams
+
+        split_existing_streams(db_path=db_path)
+    except Exception:
+        logger.exception("client-slots: chat-app conversation split failed")
     init_alerts(db_path)
     init_fixtures(db_path)
     initialize_overrides_db(db_path)
     init_people(db_path)
-    init_talent(db_path)
-    init_onboarding(db_path)
     init_departments(db_path)
     init_monitoring(db_path)
+    # A slot saved before workspace settings existed has no table; create it
+    # so the slot reads as the defaults.
+    init_workspace_settings_db(db_path)
+    # Before _restore_global_tables: a slot saved before the pause switch or
+    # the eval scenarios existed lacks the table, and the restore skips
+    # tables it can't find.
+    initialize_pause_db(db_path)
+    initialize_user_scenarios_db(db_path)
+    initialize_install_owner_db(db_path)
     ReviewStore.initialize_db(db_path)
-
-
-def _reseed_blank_defaults(*, seed_departments: bool = True) -> None:
-    """Blank slot = factory state: default org + the boot-time scheduled rows.
-
-    Mirrors ``reset_all_state`` step 5/5a — without these the new client's
-    Today page stays blank until the next process restart. Every call is
-    idempotent and individually guarded. ``seed_departments=False`` skips the
-    default 8-department org (used when a generated seed slot supplied its
-    own departments — the cadence/brief bootstraps still run and pick those
-    up from the table).
-    """
-    from openexecutive.config import get_settings
-    from openexecutive.departments.store import seed_default_departments
-
-    if seed_departments:
-        try:
-            seed_default_departments()
-        except Exception:
-            logger.exception("client-slots: seed_default_departments failed")
+    # Register shipped knowledge as trusted defaults too — without this a
+    # freshly activated slot has an empty review_items table until the next
+    # process restart, so its knowledge page and review stats read as empty.
+    ReviewStore.sync_builtin_registrations(db_path)
+    # External sources as well, mirroring the lifespan. A slot captured from a
+    # pre-existing database carries `external:*` rows; the backfill below only
+    # promotes rows a sync has flagged as shipped, so skipping this would leave
+    # them `pending` — and pending is now withheld from retrieval.
     try:
-        from openexecutive.staff_onboarding.seed import seed_default_templates
+        from openexecutive.knowledge.external_sources import load_manifest
 
-        seed_default_templates()
+        ingested = [
+            {"id": src.id, "domains": src.domains}
+            for src in load_manifest()
+            if src.cache_dir.exists() and any(src.cache_dir.iterdir())
+        ]
+        if ingested:
+            ReviewStore.sync_external_registrations(ingested, db_path)
     except Exception:
-        logger.exception("client-slots: seed_default_templates failed")
+        logger.exception("slot schema init: sync_external_registrations failed")
+    # Must follow both syncs: it only promotes rows they have flagged.
+    ReviewStore.backfill_trusted_defaults(db_path)
+
+
+def _reseed_blank_defaults() -> None:
+    """Blank slot = factory state: the recurring jobs, from the one list a
+    reset and a restart also use (``scheduler.runner.seed_recurring_jobs``),
+    so the new client's Today page doesn't stay blank until a restart. No
+    departments are created: a blank slot starts with none, like a new
+    install, and a generated seed slot's own departments (if any) are picked
+    up by the cadence seed. Never raises."""
+    from openexecutive.scheduler.runner import seed_recurring_jobs
+
+    seed_recurring_jobs()
+
+
+def _clear_index_rows(what: str, purge: Callable[..., Any], **kwargs: Any) -> None:
+    """Run one purge of the company index; a failure is logged, never raised.
+
+    ``ChromaDBStore.delete_documents`` raises when the store fails. This runs
+    after the live state is swapped and before the active-client sentinel is
+    written (see the reindex loop below), so a raise would strand the incoming
+    client's state with the sentinel unset. A purge that fails leaves some of
+    the previous company's rows in the index, which is logged."""
     try:
-        from openexecutive.scheduler.runner import seed_principal_briefs
-
-        seed_principal_briefs()
+        purge(**kwargs)
     except Exception:
-        logger.exception("client-slots: seed_principal_briefs failed")
-    try:
-        from openexecutive.departments.cadence import bootstrap_cadences
-
-        bootstrap_cadences()
-    except Exception:
-        logger.exception("client-slots: bootstrap_cadences failed")
-    settings = get_settings()
-    if settings.nudge_scan_enabled:
-        try:
-            from openexecutive.scheduler.nudge_engine import bootstrap_nudge_scan
-
-            bootstrap_nudge_scan()
-        except Exception:
-            logger.exception("client-slots: bootstrap_nudge_scan failed")
-    if settings.external_monitor_enabled:
-        try:
-            from openexecutive.monitoring.pipeline import (
-                bootstrap_external_monitor_scan,
-            )
-
-            bootstrap_external_monitor_scan()
-        except Exception:
-            logger.exception("client-slots: bootstrap_external_monitor_scan failed")
-    if settings.watchlist_research_enabled:
-        try:
-            from openexecutive.monitoring.research.scheduler import (
-                bootstrap_watchlist_research_scan,
-            )
-
-            bootstrap_watchlist_research_scan()
-        except Exception:
-            logger.exception(
-                "client-slots: bootstrap_watchlist_research_scan failed"
-            )
+        logger.exception("client-slots: couldn't clear %s from the index", what)
 
 
 async def _rebuild_vector_state(settings: Any, app_state: Any | None) -> int:
@@ -640,21 +623,53 @@ async def _rebuild_vector_state(settings: Any, app_state: Any | None) -> int:
     can stub the vector layer without touching the file/DB round-trip logic.
     """
     from openexecutive.knowledge.loader import ingest_file
-    from openexecutive.knowledge.skills_index import SKILLS_COLLECTION, index_skill
-    from openexecutive.knowledge.skills_repo import list_skills
+    from openexecutive.knowledge.retired_playbooks import move_company_playbooks
     from openexecutive.knowledge.store import ChromaDBStore
 
     store = ChromaDBStore(persist_directory=settings.vector_store_path)
     store.delete_company_docs()
     # Per-company research artifacts never carry across companies.
-    store.delete_documents(
+    _clear_index_rows(
+        "recent research",
+        store.delete_documents,
         collection=ChromaDBStore.RESEARCH_COLLECTION,
         where={"type": "recent_research"},
     )
-    store.delete_notion_docs()
+    # Indexed artifacts (orchestrator/artifact_tools.py) share that collection.
+    _clear_index_rows(
+        "indexed artifacts",
+        store.delete_documents,
+        collection=ChromaDBStore.RESEARCH_COLLECTION,
+        where={"type": "artifact"},
+    )
+    _clear_index_rows("Notion pages", store.delete_notion_docs)
+    # Inbound attachments are per-company too, and no longer swept by
+    # delete_company_docs above now that they live in their own collection.
+    _clear_index_rows("attachments", store.delete_attachment_docs)
     from openexecutive.knowledge.notion_sync import reset_local_state
 
     reset_local_state(profile_path=settings.company_profile_path)
+    # Synced Drive and OneDrive files are per-company too, like Notion's.
+    _clear_index_rows("Drive files", store.delete_drive_docs)
+    from openexecutive.knowledge import drive_sync
+
+    drive_sync.reset_local_state(profile_path=settings.company_profile_path)
+    _clear_index_rows("OneDrive files", store.delete_onedrive_docs)
+    from openexecutive.knowledge import onedrive_sync
+
+    onedrive_sync.reset_local_state(profile_path=settings.company_profile_path)
+    # And synced Confluence pages.
+    _clear_index_rows("Confluence pages", store.delete_confluence_docs)
+    from openexecutive.knowledge import confluence_sync
+
+    confluence_sync.reset_local_state(profile_path=settings.company_profile_path)
+
+    # A slot parked before playbooks were retired may still hold the ones its
+    # company wrote: they become its documents, indexed just below.
+    try:
+        await asyncio.to_thread(move_company_playbooks, settings.company_profile_path.parent)
+    except Exception:
+        logger.exception("client-slots: moving old playbooks into documents failed")
 
     company_docs_dir: Path = settings.company_profile_path.parent / "docs"
     docs_indexed = 0
@@ -666,22 +681,13 @@ async def _rebuild_vector_state(settings: Any, app_state: Any | None) -> int:
         # which makes park_active_client a no-op and lets a later
         # create(source="current") capture that client's data as the operator's
         # own. A doc that fails to index is a degraded search index; losing the
-        # sentinel is data attribution loss. Mirrors the skills loop below.
+        # sentinel is data attribution loss.
         try:
             docs_indexed += await ingest_file(
                 path=doc, store=store, collection=ChromaDBStore.COMPANY_COLLECTION
             )
         except Exception:
             logger.exception("client-slots: reindex company doc failed: %s", doc.name)
-
-    # Company-authored skills: drop the old client's rows, index the restored set.
-    store.delete_documents(collection=SKILLS_COLLECTION, where={"source": "company"})
-    for skill in list_skills():
-        if skill.source == "company":
-            try:
-                index_skill(skill, store)
-            except Exception:
-                logger.exception("client-slots: reindex skill failed")
 
     if app_state is not None and hasattr(app_state, "store"):
         app_state.store = ChromaDBStore(persist_directory=settings.vector_store_path)
@@ -838,6 +844,19 @@ async def create_client_slot(
             if errors:
                 raise ClientSlotError("Invalid bundle: " + "; ".join(errors))
 
+        if source == "current":
+            # The live state is your own company and this enters client mode:
+            # save all of it to _user_backup every time, so unload brings back
+            # this copy and not an older one. A failed snapshot stops before
+            # the slot exists, since unload would otherwise restore stale data.
+            try:
+                await asyncio.to_thread(snapshot_user_state, settings)
+            except Exception as exc:
+                logger.exception("client-slots: pre-create user snapshot failed")
+                raise ClientSnapshotError(
+                    "Couldn't save your company before switching. Nothing was changed."
+                ) from exc
+
         slot.mkdir(parents=True, exist_ok=True)
         _write_meta(
             slot,
@@ -848,19 +867,6 @@ async def create_client_slot(
         )
 
         if source == "current":
-            # Preserve the user's original company in _user_backup before
-            # entering client mode, so POST /fixtures/unload remains a working
-            # "exit client mode" path (the slot holds the same data, but
-            # unload restores from _user_backup specifically).
-            if not (
-                settings.company_profile_path.parent / "_user_backup" / "profile.yaml"
-            ).exists():
-                try:
-                    snapshot_user_state(settings)
-                except Exception:
-                    logger.exception(
-                        "client-slots: pre-create user snapshot failed"
-                    )
             saved = _save_slot_state(settings, slot)
             _active_client_sentinel(settings).write_text(slug, encoding="utf-8")
             _set_honcho_client_workspace(slug)
@@ -941,16 +947,19 @@ async def activate_client_slot(
             else:
                 _save_slot_state(settings, previous_slot)
         else:
-            # Mirror the fixture switcher's first-load behavior: preserve the
-            # user's original company before replacing it. Best-effort — an
-            # empty environment has nothing worth snapshotting.
-            if not (settings.company_profile_path.parent / "_user_backup" / "profile.yaml").exists():
-                try:
-                    snapshot_user_state(settings)
-                except Exception:
-                    logger.exception(
-                        "client-slots: pre-activation user snapshot failed"
-                    )
+            # The live state is the user's own company (no client, no
+            # fixture): save all of it before it is replaced, every time, so
+            # unload brings back this copy and not an older one. The snapshot
+            # holds the whole database, so a blank switch's sweep loses
+            # nothing. A failed snapshot stops the switch, since the switch
+            # would replace data nothing has saved.
+            try:
+                await asyncio.to_thread(snapshot_user_state, settings)
+            except Exception as exc:
+                logger.exception("client-slots: pre-activation user snapshot failed")
+                raise ClientSnapshotError(
+                    "Couldn't save your company before switching. Nothing was changed."
+                ) from exc
 
         summary = await _restore_slot_state(settings, slot, app_state=app_state)
         _active_client_sentinel(settings).parent.mkdir(parents=True, exist_ok=True)

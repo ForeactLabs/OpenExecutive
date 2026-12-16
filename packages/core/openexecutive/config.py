@@ -1,8 +1,22 @@
+import json
+import logging
+import os
+import re
+import threading
+from datetime import timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, PrivateAttr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+# One PYTHON_JOB_EXTRA_LIBRARIES entry: a package name, optionally with its
+# import name when that differs ("scikit-learn (import sklearn)").
+_EXTRA_LIBRARY = re.compile(r"[A-Za-z0-9_.\-]+( \(import [A-Za-z0-9_.]+\))?")
+# One PYTHON_JOB_EXTRA_COMMANDS entry: a command, optionally with the one-word
+# product it belongs to ("soffice (LibreOffice)"), never free text.
+_EXTRA_COMMAND = re.compile(r"[A-Za-z0-9_.\-]+( \([A-Z][A-Za-z0-9\-]{0,30}\))?")
+_MODULE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
 
 # Walk up from this file to find the repo root .env. If no .env exists
 # (CI, fresh checkouts), `_ROOT` becomes `cwd` so file-path defaults stay
@@ -20,6 +34,18 @@ while _ROOT.parent != _ROOT:
 if not _FOUND_ENV:
     _ROOT = Path.cwd()
 _ENV_FILE = _ROOT / ".env"
+
+
+# An Anthropic workspace id is an opaque token. Pinning it to a token charset
+# is not about their format but about ours: a stray quote, space, control
+# character or non-ASCII byte from a .env line becomes an illegal header value,
+# which httpx/h11 reject as a *connection* error at the first Claude call —
+# two silent retries later, and nowhere near the setting that caused it.
+_WORKSPACE_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+# What Telegram's setWebhook accepts as a secret_token — and so the only
+# header values its servers can ever send back.
+_TELEGRAM_SECRET_RE = re.compile(r"[A-Za-z0-9_-]{1,256}")
 
 
 def _blank_or_comment(v: Any) -> bool:
@@ -44,10 +70,71 @@ _DEFAULT_OPENROUTER_CATALOG_PROVIDERS: tuple[str, ...] = (
     "meta-llama",
     "deepseek",
     "x-ai",
+    "qwen",
+    "moonshotai",
+    "z-ai",
+    "minimax",
+    "mistralai",
 )
 # Six hours: OpenRouter adds models a few times a month, so anything tighter
 # is wasted requests; a restart also refreshes.
 _DEFAULT_OPENROUTER_CATALOG_REFRESH_S = 6 * 60 * 60.0
+
+
+# Claude as the Council names it, and the id a cloud serves a model under
+# (``global.anthropic.claude-sonnet-5-5-v1:0``, ``claude-sonnet-5-5@20260301``).
+# Both end up in a request path, so neither may hold ``/``, ``?`` or ``#``.
+_CLOUD_CLAUDE_NAME = re.compile(r"claude-[a-z]+-\d[a-z0-9.-]*")
+_CLOUD_MODEL_ID = re.compile(r"[A-Za-z0-9._:@-]+")
+# A region or project id; both become part of the cloud's host or path.
+_CLOUD_REGION = re.compile(r"[a-z0-9-]+")
+# The only place a service account key may send itself for a token.
+GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
+
+
+def _check_service_account_key(raw: str) -> None:
+    """VERTEX_CREDENTIALS_JSON is a service account key that gets its token
+    from Google. Errors never quote it: it holds the private key."""
+    try:
+        info = json.loads(raw)
+    except ValueError:
+        raise ValueError("VERTEX_CREDENTIALS_JSON isn't JSON") from None
+    if not isinstance(info, dict) or info.get("type") != "service_account":
+        raise ValueError("VERTEX_CREDENTIALS_JSON isn't a service account key")
+    if info.get("token_uri", GOOGLE_TOKEN_URI) != GOOGLE_TOKEN_URI:
+        raise ValueError(f"VERTEX_CREDENTIALS_JSON's token_uri must be {GOOGLE_TOKEN_URI}")
+
+
+def _parse_model_map(v: Any, name: str) -> dict[str, str]:
+    """``model=deployment`` pairs (comma-separated) or a JSON object, for a
+    setting that maps model names to a backend's own names. Blank → ``{}``."""
+    if isinstance(v, dict):
+        pairs = list(v.items())
+    elif v is None or _blank_or_comment(v):
+        return {}
+    elif isinstance(v, str) and v.strip().startswith("{"):
+        loaded = json.loads(v)
+        if not isinstance(loaded, dict):
+            raise ValueError(f"{name} must be a JSON object or model=deployment pairs")
+        pairs = list(loaded.items())
+    elif isinstance(v, str):
+        pairs = []
+        for item in v.split(","):
+            if not item.strip():
+                continue
+            model, sep, target = item.partition("=")
+            if not sep:
+                raise ValueError(f"{name}: {item.strip()!r} is not model=deployment")
+            pairs.append((model, target))
+    else:
+        raise ValueError(f"{name} must be a JSON object or model=deployment pairs")
+    out: dict[str, str] = {}
+    for model, target in pairs:
+        model, target = str(model).strip(), str(target).strip()
+        if not model or not target:
+            raise ValueError(f"{name}: every entry needs a model and a deployment")
+        out[model] = target
+    return out
 
 
 def _parse_csv_list(v: Any) -> list[str]:
@@ -71,6 +158,22 @@ def _parse_csv_list(v: Any) -> list[str]:
 MAX_FUTURE_SKEW_HOURS = 24 * 365
 MAX_SIGNAL_AGE_DAYS = 365 * 100
 
+
+def _short_names(v: str | None, item_re: re.Pattern[str], env: str, kind: str) -> str | None:
+    """A short comma-separated list of names for a tool description, or None.
+
+    It goes into a tool description, so only names matching ``item_re``. A bad
+    value is dropped, not fatal: it is optional and the control plane may push
+    it to machines that must still boot."""
+    v = " ".join((v or "").split())
+    if not v:
+        return None
+    items = [item.strip() for item in v.split(",")]
+    if len(v) > 300 or not all(item_re.fullmatch(item) for item in items):
+        logging.getLogger(__name__).warning("%s ignored: not a short comma-separated list of %s", env, kind)
+        return None
+    return ", ".join(items)
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=str(_ENV_FILE),
@@ -80,6 +183,9 @@ class Settings(BaseSettings):
         # `make dev` exports those as empty strings; without this flag an
         # optional int like DISCORD_NOTIFY_CHANNEL_ID crashes startup.
         env_ignore_empty=True,
+        # A failed check never prints the settings it was given: they hold
+        # keys (a Vertex service account key is a whole setting).
+        hide_input_in_errors=True,
     )
 
     # Optional: a deployment can run entirely on local / OpenRouter models
@@ -88,17 +194,36 @@ class Settings(BaseSettings):
     # registry raises an actionable error if a Claude model is requested
     # while this is unset.
     anthropic_api_key: str | None = Field(None, alias="ANTHROPIC_API_KEY")
+    # Required only for a key issued at the ORGANISATION level rather than
+    # inside a workspace: Anthropic rejects those calls with HTTP 400 unless
+    # the request carries an `anthropic-workspace-id` header (#128). A
+    # workspace-scoped key needs no value here.
+    anthropic_workspace_id: str | None = Field(None, alias="ANTHROPIC_WORKSPACE_ID")
+    # Pydantic Logfire write token. Unset (the default) leaves request tracing
+    # off entirely; see openexecutive.observability for what a trace records.
+    logfire_token: str | None = Field(None, alias="LOGFIRE_TOKEN")
 
-    default_model: str = Field("claude-sonnet-5", alias="DEFAULT_MODEL")
-    deep_reasoning_model: str = Field("claude-opus-5", alias="DEEP_REASONING_MODEL")
-    routing_model: str = Field("claude-haiku-4-5", alias="ROUTING_MODEL")
+    default_model: str = Field("claude-sonnet-5-5", alias="DEFAULT_MODEL")
+    # The model the specialists with deep reasoning on by default (CFO, legal,
+    # strategy, board comms) run on. Deep reasoning stays on whatever it is;
+    # set DEEP_REASONING_MODEL=claude-opus-5-5 (or apply the Council's
+    # Thorough preset) to put them on the largest model.
+    deep_reasoning_model: str = Field("claude-sonnet-5-5", alias="DEEP_REASONING_MODEL")
+    routing_model: str = Field("claude-haiku-5-5", alias="ROUTING_MODEL")
     # Model for the executive_research specialist fan-out (research-mode turn
     # only — the chat path still uses each agent's deep_reasoning_model). The
     # research turn is retrieve-from-web-search + summarize, which does not
     # need Opus-tier reasoning; running 7 specialists on Sonnet (deep reasoning
     # off) instead of Opus is the dominant cost lever for the workflow.
-    # Set RESEARCH_MODEL=claude-opus-5 to restore the prior behavior.
-    research_model: str = Field("claude-sonnet-5", alias="RESEARCH_MODEL")
+    # Set RESEARCH_MODEL=claude-opus-5-5 to restore the prior behavior.
+    research_model: str = Field("claude-sonnet-5-5", alias="RESEARCH_MODEL")
+    # The Executive's model for the one answer after someone pushes back on
+    # the last one (a thumbs down, "that's not what I asked", the same ask
+    # again, or a reply the claim check caught); the answer after that goes
+    # back to the normal model (orchestrator.pushback). Empty = off, every
+    # answer on the normal model. The Executive's Council card can set its
+    # own pick, which wins over this.
+    pushback_model: str = Field("", alias="PUSHBACK_MODEL")
 
     vector_store_path: Path = Field(_ROOT / "chroma_db", alias="VECTOR_STORE_PATH")
     company_profile_path: Path = Field(
@@ -116,8 +241,38 @@ class Settings(BaseSettings):
     knowledge_distance_threshold: float = Field(
         0.55, alias="KNOWLEDGE_DISTANCE_THRESHOLD"
     )
+    # Optional tighter gate for the BUILTIN collection only. Built-in
+    # knowledge is generic MBA material and an order of magnitude larger than
+    # a typical company corpus, so the distance that admits the right company
+    # doc also admits a lot of unrelated handbook prose. Unset (None) keeps
+    # the single shared threshold, which is the historical behaviour.
+    # Cosine distance is in [0, 2]; a negative value would silently disable
+    # builtin retrieval entirely and read as "the knowledge base stopped
+    # helping" rather than as a config error.
+    knowledge_builtin_distance_threshold: float | None = Field(
+        None, ge=0.0, le=2.0, alias="KNOWLEDGE_BUILTIN_DISTANCE_THRESHOLD"
+    )
     knowledge_builtin_n_results: int = Field(5, alias="KNOWLEDGE_BUILTIN_N_RESULTS")
+    # Whether the Executive's own chat turns (web chat, chat apps, email) get
+    # built-in playbook excerpts matched to the message. Off by
+    # default: on real turns most matches were unrelated (a procurement
+    # playbook for a pricing question, a board-meeting one for "when is the
+    # next daily meeting?"), and the good and bad matches score alike, so a
+    # stricter gate can't separate them. Company documents still come with
+    # every turn, and a specialist the Executive consults still reads its own
+    # domain's playbooks.
+    knowledge_chat_builtin: bool = Field(False, alias="KNOWLEDGE_CHAT_BUILTIN")
     knowledge_company_n_results: int = Field(3, alias="KNOWLEDGE_COMPANY_N_RESULTS")
+    # Total characters of knowledge excerpts a chat turn carries (web chat,
+    # Telegram, Discord, Google Chat). The closest matches are kept first.
+    # Every excerpt is re-sent on each model call of the turn, so a long tail
+    # of weak matches costs on every call. 0 = no cap.
+    knowledge_chat_max_chars: int = Field(6000, ge=0, alias="KNOWLEDGE_CHAT_MAX_CHARS")
+    # A specialist's own retrieval (router._retrieve_for_call) takes fewer
+    # chunks than the Executive's: it answers one narrow question. The company
+    # count also caps each synced source (Notion, Drive, OneDrive, Confluence).
+    specialist_builtin_n_results: int = Field(3, alias="SPECIALIST_BUILTIN_N_RESULTS", ge=0)
+    specialist_company_n_results: int = Field(2, alias="SPECIALIST_COMPANY_N_RESULTS", ge=0)
 
     # Max parallel `consult_specialist` calls dispatched in one chat turn.
     # 0 (default) is inert: resolve_fanout_cap() falls back to the specialist
@@ -168,6 +323,46 @@ class Settings(BaseSettings):
     openrouter_catalog_refresh_s: float = Field(
         _DEFAULT_OPENROUTER_CATALOG_REFRESH_S, alias="OPENROUTER_CATALOG_REFRESH_S"
     )
+
+    # ---- Speech to text (voice notes, the chat mic) ---------------------
+    # Any server with the standard POST /audio/transcriptions call (OpenAI,
+    # Groq, OpenRouter, a self-hosted Whisper server). Unset, it uses
+    # OpenRouter when OPENROUTER_API_KEY is set, then Gemini when
+    # GEMINI_API_KEY is; with none there is no transcription here: the chat
+    # mic uses the browser's own speech recognition and voice notes get a
+    # line asking for text instead.
+    transcription_base_url: str | None = Field(None, alias="TRANSCRIPTION_BASE_URL")
+    transcription_api_key: str | None = Field(None, alias="TRANSCRIPTION_API_KEY")
+    # Blank: elevenlabs/scribe-v2 on OpenRouter, whisper-1 elsewhere.
+    transcription_model: str | None = Field(None, alias="TRANSCRIPTION_MODEL")
+    # Longest voice note transcribed, in seconds.
+    transcription_max_seconds: int = Field(300, alias="TRANSCRIPTION_MAX_SECONDS")
+    # Audio sent to the speech server per UTC day, in MB (0 = no limit). The
+    # servers bill by length, which a file can misstate; bytes it can't.
+    transcription_max_mb_per_day: int = Field(200, alias="TRANSCRIPTION_MAX_MB_PER_DAY")
+
+    @field_validator("anthropic_workspace_id", mode="before")
+    @classmethod
+    def _parse_anthropic_workspace_id(cls, v: Any) -> Any:
+        """Reject at boot what would otherwise 400 on the first Claude call.
+
+        `ANTHROPIC_WORKSPACE_ID=` with a trailing `# comment` parses the
+        comment as the VALUE (dotenv, verified), and that string is a legal
+        header — so an install that needs no workspace at all would start
+        sending one and fail every call with the very error this setting
+        exists to fix.
+        """
+        if _blank_or_comment(v):
+            return None
+        if isinstance(v, str):
+            v = v.strip()
+            if not _WORKSPACE_ID_RE.match(v):
+                raise ValueError(
+                    "ANTHROPIC_WORKSPACE_ID must be a bare workspace id "
+                    "(letters, digits, '.', '_', '-') with no quotes, spaces "
+                    f"or trailing comment; got {v!r}"
+                )
+        return v
 
     @field_validator("openrouter_catalog_providers", mode="before")
     @classmethod
@@ -224,11 +419,65 @@ class Settings(BaseSettings):
     # Local generation (especially CPU inference) can be far slower than a
     # hosted API. Default generous so a slow first token doesn't time out.
     local_timeout_s: float = Field(300.0, alias="LOCAL_TIMEOUT_S")
+    # Off by default: the `usage: {include: true}` request field is an
+    # OpenRouter-only accounting extension, not part of the OpenAI or
+    # Anthropic request schema. A plain self-hosted server (Ollama, vLLM) or
+    # a strict gateway that forwards nearly verbatim to real Anthropic will
+    # reject an unrecognized top-level field outright instead of ignoring
+    # it. Only turn this on if you've confirmed your LOCAL_BASE_URL backend
+    # actually understands OpenRouter's request format (some hosted, billed
+    # gateways do) — otherwise every local-model call 400s.
+    local_include_usage_accounting: bool = Field(
+        False, alias="LOCAL_INCLUDE_USAGE_ACCOUNTING"
+    )
+    # Ask a streaming OpenAI-compatible backend for the final usage chunk via
+    # `stream_options: {"include_usage": true}`. UNLIKE
+    # LOCAL_INCLUDE_USAGE_ACCOUNTING above, this IS part of the OpenAI request
+    # schema, so it defaults ON: without it the spec lets a backend omit usage
+    # from a stream entirely, and every streamed turn records 0 tokens in the
+    # `cache_event` audit row — which is most of what /audit/usage reports.
+    # Turn it off only for a strict backend that rejects the field.
+    local_stream_usage: bool = Field(True, alias="LOCAL_STREAM_USAGE")
+    # Whether LOCAL_BASE_URL accepts PDFs as OpenAI `file` content parts —
+    # true for OpenAI's own API (https://api.openai.com/v1), false for
+    # Ollama / LM Studio / vLLM. Off, a PDF for a local model is OCR'd on
+    # this server instead (knowledge/pdf_reader.py).
+    local_pdf_input: bool = Field(False, alias="LOCAL_PDF_INPUT")
+    # The most a local request may ask the model to write (max_tokens). A
+    # server such as vLLM refuses a request whose prompt plus max_tokens is
+    # more than the model's context, and the Executive asks for up to 32,000.
+    # 0 = no cap.
+    local_max_output_tokens: int = Field(8192, ge=0, alias="LOCAL_MAX_OUTPUT_TOKENS")
+    # How many tokens the local server's model holds (its context window).
+    # A turn's reads fill a share of it (providers.feature_gate), so set it
+    # to what the server is started with.
+    local_context_tokens: int = Field(32_768, ge=4_096, alias="LOCAL_CONTEXT_TOKENS")
+    # Optional `reasoning_effort` sent on every local request (e.g. "low").
+    # Thinking-only models (GLM on Fireworks) otherwise spend the whole
+    # max_tokens budget reasoning and return no tool call. Unset = not sent.
+    # A Literal so a typo fails at startup instead of 400ing every local call.
+    local_reasoning_effort: (
+        Literal["none", "minimal", "low", "medium", "high"] | None
+    ) = Field(None, alias="LOCAL_REASONING_EFFORT")
+
+    # The model that scores eval answers (`make eval` and the Evals page).
+    # Unset = Claude Opus. Any slug the registry routes works, so a slug in
+    # LOCAL_MODELS runs the judge on the local server too, for a run with no
+    # hosted API at all.
+    eval_judge_model: str | None = Field(None, alias="EVAL_JUDGE_MODEL")
 
     @field_validator("local_models", mode="before")
     @classmethod
     def _parse_local_models(cls, v: Any) -> list[str]:
         return _parse_csv_list(v)
+
+    @field_validator("local_reasoning_effort", mode="before")
+    @classmethod
+    def _parse_local_reasoning_effort(cls, v: Any) -> Any:
+        # `LOCAL_REASONING_EFFORT=` (or a bare `# comment`) means unset.
+        if _blank_or_comment(v):
+            return None
+        return v.strip().lower() if isinstance(v, str) else v
 
     @model_validator(mode="after")
     def _validate_local_models(self) -> "Settings":
@@ -239,6 +488,148 @@ class Settings(BaseSettings):
             )
         return self
 
+    # ---- Azure (Microsoft Foundry / Azure OpenAI) -----------------------
+    # Models a company already runs in its own Azure account. Each model the
+    # Council and the model settings name (``claude-sonnet-5-5``,
+    # ``openai/gpt-6-astra``, ``meta-llama/llama-4-maverick``) is mapped to
+    # the deployment that serves it, and only mapped models go to Azure.
+    # Claude runs on Foundry's Anthropic endpoint (prompt caching and
+    # thinking kept); every other model on its OpenAI-compatible v1 endpoint.
+    #
+    #   AZURE_AI_ENDPOINT=https://contoso-ai.services.ai.azure.com
+    #   AZURE_AI_API_KEY=...            # or the three AZURE_AI_* Entra settings
+    #   AZURE_AI_DEPLOYMENTS=claude-sonnet-5-5=claude-sonnet-prod,openai/gpt-6-astra=gpt6
+    azure_ai_endpoint: str | None = Field(None, alias="AZURE_AI_ENDPOINT")
+    azure_ai_api_key: str | None = Field(None, alias="AZURE_AI_API_KEY")
+    # Sign in as an Entra app instead of with a key (client credentials).
+    azure_ai_tenant_id: str | None = Field(None, alias="AZURE_AI_TENANT_ID")
+    azure_ai_client_id: str | None = Field(None, alias="AZURE_AI_CLIENT_ID")
+    azure_ai_client_secret: str | None = Field(None, alias="AZURE_AI_CLIENT_SECRET")
+    # Unset: each endpoint's own audience (``providers.azure``).
+    azure_ai_token_scope: str | None = Field(None, alias="AZURE_AI_TOKEN_SCOPE")
+    # ``model=deployment`` pairs, comma-separated, or a JSON object.
+    azure_ai_deployments: Annotated[dict[str, str], NoDecode] = Field(
+        default_factory=dict, alias="AZURE_AI_DEPLOYMENTS"
+    )
+    azure_ai_timeout_s: float = Field(180.0, alias="AZURE_AI_TIMEOUT_S")
+
+    @field_validator("azure_ai_deployments", mode="before")
+    @classmethod
+    def _parse_azure_deployments(cls, v: Any) -> dict[str, str]:
+        return _parse_model_map(v, "AZURE_AI_DEPLOYMENTS")
+
+    @model_validator(mode="after")
+    def _validate_azure(self) -> "Settings":
+        if not self.azure_ai_deployments:
+            return self
+        endpoint = (self.azure_ai_endpoint or "").strip()
+        if not endpoint.startswith("https://"):
+            raise ValueError("AZURE_AI_DEPLOYMENTS needs AZURE_AI_ENDPOINT (https://<resource>.services.ai.azure.com)")
+        entra = (self.azure_ai_tenant_id, self.azure_ai_client_id, self.azure_ai_client_secret)
+        if not self.azure_ai_api_key and not all(entra):
+            raise ValueError(
+                "AZURE_AI_DEPLOYMENTS needs AZURE_AI_API_KEY, or AZURE_AI_TENANT_ID, "
+                "AZURE_AI_CLIENT_ID and AZURE_AI_CLIENT_SECRET for an Entra app"
+            )
+        return self
+
+    # ---- Claude on Amazon Bedrock / Google Vertex AI (providers.cloud) ----
+    # ``model=id`` pairs (comma-separated, or a JSON object): the Claude
+    # model as the Council names it, then the id the cloud serves it under.
+    #
+    #   BEDROCK_REGION=us-east-1
+    #   BEDROCK_API_KEY=...   # or BEDROCK_ACCESS_KEY_ID + BEDROCK_SECRET_ACCESS_KEY
+    #   BEDROCK_MODELS=claude-sonnet-5-5=global.anthropic.claude-sonnet-5-5-v1:0
+    bedrock_region: str | None = Field(None, alias="BEDROCK_REGION")
+    bedrock_api_key: str | None = Field(None, alias="BEDROCK_API_KEY")
+    bedrock_access_key_id: str | None = Field(None, alias="BEDROCK_ACCESS_KEY_ID")
+    bedrock_secret_access_key: str | None = Field(None, alias="BEDROCK_SECRET_ACCESS_KEY")
+    bedrock_models: Annotated[dict[str, str], NoDecode] = Field(default_factory=dict, alias="BEDROCK_MODELS")
+    #   VERTEX_PROJECT_ID=my-project
+    #   VERTEX_REGION=global
+    #   VERTEX_CREDENTIALS_JSON={...}   # a service account key; unset = the machine's own
+    #   VERTEX_MODELS=claude-sonnet-5-5=claude-sonnet-5-5@20260301
+    vertex_project_id: str | None = Field(None, alias="VERTEX_PROJECT_ID")
+    vertex_region: str | None = Field(None, alias="VERTEX_REGION")
+    vertex_credentials_json: str | None = Field(None, alias="VERTEX_CREDENTIALS_JSON")
+    vertex_models: Annotated[dict[str, str], NoDecode] = Field(default_factory=dict, alias="VERTEX_MODELS")
+    cloud_timeout_s: float = Field(180.0, alias="CLOUD_TIMEOUT_S")
+
+    @field_validator("bedrock_models", mode="before")
+    @classmethod
+    def _parse_bedrock_models(cls, v: Any) -> dict[str, str]:
+        return _parse_model_map(v, "BEDROCK_MODELS")
+
+    @field_validator("vertex_models", mode="before")
+    @classmethod
+    def _parse_vertex_models(cls, v: Any) -> dict[str, str]:
+        return _parse_model_map(v, "VERTEX_MODELS")
+
+    @field_validator("bedrock_region", "vertex_region", "vertex_project_id", mode="before")
+    @classmethod
+    def _strip_cloud_names(cls, v: Any) -> Any:
+        return v.strip() or None if isinstance(v, str) else v
+
+    @model_validator(mode="after")
+    def _validate_cloud_claude(self) -> "Settings":
+        for name, models in (("BEDROCK_MODELS", self.bedrock_models), ("VERTEX_MODELS", self.vertex_models)):
+            wrong = [m for m in models if not _CLOUD_CLAUDE_NAME.fullmatch(m)]
+            if wrong:
+                raise ValueError(f"{name} maps Claude models only; {', '.join(wrong)} isn't one")
+            bad_ids = [m for m, cloud_id in models.items() if not _CLOUD_MODEL_ID.fullmatch(cloud_id)]
+            if bad_ids:
+                raise ValueError(f"{name}: the id for {', '.join(bad_ids)} has characters a model id can't")
+        if self.bedrock_models:
+            if not self.bedrock_region:
+                raise ValueError("BEDROCK_MODELS needs BEDROCK_REGION (e.g. us-east-1)")
+            if bool(self.bedrock_access_key_id) != bool(self.bedrock_secret_access_key):
+                raise ValueError("BEDROCK_ACCESS_KEY_ID and BEDROCK_SECRET_ACCESS_KEY go together")
+        if self.bedrock_region and not _CLOUD_REGION.fullmatch(self.bedrock_region):
+            raise ValueError("BEDROCK_REGION isn't a region name (e.g. us-east-1)")
+        if self.vertex_models and not (self.vertex_project_id and self.vertex_region):
+            raise ValueError("VERTEX_MODELS needs VERTEX_PROJECT_ID and VERTEX_REGION")
+        if self.vertex_region and not _CLOUD_REGION.fullmatch(self.vertex_region):
+            raise ValueError("VERTEX_REGION isn't a region name (e.g. us-east5 or global)")
+        if self.vertex_project_id and not _CLOUD_REGION.fullmatch(self.vertex_project_id):
+            raise ValueError("VERTEX_PROJECT_ID isn't a project id (e.g. acme-ai)")
+        if self.vertex_credentials_json:
+            _check_service_account_key(self.vertex_credentials_json)
+        return self
+
+    # ---- Google and xAI keys (providers.vendors) -------------------------
+    # A key of the vendor's own sends its models (``google/…`` /
+    # ``x-ai/…``) straight to it instead of through OpenRouter. The model
+    # lists are what the Council offers with the key (OpenRouter's catalog
+    # adds the rest when it is on); the vendor's own id is the part after
+    # the slash.
+    gemini_api_key: str | None = Field(None, alias="GEMINI_API_KEY")
+    gemini_models: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["google/gemini-3.8-flash", "google/gemini-3.5-flash-lite"],
+        alias="GEMINI_MODELS",
+    )
+    xai_api_key: str | None = Field(None, alias="XAI_API_KEY")
+    xai_models: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["x-ai/grok-4.6", "x-ai/grok-4.5"],
+        alias="XAI_MODELS",
+    )
+    vendor_timeout_s: float = Field(180.0, alias="VENDOR_TIMEOUT_S")
+
+    @field_validator("gemini_models", "xai_models", mode="before")
+    @classmethod
+    def _parse_vendor_models(cls, v: Any) -> list[str]:
+        return _parse_csv_list(v)
+
+    @model_validator(mode="after")
+    def _validate_vendor_models(self) -> "Settings":
+        for name, prefix, models in (
+            ("GEMINI_MODELS", "google/", self.gemini_models),
+            ("XAI_MODELS", "x-ai/", self.xai_models),
+        ):
+            wrong = [m for m in models if not m.startswith(prefix)]
+            if wrong:
+                raise ValueError(f"{name} lists {', '.join(wrong)}: each model starts with {prefix}")
+        return self
+
     @model_validator(mode="after")
     def _validate_provider_available(self) -> "Settings":
         # At least one backend must be reachable, or every model call fails.
@@ -246,20 +637,36 @@ class Settings(BaseSettings):
             self.anthropic_api_key
             or self.openrouter_enabled
             or self.local_models_enabled
+            or self.azure_ai_deployments
+            or self.gemini_api_key
+            or self.xai_api_key
+            or self.bedrock_models
+            or self.vertex_models
         ):
             raise ValueError(
                 "No LLM provider configured. Set ANTHROPIC_API_KEY, or enable "
                 "OpenRouter (OPENROUTER_ENABLED=true + OPENROUTER_API_KEY), or "
-                "enable local models (LOCAL_MODELS_ENABLED=true + LOCAL_BASE_URL)."
+                "enable local models (LOCAL_MODELS_ENABLED=true + LOCAL_BASE_URL), "
+                "or map Azure deployments (AZURE_AI_ENDPOINT + AZURE_AI_DEPLOYMENTS), "
+                "or set GEMINI_API_KEY or XAI_API_KEY, or map Claude on Bedrock "
+                "(BEDROCK_MODELS) or Vertex (VERTEX_MODELS)."
             )
         return self
 
+    # ---- Update check ---------------------------------------------------
+    # GET /version asks GitHub for the latest Open Executive release (at most
+    # every few hours) so Settings can say when a newer one is out. Turn it
+    # off for an air-gapped install or one that must not call out to GitHub;
+    # the running version is still shown.
+    update_check_enabled: bool = Field(True, alias="UPDATE_CHECK_ENABLED")
+
     # ---- Honcho memory provider ----------------------------------------
     # External per-person memory layer (https://honcho.dev). When enabled,
-    # the Executive queries Honcho for a `<peer_memory>` block keyed off the
-    # inbound user's Person.id (so Slack-Alice and Discord-Alice share one
-    # peer card) and syncs each completed turn back to Honcho. Default OFF
-    # so a fresh checkout's behavior is unchanged.
+    # the Executive fetches a `<peer_memory>` block keyed off the inbound
+    # user's Person.id (so Slack-Alice and Discord-Alice share one peer
+    # card) — by default from the peer's derived representation, see
+    # HONCHO_PREFETCH_MODE — and syncs each completed turn back to Honcho.
+    # Default OFF so a fresh checkout's behavior is unchanged.
     honcho_enabled: bool = Field(False, alias="HONCHO_ENABLED")
     honcho_api_key: str | None = Field(None, alias="HONCHO_API_KEY")
     # Self-hosted Honcho lives at whatever URL the operator deploys it to.
@@ -271,6 +678,20 @@ class Settings(BaseSettings):
     # turn. 3s is generous for a local-network self-host; on timeout we
     # silently degrade to no peer_memory block and continue.
     honcho_prefetch_timeout_s: float = Field(3.0, alias="HONCHO_PREFETCH_TIMEOUT_S")
+    # How the per-turn prefetch reads the person's memory. ``representation``
+    # reads the derived representation + peer card relevant to the inbound
+    # message: a GET with no LLM behind it (~100 ms). ``dialectic`` asks
+    # Honcho a reasoned question instead: an LLM call, seconds. Applies to
+    # every per-person prefetch, committee turns included; department
+    # prefetches and the ask_about_person tool always use the dialectic call.
+    honcho_prefetch_mode: Literal["representation", "dialectic"] = Field(
+        "representation", alias="HONCHO_PREFETCH_MODE"
+    )
+    # Conclusions retrieved per turn in representation mode (Honcho accepts
+    # 1..100). The rendered block is additionally capped by size.
+    honcho_prefetch_max_conclusions: int = Field(
+        20, alias="HONCHO_PREFETCH_MAX_CONCLUSIONS", ge=1, le=100
+    )
 
     @model_validator(mode="after")
     def _validate_honcho(self) -> "Settings":
@@ -287,12 +708,31 @@ class Settings(BaseSettings):
         # because hosted Honcho doesn't need an operator-set URL.
         return self
 
-    chat_stream_timeout_s: float = Field(120.0, alias="CHAT_STREAM_TIMEOUT_S")
+    # Whole-turn wall-clock ceiling for a streaming chat turn. Raised from 120s
+    # because deep multi-specialist turns were being cut off mid-answer. A
+    # ceiling this high is only tolerable because the user can end a turn
+    # themselves — see POST /chat/stop in api/routes/chat.py. Raised again to
+    # 600s: filing two emails' worth of attachments to Drive ran past 300s.
+    chat_stream_timeout_s: float = Field(600.0, alias="CHAT_STREAM_TIMEOUT_S")
 
     # Extra wall-clock allowance added to chat_stream_timeout_s when a request
-    # opts in to Committee review. Committee adds three reviewer calls + one
-    # full-pass revision on top of the draft, typically 5–12s.
+    # opts in to Committee review (so 660s in total at the defaults). Committee
+    # adds three reviewer calls + one full-pass revision on top of the draft,
+    # typically 5–12s.
     committee_extra_timeout_s: float = Field(60.0, alias="COMMITTEE_EXTRA_TIMEOUT_S")
+
+    # How often a streaming chat turn sends an SSE comment while nothing else
+    # is going out (a slow tool call, a long specialist round). Browsers and
+    # proxies drop an idle stream, often after 30-60s, well inside the
+    # whole-turn deadline above. 0 turns it off.
+    chat_stream_keepalive_s: float = Field(15.0, alias="CHAT_STREAM_KEEPALIVE_S", ge=0)
+
+    # Per-call ceiling for the onboarding interview. It used to borrow
+    # chat_stream_timeout_s, which meant raising that to 300s would have let the
+    # wizard's 2-attempt retry loop hang for up to 600s before surfacing
+    # InterviewTimeout. Split out at its own former effective value so the
+    # wizard's behaviour is unchanged.
+    interview_timeout_s: float = Field(120.0, alias="INTERVIEW_TIMEOUT_S")
 
     # Reasoning effort for deep-reasoning specialists (adaptive thinking +
     # `output_config.effort`; translated to OpenRouter `reasoning.effort` on
@@ -301,6 +741,15 @@ class Settings(BaseSettings):
     # ~3x faster and much cheaper; bump to `medium` when answers feel shallow.
     specialist_effort: Literal["low", "medium", "high", "xhigh", "max"] = Field(
         "low", alias="SPECIALIST_EFFORT"
+    )
+    # How hard work nobody is watching thinks: the Executive's scheduled turns
+    # (department work, follow-ups, nudges) and the passes that call tools on
+    # their own (the morning review and Take the lead, research, the chat
+    # look-back). Empty (the default) sends no thinking fields, as before; a
+    # level asks for adaptive thinking at that effort on every model that
+    # takes it (providers.registry.thinking_for_unattended).
+    unattended_effort: Literal["", "low", "medium", "high", "xhigh", "max"] = Field(
+        "", alias="UNATTENDED_EFFORT"
     )
 
     @model_validator(mode="after")
@@ -313,10 +762,20 @@ class Settings(BaseSettings):
             self.vector_store_path = base / self.vector_store_path
         if not self.company_profile_path.is_absolute():
             self.company_profile_path = base / self.company_profile_path
+        if not self.delegation_google_credentials_dir.is_absolute():
+            self.delegation_google_credentials_dir = base / self.delegation_google_credentials_dir
         return self
 
     slack_bot_token: str | None = Field(None, alias="SLACK_BOT_TOKEN")
     slack_app_token: str | None = Field(None, alias="SLACK_APP_TOKEN")
+    # The other way to hear Slack: with this set and no SLACK_APP_TOKEN, Slack
+    # posts events to POST /webhook/slack, signed with the app's signing secret.
+    slack_signing_secret: str | None = Field(None, alias="SLACK_SIGNING_SECRET")
+    # Approve and Skip buttons on the cards a reply leaves in a Slack DM
+    # (integrations.channel_cards). Needs Interactivity turned on in the Slack
+    # app's settings (with SLACK_SIGNING_SECRET, its Request URL is
+    # /webhook/slack); off, a DM points to the web app instead.
+    slack_card_buttons: bool = Field(False, alias="SLACK_CARD_BUTTONS")
     # Company-wide broadcast channels — when set, OE can post to "the
     # whole team" on a given integration without picking a specific
     # human or department. Used by `send_company_broadcast`. Each is
@@ -331,17 +790,135 @@ class Settings(BaseSettings):
     telegram_default_chat_id: str | None = Field(
         None, alias="TELEGRAM_DEFAULT_CHAT_ID"
     )
+    # The Google Chat space company announcements go to ("spaces/AAAA..."),
+    # one the Chat app is a member of.
+    google_chat_default_space: str | None = Field(
+        None, alias="GOOGLE_CHAT_DEFAULT_SPACE"
+    )
 
-    # Required: the Executive's own Google Workspace address. No default —
-    # we never want the Executive to operate as some other user's account
-    # because an env var silently fell through. The email poller, alert
-    # dispatcher, and the persona's identity addendum all read this.
+    # Required: the Executive's own mailbox address (Google Workspace or
+    # Microsoft 365 — see EMAIL_PROVIDER). No default — we never want the
+    # Executive to operate as some other user's account because an env var
+    # silently fell through. The email poller, alert dispatcher, and the
+    # persona's identity addendum all read this.
     exec_email_address: str = Field(..., alias="EXEC_EMAIL_ADDRESS")
     # Display name the Executive signs messages with. Pinned into the
     # identity addendum so the model has a concrete self-name and never
     # falls back to signing as a person from the company People roster.
     exec_display_name: str = Field("Open Executive", alias="EXEC_DISPLAY_NAME")
+    # AI disclosure (orchestrator.disclosure): a line on the mail and chat
+    # messages the Executive sends saying it is an AI assistant. On unless
+    # turned off. The texts replace the built-in wording; one that doesn't
+    # say "AI" is ignored, so the line can't be reworded into hiding it.
+    ai_disclosure: bool = Field(True, alias="AI_DISCLOSURE")
+    ai_disclosure_mail_text: str = Field("", alias="AI_DISCLOSURE_MAIL_TEXT", max_length=500)
+    ai_disclosure_chat_text: str = Field("", alias="AI_DISCLOSURE_CHAT_TEXT", max_length=200)
+    # Where each person's own switches start (delegation.disclosure): a line
+    # on the replies Handle it for me sends as them on its own, and on the
+    # drafts they approve and send themselves. Each person can change theirs.
+    ai_disclosure_handle_it: bool = Field(True, alias="AI_DISCLOSURE_HANDLE_IT")
+    ai_disclosure_approved_sends: bool = Field(False, alias="AI_DISCLOSURE_APPROVED_SENDS")
     email_poll_interval_seconds: int = Field(60, alias="EMAIL_POLL_INTERVAL_SECONDS")
+    # Whole-turn ceiling for the Executive's answer to one inbound email. The
+    # poller handles mail one message at a time, so a turn with no ceiling held
+    # every message behind it. A timed-out message is marked read and not tried
+    # again: the turn may already have replied.
+    email_turn_timeout_s: float = Field(300.0, alias="EMAIL_TURN_TIMEOUT_S", gt=0)
+    # Ceiling on one call through the MCP gateway (Gmail, Calendar, Drive,
+    # Outlook, OneDrive, tool search). A call past it is abandoned and reported
+    # as not answered, so a hung workspace server can't hold a turn, a brief or
+    # the email poller.
+    mcp_tool_timeout_s: float = Field(120.0, alias="MCP_TOOL_TIMEOUT_S", gt=0)
+
+    # Which Google services the co-located workspace-mcp child loads, and at
+    # which tier. These are the same two variables `docker/workspace-mcp-launch.sh`
+    # turns into `--tools` / `--tool-tier`; they are read here so the prompt can
+    # describe what actually loaded instead of the whole manifest. Both are
+    # process-constant, which is what keeps cached block 0 warm.
+    workspace_mcp_tools: str = Field("all", alias="WORKSPACE_MCP_TOOLS")
+    workspace_mcp_tool_tier: str = Field("complete", alias="WORKSPACE_MCP_TOOL_TIER")
+
+    @property
+    def workspace_mcp_service_list(self) -> list[str] | None:
+        """The Google services loaded, or ``None`` meaning "all of them".
+
+        Mirrors `workspace-mcp-launch.sh`'s normalisation exactly, including the
+        cases that are easy to miss — and every one of them resolves to "all",
+        so a Python parser that handled only `split(",")` would answer with a
+        NARROWER set than the child actually loaded. That direction matters:
+        this value gates what the prompt advertises, and under-reporting hides a
+        tool the model can really call, which is the mirror image of the bug
+        this property exists to fix.
+
+        The four rules, in the launcher's order:
+
+        1. unset or empty -> ``all``
+        2. a value still reading ``$SOMETHING`` -> ``all``. extensible-mcp
+           leaves an unresolved `$VAR` in a config `env` block as that literal
+           text, so the child can receive the string "$WORKSPACE_MCP_TOOLS".
+        3. commas become spaces, then a value with no non-whitespace left
+           (``","``) -> ``all``
+        4. ``all`` only means every service when it is the WHOLE value, after
+           the launcher collapses whitespace. ``"gmail,all"`` becomes
+           ``--tools gmail all``, and since ``--tools`` is declared
+           ``nargs="*" choices=VALID_SERVICES`` and ``all`` is not a service
+           name, **argparse exits 2 and the child never starts** — so nothing
+           loads at all. This property reports ``["gmail", "all"]`` there,
+           matching what the launcher passes rather than what survives it;
+           neither answer describes a dead child, which is a gap the prompt
+           cannot express (``server_names`` comes from the config file, not
+           from child health). Treating ``all`` as a sentinel wherever it
+           appeared made this answer "every service" instead, the widening
+           direction this property exists to prevent. A parity test against
+           the real script catches both.
+        """
+        raw = self._google_server_env("WORKSPACE_MCP_TOOLS", self.workspace_mcp_tools).strip()
+        if not raw or raw.startswith("$"):
+            return None
+        names = [p for p in raw.replace(",", " ").split() if p]
+        if not names or names == ["all"]:
+            return None
+        return list(dict.fromkeys(names))
+
+    @property
+    def workspace_mcp_tier(self) -> str:
+        """The tier the child runs at. An unresolved ``$VAR`` reads as the
+        launcher's default, for the same reason as above."""
+        raw = self._google_server_env("WORKSPACE_MCP_TOOL_TIER", self.workspace_mcp_tool_tier).strip()
+        return "complete" if not raw or raw.startswith("$") else raw
+
+    def google_service_on(self, service: str) -> bool:
+        """Whether the Google server loads ``service`` ("gmail", "calendar",
+        "drive", …) on this install."""
+        services = self.workspace_mcp_service_list
+        return services is None or service in services
+
+    def _google_server_env(self, key: str, process_value: str) -> str:
+        """What the Google server is really started with for ``key``.
+
+        The MCP config's ``google_workspace`` env block is what the child
+        gets: a literal there (``"gmail"``) wins over this process's own
+        variable, which only reaches the child through a ``"$KEY"``
+        placeholder. Reading only the process variable described every
+        service as loaded on an install whose config narrows it, so the
+        model called tools that were never there. Every reader (the prompt,
+        priming, the Setup page) comes through here."""
+        literal = server_env(self.mcp_servers_config_path, "google_workspace").get(key)
+        if literal is not None and not literal.strip().startswith("$"):
+            return literal
+        return process_value or ""
+
+    # Roster requests (people.roster_requests): someone off the roster who
+    # writes in is held for the principal to confirm, and told so — at most
+    # once per sender per ROSTER_ACK_WINDOW_DAYS, and at most
+    # ROSTER_ACK_DAILY_CAP acknowledgements a day across all senders, so a
+    # forged sender cannot turn the Executive into a mail cannon. At most
+    # ROSTER_REQUEST_DAILY_CAP new requests a day; an unanswered one closes
+    # after ROSTER_REQUEST_TTL_DAYS.
+    roster_ack_window_days: int = Field(7, ge=1, le=365, alias="ROSTER_ACK_WINDOW_DAYS")
+    roster_ack_daily_cap: int = Field(20, ge=0, le=10_000, alias="ROSTER_ACK_DAILY_CAP")
+    roster_request_daily_cap: int = Field(30, ge=0, le=10_000, alias="ROSTER_REQUEST_DAILY_CAP")
+    roster_request_ttl_days: int = Field(14, ge=1, le=365, alias="ROSTER_REQUEST_TTL_DAYS")
 
     # Telegram + Discord channel access is roster-driven: a sender's
     # channel ID must be present on a non-archived Person row. The old
@@ -414,30 +991,215 @@ class Settings(BaseSettings):
     )
     google_chat_project_number: str | None = Field(None, alias="GOOGLE_CHAT_PROJECT_NUMBER")
 
+    @field_validator(
+        "slack_bot_token", "slack_app_token", "slack_signing_secret", "telegram_bot_token",
+        "discord_bot_token", "discord_app_id", "google_chat_project_number",
+        "google_chat_service_account_file", "google_chat_service_account_email",
+        mode="before",
+    )
+    @classmethod
+    def _unset_if_comment(cls, v: Any) -> Any:
+        # `KEY=   # note` reaches us as "# note": python-dotenv only strips a
+        # comment that follows a value. Left alone, that note would count as
+        # a token and switch the channel on with it. TELEGRAM_WEBHOOK_SECRET
+        # is deliberately not here: read as unset, a junk secret would switch
+        # the webhook's check off; kept, it makes the webhook refuse every
+        # update (see telegram_webhook_secret_valid).
+        return None if _blank_or_comment(v) else v
+
+    # ---- Tool results ----
+    # How much a read may hold comes from the model (providers.registry.
+    # reading_limits_for), not from a setting.
+    # Workflow action steps may also act through one short sandboxed script
+    # (`run_script`, workflows/step_script.py) that calls the step's own tools
+    # — each call through the same allowlist, budget, target check and audit.
+    # Off: the step only calls its tools one by one, as before.
+    workflow_step_scripts: bool = Field(True, alias="WORKFLOW_STEP_SCRIPTS")
+    # A step's script calls have a budget of their own, 10x the step's
+    # max_tool_calls up to this ceiling: they cost no model turn each, so the
+    # direct-call budget (1-50) would cap a folder at ~50 files. Each call
+    # still goes through the allowlist, target check and audit.
+    workflow_script_max_calls: int = Field(
+        500, alias="WORKFLOW_SCRIPT_MAX_CALLS", ge=1, le=5_000
+    )
+    # The same in chat: the Executive may run one sandboxed script over the
+    # gateway tools a conversation has found, each call checked exactly as a
+    # call_tool. Never offered on a turn private to the principal.
+    chat_scripts: bool = Field(True, alias="CHAT_SCRIPTS")
+    # The most tool calls a chat turn's scripts may make in all (gateway and
+    # the Executive's own tools); message_person and upsert_person have
+    # tighter caps of their own (step_script.CHAT_OWN_TOOL_CAPS).
+    chat_script_max_calls: int = Field(200, alias="CHAT_SCRIPT_MAX_CALLS", ge=1, le=5_000)
+    # How many scripts (each a Monty worker process, up to 128 MB and one CPU
+    # core while computing) may run at once across the whole server, chat and
+    # workflows together. More wait their turn, within their own time limit.
+    script_max_workers: int = Field(2, alias="SCRIPT_MAX_WORKERS", ge=1, le=32)
+    # Python jobs (workflows/python_job.py): Python with real libraries on
+    # files, in a WebAssembly sandbox run by Deno. Offered only when the
+    # sandbox is installed at PYTHON_SANDBOX_DIR (the API image does that).
+    python_jobs_enabled: bool = Field(True, alias="PYTHON_JOBS_ENABLED")
+    python_sandbox_dir: Path = Field(Path("/opt/pysandbox"), alias="PYTHON_SANDBOX_DIR")
+    python_job_timeout_s: float = Field(120.0, alias="PYTHON_JOB_TIMEOUT_S", ge=5, le=900)
+    # How long a job on the job runner may run when the web chat that asked
+    # carries on without it (workflows/python_job_later.py): the turn waits a
+    # minute, then the job keeps going and its result is posted in the chat.
+    python_job_background_timeout_s: float = Field(
+        900.0, alias="PYTHON_JOB_BACKGROUND_TIMEOUT_S", ge=5, le=900
+    )
+    # The sandbox process's data limit (RLIMIT_DATA): measured, pandas plus a
+    # chart needs about 1.5 GB of it; 1 GB is too little.
+    python_job_memory_mb: int = Field(1536, alias="PYTHON_JOB_MEMORY_MB", ge=512, le=16384)
+    # Run Python jobs on a separate runner instead of the local sandbox: each
+    # job is POSTed there (workflows/python_job.py, _run_remote) with this key
+    # as a bearer token, and the local sandbox isn't needed. https only, or
+    # plain http to localhost or a .internal / .flycast name. The key is
+    # required with the URL.
+    python_job_runner_url: str | None = Field(None, alias="PYTHON_JOB_RUNNER_URL")
+    python_job_runner_key: str | None = Field(None, alias="PYTHON_JOB_RUNNER_KEY")
+    # Libraries the runner has beyond the local sandbox's, named in the job
+    # tool's description (e.g. "scipy, scikit-learn (import sklearn)"). Used
+    # only with PYTHON_JOB_RUNNER_URL; the local sandbox can't install more.
+    python_job_extra_libraries: str | None = Field(None, alias="PYTHON_JOB_EXTRA_LIBRARIES")
+    # Command-line tools the runner has, which a job runs with subprocess
+    # (e.g. "ffmpeg, soffice (LibreOffice), pandoc"), named in the same
+    # description. Used only with PYTHON_JOB_RUNNER_URL.
+    python_job_extra_commands: str | None = Field(None, alias="PYTHON_JOB_EXTRA_COMMANDS")
+    # The runner can open the sites a job names (``sites``) for that job:
+    # the job tool then offers them. Used only with PYTHON_JOB_RUNNER_URL.
+    python_job_runner_sites: bool = Field(False, alias="PYTHON_JOB_RUNNER_SITES")
+
+    @field_validator("python_job_runner_url")
+    @classmethod
+    def _validate_python_job_runner_url(cls, v: str | None) -> str | None:
+        from urllib.parse import urlparse
+        v = (v or "").strip()
+        if not v:
+            return None
+        parsed = urlparse(v)
+        host = (parsed.hostname or "").lower()
+        private = host in {"localhost", "127.0.0.1", "::1"} or host.endswith((".internal", ".flycast"))
+        if not host or not (parsed.scheme == "https" or (parsed.scheme == "http" and private)):
+            raise ValueError(
+                "PYTHON_JOB_RUNNER_URL must be an https URL (plain http only to localhost, .internal or .flycast)"
+            )
+        return v
+
+    @field_validator("python_job_extra_libraries")
+    @classmethod
+    def _validate_python_job_extra_libraries(cls, v: str | None) -> str | None:
+        return _short_names(v, _EXTRA_LIBRARY, "PYTHON_JOB_EXTRA_LIBRARIES", "package names")
+
+    @field_validator("python_job_extra_commands")
+    @classmethod
+    def _validate_python_job_extra_commands(cls, v: str | None) -> str | None:
+        return _short_names(v, _EXTRA_COMMAND, "PYTHON_JOB_EXTRA_COMMANDS", "command names")
+
+    @model_validator(mode="after")
+    def _validate_python_job_runner_key(self) -> "Settings":
+        # Without a key every job (code and files) would go out unauthenticated.
+        if self.python_job_runner_url and not (self.python_job_runner_key or "").strip():
+            raise ValueError("PYTHON_JOB_RUNNER_URL requires PYTHON_JOB_RUNNER_KEY")
+        return self
+    # ---- Extensions (orchestrator/extensions.py) ----
+    # Python modules this install adds, comma-separated (e.g. "acme.tools").
+    # Each module's register() adds chat tools and document collections at
+    # startup. A bad name is dropped, not fatal, like the extra libraries.
+    extensions: str | None = Field(None, alias="OPENEXECUTIVE_EXTENSIONS")
+
+    @field_validator("extensions")
+    @classmethod
+    def _validate_extensions(cls, v: str | None) -> str | None:
+        items = [item.strip() for item in (v or "").split(",") if item.strip()]
+        good = [item for item in items if _MODULE_NAME.fullmatch(item)]
+        if len(good) != len(items):
+            logging.getLogger(__name__).warning(
+                "OPENEXECUTIVE_EXTENSIONS: ignored names that are not Python module paths"
+            )
+        return ",".join(good) or None
+
+    # A script that worked may be saved and run again by name (saved tools,
+    # workflows/saved_tools.py). Off: run_script ignores save_as/tool and
+    # list_saved_tools lists nothing; saved tools stay stored.
+    saved_tools_enabled: bool = Field(True, alias="SAVED_TOOLS_ENABLED")
+
+    # ---- Scanned PDFs (knowledge/pdf_reader.py) ----
+    # A PDF with no text layer (a scan, or one printed to PDF as images) is
+    # read by a model through its own provider's PDF support: Anthropic
+    # natively, OpenRouter via its file-parser (see PDF_OPENROUTER_ENGINE), a
+    # local server only when LOCAL_PDF_INPUT says it takes PDFs. Otherwise —
+    # or when that call fails — the server OCRs the pages locally.
+    # Unset means DEFAULT_MODEL, the model the deployment already runs on.
+    pdf_vision_model: str | None = Field(None, alias="PDF_VISION_MODEL")
+    # OpenRouter's PDF parser for a model that cannot read files natively
+    # (a native-file model always gets "native"). mistral-ocr is OpenRouter's
+    # scan-grade OCR ($2 per 1,000 pages); cloudflare-ai is free Markdown.
+    pdf_openrouter_engine: Literal["mistral-ocr", "cloudflare-ai", "native"] = Field(
+        "mistral-ocr", alias="PDF_OPENROUTER_ENGINE"
+    )
+    # Pages read per converted PDF; the rest are skipped with a note.
+    pdf_vision_max_pages: int = Field(100, alias="PDF_VISION_MAX_PAGES", ge=1, le=600)
+    # Pages sent to the model per request (each request transcribes a slice).
+    pdf_vision_pages_per_call: int = Field(
+        20, alias="PDF_VISION_PAGES_PER_CALL", ge=1, le=100
+    )
+    # Opt-in: whether scanned PDFs may be sent to the model provider at all.
+    # On, the deployment's model reads them through its provider (Anthropic
+    # natively; OpenRouter, and for a model without native file input its
+    # parser, e.g. Mistral OCR; a local server with LOCAL_PDF_INPUT). Off (the
+    # default), they never leave this server: local OCR only. Off by default
+    # because company documents are sensitive and turning it on adds data
+    # egress (and, on OpenRouter, possibly a third-party processor).
+    pdf_provider_reading: bool = Field(False, alias="PDF_PROVIDER_READING")
+    # Local OCR: what reads scanned PDFs while PDF_PROVIDER_READING is off,
+    # for a model that cannot take a PDF, and the fallback when the provider
+    # fails. Off means such a PDF stays unreadable (and says so).
+    pdf_ocr_enabled: bool = Field(True, alias="PDF_OCR_ENABLED")
+    # Files that arrive on their own through a channel (chat, Slack, Google
+    # Chat, email attachments) — not ones the Executive or the signed-in user
+    # asks to read — convert at most this many pages each, and at most
+    # PDF_INBOUND_PAGES_PER_HOUR pages across all senders per rolling hour,
+    # so sending scans cannot run up unbounded model spend or CPU. The rest of
+    # such a file is one `read_document` away when it is on disk.
+    pdf_inbound_max_pages: int = Field(30, alias="PDF_INBOUND_MAX_PAGES", ge=1, le=600)
+    pdf_inbound_pages_per_hour: int = Field(
+        300, alias="PDF_INBOUND_PAGES_PER_HOUR", ge=0
+    )
+
     mcp_servers_config_path: Path = Field(
         _ROOT / "company" / "mcp_servers.json", alias="MCP_SERVERS_CONFIG_PATH"
     )
+    # Directories `read_document` (a workflow step's `oe__read_document`) may read —
+    # where tools that download files (e.g. Gmail attachments via
+    # workspace-mcp) save them. Comma-separated. Empty means workspace-mcp's
+    # own default: $WORKSPACE_ATTACHMENT_DIR, else ~/.workspace-mcp/attachments.
+    workflow_file_dirs: Annotated[list[str], NoDecode] = Field(
+        default_factory=list, alias="WORKFLOW_FILE_DIRS"
+    )
+    # Left unset, this is inferred from the presence of mcp_servers_config_path
+    # (see _resolve_mcp). Set explicitly, the explicit value always wins.
     mcp_enabled: bool = Field(False, alias="MCP_ENABLED")
+    # Whether mcp_enabled above came from the environment rather than from
+    # _resolve_mcp's inference. A private attr, not a field: it is derived on
+    # every load, so an env var for it would only ever be discarded.
+    _mcp_enabled_explicit: bool = PrivateAttr(default=False)
 
     # ---- Calendar booking (first-climb autonomy, Build 1) ------------------
-    # When true, the `create_calendar_event` / `cancel_calendar_event` tools
-    # are surfaced to the Executive and calendar operations route through the
-    # Google Workspace MCP (workspace-mcp at --tool-tier complete).
-    # Fail-soft: disabled when unconfigured. No hard validator — the project
-    # was burned by required-when-X validators crashing boot (honcho).
-    calendar_booking_enabled: bool = Field(False, alias="CALENDAR_BOOKING_ENABLED")
-    # Code-enforced caps applied regardless of trust-ledger promotion state.
+    # On by default: the `create_calendar_event` / `cancel_calendar_event`
+    # tools are surfaced to the Executive whenever the MCP gateway runs, and
+    # calendar operations route through the configured workspace backend.
+    # Approvals decides whether a booking goes or waits. Set false to take the
+    # tools away. No hard validator — the project was burned by
+    # required-when-X validators crashing boot (honcho).
+    calendar_booking_enabled: bool = Field(True, alias="CALENDAR_BOOKING_ENABLED")
+    # Outside these hours, or on a weekend, a booking waits on a card below
+    # Hands-off.
     calendar_business_hours_start: str = Field("09:00", alias="CALENDAR_BUSINESS_HOURS_START")
     calendar_business_hours_end: str = Field("18:00", alias="CALENDAR_BUSINESS_HOURS_END")
-    # Maximum days in the future an event can be booked.
-    calendar_horizon_days: int = Field(30, alias="CALENDAR_HORIZON_DAYS")
-    # Hard ceiling on bookings created per calendar-day for this class.
-    calendar_max_events_per_day: int = Field(10, alias="CALENDAR_MAX_EVENTS_PER_DAY")
-    # Maximum number of attendees per event (inclusive of organizer).
-    calendar_max_attendees: int = Field(8, alias="CALENDAR_MAX_ATTENDEES")
-    # When true, every booking requests a Google Meet video link
-    # (add_google_meet on the manage_event MCP call). The model can still
-    # opt out per-event via the tool's add_google_meet=false.
+    # When true, every booking requests a video-meeting link — Google Meet
+    # (add_google_meet on the manage_event MCP call) or Microsoft Teams
+    # (isOnlineMeeting on the Graph event), per CALENDAR_PROVIDER. The model can
+    # still opt out per-event via the tool's add_video_link=false. The env alias
+    # keeps its historical name for compatibility.
     calendar_meet_links_enabled: bool = Field(True, alias="CALENDAR_MEET_LINKS_ENABLED")
     # Default duration (minutes) for an impromptu create_instant_meeting that
     # doesn't specify one.
@@ -448,17 +1210,37 @@ class Settings(BaseSettings):
         True, alias="CALENDAR_POST_MEETING_FOLLOWUP_ENABLED"
     )
 
+    # Which workspace backend the code paths that call a fixed mailbox /
+    # calendar use — the inbound email poller, alert email dispatch and the
+    # scheduler's email hint (EMAIL_PROVIDER); the typed booking tools and the
+    # approval-time conflict check (CALENDAR_PROVIDER). "google" = Gmail /
+    # Google Calendar via the google_workspace MCP server; "microsoft" =
+    # Outlook via the microsoft_365 MCP server (integrations.workspace).
+    # Separate switches: Outlook mail with a Google calendar is legitimate.
+    # Fail-soft, no validator tying either to its server being configured —
+    # a missing server is logged at startup and the poller skips its cycle;
+    # it never blocks boot (see the calendar_booking_enabled note above).
+    # Pydantic enforces the Literal, so a typo fails at startup with a clear
+    # message.
+    email_provider: Literal["google", "microsoft"] = Field("google", alias="EMAIL_PROVIDER")
+    calendar_provider: Literal["google", "microsoft"] = Field(
+        "google", alias="CALENDAR_PROVIDER"
+    )
+
     # Anthropic native web_search server tool. Enabled by default — the
     # Executive needs live lookups to fulfill briefing proposals that ask
     # for research (e.g. "skim Ford IR", "check Lucid news"). Set
     # ENABLE_WEB_SEARCH=false to opt out and avoid per-search charges.
     enable_web_search: bool = Field(True, alias="ENABLE_WEB_SEARCH")
-    # Cap on web searches per specialist/Executive turn. Each search is billed,
-    # so the fan-out cost scales with this (7 specialists x N searches). Most
-    # findings come from the first one or two searches; default 2 keeps the
-    # bulk of the value at a fraction of the search spend. Raise via
+    # Cap on web searches per model request outside a chat turn: a standing
+    # web-search watch's poll, a workflow's chat tools and its action steps
+    # (build_web_search_tool's default). Each search is billed. Raise via
     # WEB_SEARCH_MAX_USES for deeper digs.
     web_search_max_uses: int = Field(2, alias="WEB_SEARCH_MAX_USES")
+    # Web searches one chat turn may run, across all its steps: an ask with
+    # several facts to look up is searched to the end, not cut off after a
+    # step's first few (orchestrator/web_search_tool.turn_search_tool).
+    web_search_turn_budget: int = Field(12, alias="WEB_SEARCH_TURN_BUDGET")
     # Searches per specialist in the executive_research fan-out. Separate
     # from the chat knob above because every specialist in the fan-out
     # (seven by default) gets this many, and every search adds results that
@@ -481,7 +1263,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "web_search_allowed_domains", "web_search_blocked_domains",
-        "research_specialists", mode="before",
+        "research_specialists", "workflow_file_dirs", mode="before",
     )
     @classmethod
     def _parse_domain_list(cls, v: Any) -> list[str]:
@@ -501,6 +1283,8 @@ class Settings(BaseSettings):
             raise ValueError("WEB_SEARCH_MAX_USES must be >= 1")
         if self.research_web_search_max_uses < 1:
             raise ValueError("RESEARCH_WEB_SEARCH_MAX_USES must be >= 1")
+        if self.web_search_turn_budget < 1:
+            raise ValueError("WEB_SEARCH_TURN_BUDGET must be >= 1")
         return self
 
     # Base URL of the UI, used when the Executive composes deep links
@@ -583,14 +1367,39 @@ class Settings(BaseSettings):
         10, alias="ALERT_REVIEW_MAX_MOVES_PER_SCAN"
     )
 
+    # Grounding checks on unattended prose (briefing/grounding.py): the
+    # morning brief, EOD digest, reflection flags and outward tool calls, and
+    # the alert text triage/review writes must name only people and figures
+    # found in their own inputs or the company profile. "enforce" holds back
+    # (briefs) or refuses (tools) what it can't ground, "report" only writes
+    # a `grounding` audit row, "off" skips the pass.
+    grounding_checks: Literal["enforce", "report", "off"] = Field(
+        "enforce", alias="GROUNDING_CHECKS"
+    )
+
     # Principal briefs: when nothing changed since the last delivered brief,
     # send a one-line "nothing new" instead of re-synthesising the same list.
     principal_brief_suppress_unchanged: bool = Field(
         True, alias="PRINCIPAL_BRIEF_SUPPRESS_UNCHANGED"
     )
 
+    # How often the scheduler checks whether the principal's /today "What's
+    # going on" header is out of date (new mail, something stuck, the hour
+    # turned) and rewrites it before anyone opens the page. Only between the
+    # two local hours below. 0 turns it off (the header then refreshes only
+    # when the page is opened).
+    briefing_narrative_refresh_minutes: int = Field(
+        10, alias="BRIEFING_NARRATIVE_REFRESH_MINUTES"
+    )
+    briefing_narrative_refresh_start_hour: int = Field(
+        6, alias="BRIEFING_NARRATIVE_REFRESH_START_HOUR"
+    )
+    briefing_narrative_refresh_end_hour: int = Field(
+        22, alias="BRIEFING_NARRATIVE_REFRESH_END_HOUR"
+    )
+
     # Proactive nudge engine — heartbeat that scans for stalled workflows,
-    # stale commitments, and idle initiatives and emits per-channel nudges
+    # and stale commitments and emits per-channel nudges
     # routed via Person.preferred_channel + availability windows.
     nudge_scan_enabled: bool = Field(True, alias="NUDGE_SCAN_ENABLED")
     nudge_scan_interval_minutes: int = Field(15, alias="NUDGE_SCAN_INTERVAL_MINUTES")
@@ -599,14 +1408,120 @@ class Settings(BaseSettings):
     nudge_stalled_cooldown_hours: int = Field(24, alias="NUDGE_STALLED_COOLDOWN_HOURS")
     nudge_commitment_stale_days: int = Field(3, alias="NUDGE_COMMITMENT_STALE_DAYS")
     nudge_commitment_cooldown_hours: int = Field(48, alias="NUDGE_COMMITMENT_COOLDOWN_HOURS")
-    nudge_initiative_idle_days: int = Field(7, alias="NUDGE_INITIATIVE_IDLE_DAYS")
-    nudge_initiative_cooldown_days: int = Field(7, alias="NUDGE_INITIATIVE_COOLDOWN_DAYS")
     nudge_max_defer_days: int = Field(3, alias="NUDGE_MAX_DEFER_DAYS")
     nudge_max_per_scan: int = Field(10, alias="NUDGE_MAX_PER_SCAN")
     nudge_max_per_person_per_scan: int = Field(2, alias="NUDGE_MAX_PER_PERSON_PER_SCAN")
     # Stop re-chasing the same item forever: after this many delivered nudges
     # for one scope_key, the scan stops emitting for it. 0 disables the cap.
     nudge_max_per_scope: int = Field(3, alias="NUDGE_MAX_PER_SCOPE")
+
+    # Attunement — per-person open loops. A teammate's "I'll send the quote by
+    # Thursday" (or the principal's "Sara will send it Monday") becomes an open
+    # loop the nudge engine's commitment source chases once it is due, and a
+    # later "sent it" from the same person closes it. Rows live in
+    # scheduled_actions (kind="open_loop"); see attunement/open_loops.py.
+    # Do what it says (orchestrator/claim_check.py): a reply that claims a
+    # change no tool call made gets one more round to make it or say it
+    # can't. One small ROUTING_MODEL call, only when the reply uses a word
+    # that can claim a change.
+    claim_check_enabled: bool = Field(True, alias="CLAIM_CHECK_ENABLED")
+    # Conversation review (memory.chat_review): once a chat has been quiet
+    # this long, one small tool loop reads the new part and fixes what the
+    # replies left undone, from the person's own quoted words. Empty model =
+    # ROUTING_MODEL.
+    chat_review_enabled: bool = Field(True, alias="CHAT_REVIEW_ENABLED")
+    chat_review_quiet_minutes: int = Field(30, ge=1, alias="CHAT_REVIEW_QUIET_MINUTES")
+    chat_review_max_per_day: int = Field(50, ge=0, alias="CHAT_REVIEW_MAX_PER_DAY")
+    chat_review_model: str = Field("", alias="CHAT_REVIEW_MODEL")
+    # What it worked out (memory.worked_out): figures the Executive worked
+    # out, kept with their source for that person's later turns.
+    worked_out_enabled: bool = Field(True, alias="WORKED_OUT_ENABLED")
+    # Learned skills (memory.learned_skills): how the Executive did a job that
+    # took several steps, kept for that person so the next time starts from it.
+    learned_skills_enabled: bool = Field(True, alias="LEARNED_SKILLS_ENABLED")
+    # Topic pages (memory.topics): one page per topic a person works on with
+    # the Executive, kept by the look-back after a chat goes quiet.
+    topic_pages_enabled: bool = Field(True, alias="TOPIC_PAGES_ENABLED")
+    # Replay of the misses (memory.replay): nightly, the turns the review
+    # graded a miss run again with today's lessons and facts, in a dry run,
+    # and a judge says whether they would now go right. At most MAX_CASES a
+    # night within MINUTES; empty judge model = EVAL_JUDGE_MODEL, else Sonnet.
+    chat_replay_enabled: bool = Field(True, alias="CHAT_REPLAY_ENABLED")
+    chat_replay_max_cases: int = Field(30, ge=0, alias="CHAT_REPLAY_MAX_CASES")
+    chat_replay_minutes: int = Field(20, ge=1, alias="CHAT_REPLAY_MINUTES")
+    chat_replay_judge_model: str = Field("", alias="CHAT_REPLAY_JUDGE_MODEL")
+    attunement_enabled: bool = Field(True, alias="ATTUNEMENT_ENABLED")
+    attunement_open_loops_enabled: bool = Field(True, alias="ATTUNEMENT_OPEN_LOOPS_ENABLED")
+    # When no due date is stated, the loop is due this many days after it opens.
+    attunement_loop_default_due_days: int = Field(2, alias="ATTUNEMENT_LOOP_DEFAULT_DUE_DAYS")
+    # Open loops older than this are closed as expired so a forgotten promise
+    # cannot sit in /today (and the nudge queue) forever.
+    attunement_loop_ttl_days: int = Field(21, alias="ATTUNEMENT_LOOP_TTL_DAYS")
+    attunement_max_open_loops_per_person: int = Field(
+        50, alias="ATTUNEMENT_MAX_OPEN_LOOPS_PER_PERSON"
+    )
+    # Tell a person, once, when someone else assigns them a task
+    # (attunement/assignment_notice.py). Chasing it stays the nudge engine's.
+    attunement_assign_notify_enabled: bool = Field(
+        True, alias="ATTUNEMENT_ASSIGN_NOTIFY_ENABLED"
+    )
+    # The owner's monthly "what your Executive did" message, on the first
+    # weekday of the month (briefing/value_summary.py). Both workspace modes.
+    value_summary_monthly_enabled: bool = Field(
+        True, alias="VALUE_SUMMARY_MONTHLY_ENABLED"
+    )
+    # Ceiling on open-loop extraction model calls per UTC day, across everyone.
+    attunement_max_calls_per_day: int = Field(200, alias="ATTUNEMENT_MAX_CALLS_PER_DAY")
+    # Outcome ledger: a proactive DM with no reply / action after this long is
+    # counted as ignored.
+    attunement_ignore_after_hours: int = Field(72, alias="ATTUNEMENT_IGNORE_AFTER_HOURS")
+    # A person whose last ATTUNEMENT_MUTE_MIN_SENDS resolved sends from one
+    # nudge source all went unanswered is chased less for that source: ranked
+    # last and on a longer cooldown. A single answer lifts it.
+    attunement_mute_min_sends: int = Field(5, alias="ATTUNEMENT_MUTE_MIN_SENDS")
+    attunement_mute_cooldown_multiplier: int = Field(
+        3, alias="ATTUNEMENT_MUTE_COOLDOWN_MULTIPLIER"
+    )
+    # Working style: a few short "how they like replies" rules per person,
+    # learned from their own reactions and requests (attunement/style.py).
+    # A pass runs after this many new messages from the person (or right
+    # after a thumbs-down), at most once per interval and N times a day.
+    attunement_style_enabled: bool = Field(True, alias="ATTUNEMENT_STYLE_ENABLED")
+    attunement_style_trigger_turns: int = Field(10, alias="ATTUNEMENT_STYLE_TRIGGER_TURNS")
+    attunement_style_min_interval_hours: int = Field(
+        2, alias="ATTUNEMENT_STYLE_MIN_INTERVAL_HOURS"
+    )
+    attunement_style_max_per_day: int = Field(4, alias="ATTUNEMENT_STYLE_MAX_PER_DAY")
+
+    # ---- Act as me (delegation/) ---------------------------------------------
+    # Where each person's own-Gmail credential lives, one file per person
+    # (written by scripts/connect-own-gmail.py). Never the workspace-mcp
+    # credentials dir: workspace-mcp picks a credential there by address, which
+    # would put this mailbox within the model's reach. Docker: on /data.
+    delegation_google_credentials_dir: Path = Field(
+        _ROOT / "company" / "delegation_google", alias="DELEGATION_GOOGLE_CREDENTIALS_DIR"
+    )
+    # The model that learns "How I write" and writes drafts; unset = DEFAULT_MODEL.
+    delegation_composer_model: str | None = Field(None, alias="DELEGATION_COMPOSER_MODEL")
+    # Ceiling on drafts written as one person per UTC day (a cost guard),
+    # from chat, follow-ups and workflow sends (delegation.caps); the inbox
+    # watcher's replies neither count toward it nor are held by it.
+    delegation_max_drafts_per_day: int = Field(
+        50, alias="DELEGATION_MAX_DRAFTS_PER_DAY", ge=1, le=1000
+    )
+    # The inbox watcher (delegation.inbox): how often it checks a person's
+    # inbox while their "Draft replies to my inbox" switch is on, and the
+    # model that decides whether an email needs a reply (unset = ROUTING_MODEL).
+    delegation_inbox_poll_minutes: int = Field(
+        5, alias="DELEGATION_INBOX_POLL_MINUTES", ge=1, le=1440
+    )
+    delegation_classifier_model: str | None = Field(None, alias="DELEGATION_CLASSIFIER_MODEL")
+    # Workflows that send email as their creator (delegation.workflow_email,
+    # oe__send_email_as_me): the most such emails a day per person, within
+    # the drafts limit above. Past it the step is told to stop.
+    delegation_workflow_max_sends_per_day: int = Field(
+        20, alias="DELEGATION_WORKFLOW_MAX_SENDS_PER_DAY", ge=1, le=500
+    )
 
     # External-condition monitoring — heartbeat that polls source adapters
     # (vendor_status in PR-A; RSS + stock in PR-B) and emits external_signals
@@ -630,8 +1545,8 @@ class Settings(BaseSettings):
     # #80). 0 disables the gate. A timestamp more than a day in the FUTURE
     # is deferred instead (skipped, not recorded, re-judged once the date
     # passes) so a feed can't mute an announcement by post-dating it.
-    # Sources without an upstream timestamp (stock, page_watch, query) are
-    # unaffected.
+    # Sources without an upstream timestamp (stock, page_watch, a web search
+    # result with no publish date) are unaffected.
     external_monitor_max_signal_age_days: int = Field(
         7, ge=0, le=MAX_SIGNAL_AGE_DAYS, alias="EXTERNAL_MONITOR_MAX_SIGNAL_AGE_DAYS"
     )
@@ -658,8 +1573,8 @@ class Settings(BaseSettings):
         True, alias="EXTERNAL_MONITOR_QUERY_ENABLED"
     )
     # Capture-time relevance enrichment: one cheap LLM call per NEW (post-dedup,
-    # pre-promotion) signal that scores it against the company profile +
-    # initiatives and writes a one-line "why this matters" into the alert.
+    # pre-promotion) signal that scores it against the company profile
+    # and writes a one-line "why this matters" into the alert.
     external_monitor_enrichment_enabled: bool = Field(
         True, alias="EXTERNAL_MONITOR_ENRICHMENT_ENABLED"
     )
@@ -686,7 +1601,7 @@ class Settings(BaseSettings):
     # Watchlist research workflow — periodic cron that re-runs the
     # 7-specialist research fan-out. The skip-if-unchanged pre-check
     # keeps the cost ~zero on quiet days; first tick after a profile /
-    # initiative / watchlist change runs immediately.
+    # watchlist change runs immediately.
     watchlist_research_enabled: bool = Field(
         True, alias="WATCHLIST_RESEARCH_ENABLED"
     )
@@ -735,6 +1650,144 @@ class Settings(BaseSettings):
         40, alias="NOTION_MAX_PAGES_PER_SCAN"
     )
 
+    # Google Drive folder → isolated collection sync. OFF by default. When on,
+    # a scheduler heartbeat re-indexes the files in DRIVE_SYNC_FOLDER_IDS (and
+    # their subfolders) into the DRIVE Chroma collection (not COMPANY — a
+    # shared folder is multi-writer and unreviewed). It reads as a service
+    # account with drive.readonly, so only folders shared with that account's
+    # email are visible. See docs/drive_sync_setup.md.
+    drive_sync_enabled: bool = Field(False, alias="DRIVE_SYNC_ENABLED")
+    drive_sync_service_account_file: str | None = Field(
+        None, alias="DRIVE_SYNC_SERVICE_ACCOUNT_FILE"
+    )
+    drive_sync_folder_ids: str = Field("", alias="DRIVE_SYNC_FOLDER_IDS")
+    drive_sync_interval_minutes: int = Field(60, alias="DRIVE_SYNC_INTERVAL_MINUTES")
+    drive_max_files_per_scan: int = Field(40, alias="DRIVE_MAX_FILES_PER_SCAN")
+
+    @property
+    def drive_sync_folder_id_list(self) -> list[str]:
+        """``DRIVE_SYNC_FOLDER_IDS`` split on commas, blanks dropped, order kept."""
+        return list(
+            dict.fromkeys(p.strip() for p in self.drive_sync_folder_ids.split(",") if p.strip())
+        )
+
+    # Confluence space → isolated collection sync. OFF by default. When on, a
+    # scheduler heartbeat re-indexes the pages in CONFLUENCE_SYNC_SPACE_KEYS
+    # into the CONFLUENCE Chroma collection (not COMPANY — a wiki is
+    # multi-writer and unreviewed). Cloud and Server/DC both work. The URL,
+    # credential and SSL names match mcp-atlassian's, so one .env serves both.
+    # The token acts as the user who made it; pages with read restrictions
+    # are skipped unless CONFLUENCE_SYNC_SKIP_RESTRICTED=false. See
+    # docs/confluence_sync_setup.md.
+    confluence_sync_enabled: bool = Field(False, alias="CONFLUENCE_SYNC_ENABLED")
+    confluence_url: str | None = Field(None, alias="CONFLUENCE_URL")
+    confluence_personal_token: str | None = Field(None, alias="CONFLUENCE_PERSONAL_TOKEN")
+    confluence_username: str | None = Field(None, alias="CONFLUENCE_USERNAME")
+    confluence_api_token: str | None = Field(None, alias="CONFLUENCE_API_TOKEN")
+    confluence_ssl_verify: str = Field("true", alias="CONFLUENCE_SSL_VERIFY")
+    confluence_sync_space_keys: str = Field("", alias="CONFLUENCE_SYNC_SPACE_KEYS")
+    confluence_sync_skip_restricted: bool = Field(True, alias="CONFLUENCE_SYNC_SKIP_RESTRICTED")
+    confluence_sync_allow_http: bool = Field(False, alias="CONFLUENCE_SYNC_ALLOW_HTTP")
+    # Refuse a CONFLUENCE_URL whose host resolves to a loopback, private,
+    # link-local or other non-public address, checked on every request. For
+    # an install where whoever sets the URL must not reach the network the
+    # app runs in. Off by default: a Server/DC wiki on the LAN is common.
+    confluence_sync_public_hosts_only: bool = Field(
+        False, alias="CONFLUENCE_SYNC_PUBLIC_HOSTS_ONLY"
+    )
+    confluence_sync_interval_minutes: int = Field(60, alias="CONFLUENCE_SYNC_INTERVAL_MINUTES")
+    confluence_max_pages_per_scan: int = Field(40, alias="CONFLUENCE_MAX_PAGES_PER_SCAN")
+
+    @property
+    def confluence_sync_space_key_list(self) -> list[str]:
+        """``CONFLUENCE_SYNC_SPACE_KEYS`` split on commas, blanks dropped, order kept."""
+        return list(
+            dict.fromkeys(
+                p.strip() for p in self.confluence_sync_space_keys.split(",") if p.strip()
+            )
+        )
+
+    @model_validator(mode="after")
+    def _validate_confluence_sync(self) -> "Settings":
+        if not self.confluence_sync_enabled:
+            return self
+        from openexecutive.knowledge.confluence_client import config_problem
+
+        problem = config_problem(
+            url=self.confluence_url,
+            personal_token=self.confluence_personal_token,
+            username=self.confluence_username,
+            api_token=self.confluence_api_token,
+            space_keys=self.confluence_sync_space_key_list,
+            allow_http=self.confluence_sync_allow_http,
+        )
+        if problem:
+            raise ValueError(f"CONFLUENCE_SYNC_ENABLED=true: {problem}")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_drive_sync(self) -> "Settings":
+        if not self.drive_sync_enabled:
+            return self
+        if not self.drive_sync_service_account_file:
+            raise ValueError(
+                "DRIVE_SYNC_ENABLED=true requires DRIVE_SYNC_SERVICE_ACCOUNT_FILE "
+                "(a service-account key JSON; see docs/drive_sync_setup.md)"
+            )
+        ids = self.drive_sync_folder_id_list
+        if not ids:
+            raise ValueError("DRIVE_SYNC_ENABLED=true requires DRIVE_SYNC_FOLDER_IDS")
+        bad = [i for i in ids if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", i)]
+        if bad:
+            raise ValueError(f"DRIVE_SYNC_FOLDER_IDS has ids Drive would not issue: {bad}")
+        return self
+
+    # OneDrive folder → isolated collection sync. OFF by default. The Microsoft
+    # analogue of the Drive sync above: a scheduler heartbeat re-indexes the
+    # files in ONEDRIVE_SYNC_FOLDERS (and their subfolders) into the ONEDRIVE
+    # Chroma collection. Microsoft has no per-folder service account, so it
+    # reads as the Executive's own Microsoft 365 sign-in (the one the
+    # microsoft_365 MCP server holds), with Files.Read.All, and only the
+    # folders listed here. Each entry is ``<drive id>/<item id>``; the
+    # ``onedrive-folder`` CLI command turns a share link into one. See
+    # docs/onedrive_sync_setup.md.
+    onedrive_sync_enabled: bool = Field(False, alias="ONEDRIVE_SYNC_ENABLED")
+    onedrive_sync_folders: str = Field("", alias="ONEDRIVE_SYNC_FOLDERS")
+    onedrive_sync_interval_minutes: int = Field(60, alias="ONEDRIVE_SYNC_INTERVAL_MINUTES")
+    onedrive_max_files_per_scan: int = Field(40, alias="ONEDRIVE_MAX_FILES_PER_SCAN")
+    # The Microsoft 365 MCP launcher; the sync asks it for an access token
+    # (``--access-token``) so it reads with the server's own sign-in.
+    ms365_mcp_launcher: str = Field(
+        "/usr/local/bin/ms365-mcp-launch.sh", alias="MS365_MCP_LAUNCHER"
+    )
+
+    @property
+    def onedrive_sync_folder_list(self) -> list[tuple[str, str]]:
+        """``ONEDRIVE_SYNC_FOLDERS`` as ``(drive id, item id)`` pairs, blanks and
+        repeats dropped, order kept. Entries that don't parse are dropped here;
+        the validator refuses them when the sync is on."""
+        from openexecutive.knowledge.onedrive_client import parse_folder_entry
+
+        pairs = (parse_folder_entry(p) for p in self.onedrive_sync_folders.split(","))
+        return list(dict.fromkeys(p for p in pairs if p is not None))
+
+    @model_validator(mode="after")
+    def _validate_onedrive_sync(self) -> "Settings":
+        if not self.onedrive_sync_enabled:
+            return self
+        from openexecutive.knowledge.onedrive_client import parse_folder_entry
+
+        entries = [p.strip() for p in self.onedrive_sync_folders.split(",") if p.strip()]
+        if not entries:
+            raise ValueError("ONEDRIVE_SYNC_ENABLED=true requires ONEDRIVE_SYNC_FOLDERS")
+        bad = [e for e in entries if parse_folder_entry(e) is None]
+        if bad:
+            raise ValueError(
+                f"ONEDRIVE_SYNC_FOLDERS entries must be <drive id>/<item id>: {bad} "
+                "(run `openexecutive onedrive-folder <share link>` to get one)"
+            )
+        return self
+
     @model_validator(mode="after")
     def _validate_notion_sync(self) -> "Settings":
         if self.notion_sync_enabled and not self.notion_api_key:
@@ -747,10 +1800,13 @@ class Settings(BaseSettings):
     @field_validator("user_timezone")
     @classmethod
     def _validate_tz(cls, v: str) -> str:
-        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        from zoneinfo import ZoneInfo
         try:
             ZoneInfo(v)
-        except ZoneInfoNotFoundError as exc:
+        except Exception as exc:
+            # Not only ZoneInfoNotFoundError: a region directory ("America")
+            # raises IsADirectoryError and a malformed key ValueError, and
+            # either would otherwise escape as a raw traceback at startup.
             raise ValueError(f"USER_TIMEZONE {v!r} is not a known IANA zone") from exc
         return v
 
@@ -758,10 +1814,162 @@ class Settings(BaseSettings):
     def _resolve_mcp(self) -> "Settings":
         if not self.mcp_servers_config_path.is_absolute():
             self.mcp_servers_config_path = Path.cwd() / self.mcp_servers_config_path
-        if not self.mcp_enabled and self.mcp_servers_config_path.exists():
+        # Convenience for people who never touch the var: dropping an
+        # mcp_servers.json next to profile.yaml turns MCP on. An EXPLICIT
+        # setting wins in both directions — `model_fields_set` holds the fields
+        # the env/init actually supplied, which is what separates "never set"
+        # from "set to false" (the `not self.mcp_enabled` this used to test
+        # could not, so the file silently overrode MCP_ENABLED=false — #122).
+        # Read it BEFORE assigning mcp_enabled below: pydantic adds a field to
+        # that set on assignment too. See architecture-facts.yaml →
+        # integrations → mcp_gateway for the full note.
+        self._mcp_enabled_explicit = "mcp_enabled" in self.model_fields_set
+        if not self._mcp_enabled_explicit and mcp_config_file_present(
+            self.mcp_servers_config_path
+        ):
             self.mcp_enabled = True
         return self
 
+    @property
+    def telegram_webhook_secret_valid(self) -> bool:
+        """Whether TELEGRAM_WEBHOOK_SECRET is set to a value Telegram can send.
+
+        setWebhook only accepts 1–256 of ``A-Z a-z 0-9 _ -``, so any other
+        value — a leftover ``# note``, a pasted ``<value from Step 2>`` — can
+        only ever be matched by someone who guessed it. Such a secret proves
+        nothing: the webhook refuses every update while it is set, and
+        nothing counts a Telegram message as verified.
+        """
+        secret = self.telegram_webhook_secret
+        return bool(secret) and _TELEGRAM_SECRET_RE.fullmatch(secret or "") is not None
+
+    @property
+    def mcp_auto_enabled(self) -> bool:
+        """True when MCP is on ONLY because the config file exists.
+
+        The API lifespan reports this when MCP then fails to come up: an
+        operator who never set MCP_ENABLED has to be told that the file is what
+        turned MCP on, which is the diagnosis #122 cost 15 container restarts
+        and a read of this module.
+        """
+        return self.mcp_enabled and not self._mcp_enabled_explicit
+
+
+_mcp_config_cache: dict[Path, tuple[tuple[int, int], dict[str, Any]]] = {}
+
+
+def mcp_config(config_path: Path) -> dict[str, Any]:
+    """The MCP config at ``config_path`` as read, or {} when it is absent,
+    unreadable or not a JSON object. Kept per file until it changes, so a
+    prompt build doesn't reread it. Never raises (see
+    ``mcp_config_file_present``). What the servers are really started with
+    is read from here, never from this process's own variables alone."""
+    import json
+
+    try:
+        stat = config_path.stat()
+    except (OSError, ValueError):
+        return {}
+    mtime = (stat.st_mtime_ns, stat.st_size)
+    cached = _mcp_config_cache.get(config_path)
+    if cached is not None and cached[0] == mtime:
+        return cached[1]
+    data: dict[str, Any] = {}
+    try:
+        if stat.st_size <= 1 << 20:
+            loaded = json.loads(config_path.read_text(encoding="utf-8"))
+            data = loaded if isinstance(loaded, dict) else {}
+    except Exception:  # noqa: BLE001 - an operator-owned file read at prompt build; never crash on it
+        data = {}
+    _mcp_config_cache[config_path] = (mtime, data)
+    return data
+
+
+def server_env(config_path: Path, server: str) -> dict[str, str]:
+    """One server's ``env`` block in the MCP config, as strings; {} when
+    there is no such server."""
+    servers = mcp_config(config_path).get("mcpServers")
+    entry = servers.get(server) if isinstance(servers, dict) else None
+    env = entry.get("env") if isinstance(entry, dict) else None
+    return {str(k): v for k, v in env.items() if isinstance(v, str)} if isinstance(env, dict) else {}
+
+
+def denied_tool_patterns(config_path: Path) -> tuple[str, ...]:
+    """The tool-name globs the MCP config hides from the model."""
+    filters = mcp_config(config_path).get("filters")
+    access = filters.get("access_control") if isinstance(filters, dict) else None
+    deny = access.get("deny_patterns") if isinstance(access, dict) else None
+    return tuple(p for p in deny if isinstance(p, str)) if isinstance(deny, list) else ()
+
+
+def mcp_config_file_present(config_path: Path) -> bool:
+    """Whether `config_path` is a regular file, without ever raising.
+
+    `Path.is_file` / `Path.exists` re-raise any OSError outside (ENOENT,
+    ENOTDIR, EBADF, ELOOP), so an EACCES on a parent directory whose ownership
+    does not match the container user propagates rather than answering False.
+    Raised from inside `_resolve_mcp` that means out of `Settings()` itself,
+    and `api/main.py` builds the app at module level — so it is an IMPORT-time
+    crash: #122's restart loop again, with even less to read. A path we cannot
+    stat is treated as absent.
+
+    `is_file` rather than `exists` so a directory at the config path counts as
+    absent too. It is not a config, and it used to be enough to auto-enable MCP.
+    """
+    try:
+        return config_path.is_file()
+    except (OSError, ValueError):
+        return False
+
+
+# get_settings() is called hundreds of times a minute (every key decrypt,
+# every per-tenant check), and building Settings re-parses the environment
+# and .env for every field: ~5 ms each, most of an idle server's CPU. So it
+# is built once and rebuilt only when what it reads changes: the
+# environment, the working directory (relative path defaults), the .env
+# file, and whether the MCP config file exists (_resolve_mcp).
+_settings_lock = threading.Lock()
+_settings_cache: tuple[tuple[object, ...], bool, Settings] | None = None
+
+
+def _settings_key() -> tuple[object, ...]:
+    try:
+        stat = _ENV_FILE.stat()
+        env_file: tuple[int, int] | None = (stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        env_file = None
+    try:
+        cwd: str | None = os.getcwd()
+    except OSError:
+        cwd = None
+    return (tuple(os.environ.items()), cwd, env_file)
+
 
 def get_settings() -> Settings:
-    return Settings()  # type: ignore[call-arg]
+    """The current settings. Each call returns its own copy, so a caller that
+    changes a field never changes anyone else's."""
+    global _settings_cache
+    key = _settings_key()
+    with _settings_lock:
+        cached = _settings_cache
+    if cached is not None:
+        cached_key, mcp_file, settings = cached
+        if cached_key == key and mcp_config_file_present(settings.mcp_servers_config_path) == mcp_file:
+            return settings.model_copy(deep=True)
+    settings = Settings()  # type: ignore[call-arg]
+    with _settings_lock:
+        _settings_cache = (key, mcp_config_file_present(settings.mcp_servers_config_path), settings)
+    return settings.model_copy(deep=True)
+
+
+# Past its whole-turn deadline (``chat_stream_timeout_s``), what a background
+# turn still does: save the reply, name the chat, tell whoever started it.
+BACKGROUND_WRAP_UP_S = 120.0
+
+
+def background_turn_limit() -> timedelta:
+    """The longest a background turn (``api.routes.chat.start_background_turn``)
+    runs, start to end: its deadline plus the wrap-up. Whoever started it hears
+    how it went by then, so a record still saying "working" after this long
+    lost its turn (a restart) and reads as stopped."""
+    return timedelta(seconds=get_settings().chat_stream_timeout_s + BACKGROUND_WRAP_UP_S)

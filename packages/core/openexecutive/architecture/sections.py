@@ -133,6 +133,14 @@ SECTIONS: list[SectionSpec] = [
         diagram_kind="flowchart",
     ),
     SectionSpec(
+        id="attunement",
+        title="Attunement (Open Loops)",
+        sub="How the Executive keeps track of what each person owes: sender attribution, 👍/👎 feedback, and open loops from anyone on the roster that the nudge engine chases once due and closes when done.",
+        kb_query="attunement open loops commitments asks sender attribution feedback nudge chase close",
+        wants_mermaid=True,
+        diagram_kind="flowchart",
+    ),
+    SectionSpec(
         id="org",
         title="Org Structure (Departments & People)",
         sub="Departments, goals, checklists, cadences; people registry; authority gates and channel resolution (Discord/Telegram/email).",
@@ -233,29 +241,6 @@ SECTIONS: list[SectionSpec] = [
         wants_mermaid=True,
         diagram_kind="flowchart",
     ),
-    # `talent` — the talent-intelligence / executive-search vertical built on
-    # OE (new top-level module under packages/core; see `talent:` in
-    # architecture-facts.yaml). Phases 1-3: entities + store, candidate
-    # matching graph, and recruiting-automation workflows, plus the /talent UI.
-    SectionSpec(
-        id="talent",
-        title="Talent / Executive Search",
-        sub="The executive-search vertical: clients, engagements, candidates, the ChromaDB matching graph, and the draft-and-approve recruiting workflows — surfaced in the /talent UI.",
-        kb_query="talent executive search candidate engagement client pipeline matching outreach screening",
-        wants_mermaid=True,
-        diagram_kind="flowchart",
-    ),
-    # `staff_onboarding` — onboarding a person INTO the company (distinct from
-    # the company-setup wizard in `onboarding/` and the people roster). New
-    # top-level module; see `staff_onboarding:` in architecture-facts.yaml.
-    SectionSpec(
-        id="staff_onboarding",
-        title="Staff Onboarding",
-        sub="Role-tailored onboarding for new hires: reusable templates, per-hire plans with phased task checklists, the role_onboarding brief workflow, a bounded ramp drip, and chat + /today integration.",
-        kb_query="staff onboarding new hire ramp plan template task checklist welcome brief role_onboarding completion",
-        wants_mermaid=True,
-        diagram_kind="flowchart",
-    ),
     # `clients` — named client-company slots for fractional / multi-client
     # use. New top-level module; see `clients:` in architecture-facts.yaml.
     SectionSpec(
@@ -263,6 +248,25 @@ SECTIONS: list[SectionSpec] = [
         title="Client Companies (Slots)",
         sub="Multi-client mode for fractional executives: named save files of the full company context, one active at a time, with save-back switching and per-client MCP tool configs.",
         kb_query="client slots fractional multi-client switch save restore activate company context",
+        wants_mermaid=True,
+        diagram_kind="flowchart",
+    ),
+    # `delegation` — Act as me: the Executive writing as a person, as a
+    # draft in their own Gmail. New top-level module; see `delegation:` in
+    # architecture-facts.yaml.
+    SectionSpec(
+        id="delegation",
+        title="Act as Me (Delegation)",
+        sub="The one place the Executive writes as a person instead of itself: drafts in the principal's own Gmail, in their voice, offered only on their own verified turn, and sent only when they tap Send on a reply card.",
+        kb_query="act as me delegation ghostwrite draft own gmail voice profile how I write principal verified turn",
+        wants_mermaid=True,
+        diagram_kind="flowchart",
+    ),
+    SectionSpec(
+        id="browser",
+        title="Browser Extension",
+        sub="The Executive uses each person's own Chrome through the Open Executive extension: a per-person step relay, the browser tools, hand-over to the person, and how Approvals applies.",
+        kb_query="browser extension relay steps look click type hand over approvals send site",
         wants_mermaid=True,
         diagram_kind="flowchart",
     ),

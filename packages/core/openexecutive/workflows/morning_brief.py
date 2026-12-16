@@ -5,6 +5,9 @@ Renders a one-screen Markdown summary covering:
   • Proposals awaiting the principal's decision
   • Anything OE acted on since the last brief
   • The top decision the principal needs to make today
+  • In solo mode: what is due this week, and the top three to focus on today
+    (``briefing.top_three`` — with a free slot for each when a calendar can
+    be read)
 
 The scheduler fires a `principal_brief_morning` action once per day at
 the configured time (default 08:00 UTC) which runs this workflow and
@@ -19,10 +22,12 @@ audience-selection rules.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
+from contextvars import ContextVar
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from pydantic import BaseModel, Field
 
@@ -33,6 +38,9 @@ from openexecutive.workflows.base import (
     WorkflowSection,
     WorkflowStepDef,
 )
+
+if TYPE_CHECKING:
+    from openexecutive.briefing.reader import Reader
 
 logger = logging.getLogger(__name__)
 
@@ -55,14 +63,104 @@ class MorningBriefInput(BaseModel):
             "delivered one (bypasses the one-line 'nothing new' suppression)."
         ),
     )
+    week_ahead: bool = Field(
+        default=False,
+        description=(
+            "Write the Monday week-ahead brief of weekly summaries "
+            "(briefing.summary_rhythm): the whole week's calendar and what is "
+            "due this week, never the one-line 'nothing new'."
+        ),
+    )
 
 
 BRIEF_KIND = "principal_brief_morning"
+
+# Set by the scheduler around a run it will deliver to the principal alone
+# (`scheduler.runner._run_principal_brief`). Only then — or on the principal's
+# own verified chat turn in a conversation only they can read (the web chat,
+# a DM, a private Telegram chat — never a shared channel, where the reply is
+# posted for everyone) — does the brief read what is private to them: their
+# contacts' mail and alerts, their drafts, their chats, their calendar, their
+# own Always in the loop notes, though, only on the scheduler's delivery
+# (``memory.history_brief``).
+# A run anyone else starts (a teammate in chat, the workflow API) reads what
+# everyone may see, as before.
+PRINCIPAL_DELIVERY: ContextVar[bool] = ContextVar("morning_brief_principal_delivery", default=False)
+
+
+def _differs(own: Any, shared: Any) -> bool:
+    """Whether the principal's read of their live world says anything the
+    shared read does not — the keys (top groups) and every count the brief
+    renders, so a private row in the tail ("…and N more") counts too."""
+    return (
+        own.keys != shared.keys
+        or own.inbound_total != shared.inbound_total
+        or len(own.stuck) != len(shared.stuck)
+        or own.drafts != shared.drafts
+        or len(own.conversations) != len(shared.conversations)
+        # The own-inbox gists, tied or not, and the count of the rest.
+        or tuple(own.inbox) != tuple(shared.inbox)
+        or tuple(own.inbox_others) != tuple(shared.inbox_others)
+        or own.inbox_others_total != shared.inbox_others_total
+    )
+
+
+def _private_ok() -> bool:
+    if PRINCIPAL_DELIVERY.get():
+        return True
+    try:
+        from openexecutive.delegation.settings import private_conversation
+        from openexecutive.orchestrator.people_tools import is_principal_on_verified_surface
+        from openexecutive.orchestrator.schedule_tools import current_session
+
+        session = current_session.get()
+        return (
+            session is not None
+            and is_principal_on_verified_surface(session)
+            and private_conversation(session)
+        )
+    except Exception:
+        logger.exception("morning_brief: principal check failed — private rows stay out")
+        return False
 
 
 # Narrative synthesis (system prompt + context render + LLM call) is shared
 # with the on-page briefing header via openexecutive.briefing.narrative, so
 # both surfaces tell the same story in the same voice.
+
+
+def _now_and_reader(now: datetime) -> tuple[str, Reader | None]:
+    """The NOW line ("Thursday 15 October 2026, 08:00 local time") and the
+    principal as the brief's reader (None when there is none)."""
+    from openexecutive.briefing.reader import principal_reader
+    from openexecutive.memory.workspace_settings import get_user_timezone
+
+    try:
+        local = now.astimezone(get_user_timezone())
+    except Exception:
+        logger.exception("morning_brief: timezone lookup failed — NOW is in UTC")
+        local = now.astimezone(UTC)
+    label = f"{local:%A} {local.day} {local:%B %Y}, {local:%H:%M} local time"
+    return label, principal_reader()
+
+
+def _card_reader() -> tuple[int | None, bool]:
+    """Who the cards a brief names are named for, as ``name_cards_for``'s
+    ``(person_id, principal)``: the principal on the scheduler's delivery,
+    else whoever started the run (no one, outside a chat). A teammate's run names no card that only
+    the principal may see (the principal's own drafted documents)."""
+    if PRINCIPAL_DELIVERY.get():
+        return None, True
+    try:
+        from openexecutive.orchestrator.schedule_tools import current_session
+
+        session = current_session.get()
+    except Exception:
+        logger.exception("morning_brief: session lookup failed — cards named for no one")
+        return None, False
+    if session is None:
+        return None, False  # not known to be the principal's: name no card's headline
+    return getattr(session, "caller_person_id", None), False
 
 
 class MorningBriefWorkflow(Workflow):
@@ -76,6 +174,10 @@ class MorningBriefWorkflow(Workflow):
     )
     section = WorkflowSection.OPERATING
     estimated_minutes = 1
+    background = True
+    # Solo reads the principal's commitments and calendar (top three today),
+    # so only they may run it from chat there. Team is unchanged.
+    principal_only_modes: ClassVar[frozenset[str]] = frozenset({"solo"})
 
     def input_model(self) -> type[BaseModel]:
         return MorningBriefInput
@@ -100,7 +202,12 @@ class MorningBriefWorkflow(Workflow):
         store: ChromaDBStore,
     ) -> AsyncIterator[WorkflowEvent]:
         assert isinstance(inputs, MorningBriefInput)
-        period = inputs.period_label or datetime.now(UTC).strftime("%Y-%m-%d")
+        from openexecutive.briefing.narrative_cache import local_today
+
+        now = datetime.now(UTC)
+        # The principal's local date, not UTC's — east of UTC an 08:00 brief
+        # was dated yesterday.
+        period = inputs.period_label or local_today(now)
 
         # ------------------------------------------------------------------ #
         # Step 1: gather context
@@ -111,15 +218,27 @@ class MorningBriefWorkflow(Workflow):
             step_title="Gather today's state",
         )
 
+        from openexecutive.alerts.models import PRIVATE_ALERT_TAG
         from openexecutive.api.routes import today as today_route
         from openexecutive.briefing import brief_state
+        from openexecutive.briefing.live_signals import (
+            gather_live_signals,
+            refresh_calendar,
+            settle_principal_drafts,
+        )
+        from openexecutive.memory.workspace_settings import effective_workspace_mode
+        from openexecutive.orchestrator.schedule_tools import current_session
 
         # The window is "since the last brief I actually delivered" (24 h on
         # a cold store), so "what changed" is a real delta, not the latest N.
         since = brief_state.since_for(BRIEF_KIND)
+        # Solo / team: the solo brief speaks to the principal (goals by area,
+        # no people waiting). A caller's session override (evals) wins.
+        mode = effective_workspace_mode(current_session.get())
+        private_ok = _private_ok()
 
         try:
-            today_response = today_route._build_today()
+            today_response = today_route._build_today(include_private=private_ok)
             today_data = today_response.model_dump()
             # Focus the brief on action items — drop monitoring/watchlist noise
             # so it doesn't land in the DM's "Needs you" section (same exclusion
@@ -131,9 +250,146 @@ class MorningBriefWorkflow(Workflow):
         except Exception:
             logger.exception("morning_brief: /today aggregation failed")
             today_data = {"departments": [], "people": [], "proposals": []}
+        top_three_calendar = False
+        if mode == "solo":
+            # What the principal owns that is due this week or overdue — their
+            # dated commitments. It lands here even when no channel reaches
+            # them for a nudge. Never raises (reads as empty on failure).
+            from openexecutive.attunement.open_loops import principal_due_soon
+            from openexecutive.briefing.top_three import build_top_three
+
+            today_data["due_soon"] = principal_due_soon()
+            # Top three today: picked from goals at risk, commitments due and
+            # active projects, each with a free slot when a calendar can be
+            # read (one short call). Never raises; without a calendar there
+            # are no slots and no calendar block.
+            # Their own project pages come in only when the brief is theirs
+            # alone (a delivery to them, or their own private chat).
+            pages_of: int | None = None
+            if private_ok:
+                from openexecutive.people.registry import get_principal
+
+                principal = get_principal()
+                pages_of = principal.id if principal else None
+            top_three, calendar = await build_top_three(
+                today_data["due_soon"], include_own=private_ok, reader=pages_of
+            )
+            if top_three:
+                today_data["top_three"] = top_three
+            if calendar is not None:
+                today_data["today_calendar"] = calendar
+                top_three_calendar = True
+
+        # The principal's world since the last brief: who wrote, what got
+        # stuck, their chats, and — unless the solo top three already listed
+        # it — the day's calendar, read fresh (team mode never read one). The
+        # calendar is the principal's own, so only on a run for them.
+        events = None
+        if private_ok and not top_three_calendar:
+            events = await refresh_calendar(now, max_age=0)
+        # The week-ahead brief (weekly summaries): the week's calendar, read
+        # only on a run for the principal, and what they owe this week.
+        week_block = ""
+        week_calendar_read = False
+        if inputs.week_ahead:
+            from openexecutive.attunement.open_loops import principal_due_soon
+            from openexecutive.briefing import week_ahead
+            from openexecutive.memory.workspace_settings import get_user_timezone
+
+            tz = get_user_timezone()
+            week = await week_ahead.read_week_calendar(now, tz) if private_ok else None
+            week_calendar_read = week is not None
+            # Solo reads it for every run already; in team it is the owner's
+            # own, so only on a run for them.
+            due_week = today_data.get("due_soon")
+            if due_week is None:
+                due_week = principal_due_soon() if private_ok else []
+            week_block = week_ahead.render(
+                week.events if week else None, due_week, now=now, tz=tz, with_due=mode != "solo",
+                cut_after=week.cut_after if week else None,
+            )
+        if private_ok:
+            # Drafts they sent or deleted in their mailbox since are not stuck.
+            await settle_principal_drafts(now)
+        live = gather_live_signals(
+            since, now=now, include_private=private_ok,
+            calendar=events, use_cached_calendar=False,
+        )
+        # The reflection's notes are written from what everyone may see (it
+        # reads the board without private rows), so any run may carry them.
+        reflection_flags = brief_state.reflection_flags_since(since)
+        # A card number in the notes ("card 220") became one in the brief,
+        # which tells the reader nothing: the brief model reads the card's
+        # headline instead (alerts.card_refs).
+        if reflection_flags:
+            from openexecutive.alerts.card_refs import name_cards_for
+
+            flag_reader, for_principal = _card_reader()
+            reflection_flags = await asyncio.to_thread(
+                name_cards_for, reflection_flags, flag_reader, principal=for_principal, fmt="plain",
+            )
+        # Corrections teammates made since the last brief: the principal's
+        # FYI (memory.facts). All of them are in force.
+        from openexecutive.memory.facts import render_teammate_changes
+
+        teammate_changes = await asyncio.to_thread(render_teammate_changes, since)
+        # What the last delivered brief told the principal, item by item, and
+        # what this one would: an item told before and unchanged is one
+        # closing "Still open" line, not a sentence again (briefing.brief_items).
+        # It also holds the past-due notes already asked about, asked once.
+        from openexecutive.briefing import brief_items, brief_requests
+        from openexecutive.memory import history_brief
+
+        told = await asyncio.to_thread(brief_items.told, BRIEF_KIND)
+        # Always in the loop: what the owner's own notes say is due, only on
+        # the scheduler's delivery to them alone (never a chat run, whose
+        # tool result lands in the turn's shared audit row and peer memory)
+        # and only with their switch on.
+        owner_notes = history_brief.NotesBlock()
+        if PRINCIPAL_DELIVERY.get():
+            owner = await asyncio.to_thread(history_brief.owner_keeping_notes)
+            if owner is not None:
+                owner_notes = await asyncio.to_thread(
+                    history_brief.due_soon_block, owner.id, history_brief.local_today(now), told,
+                )
+        # The first week's GETTING STARTED block (goals, departments with no
+        # leader and, on the delivery to the principal alone, who wrote to
+        # their own inbox), so a new install's first brief is never "quiet".
+        from openexecutive.briefing.first_week import getting_started
+
+        first_week = await getting_started(
+            include_inbox=PRINCIPAL_DELIVERY.get(), now=now, solo=mode == "solo",
+        )
+        # Did this brief actually draw on anything private to the principal?
+        # Then its text stays out of the shared run history (the principal
+        # gets it where it is delivered).
+        private_used = private_ok and (
+            bool(owner_notes.text)
+            or first_week.private
+            # A project in the top three is a title from the principal's own
+            # topic pages, which are theirs alone.
+            or any(i.get("kind") == "project" for i in today_data.get("top_three") or [])
+            or live.calendar is not None
+            or week_calendar_read
+            or any(
+                str(t).lower() == PRIVATE_ALERT_TAG
+                for p in today_data["proposals"] for t in p.get("topic_tags") or []
+            )
+            or _differs(live, gather_live_signals(
+                since, now=now, include_private=False, use_cached_calendar=False,
+            ))
+        )
 
         try:
-            activity_response = today_route._build_activity(20, since=since)
+            activity_response = today_route._build_activity(
+                20, since=since, exclude_workflows=today_route.RHYTHM_WORKFLOWS,
+                # Cards are in the proposals already, and a closed one read
+                # as live ("I'm waiting to be let in" the morning after),
+                # as for the header and the teammate brief.
+                include_alert_raised=False,
+                # The principal's own items only where they alone read it.
+                viewer=today_route.principal_id() if _private_ok() else None,
+            )
             activity = [item.model_dump() for item in activity_response.items]
         except Exception:
             logger.exception("morning_brief: /today/activity aggregation failed")
@@ -141,16 +397,37 @@ class MorningBriefWorkflow(Workflow):
 
         handled = brief_state.handled_since(since)
         pending_suggestions = brief_state.pending_watch_suggestions()
+        # The newest raised line, as the teammate brief does: a line filed on
+        # a day nothing else changed is news; one told or expiring is not.
+        raised_lines = (
+            await asyncio.to_thread(brief_requests.in_force_key, today_route.principal_id())
+            if _private_ok() else ""
+        )
         fingerprint = brief_state.build_brief_fingerprint(
             today_data=today_data, activity=activity, handled=handled, since=since,
-            pending_watch_suggestions=pending_suggestions,
+            pending_watch_suggestions=pending_suggestions, mode=mode,
+            live_keys=live.keys, reflection_flags=reflection_flags,
+            teammate_changes="\n\n".join(b for b in (teammate_changes, raised_lines) if b),
+            owner_notes=owner_notes.keys,
+            getting_started=first_week.keys,
         )
         previous = brief_state.last_delivered(BRIEF_KIND)
         suppressed = (
             brief_state.suppress_unchanged_enabled()
             and not inputs.force_full
+            and not inputs.week_ahead
             and previous is not None
             and previous.input_hash == fingerprint
+        )
+        logger.info(
+            "morning_brief: context since=%s proposals=%d activity=%d handled=%d "
+            "inbound=%d stuck=%d drafts=%d conversations=%d calendar=%s "
+            "reflection_flags=%s notes=%d private=%s private_used=%s suppressed=%s",
+            since.isoformat()[:16], len(today_data["proposals"]), len(activity),
+            len(handled), live.inbound_total, len(live.stuck), live.drafts,
+            len(live.conversations),
+            "none" if live.calendar is None else len(live.calendar),
+            bool(reflection_flags), len(owner_notes.keys), private_ok, private_used, suppressed,
         )
 
         yield WorkflowEvent(
@@ -171,6 +448,11 @@ class MorningBriefWorkflow(Workflow):
                 "brief_fingerprint": fingerprint,
                 "suppressed": suppressed,
                 "since": since.isoformat(),
+                "private_to_principal": private_used,
+                # Recorded with the fingerprint, only once it is delivered.
+                # Until the context is rendered (and on a suppressed day,
+                # which tells nothing new) it is what was already told.
+                "brief_items": told,
             },
         )
 
@@ -194,30 +476,117 @@ class MorningBriefWorkflow(Workflow):
             step_title="Synthesize the brief",
         )
 
-        from openexecutive.briefing.narrative import synthesize_briefing_narrative
+        from openexecutive.briefing.grounding import ground_brief
+        from openexecutive.briefing.narrative import (
+            STANDALONE_BRIEF_SOLO_SYSTEM,
+            STANDALONE_BRIEF_SYSTEM,
+            render_briefing_context,
+            synthesize_briefing_narrative,
+        )
 
         try:
+            # Rendered here (not inside the synthesizer) so the grounding pass
+            # checks the brief against exactly the text the model read. NOW
+            # and THE READER anchor the dates in the context and who "you"
+            # is: without them yesterday's "call tomorrow" read as today's
+            # and the brief named its own reader.
+            now_label, reader = _now_and_reader(now)
+            # Off the event loop: it reads People and the requests table.
+            rendered = await asyncio.to_thread(lambda: render_briefing_context(
+                period_label=period, today_data=today_data, activity=activity,
+                since=since, handled=handled,
+                pending_watch_suggestions=pending_suggestions, mode=mode,
+                live=live, live_window="since the last brief",
+                reflection_flags=reflection_flags, teammate_changes=teammate_changes,
+                owner_notes=owner_notes.text, getting_started=first_week.text,
+                now_label=now_label, reader=reader,
+                # The principal's own brief lines go only on the delivery to
+                # them alone, never a brief someone else started.
+                requests_of=today_route.principal_id() if private_ok else None,
+                told=told,
+            ))
+            if week_block:
+                # In the user turn with the rest of the context, never a
+                # cached system block.
+                rendered = f"{week_block}\n\n{rendered}"
             # standalone=True → the enumerated DM brief (no cards beside it),
             # not the /today header synthesis.
             artifact_text = await synthesize_briefing_narrative(
                 today_data=today_data, activity=activity, period_label=period,
                 standalone=True, since=since, handled=handled,
-                pending_watch_suggestions=pending_suggestions,
+                pending_watch_suggestions=pending_suggestions, mode=mode,
+                live=live, live_window="since the last brief",
+                reflection_flags=reflection_flags, rendered_context=rendered,
+                reader=reader,
+                # Their lessons only in a brief that is theirs alone.
+                owner_lessons=private_ok,
             )
         except Exception as exc:
             logger.exception("morning_brief: synthesis failed")
             yield WorkflowEvent(type="error", message=f"Synthesis failed: {exc}")
             return
 
-        if not artifact_text:
-            # Matches the shared synthesizer's quiet-day line so the empty
-            # fallback reads identically to a model-produced quiet brief.
-            artifact_text = "Quiet right now — nothing pressing."
+        # Nobody reads this before it ships: hold back any line naming a
+        # person or figure the context doesn't hold, and cite the figures.
+        artifact_text, grounding = await ground_brief(
+            artifact_text, context=rendered, kind=BRIEF_KIND, private=private_used,
+            system=STANDALONE_BRIEF_SOLO_SYSTEM if mode == "solo" else STANDALONE_BRIEF_SYSTEM,
+            surface="morning brief",
+            # The held-back lines are listed in Memory; a line about the brief
+            # itself is not the reader's news.
+            held_note=False,
+        )
+        # Lines that only say a part is empty, or talk about the brief itself.
+        artifact_text = brief_items.drop_empty_lines(artifact_text)
+        held = len(grounding.held) if grounding and grounding.mode == "enforce" else 0
+        # Any card still named by its number is named by its headline, linked
+        # to it on Home (delivery rewrites the link for Slack).
+        from openexecutive.alerts.card_refs import name_cards_for
+
+        card_reader, for_principal = _card_reader()
+        artifact_text = await asyncio.to_thread(
+            name_cards_for, artifact_text, card_reader,
+            principal=for_principal, include_private=private_used,
+        )
+        from openexecutive.alerts.card_refs import (
+            card_words,
+            drop_misplaced_card_links,
+            keep_app_links,
+        )
+
+        artifact_text = drop_misplaced_card_links(
+            keep_app_links(artifact_text), card_words(today_data["proposals"]),
+        )
+        # What this brief told: what its context showed and the brief itself
+        # mentions, so an item cut by a list's limit, the word limit or
+        # grounding stays news for the next one. The lines raised from their
+        # chats it told: said once.
+        asks = await asyncio.to_thread(
+            brief_requests.told_states,
+            today_route.principal_id() if private_ok else None, told, artifact_text, rendered=rendered,
+        )
+        yield WorkflowEvent(
+            type="result",
+            data={
+                "brief_fingerprint": fingerprint,
+                "suppressed": False,
+                "since": since.isoformat(),
+                "private_to_principal": private_used,
+                "brief_items": {
+                    **brief_items.item_states(today_data, rendered, told, artifact_text),
+                    **asks,
+                    # Past-due notes this brief asked about (or asked
+                    # before): not asked again.
+                    **history_brief.asked_told(owner_notes, told, artifact_text),
+                },
+            },
+        )
 
         yield WorkflowEvent(
             type="step_done",
             step_id="synthesize",
-            summary=artifact_text.split("\n", 1)[0][:160],
+            summary=artifact_text.split("\n", 1)[0][:160]
+            + (f" (grounding: {held} line(s) held back)" if held else ""),
         )
 
         # ------------------------------------------------------------------ #

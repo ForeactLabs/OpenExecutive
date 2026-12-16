@@ -1,7 +1,9 @@
 """HTTP-level tests for /people routes."""
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
@@ -102,6 +104,28 @@ def test_patch_updates_fields(client: TestClient) -> None:
     assert resp.json()["role"] == "CFO"  # unchanged
 
 
+def test_company_and_relationship_are_their_own_fields(client: TestClient) -> None:
+    # A principal on the roster: with no header the caller is them, and sees
+    # the relationship.
+    client.post("/people", json={"full_name": "Olivia Owner", "is_principal": True})
+    create = client.post(
+        "/people", json={"full_name": "Dana Books", "role": "CPA", "company": " Books LLC ", "relationship": "Accountant"},
+    )
+    assert create.status_code == 201, create.text
+    body = create.json()
+    assert (body["role"], body["company"], body["relationship"]) == ("CPA", "Books LLC", "Accountant")
+    pid = body["id"]
+    # One line at a time: the rest stays as it was.
+    resp = client.patch(f"/people/{pid}", json={"relationship": "Our accountant"})
+    assert resp.status_code == 200
+    assert (resp.json()["role"], resp.json()["company"], resp.json()["relationship"]) == (
+        "CPA", "Books LLC", "Our accountant",
+    )
+    resp = client.patch(f"/people/{pid}", json={"company": ""})
+    assert resp.json()["company"] == ""
+    assert resp.json()["relationship"] == "Our accountant"
+
+
 def test_patch_authority_scope(client: TestClient) -> None:
     create = client.post("/people", json={"full_name": "Sarah"})
     pid = create.json()["id"]
@@ -193,3 +217,156 @@ def test_create_invalidates_registry(client: TestClient) -> None:
 
     after = people_registry.list_people()
     assert len(after) == 1
+
+
+def test_patch_clears_on_leave_with_flag(client: TestClient) -> None:
+    # Mirrors the person page: an emptied date sends null plus clear_on_leave.
+    pid = client.post("/people", json={"full_name": "Sam Lee", "role": "COO"}).json()["id"]
+    resp = client.patch(f"/people/{pid}", json={"on_leave_until": "2026-12-01", "clear_on_leave": False})
+    assert resp.json()["on_leave_until"] == "2026-12-01"
+    # null alone leaves the date in place.
+    assert client.patch(f"/people/{pid}", json={"on_leave_until": None}).json()["on_leave_until"] == "2026-12-01"
+    resp = client.patch(f"/people/{pid}", json={"on_leave_until": None, "clear_on_leave": True})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["on_leave_until"] is None
+
+
+# --------------------------------------------------------------------------- #
+# Who may change the roster
+# --------------------------------------------------------------------------- #
+# The UI proxy stamps the signed-in user's email as x-caller-email. A request
+# without one (the CLI, local login) is read as the principal — which is why
+# the tests above, which send none, act as the owner.
+
+OWNER = {"x-caller-email": "olive@acme.io"}
+TEAMMATE = {"x-caller-email": "tom@acme.io"}
+STRANGER = {"x-caller-email": "sam@acme.io"}  # signed in, but on no People row
+
+
+@pytest.fixture()
+def team(client: TestClient) -> dict[str, int]:
+    owner = client.post(
+        "/people", json={"full_name": "Olive", "is_principal": True, "email": "olive@acme.io"}
+    )
+    teammate = client.post(
+        "/people", json={"full_name": "Tom", "email": "tom@acme.io"}, headers=OWNER
+    )
+    assert (owner.status_code, teammate.status_code) == (201, 201)
+    return {"owner": owner.json()["id"], "teammate": teammate.json()["id"]}
+
+
+def test_the_owner_can_add_edit_and_archive(client: TestClient, team: dict[str, int]) -> None:
+    added = client.post("/people", json={"full_name": "Ann"}, headers=OWNER)
+    assert added.status_code == 201
+    edited = client.patch(f"/people/{team['teammate']}", json={"role": "CFO"}, headers=OWNER)
+    assert (edited.status_code, edited.json()["role"]) == (200, "CFO")
+    assert client.post(f"/people/{added.json()['id']}/archive", headers=OWNER).status_code == 204
+
+
+def test_no_signed_in_email_acts_as_the_owner(client: TestClient, team: dict[str, int]) -> None:
+    # The CLI and local login, as for the workspace settings.
+    assert client.patch(f"/people/{team['teammate']}", json={"role": "CFO"}).status_code == 200
+
+
+@pytest.mark.parametrize("caller", [TEAMMATE, STRANGER], ids=["teammate", "unrostered"])
+def test_nobody_else_can_add_edit_or_archive(
+    client: TestClient, team: dict[str, int], caller: dict[str, str]
+) -> None:
+    before = client.get("/people", params={"include_archived": True}).json()
+    responses = [
+        client.post("/people", json={"full_name": "Mallory"}, headers=caller),
+        client.patch(f"/people/{team['owner']}", json={"role": "Intern"}, headers=caller),
+        client.post(f"/people/{team['owner']}/archive", headers=caller),
+        client.post(f"/people/{team['teammate']}/archive", headers=caller),
+    ]
+    assert [r.status_code for r in responses] == [403] * 4
+    assert responses[0].json()["detail"] == "Only the principal can change the People list"
+    assert client.get("/people", params={"include_archived": True}).json() == before
+
+
+def test_a_teammate_cannot_edit_their_own_entry_either(
+    client: TestClient, team: dict[str, int]
+) -> None:
+    # Deliberate: every field is sign-in, messaging, approvals or chasing.
+    resp = client.patch(
+        f"/people/{team['teammate']}", json={"on_leave_until": "2026-12-01"}, headers=TEAMMATE
+    )
+    assert resp.status_code == 403
+    tom = people_store.get_person(team["teammate"])
+    assert tom is not None and tom.on_leave_until is None
+
+
+def test_a_teammate_cannot_take_over_the_owners_email(
+    client: TestClient, team: dict[str, int]
+) -> None:
+    # The attack: put an address you sign in with on the principal's row, and
+    # every later sign-in resolves to the principal.
+    for email in ("tom@acme.io", "tom.other@acme.io"):
+        resp = client.patch(f"/people/{team['owner']}", json={"email": email}, headers=TEAMMATE)
+        assert resp.status_code == 403
+    owner = people_store.find_person_by_email("olive@acme.io")
+    assert owner is not None and owner.id == team["owner"]
+    assert people_store.find_person_by_email("tom.other@acme.io") is None
+
+
+def test_a_teammate_cannot_add_a_principal(client: TestClient, team: dict[str, int]) -> None:
+    resp = client.post(
+        "/people",
+        json={"full_name": "Mallory", "is_principal": True, "email": "m@evil.example"},
+        headers=TEAMMATE,
+    )
+    assert resp.status_code == 403
+    assert people_store.find_person_by_email("m@evil.example") is None
+    assert [p.full_name for p in people_store.list_people() if p.is_principal] == ["Olive"]
+
+
+def test_a_refused_caller_cannot_probe_ids(client: TestClient, team: dict[str, int]) -> None:
+    assert client.patch("/people/9999", json={"role": "X"}, headers=TEAMMATE).status_code == 403
+    assert client.post("/people/9999/archive", headers=TEAMMATE).status_code == 403
+    assert client.patch("/people/9999", json={"role": "X"}, headers=OWNER).status_code == 404
+
+
+def test_before_there_is_a_principal_anyone_signed_in_can_set_up(client: TestClient) -> None:
+    # A first setup from the People page: no owner yet, so any signed-in user
+    # may add people, including themselves as principal.
+    tom = client.post("/people", json={"full_name": "Tom", "email": "tom@acme.io"}, headers=STRANGER)
+    assert tom.status_code == 201
+    tom_id = tom.json()["id"]
+    assert client.patch(f"/people/{tom_id}", json={"role": "COO"}, headers=TEAMMATE).status_code == 200
+    sam = client.post(
+        "/people",
+        json={"full_name": "Sam", "is_principal": True, "email": "sam@acme.io"},
+        headers=STRANGER,
+    )
+    assert sam.status_code == 201
+    # Now there is one, and only Sam may.
+    assert client.patch(f"/people/{tom_id}", json={"role": "CFO"}, headers=TEAMMATE).status_code == 403
+    assert client.patch(f"/people/{tom_id}", json={"role": "CFO"}, headers=STRANGER).status_code == 200
+
+
+def test_an_unreadable_roster_refuses(
+    client: TestClient, team: dict[str, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def locked(*_args: Any, **_kwargs: Any) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(people_store, "find_principal_person", locked)
+    assert client.post("/people", json={"full_name": "Ann"}, headers=OWNER).status_code == 403
+
+
+def test_the_owner_cannot_add_a_second_principal(client: TestClient, team: dict[str, int]) -> None:
+    r = client.post(
+        "/people",
+        json={"full_name": "Pat", "is_principal": True, "email": "pat@acme.io"},
+        headers=OWNER,
+    )
+    assert r.status_code == 409
+    assert [p["full_name"] for p in client.get("/people").json() if p["is_principal"]] == ["Olive"]
+
+
+def test_an_email_with_a_colon_is_refused(client: TestClient) -> None:
+    # A colon would read as one of their own mailboxes' keys (person::mailbox).
+    resp = client.post("/people", json={"full_name": "Odd", "email": "a::b@example.com"})
+    assert resp.status_code == 422
+    made = client.post("/people", json={"full_name": "Even", "email": "even@example.com"}).json()
+    assert client.patch(f"/people/{made['id']}", json={"email": "even::x@example.com"}).status_code == 422

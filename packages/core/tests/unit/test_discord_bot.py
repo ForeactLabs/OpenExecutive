@@ -228,7 +228,6 @@ async def test_handle_message_calls_audit_log():
         patch("openexecutive.people.store.find_person_by_discord_id", return_value=MagicMock(id=42)),
         patch("openexecutive.alerts.pipeline.schedule_evaluation"),
         patch("openexecutive.knowledge.retriever.retrieve", return_value=""),
-        patch("openexecutive.memory.episodic.format_for_prompt", return_value=""),
         patch("openexecutive.onboarding.profile_builder.load_or_create_profile") as mock_profile,
         patch("openexecutive.orchestrator.executive.Executive") as MockExec,
         patch("openexecutive.orchestrator.mcp_gateway.get_active_gateway", return_value=None),
@@ -243,7 +242,7 @@ async def test_handle_message_calls_audit_log():
         mock_exec_instance = MagicMock()
         mock_exec_instance.chat = AsyncMock(return_value=executive_response)
         MockExec.return_value = mock_exec_instance
-        MockSession.return_value = MagicMock(seen_channel_refs=set())
+        MockSession.return_value = MagicMock()
 
         await _handle_message(
             text="hello",
@@ -263,88 +262,6 @@ async def test_handle_message_calls_audit_log():
         details = call_kwargs.kwargs["details"]
         assert details["channel"] == "discord"
         assert details["discord_user"] == "111"
-
-
-@pytest.mark.asyncio
-async def test_handle_message_dm_seeds_channel_ref():
-    send_fn = AsyncMock()
-    session_mock = MagicMock()
-    session_mock.seen_channel_refs = set()
-
-    with (
-        patch("openexecutive.people.store.find_person_by_discord_id", return_value=MagicMock(id=42)),
-        patch("openexecutive.alerts.pipeline.schedule_evaluation"),
-        patch("openexecutive.knowledge.retriever.retrieve", return_value=""),
-        patch("openexecutive.memory.episodic.format_for_prompt", return_value=""),
-        patch("openexecutive.onboarding.profile_builder.load_or_create_profile") as mock_profile,
-        patch("openexecutive.orchestrator.executive.Executive") as MockExec,
-        patch("openexecutive.orchestrator.mcp_gateway.get_active_gateway", return_value=None),
-        patch("openexecutive.orchestrator.session.Session", return_value=session_mock),
-        patch("openexecutive.audit.log_event"),
-        patch("openexecutive.memory.session_store.load_messages", return_value=[]),
-        patch("openexecutive.memory.session_store.create_session"),
-        patch("openexecutive.memory.session_store.save_message"),
-        patch("openexecutive.memory.session_store.update_session_timestamp"),
-    ):
-        mock_profile.return_value.is_empty.return_value = True
-        mock_exec_instance = MagicMock()
-        mock_exec_instance.chat = AsyncMock(return_value="response")
-        MockExec.return_value = mock_exec_instance
-
-        await _handle_message(
-            text="hello",
-            discord_user_id="user42",
-            discord_channel="ch1",
-            message_id="msg1",
-            thread_id=None,
-            send_fn=send_fn,
-            is_dm=True,
-            session_id="discord:dm:user42",
-            session_title="Discord DM (rufus)",
-        )
-
-        assert ("discord_dm", "user42") in session_mock.seen_channel_refs
-
-
-@pytest.mark.asyncio
-async def test_handle_message_non_dm_does_not_seed_channel_ref():
-    send_fn = AsyncMock()
-    session_mock = MagicMock()
-    session_mock.seen_channel_refs = set()
-
-    with (
-        patch("openexecutive.people.store.find_person_by_discord_id", return_value=MagicMock(id=42)),
-        patch("openexecutive.alerts.pipeline.schedule_evaluation"),
-        patch("openexecutive.knowledge.retriever.retrieve", return_value=""),
-        patch("openexecutive.memory.episodic.format_for_prompt", return_value=""),
-        patch("openexecutive.onboarding.profile_builder.load_or_create_profile") as mock_profile,
-        patch("openexecutive.orchestrator.executive.Executive") as MockExec,
-        patch("openexecutive.orchestrator.mcp_gateway.get_active_gateway", return_value=None),
-        patch("openexecutive.orchestrator.session.Session", return_value=session_mock),
-        patch("openexecutive.audit.log_event"),
-        patch("openexecutive.memory.session_store.load_messages", return_value=[]),
-        patch("openexecutive.memory.session_store.create_session"),
-        patch("openexecutive.memory.session_store.save_message"),
-        patch("openexecutive.memory.session_store.update_session_timestamp"),
-    ):
-        mock_profile.return_value.is_empty.return_value = True
-        mock_exec_instance = MagicMock()
-        mock_exec_instance.chat = AsyncMock(return_value="response")
-        MockExec.return_value = mock_exec_instance
-
-        await _handle_message(
-            text="hello",
-            discord_user_id="user42",
-            discord_channel="ch1",
-            message_id="msg1",
-            thread_id=None,
-            send_fn=send_fn,
-            is_dm=False,
-            session_id="discord:thread:ch1",
-            session_title="Discord thread",
-        )
-
-        assert ("discord_dm", "user42") not in session_mock.seen_channel_refs
 
 
 # --------------------------------------------------------------------------- #
@@ -408,7 +325,6 @@ async def test_handle_message_long_response_split_into_multiple_sends():
         patch("openexecutive.people.store.find_person_by_discord_id", return_value=MagicMock(id=42)),
         patch("openexecutive.alerts.pipeline.schedule_evaluation"),
         patch("openexecutive.knowledge.retriever.retrieve", return_value=""),
-        patch("openexecutive.memory.episodic.format_for_prompt", return_value=""),
         patch("openexecutive.onboarding.profile_builder.load_or_create_profile") as mock_profile,
         patch("openexecutive.orchestrator.executive.Executive") as MockExec,
         patch("openexecutive.orchestrator.mcp_gateway.get_active_gateway", return_value=None),
@@ -423,7 +339,7 @@ async def test_handle_message_long_response_split_into_multiple_sends():
         mock_exec_instance = MagicMock()
         mock_exec_instance.chat = AsyncMock(return_value=long_response)
         MockExec.return_value = mock_exec_instance
-        MockSession.return_value = MagicMock(seen_channel_refs=set())
+        MockSession.return_value = MagicMock()
 
         await _handle_message(
             text="tell me everything",
@@ -503,7 +419,6 @@ def test_compute_session_id_mention_thread_create_failed_falls_back_to_msg():
 def _persist_patches():
     """Common patches needed to exercise the persistence path without DB / API."""
     session_mock = MagicMock()
-    session_mock.seen_channel_refs = set()
     session_mock.conversation_history = []
     session_mock.created_at = MagicMock()
     session_mock.created_at.isoformat = MagicMock(return_value="2026-05-22T00:00:00")
@@ -526,7 +441,6 @@ async def test_handle_message_loads_history_and_seeds_conversation():
         patch("openexecutive.people.store.find_person_by_discord_id", return_value=MagicMock(id=42)),
         patch("openexecutive.alerts.pipeline.schedule_evaluation"),
         patch("openexecutive.knowledge.retriever.retrieve", return_value=""),
-        patch("openexecutive.memory.episodic.format_for_prompt", return_value=""),
         patch("openexecutive.onboarding.profile_builder.load_or_create_profile") as mock_profile,
         patch("openexecutive.orchestrator.executive.Executive") as MockExec,
         patch("openexecutive.orchestrator.mcp_gateway.get_active_gateway", return_value=None),
@@ -576,7 +490,6 @@ async def test_handle_message_persists_user_and_assistant_messages_after_success
         patch("openexecutive.people.store.find_person_by_discord_id", return_value=MagicMock(id=42)),
         patch("openexecutive.alerts.pipeline.schedule_evaluation"),
         patch("openexecutive.knowledge.retriever.retrieve", return_value=""),
-        patch("openexecutive.memory.episodic.format_for_prompt", return_value=""),
         patch("openexecutive.onboarding.profile_builder.load_or_create_profile") as mock_profile,
         patch("openexecutive.orchestrator.executive.Executive") as MockExec,
         patch("openexecutive.orchestrator.mcp_gateway.get_active_gateway", return_value=None),
@@ -629,7 +542,6 @@ async def test_handle_message_does_not_persist_on_chat_failure():
         patch("openexecutive.people.store.find_person_by_discord_id", return_value=MagicMock(id=42)),
         patch("openexecutive.alerts.pipeline.schedule_evaluation"),
         patch("openexecutive.knowledge.retriever.retrieve", return_value=""),
-        patch("openexecutive.memory.episodic.format_for_prompt", return_value=""),
         patch("openexecutive.onboarding.profile_builder.load_or_create_profile") as mock_profile,
         patch("openexecutive.orchestrator.executive.Executive") as MockExec,
         patch("openexecutive.orchestrator.mcp_gateway.get_active_gateway", return_value=None),
@@ -784,7 +696,6 @@ def _patches_for_handle(history: list[dict] | None = None):
         "person": patch("openexecutive.people.store.find_person_by_discord_id", return_value=MagicMock(id=42)),
         "alerts": patch("openexecutive.alerts.pipeline.schedule_evaluation"),
         "retrieve": patch("openexecutive.knowledge.retriever.retrieve", return_value=""),
-        "episodic": patch("openexecutive.memory.episodic.format_for_prompt", return_value=""),
         "profile": patch("openexecutive.onboarding.profile_builder.load_or_create_profile"),
         "exec": patch("openexecutive.orchestrator.executive.Executive"),
         "gateway": patch("openexecutive.orchestrator.mcp_gateway.get_active_gateway", return_value=None),
@@ -805,7 +716,7 @@ async def test_handle_message_fires_first_turn_hook_when_history_empty():
 
     p = _patches_for_handle(history=[])
     with (
-        p["person"], p["alerts"], p["retrieve"], p["episodic"],
+        p["person"], p["alerts"], p["retrieve"],
         p["profile"] as mock_profile, p["exec"] as MockExec, p["gateway"],
         patch("openexecutive.orchestrator.session.Session", return_value=session_mock),
         p["audit"], p["load"], p["create"], p["save"], p["touch"],
@@ -842,7 +753,7 @@ async def test_handle_message_does_not_fire_hook_when_history_present():
 
     p = _patches_for_handle(history=prior)
     with (
-        p["person"], p["alerts"], p["retrieve"], p["episodic"],
+        p["person"], p["alerts"], p["retrieve"],
         p["profile"] as mock_profile, p["exec"] as MockExec, p["gateway"],
         patch("openexecutive.orchestrator.session.Session", return_value=session_mock),
         p["audit"], p["load"], p["create"], p["save"], p["touch"],
@@ -877,7 +788,7 @@ async def test_handle_message_does_not_fire_hook_on_chat_failure():
 
     p = _patches_for_handle(history=[])
     with (
-        p["person"], p["alerts"], p["retrieve"], p["episodic"],
+        p["person"], p["alerts"], p["retrieve"],
         p["profile"] as mock_profile, p["exec"] as MockExec, p["gateway"],
         patch("openexecutive.orchestrator.session.Session", return_value=session_mock),
         p["audit"], p["load"], p["create"], p["save"], p["touch"],
@@ -1172,7 +1083,7 @@ async def test_handle_message_thread_prefixes_user_content_for_executive_and_sav
 
     p = _patches_for_handle(history=[])
     with (
-        p["person"], p["alerts"], p["retrieve"], p["episodic"],
+        p["person"], p["alerts"], p["retrieve"],
         p["profile"] as mock_profile, p["exec"] as MockExec, p["gateway"],
         patch("openexecutive.orchestrator.session.Session", return_value=session_mock),
         p["audit"], p["load"], p["create"], p["save"] as mock_save, p["touch"],
@@ -1213,7 +1124,7 @@ async def test_handle_message_dm_does_not_prefix_even_with_display_name():
 
     p = _patches_for_handle(history=[])
     with (
-        p["person"], p["alerts"], p["retrieve"], p["episodic"],
+        p["person"], p["alerts"], p["retrieve"],
         p["profile"] as mock_profile, p["exec"] as MockExec, p["gateway"],
         patch("openexecutive.orchestrator.session.Session", return_value=session_mock),
         p["audit"], p["load"], p["create"], p["save"] as mock_save, p["touch"],
@@ -1254,7 +1165,7 @@ async def test_handle_message_gate_skips_when_haiku_says_no():
 
     p = _patches_for_handle(history=prior)
     with (
-        p["person"], p["alerts"], p["retrieve"], p["episodic"],
+        p["person"], p["alerts"], p["retrieve"],
         p["profile"] as mock_profile, p["exec"] as MockExec, p["gateway"],
         patch("openexecutive.orchestrator.session.Session", return_value=session_mock),
         p["audit"], p["load"], p["create"] as mock_create, p["save"] as mock_save, p["touch"],
@@ -1302,7 +1213,7 @@ async def test_handle_message_gate_passes_when_haiku_says_yes():
 
     p = _patches_for_handle(history=prior)
     with (
-        p["person"], p["alerts"], p["retrieve"], p["episodic"],
+        p["person"], p["alerts"], p["retrieve"],
         p["profile"] as mock_profile, p["exec"] as MockExec, p["gateway"],
         patch("openexecutive.orchestrator.session.Session", return_value=session_mock),
         p["audit"], p["load"], p["create"], p["save"] as mock_save, p["touch"],
@@ -1352,7 +1263,7 @@ async def test_handle_message_gate_bypassed_in_single_human_thread():
 
     p = _patches_for_handle(history=prior)
     with (
-        p["person"], p["alerts"], p["retrieve"], p["episodic"],
+        p["person"], p["alerts"], p["retrieve"],
         p["profile"] as mock_profile, p["exec"] as MockExec, p["gateway"],
         patch("openexecutive.orchestrator.session.Session", return_value=session_mock),
         p["audit"], p["load"], p["create"], p["save"], p["touch"],
@@ -1394,7 +1305,7 @@ async def test_handle_message_gate_skipped_on_empty_history():
 
     p = _patches_for_handle(history=[])
     with (
-        p["person"], p["alerts"], p["retrieve"], p["episodic"],
+        p["person"], p["alerts"], p["retrieve"],
         p["profile"] as mock_profile, p["exec"] as MockExec, p["gateway"],
         patch("openexecutive.orchestrator.session.Session", return_value=session_mock),
         p["audit"], p["load"], p["create"], p["save"], p["touch"],
@@ -1438,7 +1349,7 @@ async def test_handle_message_gate_skipped_when_not_eligible():
 
     p = _patches_for_handle(history=prior)
     with (
-        p["person"], p["alerts"], p["retrieve"], p["episodic"],
+        p["person"], p["alerts"], p["retrieve"],
         p["profile"] as mock_profile, p["exec"] as MockExec, p["gateway"],
         patch("openexecutive.orchestrator.session.Session", return_value=session_mock),
         p["audit"], p["load"], p["create"], p["save"], p["touch"],
@@ -1481,7 +1392,7 @@ async def test_handle_message_gate_disabled_by_config_setting():
 
     p = _patches_for_handle(history=prior)
     with (
-        p["person"], p["alerts"], p["retrieve"], p["episodic"],
+        p["person"], p["alerts"], p["retrieve"],
         p["profile"] as mock_profile, p["exec"] as MockExec, p["gateway"],
         patch("openexecutive.orchestrator.session.Session", return_value=session_mock),
         p["audit"], p["load"], p["create"], p["save"], p["touch"],
@@ -1709,7 +1620,7 @@ async def test_handle_message_router_inline_for_short_reply():
 
     p = _patches_for_handle(history=[])
     with (
-        p["person"], p["alerts"], p["retrieve"], p["episodic"],
+        p["person"], p["alerts"], p["retrieve"],
         p["profile"] as mock_profile, p["exec"] as MockExec, p["gateway"],
         patch("openexecutive.orchestrator.session.Session", return_value=session_mock),
         p["audit"], p["load"], p["create"] as mock_create,
@@ -1761,7 +1672,7 @@ async def test_handle_message_router_promoted_double_writes_both_sessions():
 
     p = _patches_for_handle(history=[])
     with (
-        p["person"], p["alerts"], p["retrieve"], p["episodic"],
+        p["person"], p["alerts"], p["retrieve"],
         p["profile"] as mock_profile, p["exec"] as MockExec, p["gateway"],
         patch("openexecutive.orchestrator.session.Session", return_value=session_mock),
         p["audit"], p["load"], p["create"] as mock_create,
@@ -1819,7 +1730,7 @@ async def test_handle_message_router_exception_falls_back_to_send_fn():
 
     p = _patches_for_handle(history=[])
     with (
-        p["person"], p["alerts"], p["retrieve"], p["episodic"],
+        p["person"], p["alerts"], p["retrieve"],
         p["profile"] as mock_profile, p["exec"] as MockExec, p["gateway"],
         patch("openexecutive.orchestrator.session.Session", return_value=session_mock),
         p["audit"], p["load"], p["create"], p["save"], p["touch"],
@@ -1894,7 +1805,7 @@ async def test_handle_message_empty_response_skips_send():
 
     p = _patches_for_handle(history=[])
     with (
-        p["person"], p["alerts"], p["retrieve"], p["episodic"],
+        p["person"], p["alerts"], p["retrieve"],
         p["profile"] as mock_profile, p["exec"] as MockExec, p["gateway"],
         patch("openexecutive.orchestrator.session.Session", return_value=session_mock),
         p["audit"], p["load"], p["create"], p["save"], p["touch"],
@@ -1930,7 +1841,7 @@ async def test_handle_message_whitespace_only_response_skips_send():
 
     p = _patches_for_handle(history=[])
     with (
-        p["person"], p["alerts"], p["retrieve"], p["episodic"],
+        p["person"], p["alerts"], p["retrieve"],
         p["profile"] as mock_profile, p["exec"] as MockExec, p["gateway"],
         patch("openexecutive.orchestrator.session.Session", return_value=session_mock),
         p["audit"], p["load"], p["create"], p["save"], p["touch"],
@@ -2010,3 +1921,119 @@ def test_discord_mention_thread_threshold_rejects_negative():
         pytest.raises(ValidationError),
     ):
         Settings()  # type: ignore[call-arg]
+
+
+# ── roster gate on attachment processing ──────────────────────────────────
+
+
+def test_is_rostered_matches_the_handle_message_gate():
+    """`_is_rostered` exists so `on_message` can skip downloading and indexing
+    an unrostered sender's file, which previously happened before
+    `_handle_message`'s gate ran. It must agree with that gate exactly."""
+    from unittest.mock import patch
+
+    from openexecutive.integrations import discord_bot as db
+
+    with patch(
+        "openexecutive.people.store.find_person_by_discord_id", return_value=object()
+    ):
+        assert db._is_rostered("123") is True
+
+    with patch("openexecutive.people.store.find_person_by_discord_id", return_value=None):
+        assert db._is_rostered("123") is False
+
+    # Empty id is unrostered, matching `discord_user_id if discord_user_id else None`
+    # in the gate — and no lookup is attempted.
+    assert db._is_rostered("") is False
+
+
+def test_is_rostered_fails_closed_when_the_roster_lookup_raises():
+    """A database error must not read as 'rostered'. Failing open here would
+    restore the exact pre-gate behaviour for every sender during an outage."""
+    from unittest.mock import patch
+
+    from openexecutive.integrations import discord_bot as db
+
+    with patch(
+        "openexecutive.people.store.find_person_by_discord_id",
+        side_effect=RuntimeError("db is locked"),
+    ):
+        assert db._is_rostered("123") is False
+
+
+# --------------------------------------------------------------------------- #
+# _handle_message — conversations within a DM (integrations.conversations)
+# --------------------------------------------------------------------------- #
+
+def _conversation_patches(*, conversation: str, fresh: MagicMock, titled: list[str]):
+    return (
+        patch("openexecutive.people.store.find_person_by_discord_id", return_value=MagicMock(id=42)),
+        patch("openexecutive.alerts.pipeline.schedule_evaluation"),
+        patch("openexecutive.knowledge.retriever.retrieve", return_value=""),
+        patch("openexecutive.audit.log_event"),
+        patch("openexecutive.workflows.inbound_resolver.resolve_and_acknowledge",
+              new=AsyncMock(return_value=False)),
+        patch("openexecutive.integrations.conversations.conversation_for",
+              side_effect=lambda _sid: conversation),
+        patch("openexecutive.integrations.conversations.start_fresh", new=fresh),
+        patch("openexecutive.integrations.conversations.title_after_turn",
+              side_effect=lambda sid, *_a: titled.append(sid)),
+    )
+
+
+@pytest.mark.asyncio
+async def test_new_chat_in_a_dm_starts_a_fresh_conversation_instead_of_a_turn():
+    from contextlib import ExitStack
+
+    send_fn = AsyncMock()
+    fresh = MagicMock(return_value="Started a fresh conversation.")
+    titled: list[str] = []
+    with ExitStack() as stack:
+        for p in _conversation_patches(conversation="discord:dm:111", fresh=fresh, titled=titled):
+            stack.enter_context(p)
+        MockExec = stack.enter_context(patch("openexecutive.orchestrator.executive.Executive"))
+        await _handle_message(
+            text="/new", discord_user_id="111", discord_channel="dm1", message_id="m1",
+            thread_id=None, send_fn=send_fn, is_dm=True,
+            session_id="discord:dm:111", session_title="Discord DM",
+        )
+
+    fresh.assert_called_once_with("discord:dm:111", 42)
+    send_fn.assert_awaited_once_with("Started a fresh conversation.")
+    MockExec.assert_not_called()
+    assert titled == []
+
+
+@pytest.mark.asyncio
+async def test_a_dm_after_the_gap_is_saved_and_titled_as_the_next_conversation():
+    from contextlib import ExitStack
+
+    send_fn = AsyncMock()
+    fresh = MagicMock()
+    titled: list[str] = []
+    saved: list[str] = []
+    with ExitStack() as stack:
+        for p in _conversation_patches(conversation="discord:dm:111~2", fresh=fresh, titled=titled):
+            stack.enter_context(p)
+        mock_profile = stack.enter_context(
+            patch("openexecutive.onboarding.profile_builder.load_or_create_profile"))
+        MockExec = stack.enter_context(patch("openexecutive.orchestrator.executive.Executive"))
+        stack.enter_context(patch("openexecutive.orchestrator.mcp_gateway.get_active_gateway", return_value=None))
+        stack.enter_context(patch("openexecutive.orchestrator.session.Session",
+                                  return_value=MagicMock()))
+        stack.enter_context(patch("openexecutive.memory.session_store.load_messages", return_value=[]))
+        stack.enter_context(patch("openexecutive.memory.session_store.create_session",
+                                  side_effect=lambda sid, *_a, **_k: saved.append(sid)))
+        stack.enter_context(patch("openexecutive.memory.session_store.save_message"))
+        stack.enter_context(patch("openexecutive.memory.session_store.update_session_timestamp"))
+        mock_profile.return_value.is_empty.return_value = True
+        MockExec.return_value.chat = AsyncMock(return_value="the reply")
+        await _handle_message(
+            text="where are we on hiring?", discord_user_id="111", discord_channel="dm1",
+            message_id="m2", thread_id=None, send_fn=send_fn, is_dm=True,
+            session_id="discord:dm:111", session_title="Discord DM",
+        )
+
+    fresh.assert_not_called()
+    assert saved == ["discord:dm:111~2"]
+    assert titled == ["discord:dm:111~2"]

@@ -74,8 +74,11 @@ class _FakeAio:
         self._last = last_call
         self._answer = answer
 
-    async def peer(self, peer_id: str) -> _FakePeer:
+    async def peer(
+        self, peer_id: str, *, metadata: Any = None, configuration: Any = None
+    ) -> _FakePeer:
         self._last.setdefault("peers", []).append(peer_id)
+        self._last.setdefault("peer_configs", {})[peer_id] = configuration
         return _FakePeer(_FakeAioPeer(self._last, self._answer), peer_id=peer_id)
 
     async def session(self, session_id: str) -> _FakeSession:
@@ -99,6 +102,12 @@ def _enable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HONCHO_ENABLED", "true")
     monkeypatch.setenv("HONCHO_API_KEY", "test-key")
     monkeypatch.setenv("HONCHO_BASE_URL", "http://localhost:8000")
+
+
+@pytest.fixture(autouse=True)
+def _no_local_department_notes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep append_department_note's local copy out of the default DB."""
+    monkeypatch.setattr("openexecutive.memory.department_notes.add", lambda *a, **k: None)
 
 
 @pytest.fixture(autouse=True)
@@ -231,7 +240,7 @@ def test_prefetch_department_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
     assert result == ""
 
 
-def test_prefetch_department_disabled_audits_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_prefetch_department_disabled_logs_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     _enable(monkeypatch)
     monkeypatch.setenv("HONCHO_ENABLED", "false")
     captured: list[dict[str, Any]] = []
@@ -244,19 +253,14 @@ def test_prefetch_department_disabled_audits_disabled(monkeypatch: pytest.Monkey
             honcho_client.prefetch_department("q", department_slug="marketing")
         )
     peer_rows = [r for r in captured if r["event_type"] == "peer_memory"]
-    assert len(peer_rows) == 1
-    details = peer_rows[0]["details"]
-    assert details["op"] == "prefetch_department"
-    assert details["outcome"] == "disabled"
-    assert details["department_slug"] == "marketing"
+    assert peer_rows == []  # a no-op writes no row
 
 
-def test_sync_department_turn_disabled_schedules_nothing_and_audits_disabled(
+def test_sync_department_turn_disabled_schedules_nothing_and_logs_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """HONCHO_ENABLED=false: sync_department_turn short-circuits — no task is
-    scheduled and one peer_memory audit row lands with outcome=disabled.
-    Full-parity guard so the off path can't silently regress."""
+    scheduled and no peer_memory row is written for the no-op."""
     monkeypatch.setenv("HONCHO_ENABLED", "false")
     captured: list[dict[str, Any]] = []
 
@@ -271,13 +275,10 @@ def test_sync_department_turn_disabled_schedules_nothing_and_audits_disabled(
 
     assert not honcho_client._pending_sync_tasks
     peer_rows = [r for r in captured if r["event_type"] == "peer_memory"]
-    assert len(peer_rows) == 1
-    assert peer_rows[0]["details"]["op"] == "sync_department_turn"
-    assert peer_rows[0]["details"]["outcome"] == "disabled"
-    assert peer_rows[0]["details"]["department_slug"] == "marketing"
+    assert peer_rows == []  # a no-op writes no row
 
 
-def test_prefetch_department_no_slug_audits_no_department(
+def test_prefetch_department_no_slug_logs_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _enable(monkeypatch)
@@ -289,8 +290,7 @@ def test_prefetch_department_no_slug_audits_no_department(
     with patch.object(honcho_client, "audit_log", _spy):
         asyncio.run(honcho_client.prefetch_department("q", department_slug=None))
     peer_rows = [r for r in captured if r["event_type"] == "peer_memory"]
-    assert len(peer_rows) == 1
-    assert peer_rows[0]["details"]["outcome"] == "no_department"
+    assert peer_rows == []  # a no-op writes no row
 
 
 def test_prefetch_department_ok_audits_with_dept_slug(
@@ -549,7 +549,7 @@ def test_sync_department_turn_safe_from_sync_context(
 # --------------------------------------------------------------------------- #
 
 
-def test_append_department_note_no_slug_audits_no_department(
+def test_append_department_note_no_slug_logs_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _enable(monkeypatch)
@@ -563,8 +563,7 @@ def test_append_department_note_no_slug_audits_no_department(
             department_slug=None, kind="decision", body="something"
         )
     peer_rows = [r for r in captured if r["event_type"] == "peer_memory"]
-    assert len(peer_rows) == 1
-    assert peer_rows[0]["details"]["outcome"] == "no_department"
+    assert peer_rows == []  # a no-op writes no row
 
 
 def test_append_department_note_empty_body_short_circuits(
@@ -715,8 +714,14 @@ def test_sync_department_turn_audit_row_carries_snapshotted_ids(
     asyncio.run(runner())
     peer_rows = [r for r in captured if r["event_type"] == "peer_memory"]
     ok_rows = [r for r in peer_rows if r["details"]["outcome"] == "ok"]
-    assert len(ok_rows) == 1
-    row = ok_rows[0]
+    # A seed_identity row may follow the persist row. Every row a sync emits
+    # must carry the same snapshotted ids, so check they all agree, then
+    # inspect the persist row itself.
+    assert len({(r["ctx_session_id"], r["ctx_turn_id"]) for r in ok_rows}) == 1
+    assert len([r for r in ok_rows if r["details"]["op"] == "seed_identity"]) <= 1
+    sync_rows = [r for r in ok_rows if r["details"]["op"] != "seed_identity"]
+    assert len(sync_rows) == 1
+    row = sync_rows[0]
     assert row["ctx_session_id"] == "sess-abc"
     assert row["ctx_turn_id"] == "t-xyz"
 
@@ -750,8 +755,14 @@ def test_sync_turn_audit_row_carries_snapshotted_ids(
     asyncio.run(runner())
     peer_rows = [r for r in captured if r["event_type"] == "peer_memory"]
     ok_rows = [r for r in peer_rows if r["details"]["outcome"] == "ok"]
-    assert len(ok_rows) == 1
-    row = ok_rows[0]
+    # A seed_identity row may follow the persist row. Every row a sync emits
+    # must carry the same snapshotted ids, so check they all agree, then
+    # inspect the persist row itself.
+    assert len({(r["ctx_session_id"], r["ctx_turn_id"]) for r in ok_rows}) == 1
+    assert len([r for r in ok_rows if r["details"]["op"] == "seed_identity"]) <= 1
+    sync_rows = [r for r in ok_rows if r["details"]["op"] != "seed_identity"]
+    assert len(sync_rows) == 1
+    row = sync_rows[0]
     assert row["ctx_session_id"] == "sess-person"
     assert row["ctx_turn_id"] == "t-person"
 
@@ -781,8 +792,14 @@ def test_append_department_note_audit_row_carries_snapshotted_ids(
     asyncio.run(runner())
     peer_rows = [r for r in captured if r["event_type"] == "peer_memory"]
     ok_rows = [r for r in peer_rows if r["details"]["outcome"] == "ok"]
-    assert len(ok_rows) == 1
-    row = ok_rows[0]
+    # A seed_identity row may follow the persist row. Every row a sync emits
+    # must carry the same snapshotted ids, so check they all agree, then
+    # inspect the persist row itself.
+    assert len({(r["ctx_session_id"], r["ctx_turn_id"]) for r in ok_rows}) == 1
+    assert len([r for r in ok_rows if r["details"]["op"] == "seed_identity"]) <= 1
+    sync_rows = [r for r in ok_rows if r["details"]["op"] != "seed_identity"]
+    assert len(sync_rows) == 1
+    row = sync_rows[0]
     assert row["ctx_session_id"] == "sess-note"
     assert row["ctx_turn_id"] == "t-note"
 
@@ -816,7 +833,90 @@ def test_snapshot_is_none_when_called_outside_set_turn(
     asyncio.run(runner())
     peer_rows = [r for r in captured if r["event_type"] == "peer_memory"]
     ok_rows = [r for r in peer_rows if r["details"]["outcome"] == "ok"]
-    assert len(ok_rows) == 1
-    row = ok_rows[0]
+    # A seed_identity row may follow the persist row. Every row a sync emits
+    # must carry the same snapshotted ids, so check they all agree, then
+    # inspect the persist row itself.
+    assert len({(r["ctx_session_id"], r["ctx_turn_id"]) for r in ok_rows}) == 1
+    assert len([r for r in ok_rows if r["details"]["op"] == "seed_identity"]) <= 1
+    sync_rows = [r for r in ok_rows if r["details"]["op"] != "seed_identity"]
+    assert len(sync_rows) == 1
+    row = sync_rows[0]
     assert row["ctx_session_id"] is None
     assert row["ctx_turn_id"] is None
+
+
+# --------------------------------------------------------------------------- #
+# the Executive peer is not observed on the department surfaces either
+# --------------------------------------------------------------------------- #
+
+
+def test_sync_department_turn_resolves_the_executive_peer_unobserved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from honcho.api_types import PeerConfig
+
+    _enable(monkeypatch)
+    last: dict[str, Any] = {}
+    fake = _FakeClient(last)
+
+    async def runner() -> None:
+        with _patched_client(fake):
+            honcho_client.sync_department_turn(
+                "what is our burn?", "About $1.2M.", department_slug="finance", session_id="s1"
+            )
+            await asyncio.sleep(0.05)
+
+    asyncio.run(runner())
+    assert last["peer_configs"]["executive"] == PeerConfig(observe_me=False)
+    assert last["peer_configs"]["department_finance"] is None
+
+
+def test_append_department_note_resolves_the_executive_peer_unobserved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from honcho.api_types import PeerConfig
+
+    _enable(monkeypatch)
+    last: dict[str, Any] = {}
+    fake = _FakeClient(last)
+
+    async def runner() -> None:
+        with _patched_client(fake):
+            honcho_client.append_department_note(
+                department_slug="finance", kind="decision", body="Hold burn at $1.2M."
+            )
+            await asyncio.sleep(0.05)
+
+    asyncio.run(runner())
+    assert last["peer_configs"]["executive"] == PeerConfig(observe_me=False)
+
+
+def test_prefetch_department_ignores_the_prefetch_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Department memory has no per-turn inline path to protect: it stays a
+    dialectic question at the requested reasoning level."""
+    _enable(monkeypatch)
+    monkeypatch.setenv("HONCHO_PREFETCH_MODE", "representation")
+    last: dict[str, Any] = {}
+    fake = _FakeClient(last, answer="Finance is watching burn.")
+    with _patched_client(fake):
+        result = asyncio.run(
+            honcho_client.prefetch_department("what is finance tracking?", department_slug="finance")
+        )
+    assert result == "Finance is watching burn."
+    assert last["chat"]["reasoning_level"] == "low"
+    assert "context" not in last
+
+
+def test_directional_chat_ignores_the_prefetch_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The ask_about_person tool is a deliberate, model-authored question
+    that needs a reasoned answer; it stays on the dialectic."""
+    _enable(monkeypatch)
+    monkeypatch.setenv("HONCHO_PREFETCH_MODE", "representation")
+    last: dict[str, Any] = {}
+    fake = _FakeClient(last, answer="Alice thinks Bob is thorough.")
+    with _patched_client(fake):
+        result = asyncio.run(
+            honcho_client.directional_chat(1, "what does Alice think of Bob?", target_person_id=2)
+        )
+    assert result == "Alice thinks Bob is thorough."
+    assert last["chat"]["reasoning_level"] == "medium" and "context" not in last

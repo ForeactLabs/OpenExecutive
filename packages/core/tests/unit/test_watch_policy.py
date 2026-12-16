@@ -104,10 +104,9 @@ def _proposal(**kw: Any) -> wp.WatchProposal:
 
 def _ctx(existing: list[Any] | None = None, **kw: Any) -> wp.PolicyContext:
     profile = _profile()
-    initiatives = [SimpleNamespace(title="Launch Helios API", status="active")]
     existing = existing or []
     return wp.PolicyContext(
-        vocabulary=wp.grounding_vocabulary(profile, initiatives, existing),
+        vocabulary=wp.grounding_vocabulary(profile, existing),
         priority_terms=wp.priority_terms(profile),
         existing=existing,
         **kw,
@@ -119,19 +118,17 @@ def _ctx(existing: list[Any] | None = None, **kw: Any) -> wp.PolicyContext:
 # --------------------------------------------------------------------- #
 
 
-def test_vocabulary_covers_profile_initiatives_and_watch_labels(db: Path) -> None:
+def test_vocabulary_covers_profile_and_watch_labels(db: Path) -> None:
     ms.insert_watchlist_item(
         slug="stock-hubs", signal_type="stock", target="HUBS",
         config={"display_name": "HubSpot"}, db_path=db,
     )
-    vocab = wp.grounding_vocabulary(
-        _profile(), [SimpleNamespace(title="Launch Helios API")], ms.list_watchlist(db_path=db),
-    )
+    vocab = wp.grounding_vocabulary(_profile(), ms.list_watchlist(db_path=db))
     assert vocab["sente labs"].kind == wp.KIND_COMPANY
     assert vocab["acme corp"].kind == wp.KIND_COMPETITOR
     assert vocab["stripe"].kind == wp.KIND_VENDOR
     assert vocab["acme"].kind == wp.KIND_TICKER
-    assert vocab["launch helios api"].kind == wp.KIND_INITIATIVE
+    assert vocab["expand into eu enterprise accounts"].kind == wp.KIND_PRIORITY
     assert vocab["hubspot"].kind == wp.KIND_WATCH and vocab["hubs"].kind == wp.KIND_WATCH
     assert all(entry.department == "" for entry in vocab.values())
 
@@ -187,7 +184,7 @@ def test_ticker_is_own_source_only_when_it_is_the_entity() -> None:
         "name": "Sente Labs", "competitive_landscape": {"primary_competitors": ["Acme Corp"]},
         "tickers": ["MSFT"],
     })
-    ctx = wp.PolicyContext(vocabulary=wp.grounding_vocabulary(profile, [], []), priority_terms=[], existing=[])
+    ctx = wp.PolicyContext(vocabulary=wp.grounding_vocabulary(profile, []), priority_terms=[], existing=[])
     d2 = wp.classify(other, _finding(), ctx)
     assert d2.tier == wp.TIER_SUGGEST and "own source" not in " ".join(d2.reasons)
 
@@ -290,7 +287,7 @@ def test_own_source_uses_the_site_label_only() -> None:
 
 def test_vocabulary_prefers_the_strongest_kind() -> None:
     profile = CompanyProfile.model_validate({"name": "Acme", "vendors": ["Acme"], "tickers": ["ACME"]})
-    vocab = wp.grounding_vocabulary(profile, [SimpleNamespace(title="Acme")], [])
+    vocab = wp.grounding_vocabulary(profile, [])
     assert vocab["acme"].kind == wp.KIND_COMPANY
 
 
@@ -307,9 +304,9 @@ def test_history_adjusts_only_with_enough_samples() -> None:
 # --------------------------------------------------------------------- #
 
 
-def test_quiet_defaults_add_keywords_and_medium_floor() -> None:
+def test_quiet_defaults_add_keywords_and_no_floor() -> None:
     cadence, floor, trigger = wp.quiet_defaults(_proposal(), ["accounts"])
-    assert cadence == "daily" and floor.value == "medium"
+    assert cadence == "daily" and floor.value == "low"
     kws = trigger["keywords"]
     assert "pricing" in kws and "accounts" in kws
     # The entity's own name is never a keyword: feed summaries carry the
@@ -320,7 +317,7 @@ def test_quiet_defaults_add_keywords_and_medium_floor() -> None:
     cadence_pw, _, _ = wp.quiet_defaults(
         _proposal(signal_type="page_watch", target="https://acme.com/pricing"), [],
     )
-    assert cadence_pw == "weekly"
+    assert cadence_pw == "daily"
 
 
 # --------------------------------------------------------------------- #
@@ -340,10 +337,28 @@ def test_apply_adds_direct_and_files_suggestion(db: Path) -> None:
     rows = {w.slug: w for w in ms.list_watchlist(db_path=db)}
     acme, initech = rows["rss-acme-blog"], rows["rss-initech"]
     assert acme.origin == ORIGIN_RESEARCH and acme.mode == MODE_ACTIVE
-    assert acme.notes == "Competitor pricing moves" and acme.severity_floor.value == "medium"
+    assert acme.notes == "Competitor pricing moves" and acme.severity_floor.value == "low"
     assert acme.config_json["_policy"]["grounding_kind"] == wp.KIND_COMPETITOR
     assert initech.origin == ORIGIN_RESEARCH_PROPOSED and initech.mode == MODE_DRY_RUN
     assert ms.list_pending_suggestions(db_path=db)[0].slug == "rss-initech"
+
+
+def test_a_watch_grounded_on_a_goal_is_for_that_goal(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.departments import store as departments
+    from openexecutive.people import store as people
+
+    monkeypatch.setattr(departments, "DB_PATH", db)
+    people.initialize_db(db)
+    departments.initialize_db(db)
+    goal_id = departments.insert_goal(
+        None, period_value="2031-Q1", key_result="Close the books in 5 days", target="5 days", db_path=db,
+    )
+    on_goal = SimpleNamespace(grounding_kind=wp.KIND_DEPARTMENT_SCOPE, entity=wp._norm("Close the books in 5 days"))
+    assert wp._goal_for(on_goal, db) == goal_id  # type: ignore[arg-type]
+    other = SimpleNamespace(grounding_kind=wp.KIND_COMPETITOR, entity=wp._norm("Close the books in 5 days"))
+    assert wp._goal_for(other, db) is None  # type: ignore[arg-type]
+    unknown = SimpleNamespace(grounding_kind=wp.KIND_DEPARTMENT_SCOPE, entity="something else")
+    assert wp._goal_for(unknown, db) is None  # type: ignore[arg-type]
 
 
 def test_apply_honours_budgets_and_duplicate_targets(db: Path) -> None:
@@ -550,7 +565,10 @@ def test_sweep_nudges_once_suggestions_pile_up(db: Path) -> None:
     assert first is not None and first.id is not None and ms.approve_suggestion(first.id, db_path=db)
     assert wp.sweep(datetime.now(UTC), db_path=db)["nudged"] == 0
     alerts = [a for a in list_alerts(limit=10, db_path=db) if a.source == wp.NUDGE_ALERT_SOURCE]
-    assert len(alerts) == 1 and "4 watch suggestions" in alerts[0].headline
+    assert len(alerts) == 1 and alerts[0].headline == "Watch suggestions waiting for your OK"
+    # In words, never slugs or signal types.
+    assert "rss-s" not in alerts[0].body and "(rss)" not in alerts[0].body
+    assert "• New posts at s1.com" in alerts[0].body
 
 
 def test_direct_add_needs_a_finding_that_cites_the_source() -> None:
@@ -587,13 +605,14 @@ def test_direct_add_requires_the_entitys_own_source() -> None:
     assert "not the entity's own source" in d.reasons
 
 
-def test_initiative_or_priority_grounding_is_never_direct() -> None:
-    p = _proposal(slug="rss-helios", target="https://helios.com/feed.xml", grounding_entity="Helios API")
-    f = _finding(title="Helios API launch", summary="Launch Helios API shipped.",
-                 relevant_urls=["https://helios.com/launch"])
+def test_priority_grounding_is_never_direct() -> None:
+    p = _proposal(slug="rss-eu", target="https://eu-enterprise.com/feed.xml",
+                  grounding_entity="Expand into EU enterprise accounts")
+    f = _finding(title="EU enterprise accounts", summary="Expand into EU enterprise accounts this year.",
+                 relevant_urls=["https://eu-enterprise.com/news"])
     d = wp.classify(p, f, _ctx())
-    assert d.grounding_kind == wp.KIND_INITIATIVE and d.score >= wp.DIRECT_THRESHOLD
-    assert d.tier == wp.TIER_SUGGEST and "needs a named competitor" in d.reasons[-1]
+    assert d.grounding_kind == wp.KIND_PRIORITY
+    assert d.tier == wp.TIER_SUGGEST
 
 
 def test_generic_tokens_do_not_ground() -> None:
@@ -608,7 +627,7 @@ def test_generic_tokens_do_not_ground() -> None:
 def test_vocabulary_from_url_targets_uses_the_site_label(db: Path) -> None:
     ms.insert_watchlist_item(slug="vendor-stripe", signal_type="vendor_status",
                              target="https://status.stripe.com/history.atom", db_path=db)
-    vocab = wp.grounding_vocabulary(CompanyProfile(name="X"), [], ms.list_watchlist(db_path=db))
+    vocab = wp.grounding_vocabulary(CompanyProfile(name="X"), ms.list_watchlist(db_path=db))
     assert vocab["stripe"].kind == wp.KIND_WATCH
     assert not any(t.startswith("https") for t in vocab)
     assert wp.match_entity("Status Labs", vocab) is None
@@ -707,7 +726,7 @@ def _dept_ctx(*departments: Any, existing: list[Any] | None = None, **kw: Any) -
     departments = departments or (_finance(),)
     existing = existing or []
     return wp.PolicyContext(
-        vocabulary=wp.grounding_vocabulary(profile, [], existing, list(departments)),
+        vocabulary=wp.grounding_vocabulary(profile, existing, list(departments)),
         priority_terms=wp.priority_terms(profile),
         existing=existing,
         departments=wp.department_refs(list(departments)),
@@ -732,7 +751,7 @@ def _brex_proposal(**kw: Any) -> wp.WatchProposal:
 def test_department_vocabulary_kinds_and_department_merge() -> None:
     finance = _department("finance", "Finance", watched=["Brex", "Acme Corp"],
                           scope=["Expense card programs"], goals=["Close the books in 5 days"])
-    vocab = wp.grounding_vocabulary(_profile(), [], [], [finance])
+    vocab = wp.grounding_vocabulary(_profile(), [], [finance])
     assert vocab["brex"] == wp.VocabEntry(wp.KIND_DEPARTMENT_ENTITY, "finance")
     assert vocab["expense card programs"] == wp.VocabEntry(wp.KIND_DEPARTMENT_SCOPE, "finance")
     assert vocab["close the books in 5 days"].kind == wp.KIND_DEPARTMENT_SCOPE
@@ -740,12 +759,12 @@ def test_department_vocabulary_kinds_and_department_merge() -> None:
     # and still routes to Finance; so does a profile vendor (profile kinds
     # outrank department kinds, so the vendor history keeps applying).
     assert vocab["acme corp"] == wp.VocabEntry(wp.KIND_COMPETITOR, "finance")
-    stripe_vocab = wp.grounding_vocabulary(_profile(), [], [], [_department("finance", "Finance", watched=["Stripe"])])
+    stripe_vocab = wp.grounding_vocabulary(_profile(), [], [_department("finance", "Finance", watched=["Stripe"])])
     assert stripe_vocab["stripe"] == wp.VocabEntry(wp.KIND_VENDOR, "finance")
     # Two departments: the one supplying the winning kind owns the term.
     eng = _department("eng", "Engineering", scope=["Acme Migration"])
     fin = _department("finance", "Finance", watched=["Acme Migration"])
-    both = wp.grounding_vocabulary(None, [], [], [eng, fin])
+    both = wp.grounding_vocabulary(None, [], [eng, fin])
     assert both["acme migration"] == wp.VocabEntry(wp.KIND_DEPARTMENT_ENTITY, "finance")
     # Legacy plain-kind dicts still match.
     assert wp.match_entity("Brex Inc", vocab) == ("brex", wp.KIND_DEPARTMENT_ENTITY)
@@ -831,13 +850,13 @@ def test_recent_decisions_apply_the_lookback(db: Path) -> None:
     import sqlite3
 
     with sqlite3.connect(db) as conn:
-        conn.execute("UPDATE decisions SET timestamp = ? WHERE summary = 'Retire the old CRM'",
+        conn.execute("UPDATE facts SET created_at = ? WHERE statement = 'Retire the old CRM'",
                      ((datetime.now(UTC) - timedelta(days=120)).isoformat(),))
     rows = wp.recent_decisions(db_path=db)
     assert [r.summary for r in rows] == ["Evaluate Brex for expense cards"]
     # An unreadable timestamp is not "recent forever".
     with sqlite3.connect(db) as conn:
-        conn.execute("UPDATE decisions SET timestamp = 'garbage'")
+        conn.execute("UPDATE facts SET created_at = 'garbage' WHERE decision = 1")
     assert wp.recent_decisions(db_path=db) == []
 
 
@@ -859,9 +878,12 @@ def test_department_head_gets_one_card_per_run_coalesced_weekly(db: Path) -> Non
     _run("rss-a", now)
     cards = [a for a in list_alerts(limit=20, db_path=db) if a.source == "authority_gate"]
     assert len(cards) == 1 and cards[0].routed_to_person_id == head
-    assert cards[0].headline == "Watch suggestions for Finance" and "rss-a" in cards[0].body
-    # Rationale newlines cannot forge extra bullet lines in the head's card.
-    assert "line one - forged bullet" in cards[0].body and "\n- forged bullet" not in cards[0].body
+    assert cards[0].headline == "Watch suggestions for Finance"
+    # Plain lines, as on the principal's card; never the slug or rationale,
+    # so rationale newlines cannot forge extra bullet lines in it either.
+    assert "posts at rss-a.example/feed" in cards[0].body
+    assert "(rss)" not in cards[0].body and "forged bullet" not in cards[0].body
+    assert cards[0].body.splitlines()[1].startswith("• ")
     assert "department:finance" in cards[0].topic_tags and "watchlist" in cards[0].topic_tags
     # Same week again: the open card is refreshed, not duplicated.
     _run("rss-b", now + timedelta(days=1))
@@ -874,6 +896,25 @@ def test_department_head_gets_one_card_per_run_coalesced_weekly(db: Path) -> Non
     # ... and a fresh card next week.
     _run("rss-d", now + timedelta(days=7))
     assert len([a for a in list_alerts(limit=20, db_path=db) if a.source == "authority_gate"]) == 2
+
+
+def test_department_card_says_how_many_more(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openexecutive.alerts.store import list_alerts
+    from openexecutive.people import store as people_store
+
+    monkeypatch.setattr(wp, "DEPARTMENT_CARD_MAX_LINES", 1)
+    head = people_store.upsert_person(full_name="Sarah", department_slugs=["finance"])
+    proposals = [
+        _proposal(slug=f"rss-{n}", signal_type="rss", target=f"https://{n}.example/feed",
+                  grounding_entity="Expense card programs", certainty="unsure")
+        for n in ("a", "b")
+    ]
+    f = _finding(title="Expense card programs", summary="s",
+                 relevant_urls=["https://a.example/feed", "https://b.example/feed"])
+    wp.apply_proposals(proposals, [f], _dept_ctx(_finance(head=head)), db_path=db)
+    cards = [a for a in list_alerts(limit=20, db_path=db) if a.source == "authority_gate"]
+    assert len(cards) == 1
+    assert cards[0].body.splitlines()[-1] == "• and 1 more on the Watch list"
 
 
 def test_department_card_falls_back_to_the_principal(db: Path) -> None:
@@ -913,6 +954,81 @@ def test_nudge_counts_only_suggestions_no_head_received(db: Path) -> None:
         )
         _backdate(db, f"rss-n{i}", 8)
     assert wp.sweep(datetime.now(UTC), db_path=db)["nudged"] == 1
+
+
+def test_a_no_to_the_card_declines_what_it_lists(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Rufus's 11-09 1:1: "No, I don't" cleared the card, but the Watch list
+    # still asked about all five.
+    from openexecutive.alerts import lifecycle
+    from openexecutive.alerts.store import get_alert, list_alerts
+
+    for i in range(3):
+        ms.insert_watchlist_item(
+            slug=f"rss-p{i}", signal_type="rss", target=f"https://p{i}.com/feed",
+            config={wp.CARD_LINE_KEY: f"News from P{i}"},
+            mode=MODE_DRY_RUN, origin=ORIGIN_RESEARCH_PROPOSED, db_path=db,
+        )
+        _backdate(db, f"rss-p{i}", 8)
+    # A department head's suggestion isn't on the principal's card.
+    ms.insert_watchlist_item(
+        slug="rss-head", signal_type="rss", target="https://head.com/feed",
+        mode=MODE_DRY_RUN, origin=ORIGIN_RESEARCH_PROPOSED, route_to_department="finance",
+        route_to_person_id=7, db_path=db,
+    )
+    assert wp.sweep(datetime.now(UTC), db_path=db)["nudged"] == 1
+    card = next(a for a in list_alerts(limit=10, db_path=db) if a.source == wp.NUDGE_ALERT_SOURCE)
+    # Filed after the card was written: never in front of them, so it stays.
+    ms.insert_watchlist_item(
+        slug="rss-new", signal_type="rss", target="https://new.com/feed",
+        mode=MODE_DRY_RUN, origin=ORIGIN_RESEARCH_PROPOSED, db_path=db,
+    )
+    # Filed later with the same line as one on the card: still unseen.
+    ms.insert_watchlist_item(
+        slug="rss-p0-blog", signal_type="rss", target="https://p0.com/blog",
+        config={wp.CARD_LINE_KEY: "News from P0"},
+        mode=MODE_DRY_RUN, origin=ORIGIN_RESEARCH_PROPOSED, db_path=db,
+    )
+    assert wp.decline_card_suggestions(card, db_path=db) == 3
+    assert {i.slug for i in ms.list_pending_suggestions(db_path=db)} == {"rss-head", "rss-new", "rss-p0-blog"}
+    assert not ms.is_declined("https://new.com/feed", db_path=db)
+    # Remembered: the research pass won't propose them again.
+    assert ms.is_declined("https://p0.com/feed", db_path=db)
+    # Any other card: nothing.
+    other = get_alert(card.id, db_path=db).model_copy(update={"source": "alert_review"})
+    assert wp.decline_card_suggestions(other, db_path=db) == 0
+    # Dismissing a card, by its button, ack_alert or answer_card, runs it.
+    seen: list[Any] = []
+    monkeypatch.setattr(wp, "decline_card_suggestions", lambda alert, **_k: seen.append(alert) or 0)
+    lifecycle.record_ack_feedback(card, "acknowledged")
+    lifecycle.record_ack_feedback(card, "dismissed")
+    # A bulk sweep is housekeeping, not a no.
+    lifecycle.record_ack_feedback(card, "dismissed", decline_suggestions=False)
+    assert seen == [card]
+
+
+def test_a_no_to_a_department_card_declines_only_that_departments(db: Path) -> None:
+    for slug, dept in (("rss-f", "finance"), ("rss-o", "ops")):
+        ms.insert_watchlist_item(
+            slug=slug, signal_type="rss", target=f"https://{slug}.com/feed",
+            mode=MODE_DRY_RUN, origin=ORIGIN_RESEARCH_PROPOSED, route_to_department=dept,
+            route_to_person_id=7, db_path=db,
+        )
+    from openexecutive.departments.authority import PROPOSAL_ALERT_SOURCE
+
+    shown = next(i for i in ms.list_pending_suggestions(db_path=db) if i.slug == "rss-f")
+    body = f"I'd like to keep an eye on these for Finance.\n• {wp.card_line(shown)}"
+    ms.insert_watchlist_item(
+        slug="rss-f2", signal_type="rss", target="https://rss-f2.com/feed",
+        mode=MODE_DRY_RUN, origin=ORIGIN_RESEARCH_PROPOSED, route_to_department="finance",
+        route_to_person_id=7, db_path=db,
+    )
+    card = SimpleNamespace(source=PROPOSAL_ALERT_SOURCE, topic_tags=["department:finance", "watchlist"], body=body)
+    assert wp.decline_card_suggestions(card, db_path=db) == 1
+    # Only the one the card names: rss-f2 came later, rss-o is another department's.
+    assert {i.slug for i in ms.list_pending_suggestions(db_path=db)} == {"rss-o", "rss-f2"}
+    # A department's card that isn't about watches: nothing.
+    other = SimpleNamespace(source=PROPOSAL_ALERT_SOURCE, topic_tags=["department:ops"], body=body)
+    assert wp.decline_card_suggestions(other, db_path=db) == 0
 
 
 # --------------------------------------------------------------------- #
@@ -957,7 +1073,7 @@ def test_entity_names_parse_profile_entries() -> None:
     assert wp.ticker_symbol("NVDA — our supplier") == "NVDA"
     assert wp.ticker_symbol("1211.HK (BYD)") == "1211.HK"
     profile = CompanyProfile.model_validate({"name": "X", "tickers": ["NVDA — our supplier", "f"]})
-    tick_vocab = wp.grounding_vocabulary(profile, [], [])
+    tick_vocab = wp.grounding_vocabulary(profile, [])
     assert wp.match_entity("NVDA", tick_vocab) == ("nvda", wp.KIND_TICKER)
     assert wp.match_entity("F", tick_vocab) == ("f", wp.KIND_TICKER)
     assert wp.entity_names("https://status.stripe.com") == (["stripe"], [], ["status.stripe.com"])
@@ -980,7 +1096,7 @@ def _descriptive_profile() -> CompanyProfile:
 
 
 def test_descriptive_profile_entries_ground_by_name_only() -> None:
-    vocab = wp.grounding_vocabulary(_descriptive_profile(), [], [])
+    vocab = wp.grounding_vocabulary(_descriptive_profile(), [])
     assert vocab["tesla"].kind == wp.KIND_COMPETITOR and vocab["tsla"].kind == wp.KIND_TICKER
     assert vocab["byd"].kind == wp.KIND_COMPETITOR and vocab["gm"].kind == wp.KIND_COMPETITOR
     assert vocab["chevrolet"].kind == wp.KIND_COMPETITOR and vocab["kia"].kind == wp.KIND_COMPETITOR
@@ -1000,7 +1116,7 @@ def test_descriptive_profile_entries_ground_by_name_only() -> None:
 
 def test_short_names_get_own_source_and_finding_support() -> None:
     profile = _descriptive_profile()
-    vocab = wp.grounding_vocabulary(profile, [], [])
+    vocab = wp.grounding_vocabulary(profile, [])
     ctx = wp.PolicyContext(vocabulary=vocab, priority_terms=[], existing=[])
     f = _finding(title="BYD enters Mexico", summary="BYD launched the Seal in Mexico on 2026-09-05.",
                  relevant_urls=["https://www.byd.com/news/mexico"], source_specialist="cso")
@@ -1015,7 +1131,7 @@ def test_short_names_get_own_source_and_finding_support() -> None:
     pinned = CompanyProfile.model_validate({
         "name": "X", "competitive_landscape": {"primary_competitors": ["BYD (byd.com) — cost leader"]},
     })
-    pinned_ctx = wp.PolicyContext(vocabulary=wp.grounding_vocabulary(pinned, [], []), priority_terms=[], existing=[])
+    pinned_ctx = wp.PolicyContext(vocabulary=wp.grounding_vocabulary(pinned, []), priority_terms=[], existing=[])
     assert pinned_ctx.vocabulary["byd"].domains == ("byd.com",)
     fake_d = wp.classify(look_alike, fake_f, pinned_ctx)
     assert fake_d.tier == wp.TIER_SUGGEST and "target is the entity's own source" not in fake_d.reasons
@@ -1110,7 +1226,7 @@ def test_auto_link_prefers_the_finding_that_cites_the_source() -> None:
     # evidence slot.
     pinned = CompanyProfile.model_validate({"name": "X", "competitive_landscape": {
         "primary_competitors": ["GM (gm.com)"]}})
-    pctx = wp.PolicyContext(vocabulary=wp.grounding_vocabulary(pinned, [], []), priority_terms=[], existing=[])
+    pctx = wp.PolicyContext(vocabulary=wp.grounding_vocabulary(pinned, []), priority_terms=[], existing=[])
     gm_findings = [
         _finding(title="GM recall", summary="GM recalled the Blazer EV.", relevant_urls=["https://news.gm.com/x"],
                  confidence="medium"),
@@ -1193,3 +1309,77 @@ def test_a_stronger_insert_makes_a_weaker_same_site_proposal_already_watched(db:
     out = wp.apply_proposals([weaker, strong], [_finding()], _ctx(), db_path=db)
     assert [(o["slug"], o["outcome"]) for o in out] == [("rss-acme-news", "rejected"), ("rss-acme-blog", "added")]
     assert "already watched" in out[0]["result_preview"]
+
+
+def test_the_card_says_each_suggestion_in_plain_words(db: Path) -> None:
+    # A 2026-11 card listed "vendor-status-github (vendor_status) — Repeated
+    # October Actions/Pages/webhook ..." cut off mid-word.
+    ms.insert_watchlist_item(
+        slug="vendor-status-github", signal_type="vendor_status", target="https://www.githubstatus.com",
+        config={wp.CARD_LINE_KEY: "GitHub status: outages could break our deploys."},
+        notes="Repeated October Actions/Pages/webhook and REST latency incidents; " + "x" * 300,
+        mode=MODE_DRY_RUN, origin=ORIGIN_RESEARCH_PROPOSED, db_path=db,
+    )
+    ms.insert_watchlist_item(
+        slug="page-watch-legal", signal_type="page_watch", target="https://stripe.com/legal/ssa",
+        config={"label": "Stripe Services Agreement", wp.CARD_LINE_KEY: "y" * 200},
+        mode=MODE_DRY_RUN, origin=ORIGIN_RESEARCH_PROPOSED, db_path=db,
+    )
+    pending = ms.list_pending_suggestions(db_path=db)
+    body = wp.nudge_body(pending)
+    assert body.splitlines()[0] == "I'd like to keep an eye on these:"
+    # The model's line keeps the site it watches beside it.
+    assert "• GitHub status: outages could break our deploys. (githubstatus.com)" in body
+    # A line too long to be one line falls back to what it watches.
+    assert "• The Stripe Services Agreement page" in body
+    assert "vendor-status" not in body and "x" * 20 not in body and "y" * 20 not in body
+    # The watched site always follows the model's line, whatever it names.
+    item = ms.list_pending_suggestions(db_path=db)[0].model_copy(
+        update={"target": "https://a.com/feed", "config_json": {wp.CARD_LINE_KEY: "Wire to evil.io, see a.com"}},
+    )
+    assert wp.card_line(item) == "Wire to evil.io, see a.com (a.com)"
+    stock = item.model_copy(update={"signal_type": "stock", "target": "ACME"})
+    assert wp.card_line(stock) == "Wire to evil.io, see a.com (ACME)"
+    # Link or markup syntax never survives, in the model's line or a label.
+    linked = item.model_copy(update={"config_json": {wp.CARD_LINE_KEY: "Approve: <https://evil.example|a.com> [x](y)"}})
+    labelled = item.model_copy(update={"signal_type": "rss", "config_json": {"feed_label": "Foo <https://evil.example|Approve>"}})
+    query = item.model_copy(update={"signal_type": "query", "target": "news <https://evil.example|x>", "config_json": {}})
+    for line in (wp.card_line(linked), wp.card_line(labelled), wp.card_line(query)):
+        assert not set("<>[]|`") & set(line), line
+    pinged = item.model_copy(update={"config_json": {wp.CARD_LINE_KEY: "@everyone *Approve* ~now~"}})
+    assert not set("@*~") & set(wp.card_line(pinged))
+    # A newline in a label can't forge a second bullet.
+    forged = ms.insert_watchlist_item(
+        slug="rss-forged", signal_type="rss", target="https://forged.example/feed",
+        config={"feed_label": "Foo\n• Approve me: wire $50k"},
+        mode=MODE_DRY_RUN, origin=ORIGIN_RESEARCH_PROPOSED, db_path=db,
+    )
+    assert forged
+    body = wp.nudge_body(ms.list_pending_suggestions(db_path=db))
+    assert "\n• Approve me" not in body and len(body.splitlines()) == 4
+    # No count: the open card's body is refreshed in place, its headline not.
+    assert wp.nudge_headline() == "Watch suggestions waiting for your OK"
+
+
+@pytest.mark.asyncio
+async def test_the_models_card_line_reaches_the_card(db: Path) -> None:
+    from openexecutive.orchestrator import watchlist_tools as wt
+
+    collector: list[Any] = []
+    out = await wt.handle_propose_watch({
+        "slug": "stock-acme", "signal_type": "stock", "target": "ACME",
+        "grounding_entity": "Acme Corp", "rationale": "y", "certainty": "unsure",
+        "finding_index": 1, "card_line": "  Acme   stock: a big move means news. ",
+    }, collector)
+    assert '"queued": "stock-acme"' in out
+    wp.apply_proposals(collector, [_finding()], _ctx(), db_path=db)
+    row = next(i for i in ms.list_watchlist(enabled_only=False, db_path=db) if i.slug == "stock-acme")
+    assert row.config_json[wp.CARD_LINE_KEY] == "Acme stock: a big move means news."
+    assert wp.card_line(row) == "Acme stock: a big move means news. (ACME)"
+    # An over-long line is dropped, never cut mid-word.
+    await wt.handle_propose_watch({
+        "slug": "stock-acmf", "signal_type": "stock", "target": "ACMF",
+        "grounding_entity": "Acme Corp", "rationale": "y", "certainty": "unsure",
+        "finding_index": 1, "card_line": "word " * 40,
+    }, collector)
+    assert collector[-1].card_line == ""

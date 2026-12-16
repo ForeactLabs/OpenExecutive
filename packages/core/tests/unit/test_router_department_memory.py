@@ -32,9 +32,12 @@ def stub_agents(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[dict[str, Any
             query: str,
             context: str = "",
             retrieved_knowledge: str = "",
-            episodic_context: str = "",
             failure_cases: str = "",
             department_memory: str = "",
+            *,
+            company_stage: str = "",
+            principal_role: str = "",
+            standing_facts: str = "",
             actor: str = "specialist",
         ) -> str:
             received.setdefault(self.name, []).append(

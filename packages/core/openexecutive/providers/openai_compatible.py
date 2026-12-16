@@ -37,7 +37,14 @@ from typing import Any
 
 import httpx
 
-from openexecutive.providers.feature_gate import FeatureSpec, apply_feature_gates
+from openexecutive.providers.feature_gate import (
+    NON_CLAUDE_MAX_OUTPUT_TOKENS,
+    FeatureSpec,
+    apply_feature_gates,
+    fit_claude_generation,
+    pictures_as_notes,
+    relax_forced_tool_choice,
+)
 from openexecutive.providers.translator import (
     StreamAccumulator,
     from_openai_response,
@@ -53,6 +60,16 @@ logger = logging.getLogger(__name__)
 _reasoning_announced: set[str] = set()
 
 
+def _seen_pictures(model: str, kwargs: dict[str, Any]) -> dict[str, Any]:
+    """``kwargs`` as they may go to ``model``: a picture the person sent
+    stays for a model that can see it (``registry.sees_images``), and is a
+    note for any other, whichever caller built the request (the Executive's
+    loop, the committee's revision, a specialist)."""
+    from openexecutive.providers.registry import sees_images
+
+    return kwargs if sees_images(model) else pictures_as_notes(kwargs)
+
+
 def _announce_reasoning(slug: str, body: dict[str, Any]) -> None:
     if "reasoning" in body and slug not in _reasoning_announced:
         _reasoning_announced.add(slug)
@@ -61,6 +78,23 @@ def _announce_reasoning(slug: str, body: dict[str, Any]) -> None:
             "(reasoning=%s); reasoning tokens are billed for this model",
             slug,
             body["reasoning"],
+        )
+
+
+# Slugs for which we've already logged the LOCAL_REASONING_EFFORT being
+# sent. A missing or wrong effort is what makes a thinking-only model burn
+# its whole max_tokens budget, so the log shows which value is in play.
+_effort_announced: set[str] = set()
+
+
+def _announce_effort(slug: str, effort: str) -> None:
+    if slug not in _effort_announced:
+        _effort_announced.add(slug)
+        logger.info(
+            "reasoning_effort=%s sent to %s via OpenAI-compatible backend "
+            "(LOCAL_REASONING_EFFORT)",
+            effort,
+            slug,
         )
 
 
@@ -81,6 +115,9 @@ class OpenAICompatibleProvider:
         slug_lookup: dict[str, str] | None = None,
         spec_lookup: dict[str, FeatureSpec] | None = None,
         model_resolver: Callable[[str], tuple[str, FeatureSpec] | None] | None = None,
+        include_usage_accounting: bool = False,
+        stream_usage: bool = True,
+        reasoning_effort: str | None = None,
     ) -> None:
         self._api_key = api_key
         self._base_url = base_url.rstrip("/")
@@ -99,6 +136,20 @@ class OpenAICompatibleProvider:
         # without enumerating them, so a catalog refresh after construction
         # needs no provider rebuild. Returning None defers to the lookups.
         self._model_resolver = model_resolver
+        # OpenRouter-only request extension (see to_openai_request). Off by
+        # default: a generic self-hosted/gateway backend may forward the
+        # request nearly verbatim to a stricter upstream (e.g. real Anthropic
+        # behind a LiteLLM gateway), which rejects an unrecognized top-level
+        # `usage` field outright rather than ignoring it.
+        self._include_usage_accounting = include_usage_accounting
+        # Whether a streaming request asks for the final usage chunk
+        # (`stream_options.include_usage`). Standard OpenAI, so on by default;
+        # see LOCAL_STREAM_USAGE. Without it the accumulator's usage dict stays
+        # empty and the turn is audited as 0 tokens.
+        self._stream_usage = stream_usage
+        # Top-level `reasoning_effort` for thinking-only backends
+        # (LOCAL_REASONING_EFFORT). None = not sent.
+        self._reasoning_effort = reasoning_effort
 
     # ------------------------------------------------------------------
     # internal helpers
@@ -120,6 +171,8 @@ class OpenAICompatibleProvider:
                 supports_thinking=False,
                 supports_web_search=False,
                 supports_tool_use=True,
+                supports_pdf_input=False,
+                max_output_tokens=NON_CLAUDE_MAX_OUTPUT_TOKENS,
             ),
         )
         return slug, spec
@@ -135,6 +188,20 @@ class OpenAICompatibleProvider:
     # LLMProvider surface
     # ------------------------------------------------------------------
 
+    def _extend_body(self, slug: str, body: dict[str, Any]) -> None:
+        """Backend-specific request fields, added to the translated body in
+        place. A plain OpenAI-compatible server gets only what the operator
+        opted into: an unknown top-level field can 400 there (see
+        include_usage_accounting).
+
+        ``reasoning_effort`` is sent unconditionally when configured. Local
+        slugs never carry a per-call ``reasoning`` object (their spec has
+        ``supports_thinking=False``), so there is nothing for it to clash
+        with."""
+        if self._reasoning_effort:
+            body["reasoning_effort"] = self._reasoning_effort
+            _announce_effort(slug, self._reasoning_effort)
+
     def messages_create(self, **kwargs: Any) -> Awaitable[Any]:
         return self._messages_create(kwargs)
 
@@ -144,8 +211,15 @@ class OpenAICompatibleProvider:
         request_timeout = kwargs.pop("timeout", None)
         model = kwargs.pop("model", "")
         slug, spec = self._resolve(model)
-        gated = apply_feature_gates(spec, kwargs)
-        body = to_openai_request(slug, gated)
+        # Fitted before the gate, so a backend whose spec takes no thinking
+        # (a local gateway serving a Claude slug) drops the added field too.
+        gated = apply_feature_gates(
+            spec, fit_claude_generation(slug, relax_forced_tool_choice(slug, _seen_pictures(model, kwargs)))
+        )
+        body = to_openai_request(
+            slug, gated, include_usage=self._include_usage_accounting
+        )
+        self._extend_body(slug, body)
         _announce_reasoning(slug, body)
 
         try:
@@ -170,10 +244,25 @@ class OpenAICompatibleProvider:
         request_timeout = kwargs.pop("timeout", None)
         model = kwargs.pop("model", "")
         slug, spec = self._resolve(model)
-        gated = apply_feature_gates(spec, kwargs)
-        body = to_openai_request(slug, gated)
+        # Fitted before the gate, so a backend whose spec takes no thinking
+        # (a local gateway serving a Claude slug) drops the added field too.
+        gated = apply_feature_gates(
+            spec, fit_claude_generation(slug, relax_forced_tool_choice(slug, _seen_pictures(model, kwargs)))
+        )
+        body = to_openai_request(
+            slug, gated, include_usage=self._include_usage_accounting
+        )
+        self._extend_body(slug, body)
         _announce_reasoning(slug, body)
         body["stream"] = True
+        # The OpenAI SSE spec sends no usage block while streaming unless the
+        # request opts in, so without this every streamed turn is recorded as
+        # 0 input / 0 output tokens. `StreamAccumulator.feed` reads `usage`
+        # before its `choices` guard, so the usage-only final chunk (which
+        # carries an empty `choices`) is captured. Distinct from the
+        # OpenRouter-only top-level `usage` field set in to_openai_request.
+        if self._stream_usage:
+            body["stream_options"] = {"include_usage": True}
         return _OpenAICompatibleStream(
             client=self._client,
             body=body,

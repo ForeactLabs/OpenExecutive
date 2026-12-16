@@ -2,15 +2,28 @@ from __future__ import annotations
 
 import logging
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, Literal
 
 from openexecutive.audit.usage import log_model_usage
 from openexecutive.config import get_settings
 from openexecutive.providers import get_provider, model_supports_deep_reasoning
+from openexecutive.providers.feature_gate import SPECIALIST_MAX_TOKENS
 
 _SPECIALIST_TIMEOUT = 180.0
+# The slowest a specialist's answer is taken to be written, in tokens a
+# second: a request's timeout leaves room to write all it may (max_tokens),
+# so a long analysis is never lost to the clock halfway through.
+_WRITE_TOKENS_PER_SECOND = 40
+
+
+def specialist_timeout(max_tokens: int) -> float:
+    """Seconds a specialist request may take to write ``max_tokens``."""
+    return max(_SPECIALIST_TIMEOUT, max_tokens / _WRITE_TOKENS_PER_SECOND)
 
 logger = logging.getLogger(__name__)
+
+
+AgentVisibility = Literal["core", "internal"]
 
 
 class BaseAgent(ABC):
@@ -18,18 +31,32 @@ class BaseAgent(ABC):
     domain: str
     model: str
     use_deep_reasoning: bool = False
+    # "core": an agent a user would recognise (the Executive and the domain
+    # specialists), listed in the Agent Council's simple view. "internal":
+    # triage and the helper agents, shown only under "Show all agents".
+    visibility: AgentVisibility = "internal"
 
     @abstractmethod
     def get_system_prompt(self) -> str: ...
 
-    def effective_system_prompt(self) -> str:
-        """System prompt with runtime override applied, if any."""
+    def base_system_prompt(self) -> str:
+        """The built-in prompt, or the Council's replacement for it."""
         from openexecutive.agents.overrides import get_override
 
         ov = get_override(self.name)
         if ov is not None and ov.prompt is not None:
             return ov.prompt
         return self.get_system_prompt()
+
+    def effective_system_prompt(self) -> str:
+        """System prompt as sent: the base prompt plus any additional
+        instructions saved in the Council."""
+        from openexecutive.agents.overrides import append_instructions, get_override
+
+        ov = get_override(self.name)
+        return append_instructions(
+            self.base_system_prompt(), ov.instructions if ov is not None else None
+        )
 
     def effective_model(self) -> str:
         from openexecutive.agents.overrides import get_override
@@ -52,10 +79,12 @@ class BaseAgent(ABC):
         query: str,
         context: str = "",
         retrieved_knowledge: str = "",
-        episodic_context: str = "",
         failure_cases: str = "",
         department_memory: str = "",
         *,
+        company_stage: str = "",
+        principal_role: str = "",
+        standing_facts: str = "",
         system_prompt_override: str | None = None,
         model_override: str | None = None,
         deep_reasoning_override: bool | None = None,
@@ -102,28 +131,49 @@ class BaseAgent(ABC):
             user_content = (
                 f"<failure_cases>\n{failure_cases}\n</failure_cases>\n\n{user_content}"
             )
-        if episodic_context:
+        if standing_facts:
+            # The principal's kept corrections (memory.facts), next to the
+            # institutional memory it overrides. User turn, never the cached
+            # specialist system prompt.
             user_content = (
-                f"<past_decisions>\n{episodic_context}\n</past_decisions>\n\n{user_content}"
+                f"<standing_facts>\n{standing_facts}\n</standing_facts>\n\n{user_content}"
             )
         if department_memory:
-            # Placed adjacent to past_decisions so the specialist sees both
-            # forms of institutional context together: the structured ledger
-            # (past_decisions, from SQL) and the dept peer's synthesized
+            # Placed next to the standing facts so the specialist sees both
+            # forms of institutional context together: the kept corrections
+            # (standing_facts, from SQL) and the dept peer's synthesized
             # voice (department_memory, from Honcho). Order is intentional —
-            # past_decisions stays closest to the query for cache stability
+            # standing_facts stays closer to the query for cache stability
             # across turns; department_memory wraps it.
             user_content = (
                 f"<department_memory>\n{department_memory}\n</department_memory>\n\n{user_content}"
             )
+        # Solo mode: what the principal does (kind, title, remit —
+        # router.principal_role_context). A VP inside a large company and a
+        # business owner need different advice for the same question; the
+        # tag rides in the USER turn for the same cache reason as the stage
+        # below, which sits just outside it.
+        role = principal_role.strip()
+        if role:
+            user_content = f"<principal_role>\n{role}\n</principal_role>\n\n{user_content}"
+        # The company's stage, from the profile. Specialists never see the
+        # company profile — it lives in the Executive's cached system block —
+        # and stage changes which benchmarks apply (venture metrics mislead a
+        # bootstrapped business). It rides in the USER turn, outermost, so the
+        # specialist's cached system prompt stays byte-identical whatever the
+        # profile says. Collapsed to one line: it is free text.
+        stage = " ".join(company_stage.split())
+        if stage:
+            user_content = f"<company_stage>\n{stage}\n</company_stage>\n\n{user_content}"
 
         create_kwargs: dict = {
             "model": model,
-            "max_tokens": 4096,
+            # What a specialist's analysis may write (feature_gate).
+            "max_tokens": SPECIALIST_MAX_TOKENS,
             # Per-request timeout — keeps cancellation semantics aligned with
             # the previous per-client timeout, but the provider singleton no
             # longer needs to recreate the SDK client to set it.
-            "timeout": _SPECIALIST_TIMEOUT,
+            "timeout": specialist_timeout(SPECIALIST_MAX_TOKENS),
             "system": [
                 {
                     "type": "text",
@@ -142,7 +192,6 @@ class BaseAgent(ABC):
             # Tune via SPECIALIST_EFFORT (low / medium / high / xhigh / max).
             create_kwargs["thinking"] = {"type": "adaptive"}
             create_kwargs["output_config"] = {"effort": settings.specialist_effort}
-            create_kwargs["max_tokens"] = 16000
 
         # Resolve provider per-call by model so a Council UI override that
         # flips this agent to a non-Anthropic slug routes correctly. Today
@@ -173,8 +222,8 @@ class BaseAgent(ABC):
         *,
         tools: list[dict[str, Any]],
         system_addendum: str = "",
-        max_tokens: int = 4096,
-        timeout_seconds: float = _SPECIALIST_TIMEOUT,
+        max_tokens: int = SPECIALIST_MAX_TOKENS,
+        timeout_seconds: float | None = None,
         model_override: str | None = None,
         deep_reasoning_override: bool | None = None,
         actor: str = "specialist_tools",
@@ -188,8 +237,8 @@ class BaseAgent(ABC):
           - ``tools`` is required; the model is expected to call one of
             them rather than emit prose.
           - The user_content is passed verbatim — no
-            ``<conversation_context>`` / ``<retrieved_knowledge>`` /
-            ``<past_decisions>`` wrappers (those are chat-time
+            ``<conversation_context>`` / ``<retrieved_knowledge>``
+            wrappers (those are chat-time
             primitives). The caller owns context formatting.
           - Returns the raw ``Message`` instead of joined text so the
             caller can pick out the tool_use block it expects.
@@ -226,7 +275,9 @@ class BaseAgent(ABC):
         create_kwargs: dict[str, Any] = {
             "model": model,
             "max_tokens": max_tokens,
-            "timeout": timeout_seconds,
+            # Room to write all of max_tokens unless the caller set its own
+            # (set again below if thinking raises max_tokens).
+            "timeout": timeout_seconds if timeout_seconds is not None else specialist_timeout(max_tokens),
             "system": [
                 {
                     "type": "text",
@@ -242,6 +293,8 @@ class BaseAgent(ABC):
             create_kwargs["thinking"] = {"type": "adaptive"}
             create_kwargs["output_config"] = {"effort": settings.specialist_effort}
             create_kwargs["max_tokens"] = max(max_tokens, 16000)
+        if timeout_seconds is None:
+            create_kwargs["timeout"] = specialist_timeout(create_kwargs["max_tokens"])
 
         provider = get_provider(model)
         message = await provider.messages_create(**create_kwargs)

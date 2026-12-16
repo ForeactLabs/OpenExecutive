@@ -1,23 +1,20 @@
 from __future__ import annotations
 
-import asyncio
+import json
 import logging
 import os
 import sqlite3
-import threading
-from collections.abc import Generator
-from contextlib import contextmanager
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel
 
+from openexecutive.memory.conversation_ids import family_clause, family_params
+from openexecutive.utils import db
+
 logger = logging.getLogger(__name__)
-
-# Holds strong references to background tasks so GC cannot cancel them mid-flight.
-_background_tasks: set[asyncio.Task[None]] = set()
-
 
 class Decision(BaseModel):
     id: int | None = None
@@ -44,6 +41,14 @@ class Initiative(BaseModel):
     updated_at: str
     summary: str = ""
     department: str = ""
+    # Whose it is while it is theirs alone: a project that came up in one
+    # person's own chat (``orchestrator.fact_tools.private_owner``) is read
+    # back to them only, until they share it (``share_initiative``). None:
+    # the team's.
+    private_to_person_id: int | None = None
+    # Who shared it with the team from their own chat, so they can take it
+    # back. None for one that was the team's from the start.
+    shared_by_person_id: int | None = None
 
 
 class Advice(BaseModel):
@@ -94,6 +99,32 @@ class ScheduledAction(BaseModel):
     # pin per-action routing (e.g. fixture-staged proposals; the
     # Executive's schedule_followup tool when the LLM specifies scope).
     required_scope: str | None = None
+    # The person whose turn queued this row (schedule_followup,
+    # suggest_workflow). A row a teammate other than the principal queued
+    # runs as that teammate and reaches only them (scheduler.runner). NULL
+    # for rows the system queued and for rows from before the column.
+    created_by_person_id: int | None = None
+    # A follow-up that repeats ("from now on", "every Monday"): its cadence
+    # spec ('daily@HH:MM', 'weekly@DOW@HH:MM', …, company time). When one
+    # occurrence finishes the next is queued (``_queue_next``), until it is
+    # cancelled. None runs once.
+    repeat: str | None = None
+    # When a repeating one stops (UTC ISO): no occurrence is queued after it
+    # ("every hour for the rest of today"). None repeats until cancelled.
+    repeat_until: str | None = None
+    # What the person reads for it on Home and the Schedule page: a short
+    # plain line ("See if Alex replied about the launch email"), never the
+    # instruction in ``intent_text``. Set by whatever queues a row people see.
+    title: str | None = None
+    # When its setter's words start to count for it (scheduler.runner's
+    # since-read): set when a repeat queues its next occurrence and when a
+    # follow-up is moved as they asked, so words already acted on are not
+    # read again. None: from created_at, the turn that set it.
+    read_since: str | None = None
+    # The conversation whose turn set read_since (a move in chat): that
+    # turn's own message, saved when it ends, is not a later word. None
+    # when no turn set it (a repeat's next occurrence, the runner's move).
+    read_since_turn_in: str | None = None
 
 
 class OutboundContext(BaseModel):
@@ -138,19 +169,21 @@ class OutboundContext(BaseModel):
 DB_PATH = Path(os.environ.get("EPISODIC_DB_PATH", "./episodic_memory.db"))
 
 
-@contextmanager
-def _get_conn(db_path: Path = DB_PATH) -> Generator[sqlite3.Connection, None, None]:
-    conn = sqlite3.connect(str(db_path))
-    conn.row_factory = sqlite3.Row
-    try:
-        yield conn
-        conn.commit()
-    finally:
-        conn.close()
+def _resolve_db_path(db_path: Path | None) -> Path:
+    """Return the caller's path or the current module-level DB_PATH.
+
+    Reading DB_PATH dynamically (not via default-arg binding) lets tests
+    monkeypatch `openexecutive.memory.episodic.DB_PATH` and have it actually
+    take effect — default arguments capture the value at def time.
+    """
+    return db_path if db_path is not None else DB_PATH
 
 
-def initialize_db(db_path: Path = DB_PATH) -> None:
-    with _get_conn(db_path) as conn:
+_get_conn = db.opener(_resolve_db_path)
+
+
+def initialize_db(db_path: Path | None = None) -> None:
+    with _get_conn(_resolve_db_path(db_path)) as conn:
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS decisions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -190,6 +223,7 @@ def initialize_db(db_path: Path = DB_PATH) -> None:
                 content    TEXT NOT NULL,
                 created_at TEXT NOT NULL,
                 action_chips TEXT,
+                stopped INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY (session_id) REFERENCES sessions(session_id)
             );
             CREATE TABLE IF NOT EXISTS scheduled_actions (
@@ -232,10 +266,21 @@ def initialize_db(db_path: Path = DB_PATH) -> None:
                     if "duplicate column" not in str(exc).lower():
                         raise
 
+        # Additive migration: who an initiative is private to (NULL: the
+        # team's, as every row from before the column is).
+        # ``shared_by_person_id``: who shared one of theirs with the team.
+        _init_existing = {row["name"] for row in conn.execute("PRAGMA table_info(initiatives)")}
+        for _col_name in ("private_to_person_id", "shared_by_person_id"):
+            if _col_name not in _init_existing:
+                try:
+                    conn.execute(f"ALTER TABLE initiatives ADD COLUMN {_col_name} INTEGER")
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column" not in str(exc).lower():
+                        raise
+
         # Phase 5 additive migration: tag decisions and advice with the
-        # conversation session that produced them so format_for_prompt() can
-        # scope context to the current thread instead of returning data from
-        # every conversation globally. initiatives stay unscoped (company-wide).
+        # conversation session that produced them. initiatives stay unscoped
+        # (company-wide).
         for table in ("decisions", "advice_given"):
             existing = {
                 row["name"] for row in conn.execute(f"PRAGMA table_info({table})")
@@ -262,6 +307,70 @@ def initialize_db(db_path: Path = DB_PATH) -> None:
                 if "duplicate column" not in str(exc).lower():
                     raise
 
+        # Additive migration: what an assistant reply looked at and which part
+        # of the analysis it had to leave out (orchestrator/answer_sources.py),
+        # shown under the reply in the web chat. Nullable JSON TEXT
+        # {"sources": [...], "unavailable": [...]}; legacy rows stay NULL.
+        if "sources" not in _cm_existing:
+            try:
+                conn.execute("ALTER TABLE chat_messages ADD COLUMN sources TEXT")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
+
+        # Additive migration: the steps an assistant reply took, for the
+        # chat's "What I did" timeline (orchestrator/turn_timeline.py).
+        # Nullable JSON TEXT {"task", "seconds", "steps": [...], "reads"};
+        # legacy rows stay NULL.
+        if "steps" not in _cm_existing:
+            try:
+                conn.execute("ALTER TABLE chat_messages ADD COLUMN steps TEXT")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
+
+        # Additive migration: flag an assistant message the user stopped
+        # mid-stream, so the "Stopped" marker survives a reload instead of a
+        # truncated reply reading as a complete one. Legacy rows default to 0.
+        if "stopped" not in _cm_existing:
+            try:
+                conn.execute(
+                    "ALTER TABLE chat_messages "
+                    "ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0"
+                )
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
+
+        # Attunement: who actually sent each message (the resolved rostered
+        # Person, never the session owner's principal fallback) and the
+        # explicit thumbs up/down on an assistant reply. Both nullable; legacy
+        # rows stay NULL and are never used for per-person learning.
+        for col, ddl in (
+            ("sender_person_id", "INTEGER"),
+            ("feedback", "TEXT"),
+            ("feedback_note", "TEXT"),
+            # Who left the feedback: the reply's own speaker's reaction is
+            # what their working-style profile learns from; the principal
+            # rating someone else's session is not that person's reaction.
+            ("feedback_by_person_id", "INTEGER"),
+            # Where a user message was written: "host" for a host origin's
+            # page (api.caller.from_host), else NULL. A conversation holding
+            # such a line stays read-only on every surface
+            # (session_store.host_wrote).
+            ("sender_surface", "TEXT"),
+            # An assistant reply the Executive wrote again after a second
+            # look (``second_look``): what the first one said, so the chat
+            # can mark it "Edited" and show what changed. NULL otherwise.
+            ("edited_from", "TEXT"),
+        ):
+            if col not in _cm_existing:
+                try:
+                    conn.execute(f"ALTER TABLE chat_messages ADD COLUMN {col} {ddl}")
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column" not in str(exc).lower():
+                        raise
+
         # Phase 4 additive columns for scheduled_actions only.
         _sa_existing = {
             row["name"]
@@ -279,6 +388,28 @@ def initialize_db(db_path: Path = DB_PATH) -> None:
             # route to a non-principal approver (e.g. vendor_onboarding
             # → the Product head). Nullable; None falls back to WILDCARD.
             ("required_scope", "TEXT"),
+            # Who queued the row (ScheduledAction.created_by_person_id).
+            ("created_by_person_id", "INTEGER"),
+            # Tasks (kind 'open_loop', attunement/open_loops.py): the status
+            # while open, notes, when it last changed, and on close when and
+            # why, plus the due time it had so a reopen can restore it.
+            ("task_status", "TEXT"),
+            ("task_notes", "TEXT"),
+            ("task_updated_at", "TEXT"),
+            ("task_completed_at", "TEXT"),
+            ("task_closed_reason", "TEXT"),
+            ("task_closed_due_at", "TEXT"),
+            # A task from someone's own chat: theirs and its assignee's to
+            # see (attunement.open_loops.visible_to). NULL: the team's.
+            ("private_to_person_id", "INTEGER"),
+            # ScheduledAction.repeat / repeat_until.
+            ("repeat", "TEXT"),
+            ("repeat_until", "TEXT"),
+            # ScheduledAction.title.
+            ("title", "TEXT"),
+            # ScheduledAction.read_since / read_since_turn_in.
+            ("read_since", "TEXT"),
+            ("read_since_turn_in", "TEXT"),
         ):
             if col not in _sa_existing:
                 try:
@@ -298,6 +429,98 @@ def initialize_db(db_path: Path = DB_PATH) -> None:
             "WHERE scope_key IS NOT NULL"
         )
 
+        # Attunement: per-UTC-day ceiling on open-loop extraction model calls.
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS attunement_usage ("
+            "  day TEXT PRIMARY KEY,"
+            "  calls INTEGER NOT NULL DEFAULT 0"
+            ")"
+        )
+
+        # Attunement working-style profiles: at most a few short style rules
+        # per person, learned from their own reactions and requests, plus
+        # the bookkeeping that paces the learning pass
+        # (attunement/style.py). History keeps every change for review.
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS attunement_profiles ("
+            "  person_id INTEGER PRIMARY KEY,"
+            "  rules TEXT NOT NULL DEFAULT '[]',"
+            "  locked INTEGER NOT NULL DEFAULT 0,"
+            "  updated_at TEXT,"
+            "  updated_by TEXT,"
+            "  last_pass_at TEXT,"
+            "  pass_day TEXT,"
+            "  passes_today INTEGER NOT NULL DEFAULT 0,"
+            "  last_message_id INTEGER NOT NULL DEFAULT 0"
+            ")"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS attunement_profile_history ("
+            "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            "  person_id INTEGER NOT NULL,"
+            "  created_at TEXT NOT NULL,"
+            "  rules TEXT NOT NULL,"
+            "  locked INTEGER NOT NULL DEFAULT 0,"
+            "  updated_by TEXT NOT NULL"
+            ")"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_attunement_profile_history_person "
+            "ON attunement_profile_history(person_id, id)"
+        )
+
+        # Act as me: who has it on, and each person's "How I write" profile
+        # with its history (delegation/). Per company, like the rest.
+        from openexecutive.delegation.schema import ensure_schema as _ensure_delegation_schema
+
+        _ensure_delegation_schema(conn)
+
+        # Always in the loop: dated notes of what happened, each person's
+        # switches and the conversations not to remember (memory/history.py).
+        from openexecutive.memory.history_schema import ensure_schema as _ensure_history_schema
+
+        _ensure_history_schema(conn)
+
+        # Attunement outcome ledger: one row per proactive DM to a rostered
+        # person, resolved replied / acted / void / ignored
+        # (attunement/outcomes.py).
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS proactive_outcomes ("
+            "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            "  created_at TEXT NOT NULL,"
+            "  person_id INTEGER NOT NULL,"
+            "  source TEXT NOT NULL,"
+            "  ref TEXT,"
+            "  channel TEXT NOT NULL,"
+            "  channel_ref TEXT NOT NULL,"
+            "  outbound_context_id INTEGER,"
+            "  outcome TEXT,"
+            "  resolved_at TEXT"
+            ")"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_proactive_outcomes_person "
+            "ON proactive_outcomes(person_id, created_at)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_proactive_outcomes_ref "
+            "ON proactive_outcomes(ref) WHERE ref IS NOT NULL"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_proactive_outcomes_ctx "
+            "ON proactive_outcomes(outbound_context_id) WHERE outbound_context_id IS NOT NULL"
+        )
+
+        # Attunement open loops: at most one OPEN loop per scope_key. Closing a
+        # loop clears awaiting_response_since, which takes it out of the index,
+        # so the same ask can be reopened later. The insert path relies on this
+        # to dedupe concurrent extraction passes (INSERT hits IntegrityError).
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_scheduled_open_loop_scope "
+            "ON scheduled_actions(scope_key) "
+            "WHERE kind = 'open_loop' AND awaiting_response_since IS NOT NULL"
+        )
+
         # Multi-user scoping: tag each session with the Person who started it
         # so the Recent-chats sidebar can filter by caller. Nullable for
         # legacy rows created before this column existed — those are hidden
@@ -311,6 +534,241 @@ def initialize_db(db_path: Path = DB_PATH) -> None:
                 conn.execute(
                     "ALTER TABLE sessions ADD COLUMN caller_person_id INTEGER"
                 )
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
+        # Host origins: 1 once a host origin's page wrote a line here
+        # (session_store.host_wrote). Never cleared, rewinding included: the
+        # line's words could otherwise be sent again as the person's own.
+        if "host_wrote" not in _sessions_existing:
+            try:
+                conn.execute(
+                    "ALTER TABLE sessions ADD COLUMN host_wrote INTEGER NOT NULL DEFAULT 0"
+                )
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
+        # Act as me: 1 once a turn here read or drafted in the speaker's own
+        # mailbox — from then on the conversation is its owner's alone, the
+        # principal included (session_store.mark_mail_private).
+        if "mail_private" not in _sessions_existing:
+            try:
+                conn.execute(
+                    "ALTER TABLE sessions ADD COLUMN mail_private INTEGER NOT NULL DEFAULT 0"
+                )
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
+        # How many history messages the conversation held when a turn last
+        # read that mail: the lockdown is carried only while that turn is in
+        # the model's view (session_store.mail_read_at). NULL = unknown, so it
+        # is always carried. A conversation that read mail before the column
+        # existed counts as having read it now, so its hold lifts 20 to 30
+        # messages on instead of never.
+        if "mail_read_at" not in _sessions_existing:
+            try:
+                conn.execute("ALTER TABLE sessions ADD COLUMN mail_read_at INTEGER")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
+            conn.execute(
+                "UPDATE sessions SET mail_read_at = (SELECT COUNT(*) FROM chat_messages "
+                "WHERE chat_messages.session_id = sessions.session_id) "
+                "WHERE mail_private = 1 AND mail_read_at IS NULL"
+            )
+        # Chat list controls (session_store.set_pinned / rename_session): when
+        # the owner pinned the chat (NULL = not pinned), and 1 once they named
+        # it, so the auto-title never writes over their name.
+        if "pinned_at" not in _sessions_existing:
+            try:
+                conn.execute("ALTER TABLE sessions ADD COLUMN pinned_at TEXT")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
+        if "title_locked" not in _sessions_existing:
+            try:
+                conn.execute(
+                    "ALTER TABLE sessions ADD COLUMN title_locked INTEGER NOT NULL DEFAULT 0"
+                )
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
+        # Chat topics (memory/chat_topics.py): the topic a chat is grouped
+        # under on its owner's Chats page, and who put it there. NULL source =
+        # not looked at yet; 'auto' = the model chose (topic_id NULL = none
+        # fits); 'owner' = the owner moved or ungrouped it, never retagged.
+        if "topic_id" not in _sessions_existing:
+            try:
+                conn.execute("ALTER TABLE sessions ADD COLUMN topic_id INTEGER")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
+        if "topic_source" not in _sessions_existing:
+            try:
+                conn.execute("ALTER TABLE sessions ADD COLUMN topic_source TEXT")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
+        # One person's topics. `kept` = the owner named, pinned or filed a chat
+        # under it, so it shows even with one chat and is never merged away.
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS chat_topics (
+                id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner_person_id  INTEGER NOT NULL,
+                name             TEXT NOT NULL COLLATE NOCASE,
+                kept             INTEGER NOT NULL DEFAULT 0,
+                pinned_at        TEXT,
+                created_at       TEXT NOT NULL,
+                UNIQUE (owner_person_id, name)
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sessions_topic ON sessions(topic_id)"
+        )
+        # A topic's area: a broader matter it shares with other topics (one
+        # property, deal or client), shown as one heading over them. NULL =
+        # not looked at yet; '' = looked at, none. `area_kept` = the owner
+        # renamed or ungrouped its area, so the model leaves it alone.
+        _topics_existing = {r[1] for r in conn.execute("PRAGMA table_info(chat_topics)").fetchall()}
+        # A focus area is a topic the person made one (`focus`): it stays with
+        # no chat in it, and `notes` are what they want the Executive to keep
+        # in mind in its chats, with the files and people they added to it
+        # (chat_topic_files / chat_topic_people).
+        for column, ddl in (
+            ("area", "ALTER TABLE chat_topics ADD COLUMN area TEXT COLLATE NOCASE"),
+            ("area_kept", "ALTER TABLE chat_topics ADD COLUMN area_kept INTEGER NOT NULL DEFAULT 0"),
+            ("focus", "ALTER TABLE chat_topics ADD COLUMN focus INTEGER NOT NULL DEFAULT 0"),
+            ("notes", "ALTER TABLE chat_topics ADD COLUMN notes TEXT NOT NULL DEFAULT ''"),
+        ):
+            if column not in _topics_existing:
+                try:
+                    conn.execute(ddl)
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column" not in str(exc).lower():
+                        raise
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS chat_topic_files (
+                topic_id  INTEGER NOT NULL,
+                filename  TEXT NOT NULL,
+                added_at  TEXT NOT NULL,
+                PRIMARY KEY (topic_id, filename)
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS chat_topic_people (
+                topic_id   INTEGER NOT NULL,
+                person_id  INTEGER NOT NULL,
+                added_at   TEXT NOT NULL,
+                PRIMARY KEY (topic_id, person_id)
+            )
+            """
+        )
+        # Topics saved from a "no topic" reply ("Write none") before the
+        # name check caught that wording: their chats go under no topic.
+        from openexecutive.memory.chat_topics import drop_no_topic_topics
+
+        drop_no_topic_topics(conn)
+        # Who a chat's owner shared it with, to read (session_store.share_session).
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS session_shares (
+                session_id          TEXT NOT NULL,
+                person_id           INTEGER NOT NULL,
+                shared_by_person_id INTEGER,
+                created_at          TEXT NOT NULL,
+                PRIMARY KEY (session_id, person_id)
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_session_shares_person ON session_shares(person_id)"
+        )
+        # How far each person has read each chat (session_store.mark_seen):
+        # the newest chat_messages.id they had on screen. A reply that lands
+        # after it (a booked call's report, a background turn) is new to them
+        # until they open the chat. Created once with every chat counted as
+        # read by its owner, so nothing old shows as new.
+        seen_is_new = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chat_seen'"
+        ).fetchone() is None
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS chat_seen (
+                session_id  TEXT NOT NULL,
+                person_id   INTEGER NOT NULL,
+                up_to       INTEGER NOT NULL,
+                PRIMARY KEY (session_id, person_id)
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id, id)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sessions_caller ON sessions(caller_person_id)"
+        )
+        if seen_is_new:
+            conn.execute(
+                "INSERT OR IGNORE INTO chat_seen (session_id, person_id, up_to) "
+                "SELECT s.session_id, s.caller_person_id, COALESCE(MAX(m.id), 0) "
+                "FROM sessions s LEFT JOIN chat_messages m ON m.session_id = s.session_id "
+                "WHERE s.caller_person_id IS NOT NULL GROUP BY s.session_id"
+            )
+        # A chat that changed topic, moved on into a new chat
+        # (memory/chat_branch.py): the old chat keeps a row saying where its
+        # messages went, and the new chat a short background carried over.
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS chat_moves (
+                id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                from_session_id  TEXT NOT NULL,
+                to_session_id    TEXT NOT NULL,
+                after_message_id INTEGER NOT NULL DEFAULT 0,
+                first_message_id INTEGER NOT NULL,
+                last_message_id  INTEGER NOT NULL,
+                message_count    INTEGER NOT NULL,
+                summary          TEXT NOT NULL DEFAULT '',
+                moved_by         INTEGER,
+                created_at       TEXT NOT NULL,
+                undone_at        TEXT
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_chat_moves_from ON chat_moves(from_session_id)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_chat_moves_to ON chat_moves(to_session_id)"
+        )
+        # A main chat's one-line notes about its side chats (chat_messages.note,
+        # from the main chat that was taken out) are set aside, not deleted:
+        # nothing reads them any more, and as ordinary rows they would show to
+        # whoever a chat is shared with and read as the Executive's own words.
+        if "note" in _cm_existing and conn.execute(
+            "SELECT 1 FROM chat_messages WHERE note IS NOT NULL LIMIT 1"
+        ).fetchone():
+            # Named columns, so a column chat_messages gains later never
+            # breaks the copy.
+            cols = "id, session_id, role, content, created_at, note"
+            conn.execute(
+                f"CREATE TABLE IF NOT EXISTS chat_message_notes_set_aside "
+                f"AS SELECT {cols} FROM chat_messages WHERE 0"
+            )
+            conn.execute(
+                f"INSERT INTO chat_message_notes_set_aside ({cols}) "
+                f"SELECT {cols} FROM chat_messages WHERE note IS NOT NULL"
+            )
+            conn.execute("DELETE FROM chat_messages WHERE note IS NOT NULL")
+        # Held the chat's automatic new-chat offers, which were removed (a
+        # chat moves only when its owner asks); no longer written.
+        if "branch_topics" not in _sessions_existing:
+            try:
+                conn.execute("ALTER TABLE sessions ADD COLUMN branch_topics TEXT")
             except sqlite3.OperationalError as exc:
                 if "duplicate column" not in str(exc).lower():
                     raise
@@ -373,6 +831,15 @@ def initialize_db(db_path: Path = DB_PATH) -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_outbound_ctx_lookup
                 ON outbound_context(channel, channel_ref, status, created_at DESC);
+
+            -- One-shot data migrations. Schema changes above are idempotent
+            -- DDL and need no bookkeeping; this table is for sweeps that must
+            -- run exactly once per DB (e.g. cancelling rows a removed feature
+            -- left behind). A migration inserts its name when it has applied.
+            CREATE TABLE IF NOT EXISTS app_migrations (
+                name TEXT PRIMARY KEY,
+                applied_at TEXT NOT NULL
+            );
         """)
 
 
@@ -389,7 +856,8 @@ def _mirror_to_dept_honcho(
     those rows have no dept peer to land in. SQL is the system of record;
     a Honcho failure (no loop, disabled, network error) never affects
     the episodic INSERT that just committed. The wrapper itself audits
-    every outcome via the peer_memory event type.
+    every call that reaches Honcho via the peer_memory event type (a
+    disabled call writes no row).
 
     Type ``kind`` must be one of the literals accepted by
     ``honcho_client.NoteKind`` — typing at the boundary keeps mypy
@@ -413,6 +881,16 @@ def _mirror_to_dept_honcho(
     )
 
 
+def _as_decision(fact: Any) -> Decision:
+    """A decision fact (``memory.facts``) in the shape the decision readers
+    have always returned."""
+    return Decision(
+        id=fact.id, timestamp=fact.created_at, domain=fact.department or "general",
+        summary=fact.statement, outcome=fact.outcome, department=fact.department,
+        session_id=fact.session_id or "",
+    )
+
+
 def store_decision(
     domain: str,
     summary: str,
@@ -421,36 +899,31 @@ def store_decision(
     department: str = "",
     session_id: str = "",
     person_id: int | None = None,
-    db_path: Path = DB_PATH,
-) -> None:
-    now = datetime.now(UTC)
-    dedup_window_start = (now - timedelta(days=7)).isoformat()
-    summary_prefix = summary[:80]
-    with _get_conn(db_path) as conn:
-        existing = conn.execute(
-            "SELECT id, rationale FROM decisions"
-            " WHERE domain = ? AND timestamp > ? AND substr(summary, 1, 80) = ? AND session_id = ?",
-            (domain, dedup_window_start, summary_prefix, session_id),
-        ).fetchone()
-        if existing:
-            # Don't lose a newly-provided rationale when the prior row had none.
-            if rationale and not existing["rationale"]:
-                conn.execute(
-                    "UPDATE decisions SET rationale = ? WHERE id = ?",
-                    (rationale, existing["id"]),
-                )
-            logger.debug("Skipping duplicate decision in domain=%s (matches row %d)", domain, existing["id"])
-            # Do NOT mirror on a dedup hit — the dept peer already has
-            # the prior note from when the original row landed.
-            return
-        conn.execute(
-            "INSERT INTO decisions (timestamp, domain, summary, rationale, tags, department, session_id)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (now.isoformat(), domain, summary, rationale, tags, department, session_id),
-        )
-    # Mirror only after the SQL commit lands. Body is concise + structured
-    # so Honcho's representation extractor can pick out summary/rationale
-    # cleanly later.
+    db_path: Path | None = None,
+) -> Decision:
+    """Keep a decision as a standing fact (``memory.facts``, ``decision=1``)
+    and mirror it into the department's peer memory. Its subject is the
+    whole summary, so two decisions that only start alike stay apart; the
+    same summary again replaces the earlier one."""
+    from openexecutive.memory import facts
+
+    statement = " ".join(f"{summary} {rationale}".split()) if rationale else " ".join(summary.split())
+    subject = " ".join(summary.split())[: facts.SUBJECT_MAX]
+    if not subject:
+        raise ValueError("a decision needs a summary")
+    same = next(
+        (f for f in facts.decision_rows(department=department, limit=50, db_path=db_path)
+         if f.statement == statement and facts.subject_key(f.subject) == facts.subject_key(subject)),
+        None,
+    )
+    if same is not None:
+        # Already kept as it stands: no new row, and the department already
+        # has the note.
+        return _as_decision(same)
+    fact, _ = facts.record_fact(
+        subject=subject, statement=statement, source_quote="", session_id=session_id or None,
+        decision=True, department=department, db_path=db_path,
+    )
     body_parts = [f"Decision ({domain}): {summary}"]
     if rationale:
         body_parts.append(f"Rationale: {rationale}")
@@ -460,6 +933,7 @@ def store_decision(
         body="\n".join(body_parts),
         person_id=person_id,
     )
+    return _as_decision(fact)
 
 
 def store_initiative(
@@ -468,17 +942,41 @@ def store_initiative(
     summary: str = "",
     department: str = "",
     person_id: int | None = None,
-    db_path: Path = DB_PATH,
+    db_path: Path | None = None,
+    updated_by_person_id: int | None = None,
+    private_to_person_id: int | None = None,
 ) -> None:
+    """Keep an initiative, or update the one with this title.
+
+    ``private_to_person_id`` is whose own chat it came up in: a new one is
+    theirs alone until they share it. The title is matched among the rows
+    that person reads (their own first, then the team's), so one person's
+    private project is never updated, or revealed, by another's turn. A team
+    project stays the team's whoever mentions it, and a turn in someone's
+    own chat moves only its status: what they said there about it is not
+    written into the summary everyone reads."""
+    resolved = _resolve_db_path(db_path)
     now = datetime.now(UTC).isoformat()
     is_insert = False
     is_status_change = False
-    with _get_conn(db_path) as conn:
+    is_real_update = False
+    with _get_conn(resolved) as conn:
         existing = conn.execute(
-            "SELECT id, status FROM initiatives WHERE title = ?", (title,)
+            "SELECT id, status, summary, private_to_person_id FROM initiatives WHERE title = ? "
+            "AND (private_to_person_id IS NULL OR private_to_person_id = ?) "
+            "ORDER BY private_to_person_id IS NOT NULL DESC, status = 'completed', updated_at DESC LIMIT 1",
+            (title, private_to_person_id),
         ).fetchone()
+        if (
+            existing is not None and private_to_person_id is not None
+            and existing["private_to_person_id"] is None
+        ):
+            summary = existing["summary"] or ""
         if existing:
             is_status_change = existing["status"] != status
+            is_real_update = is_status_change or (
+                bool(summary) and summary != (existing["summary"] or "")
+            )
             # Only overwrite an existing department when the caller actually
             # passed a non-empty value — preserves the original tag if the
             # update path is invoked without department context.
@@ -495,14 +993,22 @@ def store_initiative(
         else:
             is_insert = True
             conn.execute(
-                "INSERT INTO initiatives (title, status, created_at, updated_at, summary, department) VALUES (?, ?, ?, ?, ?, ?)",
-                (title, status, now, now, summary, department),
+                "INSERT INTO initiatives (title, status, created_at, updated_at, summary, department, "
+                "private_to_person_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (title, status, now, now, summary, department, private_to_person_id),
             )
+    if existing and is_real_update:
+        # Only a real change answers a check-in — a same-status re-mention
+        # during routine extraction does not.
+        _resolve_initiative_outreach(int(existing["id"]), updated_by_person_id, resolved)
     # Mirror only on a new initiative OR a real status transition.
     # Idempotent upserts (same title + same status) don't fire — that
     # would spam the dept peer with redundant notes on every routine
-    # extraction pass.
-    if is_insert or is_status_change:
+    # extraction pass. A private one is not the department's to hear of.
+    private = private_to_person_id is not None and (
+        is_insert or existing["private_to_person_id"] is not None
+    )
+    if (is_insert or is_status_change) and not private:
         body = f"Initiative '{title}' → status={status}"
         if summary:
             body = f"{body}\n{summary}"
@@ -521,12 +1027,12 @@ def store_advice(
     department: str = "",
     session_id: str = "",
     person_id: int | None = None,
-    db_path: Path = DB_PATH,
+    db_path: Path | None = None,
 ) -> None:
     now = datetime.now(UTC)
     dedup_window_start = (now - timedelta(days=7)).isoformat()
     advice_prefix = advice_summary[:80]
-    with _get_conn(db_path) as conn:
+    with _get_conn(_resolve_db_path(db_path)) as conn:
         existing = conn.execute(
             "SELECT id FROM advice_given"
             " WHERE domain = ? AND timestamp > ? AND substr(advice_summary, 1, 80) = ? AND session_id = ?",
@@ -559,10 +1065,12 @@ def get_recent_advice(
         return []
     with _get_conn(resolved) as conn:
         if session_id:
+            # Every conversation of a chat app's stream shares what it
+            # decided (memory.conversation_ids).
             rows = conn.execute(
-                "SELECT * FROM advice_given WHERE session_id = ?"
+                f"SELECT * FROM advice_given WHERE {family_clause()}"
                 " ORDER BY timestamp DESC LIMIT ?",
-                (session_id, limit),
+                (*family_params(session_id), limit),
             ).fetchall()
         else:
             rows = conn.execute(
@@ -574,31 +1082,93 @@ def get_recent_advice(
 def get_recent_decisions(
     limit: int = 10,
     db_path: Path | None = None,
-    session_id: str = "",
+    *,
+    reader: int | None = None,
 ) -> list[Decision]:
+    """The newest decisions (decision facts), newest first: the team's, and
+    with ``reader`` that person's private ones too (``facts._seen_by``)."""
+    from openexecutive.memory import facts
+
+    if not _resolve_db_path(db_path).exists():
+        return []
+    return [_as_decision(f) for f in facts.decision_rows(limit=limit, reader=reader, db_path=db_path)]
+
+
+def has_department_decision_since(
+    department: str,
+    since: datetime,
+    db_path: Path | None = None,
+) -> bool:
+    """True when a decision tagged ``department`` was made after ``since``.
+    Filtered in SQL, so a busy company's newest decisions cannot hide one
+    department's."""
+    from openexecutive.memory import facts
+
+    if not department or not _resolve_db_path(db_path).exists():
+        return False
+    return bool(facts.decision_rows(since=since, department=department, limit=1, db_path=db_path))
+
+
+def decisions_since(
+    since: datetime,
+    *,
+    limit: int = 20,
+    db_path: Path | None = None,
+    reader: int | None = None,
+) -> list[Decision]:
+    """Decisions made after ``since``, newest first (the weekly review's
+    "this week's decisions")."""
+    from openexecutive.memory import facts
+
+    if not _resolve_db_path(db_path).exists():
+        return []
+    return [_as_decision(f) for f in facts.decision_rows(since=since, limit=limit, reader=reader, db_path=db_path)]
+
+
+def decisions_awaiting_outcome(
+    older_than: datetime,
+    *,
+    limit: int = 3,
+    db_path: Path | None = None,
+    reader: int | None = None,
+) -> list[Decision]:
+    """Decisions made before ``older_than`` with no outcome recorded yet,
+    newest first — the weekly review asks "how did this turn out?" about
+    these, and ``record_decision_outcome`` fills the outcome in. An outcome
+    of only whitespace counts as empty."""
+    from openexecutive.memory import facts
+
+    if not _resolve_db_path(db_path).exists():
+        return []
+    rows = facts.decision_rows(
+        before=older_than, awaiting_outcome=True, limit=limit, reader=reader, db_path=db_path
+    )
+    return [_as_decision(f) for f in rows]
+
+
+_INITIATIVE_SEEN = "(private_to_person_id IS NULL OR private_to_person_id = ?)"
+
+
+def initiative_readable(initiative: Initiative, reader: int | None) -> bool:
+    """Whether ``reader`` reads this initiative: the team's, or their own."""
+    return initiative.private_to_person_id is None or (
+        reader is not None and initiative.private_to_person_id == reader
+    )
+
+
+def get_active_initiatives(
+    db_path: Path | None = None, *, reader: int | None = None
+) -> list[Initiative]:
+    """The initiatives not yet completed: the team's, and with ``reader``
+    that person's private ones too."""
     resolved = _resolve_db_path(db_path)
     if not resolved.exists():
         return []
     with _get_conn(resolved) as conn:
-        if session_id:
-            rows = conn.execute(
-                "SELECT * FROM decisions WHERE session_id = ?"
-                " ORDER BY timestamp DESC LIMIT ?",
-                (session_id, limit),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT * FROM decisions ORDER BY timestamp DESC LIMIT ?", (limit,)
-            ).fetchall()
-    return [Decision(**dict(row)) for row in rows]
-
-
-def get_active_initiatives(db_path: Path = DB_PATH) -> list[Initiative]:
-    if not db_path.exists():
-        return []
-    with _get_conn(db_path) as conn:
         rows = conn.execute(
-            "SELECT * FROM initiatives WHERE status != 'completed' ORDER BY updated_at DESC"
+            f"SELECT * FROM initiatives WHERE status != 'completed' AND {_INITIATIVE_SEEN} "
+            "ORDER BY updated_at DESC",
+            (reader,),
         ).fetchall()
     return [Initiative(**dict(row)) for row in rows]
 
@@ -606,82 +1176,175 @@ def get_active_initiatives(db_path: Path = DB_PATH) -> list[Initiative]:
 def get_recent_initiatives(
     limit: int = 10,
     db_path: Path | None = None,
+    *,
+    reader: int | None = None,
 ) -> list[Initiative]:
-    """Most recently kicked-off initiatives, newest first.
+    """Most recently kicked-off initiatives, newest first: the team's, and
+    with ``reader`` that person's private ones too.
 
-    Resolves `db_path` lazily (mirrors `get_recent_decisions`/`get_recent_advice`)
-    so callers and tests pick up a monkeypatched/live `DB_PATH`, unlike
-    `list_initiatives`'s eager default. Ordered by `created_at` DESC — the
-    activity rail surfaces these as "kicked off initiative" events.
+    Ordered by `created_at` DESC — the activity rail surfaces these as
+    "kicked off initiative" events.
     """
     resolved = _resolve_db_path(db_path)
     if not resolved.exists():
         return []
     with _get_conn(resolved) as conn:
         rows = conn.execute(
-            "SELECT * FROM initiatives ORDER BY created_at DESC LIMIT ?", (limit,)
+            f"SELECT * FROM initiatives WHERE {_INITIATIVE_SEEN} ORDER BY created_at DESC LIMIT ?",
+            (reader, limit),
         ).fetchall()
     return [Initiative(**dict(row)) for row in rows]
 
 
-def list_decisions(db_path: Path = DB_PATH) -> list[Decision]:
-    if not db_path.exists():
+def list_decisions(db_path: Path | None = None, *, reader: int | None = None) -> list[Decision]:
+    from openexecutive.memory import facts
+
+    if not _resolve_db_path(db_path).exists():
         return []
-    with _get_conn(db_path) as conn:
-        rows = conn.execute(
-            "SELECT * FROM decisions ORDER BY timestamp DESC"
-        ).fetchall()
-    return [Decision(**dict(row)) for row in rows]
+    return [_as_decision(f) for f in facts.decision_rows(limit=1000, reader=reader, db_path=db_path)]
 
 
-def list_initiatives(db_path: Path = DB_PATH) -> list[Initiative]:
-    if not db_path.exists():
+def list_initiatives(
+    db_path: Path | None = None, *, reader: int | None = None, everyone: bool = False
+) -> list[Initiative]:
+    """Every initiative ``reader`` reads (the team's and their own), newest
+    update first. ``everyone`` lists all of them whoever they belong to: for
+    an export of the whole install, never for a person's page."""
+    resolved = _resolve_db_path(db_path)
+    if not resolved.exists():
         return []
-    with _get_conn(db_path) as conn:
-        rows = conn.execute(
-            "SELECT * FROM initiatives ORDER BY updated_at DESC"
-        ).fetchall()
+    with _get_conn(resolved) as conn:
+        if everyone:
+            rows = conn.execute("SELECT * FROM initiatives ORDER BY updated_at DESC").fetchall()
+        else:
+            rows = conn.execute(
+                f"SELECT * FROM initiatives WHERE {_INITIATIVE_SEEN} ORDER BY updated_at DESC",
+                (reader,),
+            ).fetchall()
     return [Initiative(**dict(row)) for row in rows]
 
 
-def list_advice(db_path: Path = DB_PATH) -> list[Advice]:
-    if not db_path.exists():
+def list_advice(db_path: Path | None = None) -> list[Advice]:
+    resolved = _resolve_db_path(db_path)
+    if not resolved.exists():
         return []
-    with _get_conn(db_path) as conn:
+    with _get_conn(resolved) as conn:
         rows = conn.execute(
             "SELECT * FROM advice_given ORDER BY timestamp DESC"
         ).fetchall()
     return [Advice(**dict(row)) for row in rows]
 
 
-def get_decision(decision_id: int, db_path: Path = DB_PATH) -> Decision | None:
-    if not db_path.exists():
+def get_decision(
+    decision_id: int, db_path: Path | None = None, *, reader: int | None = None
+) -> Decision | None:
+    """The active decision fact ``decision_id`` when ``reader`` may read it
+    (the team's, or private to them), else None."""
+    from openexecutive.memory import facts
+
+    if not _resolve_db_path(db_path).exists():
         return None
-    with _get_conn(db_path) as conn:
-        row = conn.execute(
-            "SELECT * FROM decisions WHERE id = ?", (decision_id,)
-        ).fetchone()
-    return Decision(**dict(row)) if row else None
+    fact = facts.get_fact(decision_id, db_path=db_path)
+    if fact is None or not fact.decision or fact.status != "active" or not facts.readable(fact, reader):
+        return None
+    return _as_decision(fact)
 
 
-def get_initiative(initiative_id: int, db_path: Path = DB_PATH) -> Initiative | None:
-    if not db_path.exists():
+def get_initiative(
+    initiative_id: int, db_path: Path | None = None, *, reader: int | None = None
+) -> Initiative | None:
+    """The initiative when ``reader`` reads it (the team's, or their own),
+    else None."""
+    resolved = _resolve_db_path(db_path)
+    if not resolved.exists():
         return None
-    with _get_conn(db_path) as conn:
+    with _get_conn(resolved) as conn:
         row = conn.execute(
-            "SELECT * FROM initiatives WHERE id = ?", (initiative_id,)
+            f"SELECT * FROM initiatives WHERE id = ? AND {_INITIATIVE_SEEN}", (initiative_id, reader)
         ).fetchone()
     return Initiative(**dict(row)) if row else None
 
 
-def get_advice(advice_id: int, db_path: Path = DB_PATH) -> Advice | None:
-    if not db_path.exists():
+def share_initiative(
+    initiative_id: int, *, shared: bool, person_id: int, db_path: Path | None = None
+) -> Initiative | None:
+    """Share ``person_id``'s own private initiative with the team
+    (``shared``), or take back one they shared. None when it isn't theirs to
+    move: only its owner shares it, and only the person who shared it (kept
+    in ``shared_by_person_id``) makes it private again. Sharing one whose
+    title the team is already running folds it into the team's row, which
+    stays as the team has it."""
+    resolved = _resolve_db_path(db_path)
+    if not resolved.exists():
         return None
-    with _get_conn(db_path) as conn:
+    now = datetime.now(UTC).isoformat()
+    with _get_conn(resolved) as conn:
+        row = conn.execute("SELECT * FROM initiatives WHERE id = ?", (initiative_id,)).fetchone()
+        if row is None:
+            return None
+        if shared:
+            if row["private_to_person_id"] != person_id:
+                return None
+            # A project of this title the team is still running: theirs
+            # stands as it is (its status and summary are the team's), and
+            # the private one folds into it. A completed one is left alone
+            # and this one becomes the team's in its own right.
+            twin = conn.execute(
+                "SELECT id FROM initiatives WHERE title = ? AND private_to_person_id IS NULL "
+                "AND status != 'completed' ORDER BY updated_at DESC LIMIT 1",
+                (row["title"],),
+            ).fetchone()
+            if twin is not None:
+                conn.execute("DELETE FROM initiatives WHERE id = ?", (initiative_id,))
+                initiative_id = int(twin["id"])
+            else:
+                conn.execute(
+                    "UPDATE initiatives SET private_to_person_id = NULL, shared_by_person_id = ?, "
+                    "updated_at = ? WHERE id = ?",
+                    (person_id, now, initiative_id),
+                )
+        else:
+            if row["private_to_person_id"] is not None or row["shared_by_person_id"] != person_id:
+                return None
+            conn.execute(
+                "UPDATE initiatives SET private_to_person_id = ?, shared_by_person_id = NULL, "
+                "updated_at = ? WHERE id = ?",
+                (person_id, now, initiative_id),
+            )
+        out = conn.execute("SELECT * FROM initiatives WHERE id = ?", (initiative_id,)).fetchone()
+    return Initiative(**dict(out)) if out else None
+
+
+def get_advice(advice_id: int, db_path: Path | None = None) -> Advice | None:
+    resolved = _resolve_db_path(db_path)
+    if not resolved.exists():
+        return None
+    with _get_conn(resolved) as conn:
         row = conn.execute(
             "SELECT * FROM advice_given WHERE id = ?", (advice_id,)
         ).fetchone()
     return Advice(**dict(row)) if row else None
+
+
+def current_decision(
+    decision_id: int, db_path: Path | None = None, *, reader: int | None = None
+) -> Decision | None:
+    """The decision as it stands now: ``decision_id``, or the edit that
+    replaced it (an edit is a new fact, ``superseded_by``). None for one
+    ``reader`` may not read."""
+    from openexecutive.memory import facts
+
+    seen: set[int] = set()
+    fact_id: int | None = decision_id
+    while fact_id is not None and fact_id not in seen:
+        seen.add(fact_id)
+        fact = facts.get_fact(fact_id, db_path=db_path)
+        if fact is None or not fact.decision or not facts.readable(fact, reader):
+            return None
+        if fact.status == "active":
+            return _as_decision(fact)
+        fact_id = fact.superseded_by if fact.status == "superseded" else None
+    return None
 
 
 def update_decision(
@@ -692,28 +1355,48 @@ def update_decision(
     rationale: str | None = None,
     outcome: str | None = None,
     tags: str | None = None,
-    db_path: Path = DB_PATH,
+    db_path: Path | None = None,
+    reader: int | None = None,
+    own_only: bool = False,
 ) -> bool:
-    fields: list[tuple[str, str]] = []
-    if domain is not None:
-        fields.append(("domain", domain))
-    if summary is not None:
-        fields.append(("summary", summary))
-    if rationale is not None:
-        fields.append(("rationale", rationale))
-    if outcome is not None:
-        fields.append(("outcome", outcome))
-    if tags is not None:
-        fields.append(("tags", tags))
-    if not fields:
-        return get_decision(decision_id, db_path) is not None
-    set_clause = ", ".join(f"{name} = ?" for name, _ in fields)
-    values = [value for _, value in fields] + [decision_id]
-    with _get_conn(db_path) as conn:
-        cursor = conn.execute(
-            f"UPDATE decisions SET {set_clause} WHERE id = ?", values
+    """Change a decision: ``outcome`` in place; a new ``summary`` or a
+    ``rationale`` (added after the summary, which already holds any earlier
+    reason) as an edit that replaces the fact, keeping it a decision with its
+    department and outcome. ``domain`` and ``tags`` are no longer kept. False
+    when it is no active decision, or, with ``own_only``, when it is not
+    ``reader``'s own private one as read here (it may have been shared since
+    the caller checked)."""
+    from openexecutive.memory import facts
+
+    current = get_decision(decision_id, db_path, reader=reader)
+    if current is None:
+        return False
+    if own_only:
+        mine = facts.get_fact(decision_id, db_path=db_path)
+        if mine is None or reader is None or mine.private_to_person_id != reader:
+            return False
+    base = summary if summary is not None and " ".join(summary.split()) else current.summary
+    statement = " ".join(f"{base} {rationale or ''}".split())
+    if statement != " ".join(current.summary.split()):
+        old = facts.get_fact(decision_id, db_path=db_path)
+        # A private decision stays its person's own row: who recorded it is
+        # carried over, so sharing it later follows their approval rule.
+        own = old is not None and old.private_to_person_id is not None
+        if own_only and not own:
+            return False
+        new, _ = facts.record_fact(
+            subject=old.subject if old is not None else statement[: facts.SUBJECT_MAX],
+            statement=statement, source_quote="", kind="correction",
+            previous_statement=current.summary, replaces_fact_id=decision_id,
+            session_id=current.session_id or None, db_path=db_path,
+            recorded_by_person_id=old.recorded_by_person_id if own and old is not None else None,
+            recorded_by_role=old.recorded_by_role if own and old is not None else "principal",
+            recorded_by_name=old.recorded_by_name if own and old is not None else "",
         )
-        return cursor.rowcount > 0
+        decision_id = new.id
+    if outcome is not None:
+        return facts.set_decision_outcome(decision_id, outcome, db_path=db_path) is not None
+    return True
 
 
 def update_initiative(
@@ -722,8 +1405,10 @@ def update_initiative(
     title: str | None = None,
     status: str | None = None,
     summary: str | None = None,
-    db_path: Path = DB_PATH,
+    db_path: Path | None = None,
+    updated_by_person_id: int | None = None,
 ) -> bool:
+    resolved = _resolve_db_path(db_path)
     fields: list[tuple[str, str]] = []
     if title is not None:
         fields.append(("title", title))
@@ -732,15 +1417,52 @@ def update_initiative(
     if summary is not None:
         fields.append(("summary", summary))
     if not fields:
-        return get_initiative(initiative_id, db_path) is not None
+        # Whoever it belongs to: the caller already checked it is theirs to change.
+        with _get_conn(resolved) as conn:
+            return conn.execute(
+                "SELECT 1 FROM initiatives WHERE id = ?", (initiative_id,)
+            ).fetchone() is not None
     fields.append(("updated_at", datetime.now(UTC).isoformat()))
     set_clause = ", ".join(f"{name} = ?" for name, _ in fields)
     values = [value for _, value in fields] + [initiative_id]
-    with _get_conn(db_path) as conn:
+    with _get_conn(resolved) as conn:
         cursor = conn.execute(
             f"UPDATE initiatives SET {set_clause} WHERE id = ?", values
         )
-        return cursor.rowcount > 0
+        updated = cursor.rowcount > 0
+    if updated:
+        _resolve_initiative_outreach(initiative_id, updated_by_person_id, resolved)
+    return updated
+
+
+def _principal_person_id() -> int | None:
+    """The principal's roster id, or None when there is none. Never raises."""
+    try:
+        from openexecutive.people.store import find_principal_person
+
+        principal = find_principal_person()
+    except Exception:
+        logger.debug("principal lookup failed", exc_info=True)
+        return None
+    return principal.id if principal is not None else None
+
+
+def _resolve_initiative_outreach(
+    initiative_id: int, updated_by_person_id: int | None, db_path: Path | None
+) -> None:
+    """The person a check-in nudge went to updated the initiative, so it landed.
+
+    Credit goes only to the updater's own pending check-ins. An update from
+    someone else (the principal editing the card, an unauthenticated API call)
+    says nothing about whether the department head answered."""
+    if updated_by_person_id is None:
+        return
+    from openexecutive.attunement.outcomes import OUTCOME_ACTED, resolve_by_ref
+
+    resolve_by_ref(
+        f"nudge:initiative:{initiative_id}", OUTCOME_ACTED,
+        person_ids={updated_by_person_id}, db_path=db_path,
+    )
 
 
 def update_advice(
@@ -749,8 +1471,9 @@ def update_advice(
     domain: str | None = None,
     query_summary: str | None = None,
     advice_summary: str | None = None,
-    db_path: Path = DB_PATH,
+    db_path: Path | None = None,
 ) -> bool:
+    resolved = _resolve_db_path(db_path)
     fields: list[tuple[str, str]] = []
     if domain is not None:
         fields.append(("domain", domain))
@@ -759,36 +1482,42 @@ def update_advice(
     if advice_summary is not None:
         fields.append(("advice_summary", advice_summary))
     if not fields:
-        return get_advice(advice_id, db_path) is not None
+        return get_advice(advice_id, resolved) is not None
     set_clause = ", ".join(f"{name} = ?" for name, _ in fields)
     values = [value for _, value in fields] + [advice_id]
-    with _get_conn(db_path) as conn:
+    with _get_conn(resolved) as conn:
         cursor = conn.execute(
             f"UPDATE advice_given SET {set_clause} WHERE id = ?", values
         )
         return cursor.rowcount > 0
 
 
-def delete_decision(decision_id: int, db_path: Path = DB_PATH) -> bool:
-    if not db_path.exists():
+def delete_decision(
+    decision_id: int, db_path: Path | None = None, *, reader: int | None = None
+) -> bool:
+    """Retire a decision fact so it stops rendering anywhere."""
+    from openexecutive.memory import facts
+
+    current = current_decision(decision_id, db_path, reader=reader)
+    if current is None or current.id is None:
         return False
-    with _get_conn(db_path) as conn:
-        cursor = conn.execute("DELETE FROM decisions WHERE id = ?", (decision_id,))
-        return cursor.rowcount > 0
+    return facts.retire_fact(current.id, reason="removed from memory", db_path=db_path) is not None
 
 
-def delete_initiative(initiative_id: int, db_path: Path = DB_PATH) -> bool:
-    if not db_path.exists():
+def delete_initiative(initiative_id: int, db_path: Path | None = None) -> bool:
+    resolved = _resolve_db_path(db_path)
+    if not resolved.exists():
         return False
-    with _get_conn(db_path) as conn:
+    with _get_conn(resolved) as conn:
         cursor = conn.execute("DELETE FROM initiatives WHERE id = ?", (initiative_id,))
         return cursor.rowcount > 0
 
 
-def delete_advice(advice_id: int, db_path: Path = DB_PATH) -> bool:
-    if not db_path.exists():
+def delete_advice(advice_id: int, db_path: Path | None = None) -> bool:
+    resolved = _resolve_db_path(db_path)
+    if not resolved.exists():
         return False
-    with _get_conn(db_path) as conn:
+    with _get_conn(resolved) as conn:
         cursor = conn.execute("DELETE FROM advice_given WHERE id = ?", (advice_id,))
         return cursor.rowcount > 0
 
@@ -796,7 +1525,7 @@ def delete_advice(advice_id: int, db_path: Path = DB_PATH) -> bool:
 # "__internal__" is reserved for system-generated actions (department
 # cadences, workflow steps) that bypass outbound message dispatch.
 _VALID_SCHEDULED_CHANNELS = {
-    "email", "telegram", "slack_dm", "discord_dm", "__internal__",
+    "chat", "email", "telegram", "slack_dm", "discord_dm", "__internal__",
 }
 _MAX_INTENT_CHARS = 2000
 
@@ -812,17 +1541,33 @@ _VALID_OUTBOUND_CHANNELS = {"discord_dm", "telegram", "slack_dm", "email"}
 _MAX_OUTBOUND_CONTEXT_CHARS = 2000
 
 
-def _resolve_db_path(db_path: Path | None) -> Path:
-    """Return the caller's path or the current module-level DB_PATH.
-
-    Reading DB_PATH dynamically (not via default-arg binding) lets tests
-    monkeypatch `openexecutive.memory.episodic.DB_PATH` and have it actually
-    take effect — default arguments capture the value at def time.
-    """
-    return db_path if db_path is not None else DB_PATH
-
-
 _VALID_INSERT_STATUSES = {"pending", "done"}
+
+
+SCHEDULED_TITLE_MAX = 80
+
+
+def short_title(text: str | None) -> str | None:
+    """A scheduled row's title as stored: one line, at most
+    ``SCHEDULED_TITLE_MAX`` characters, cut at a word. None when empty."""
+    line = " ".join(str(text or "").split())
+    if not line:
+        return None
+    if len(line) <= SCHEDULED_TITLE_MAX:
+        return line
+    cut = line[: SCHEDULED_TITLE_MAX - 1].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    return f"{cut or line[: SCHEDULED_TITLE_MAX - 1]}…"
+
+
+def quoted_title(before: str, name: str, after: str = "") -> str | None:
+    """A title that quotes a name ('Chase a reply on "…"'): the name is cut
+    so the whole line fits ``SCHEDULED_TITLE_MAX`` with its quotes kept."""
+    room = SCHEDULED_TITLE_MAX - len(before) - len(after) - 2
+    line = " ".join(str(name or "").split())
+    if len(line) > room:
+        line = line[: room - 1].rsplit(" ", 1)[0].rstrip(" ,;:-") or line[: room - 1]
+        line = f"{line}…"
+    return short_title(f'{before}"{line}"{after}')
 
 
 def insert_scheduled_action(
@@ -839,6 +1584,11 @@ def insert_scheduled_action(
     scope_key: str | None = None,
     required_scope: str | None = None,
     status: str = "pending",
+    created_by_person_id: int | None = None,
+    repeat: str | None = None,
+    private_to_person_id: int | None = None,
+    title: str | None = None,
+    repeat_until: str | None = None,
     db_path: Path | None = None,
 ) -> int:
     if channel not in _VALID_SCHEDULED_CHANNELS:
@@ -861,12 +1611,14 @@ def insert_scheduled_action(
             "INSERT INTO scheduled_actions "
             "(created_at, run_at, channel, channel_ref, intent_text, originating_session_id, "
             "department, kind, assigned_to_person_id, awaiting_response_since, scope_key, "
-            "required_scope, status) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "required_scope, status, created_by_person_id, repeat, private_to_person_id, title, "
+            "repeat_until) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 now, run_at, channel, channel_ref, intent_text, originating_session_id,
                 department, kind, assigned_to_person_id, awaiting_str, scope_key,
-                required_scope, status,
+                required_scope, status, created_by_person_id, repeat or None, private_to_person_id,
+                short_title(title), (repeat_until or None) if repeat else None,
             ),
         )
         return int(cursor.lastrowid or 0)
@@ -880,21 +1632,24 @@ def insert_outbound_context(
     originating_session_id: str | None = None,
     recipient_person_id: int | None = None,
     outbound_message_id: str | None = None,
+    max_chars: int = _MAX_OUTBOUND_CONTEXT_CHARS,
     db_path: Path | None = None,
 ) -> int:
     """Record an outbound DM so a later reply from this recipient can recover
     the originating conversation's context. Returns the new row id.
 
-    ``outbound_text`` is bounded to ``_MAX_OUTBOUND_CONTEXT_CHARS``. The row is
-    created ``open``; the first matched reply consumes it.
+    ``outbound_text`` is bounded to ``max_chars`` (a DM's
+    ``_MAX_OUTBOUND_CONTEXT_CHARS`` unless the caller sends something longer
+    on purpose, like a brief). The row is created ``open``; the first matched
+    reply consumes it.
     """
     if channel not in _VALID_OUTBOUND_CHANNELS:
         raise ValueError(
             f"Unknown outbound channel {channel!r} (expected one of "
             f"{sorted(_VALID_OUTBOUND_CHANNELS)})"
         )
-    if len(outbound_text) > _MAX_OUTBOUND_CONTEXT_CHARS:
-        outbound_text = outbound_text[:_MAX_OUTBOUND_CONTEXT_CHARS]
+    if len(outbound_text) > max_chars:
+        outbound_text = outbound_text[:max_chars]
     now = datetime.now(UTC).isoformat()
     with _get_conn(_resolve_db_path(db_path)) as conn:
         cursor = conn.execute(
@@ -955,7 +1710,13 @@ def mark_outbound_context_consumed(
             "WHERE id = ? AND status = 'open'",
             (datetime.now(UTC).isoformat(), context_id),
         )
-        return cursor.rowcount > 0
+        consumed = cursor.rowcount > 0
+    if consumed:
+        # A matched reply is the clearest sign a proactive DM landed.
+        from openexecutive.attunement.outcomes import OUTCOME_REPLIED, resolve_by_outbound_context
+
+        resolve_by_outbound_context(context_id, OUTCOME_REPLIED, db_path=db_path)
+    return consumed
 
 
 def scope_key_in_use(scope_key: str, db_path: Path | None = None) -> bool:
@@ -1098,28 +1859,40 @@ def count_activity_by_day(
     if not resolved.exists():
         return []
     cutoff = (datetime.now(UTC).date() - timedelta(days=days - 1)).isoformat()
+    from openexecutive.memory import facts
+
+    facts.ensure_ready(resolved)
     # (table, SQL fragment) in display order. Fragment day-expression already
     # filtered to the window via `>= ?`; one cutoff param is bound per arm.
     arms = [
-        ("decisions",
-         "SELECT substr(timestamp, 1, 10) AS day FROM decisions"
-         " WHERE substr(timestamp, 1, 10) >= ?"),
+        # Decisions are standing facts (memory.facts): only the one in force
+        # counts, so an edit (a new row) or a removal doesn't add one.
+        ("facts",
+         "SELECT substr(created_at, 1, 10) AS day FROM facts"
+         " WHERE decision = 1 AND status = 'active' AND private_to_person_id IS NULL"
+         " AND substr(created_at, 1, 10) >= ?"),
         ("advice_given",
          "SELECT substr(timestamp, 1, 10) AS day FROM advice_given"
          " WHERE substr(timestamp, 1, 10) >= ?"),
         ("scheduled_actions",
          "SELECT substr(run_at, 1, 10) AS day FROM scheduled_actions"
          " WHERE status = 'done' AND channel != '__internal__'"
-         " AND kind != 'nudge_scan' AND substr(run_at, 1, 10) >= ?"),
+         " AND kind != 'nudge_scan' AND kind != 'brief_delivery'"
+         " AND substr(run_at, 1, 10) >= ?"),
         ("workflow_runs",
          "SELECT substr(updated_at, 1, 10) AS day FROM workflow_runs"
          " WHERE status = 'done' AND substr(updated_at, 1, 10) >= ?"),
         ("initiatives",
          "SELECT substr(created_at, 1, 10) AS day FROM initiatives"
-         " WHERE substr(created_at, 1, 10) >= ?"),
+         " WHERE substr(created_at, 1, 10) >= ? AND private_to_person_id IS NULL"),
+        # Private rows are left out, as the feed leaves them out: a decision
+        # or alert private to the principal (today._payload_is_private,
+        # alerts.models.PRIVATE_ALERT_TAG) is not everyone's heartbeat.
         ("decision_instances",
          "SELECT substr(resolved_at, 1, 10) AS day FROM decision_instances"
-         " WHERE resolved_at IS NOT NULL AND substr(resolved_at, 1, 10) >= ?"),
+         " WHERE resolved_at IS NOT NULL AND substr(resolved_at, 1, 10) >= ?"
+         " AND (CASE WHEN json_valid(proposed_payload_json)"
+         " THEN json_extract(proposed_payload_json, '$.private') END) IS NOT 1"),
         # source != 'decision_scheduling' mirrors `_build_activity`'s exclusion
         # (decision_ledger.DECISION_ALERT_SOURCE) so the heatmap matches the
         # feed: a resolved gated booking is counted once (decision_instances
@@ -1127,6 +1900,7 @@ def count_activity_by_day(
         ("alerts",
          "SELECT substr(created_at, 1, 10) AS day FROM alerts"
          " WHERE source != 'decision_scheduling'"
+         " AND lower(coalesce(topic_tags, '')) NOT LIKE '%\"private:principal\"%'"
          " AND substr(created_at, 1, 10) >= ?"),
     ]
     with _get_conn(resolved) as conn:
@@ -1192,6 +1966,66 @@ def requeue_orphaned_running(db_path: Path | None = None) -> int:
         return int(cursor.rowcount)
 
 
+# How late a restored job may still run. A copy back after a short time
+# away (the overnight client rotation puts the active client back within the
+# hour, its queue paused meanwhile) keeps its jobs and they run a little
+# late; one that sat for longer would fire them long past their point (a
+# days-old follow-up, a morning brief in the afternoon).
+RESTORED_LATE_GRACE = timedelta(hours=6)
+
+
+def settle_restored_queue(
+    db_path: Path | None = None, *, in_flight: Collection[tuple[int, str, str]] = ()
+) -> int:
+    """Settle the job queue of a database copy that was just made live.
+
+    A row that was 'running' when the copy was saved ran in this process
+    against the database it replaced, so running it again would do the work
+    twice (a rotation, a send). One whose handler is still going
+    (``in_flight``, matched on id, kind and run_at, since another company's
+    copy can hold the same id) stays 'running': the handler finishes it and
+    chains its next run, and a seed would otherwise chain a second. A 'pending' row more than
+    ``RESTORED_LATE_GRACE`` past its time would fire long late, all of them
+    on the next tick. Both are marked 'cancelled' with the reason; a row
+    still to come, or only a little late, is left to run. The caller seeds
+    the recurring jobs again. Returns the count closed.
+    """
+    resolved = _resolve_db_path(db_path)
+    if not resolved.exists():
+        return 0
+    cutoff = (datetime.now(UTC) - RESTORED_LATE_GRACE).isoformat()
+    live = set(in_flight)
+    with _get_conn(resolved) as conn:
+        stale = [
+            int(row[0]) for row in conn.execute(
+                "SELECT id, kind, run_at FROM scheduled_actions WHERE status = 'running'"
+            ).fetchall()
+            if (int(row[0]), str(row[1]), str(row[2])) not in live
+        ]
+        running = conn.execute(
+            "UPDATE scheduled_actions SET status = 'cancelled', "
+            "last_error = 'was running when this copy was saved' "
+            "WHERE id IN (SELECT value FROM json_each(?))",
+            (json.dumps(stale),),
+        ).rowcount
+        late = [
+            int(row[0]) for row in conn.execute(
+                "SELECT id FROM scheduled_actions WHERE status = 'pending' AND run_at <= ?", (cutoff,),
+            ).fetchall()
+        ]
+        overdue = conn.execute(
+            "UPDATE scheduled_actions SET status = 'cancelled', "
+            "last_error = 'its time passed long before this copy came back' "
+            "WHERE id IN (SELECT value FROM json_each(?))",
+            (json.dumps(late),),
+        ).rowcount
+        # Only these occurrences are dropped: a repeating one comes back at
+        # its next time from now.
+        for action_id in [*stale, *late]:
+            _queue_next(conn, action_id)
+        return int(running) + int(overdue)
+
+
 def claim_due_actions(
     now: datetime, db_path: Path | None = None, limit: int = 20
 ) -> list[ScheduledAction]:
@@ -1221,8 +2055,27 @@ def claim_due_actions(
     return [ScheduledAction(**dict(row)) for row in rows]
 
 
+# ``read_since_turn_in`` for words counted from an ask already answered
+# (``mark_read_since``): names no conversation, so no turn is left out.
+ANSWERED_ASK = "answered"
+
+
+def mark_read_since(action_id: int, read_since: datetime, db_path: Path | None = None) -> bool:
+    """Count the setter's words for ``action_id`` from ``read_since`` on
+    (``ScheduledAction.read_since``), for whether it goes and for the run
+    that writes it, leaving everything else as it is, so an ask already
+    answered (a move it couldn't make) is not read again on a retry of the
+    same occurrence."""
+    with _get_conn(_resolve_db_path(db_path)) as conn:
+        cursor = conn.execute(
+            "UPDATE scheduled_actions SET read_since = ?, read_since_turn_in = ? WHERE id = ?",
+            (read_since.isoformat(), ANSWERED_ASK, action_id),
+        )
+        return cursor.rowcount > 0
+
+
 def reschedule_action(
-    action_id: int, new_run_at: datetime, db_path: Path | None = None
+    action_id: int, new_run_at: datetime, db_path: Path | None = None, *, read_since: datetime | None = None,
 ) -> bool:
     """Set a new run_at and return the action to 'pending'.
 
@@ -1235,13 +2088,20 @@ def reschedule_action(
     `max_attempts` before the action ever dispatched, causing permanent failure
     on the first real dispatch attempt.  `MAX(0, attempts-1)` is safe even if
     `attempts` is somehow already 0.
+
+    ``read_since``: a follow-up moved as its setter asked counts their words
+    from then on (``ScheduledAction.read_since``).
     """
+    stamp = read_since.isoformat() if read_since else None
     with _get_conn(_resolve_db_path(db_path)) as conn:
         cursor = conn.execute(
             "UPDATE scheduled_actions "
-            "SET status = 'pending', run_at = ?, attempts = MAX(0, attempts - 1) "
+            "SET status = 'pending', run_at = ?, attempts = MAX(0, attempts - 1), "
+            # A deferral (no read_since) keeps a chat move's turn marker.
+            "read_since = COALESCE(?, read_since), "
+            "read_since_turn_in = CASE WHEN ? IS NULL THEN read_since_turn_in ELSE NULL END "
             "WHERE id = ? AND status = 'running'",
-            (new_run_at.isoformat(), action_id),
+            (new_run_at.isoformat(), stamp, stamp, action_id),
         )
         return cursor.rowcount > 0
 
@@ -1249,10 +2109,85 @@ def reschedule_action(
 def mark_action_done(action_id: int, db_path: Path | None = None) -> bool:
     with _get_conn(_resolve_db_path(db_path)) as conn:
         cursor = conn.execute(
-            "UPDATE scheduled_actions SET status = 'done', last_error = '' WHERE id = ?",
+            "UPDATE scheduled_actions SET status = 'done', last_error = '' "
+            "WHERE id = ? AND status IN ('pending', 'running')",
             (action_id,),
         )
-        return cursor.rowcount > 0
+        done = cursor.rowcount > 0
+        # Only the first finish of an open row queues a repeat's next one.
+        if done:
+            _queue_next(conn, action_id)
+        return done
+
+
+def _parse_until(raw: object) -> datetime | None:
+    """A row's ``repeat_until`` as an aware UTC time; None when unset or
+    unreadable (it then repeats until cancelled, as before the column)."""
+    if not raw:
+        return None
+    try:
+        at = datetime.fromisoformat(str(raw))
+    except ValueError:
+        return None
+    return at if at.tzinfo is not None else at.replace(tzinfo=UTC)
+
+
+def _queue_next(conn: sqlite3.Connection, action_id: int) -> int | None:
+    """When a repeating follow-up's occurrence finishes (it went, or gave
+    up), queue the next one: the same row, at its cadence's next time after
+    now. The one place a repeat goes on, whichever path finished it; a
+    cancelled one stops. Returns the new row's id."""
+    row = conn.execute("SELECT * FROM scheduled_actions WHERE id = ?", (action_id,)).fetchone()
+    spec = (row["repeat"] or "").strip() if row is not None else ""
+    if not spec:
+        return None
+    from openexecutive.departments.cadence import _parse_cadence_spec
+    from openexecutive.memory import workspace_settings
+
+    now = datetime.now(UTC).isoformat()
+    run_at = _parse_cadence_spec(spec, datetime.now(UTC), workspace_settings.get_user_timezone())
+    if run_at is None:
+        logger.warning("episodic: repeating follow-up %s has a cadence that can't be read: %r", action_id, spec)
+        return None
+    # It ends when they said it would ("for the rest of today"): no
+    # occurrence after that.
+    until = _parse_until(row["repeat_until"])
+    if until is not None and run_at > until:
+        return None
+    cursor = conn.execute(
+        "INSERT INTO scheduled_actions "
+        "(created_at, run_at, channel, channel_ref, intent_text, originating_session_id, "
+        "department, kind, assigned_to_person_id, scope_key, required_scope, status, "
+        "created_by_person_id, repeat, title, read_since, repeat_until) "
+        "SELECT ?, ?, channel, channel_ref, intent_text, originating_session_id, department, kind, "
+        "assigned_to_person_id, scope_key, required_scope, 'pending', created_by_person_id, "
+        "repeat, title, ?, repeat_until FROM scheduled_actions WHERE id = ?",
+        (now, run_at.isoformat(), now, action_id),
+    )
+    return int(cursor.lastrowid or 0) or None
+
+
+def mark_action_cancelled(
+    action_id: int, reason: str, db_path: Path | None = None, *, ends_repeat: bool = False,
+) -> bool:
+    """Retire a claimed action without running it, recording why in
+    ``last_error`` (e.g. a department check-in in a solo workspace). Unlike
+    ``cancel_scheduled_action`` this also moves a ``running`` row — for the
+    runner, which holds the claim. Only this occurrence stands down (already
+    handled, the creator's month used up, …): a repeating one queues its
+    next. ``ends_repeat`` stops the series too, for a stop nobody would want
+    repeated (the creator left the team); a person's own cancel is
+    ``cancel_scheduled_action``."""
+    with _get_conn(_resolve_db_path(db_path)) as conn:
+        cursor = conn.execute(
+            "UPDATE scheduled_actions SET status = 'cancelled', last_error = ? "
+            "WHERE id = ? AND status IN ('pending', 'running')",
+            (reason[:500], action_id),
+        )
+        done = cursor.rowcount > 0
+        if done and not ends_repeat:
+            _queue_next(conn, action_id)
+        return done
 
 
 def mark_action_failed_or_retry(
@@ -1275,6 +2210,7 @@ def mark_action_failed_or_retry(
                 "UPDATE scheduled_actions SET status = 'failed', last_error = ? WHERE id = ?",
                 (error[:500], action_id),
             )
+            _queue_next(conn, action_id)
             return "failed"
         # Backoff: 30s, 5m, 30m for attempts 1, 2, 3.
         backoff_seconds = {1: 30, 2: 300, 3: 1800}.get(attempts, 1800)
@@ -1288,21 +2224,102 @@ def mark_action_failed_or_retry(
 
 
 def cancel_scheduled_action(action_id: int, db_path: Path | None = None) -> str:
-    """Soft-cancel a pending action. Returns the resulting status or 'not_cancellable'."""
+    """Soft-cancel a pending action. Returns the resulting status or 'not_cancellable'.
+    A repeating one that is running right now finishes this time and comes
+    back no more: its repeat is cleared and the answer is 'cancelled'."""
     with _get_conn(_resolve_db_path(db_path)) as conn:
         row = conn.execute(
             "SELECT status FROM scheduled_actions WHERE id = ?", (action_id,)
         ).fetchone()
         if row is None:
             return "not_found"
-        current = row["status"]
-        if current != "pending":
-            return "not_cancellable"
-        conn.execute(
-            "UPDATE scheduled_actions SET status = 'cancelled' WHERE id = ?",
+        # Guard the write: the scheduler's claim can flip the row to
+        # 'running' at any moment, and a cancel must never overwrite a
+        # claimed row (the dispatch would go ahead regardless).
+        cursor = conn.execute(
+            "UPDATE scheduled_actions SET status = 'cancelled' "
+            "WHERE id = ? AND status = 'pending'",
             (action_id,),
         )
-        return "cancelled"
+        if cursor.rowcount:
+            return "cancelled"
+        # Claimed (before or after the read above): a repeat ends after this
+        # occurrence.
+        ended = conn.execute(
+            "UPDATE scheduled_actions SET repeat = NULL "
+            "WHERE id = ? AND status = 'running' AND repeat IS NOT NULL AND repeat != ''",
+            (action_id,),
+        )
+        return "cancelled" if ended.rowcount else "not_cancellable"
+
+
+# Intent-text shapes of the ad-hoc reminders the removed talent /
+# staff-onboarding workflows scheduled on the principal's real DM channel.
+# Nothing creates these any more, but rows pending from before the removal
+# would keep firing (for weeks, in the outreach case) about candidates whose
+# records are unreachable. They were `kind="ad_hoc"` with `department=''` on
+# a live channel, so the scheduler's `__internal__` drain never sees them.
+# Each pattern is the full generated template up to its first free-text
+# field — deliberately NOT a bare prefix like "Outreach reminder %", which
+# would also catch a reminder the Executive phrased that way for the
+# principal's own work. (`talent.reminders`, `workflows.candidate_outreach`,
+# `interview_coordination`, `reference_check`, `new_hire_onboarding`,
+# `talent.offers` at the pre-removal commit.)
+_ORPHANED_TALENT_REMINDER_PATTERNS: tuple[str, ...] = (
+    "Outreach reminder %/% (%) for the % search (%). Send the principal %",
+    "Interview coordination for % on the % search (%). Send the principal %",
+    "Reference checks (%) for % on the % search (%). Send the principal %",
+    "Onboarding check-in (day %) for %, % at %. DM the principal %",
+    "Offer expiry reminder: the offer to % for the % role (offer %) %. DM the principal %",
+)
+_TALENT_REMINDER_SWEEP = "2026-09-cancel-talent-reminders"
+
+
+def cancel_orphaned_talent_reminders(db_path: Path | None = None) -> int:
+    """One-shot sweep: cancel reminders left by the removed talent and
+    staff-onboarding features. Returns the number of rows cancelled.
+
+    Bounded by ``app_migrations``: the marker row is claimed FIRST with
+    ``INSERT OR IGNORE`` inside the same transaction as the sweep, so of two
+    processes booting against one DB exactly one does the work and the other
+    is a clean no-op (no ``IntegrityError``). Every later call is a no-op even
+    if a matching row appears afterwards. ``running`` rows are included: the
+    scheduler's ``requeue_orphaned_running`` runs AFTER this sweep at boot and
+    would otherwise resurrect a crash-orphaned row as ``pending``. Delete this
+    function (and its callers) in the release after next, once every install
+    has booted on it once.
+    """
+    with _get_conn(_resolve_db_path(db_path)) as conn:
+        claimed = conn.execute(
+            "INSERT OR IGNORE INTO app_migrations (name, applied_at) VALUES (?, ?)",
+            (_TALENT_REMINDER_SWEEP, datetime.now(UTC).isoformat()),
+        )
+        if claimed.rowcount == 0:
+            return 0
+        shape = " OR ".join(
+            "intent_text LIKE ?" for _ in _ORPHANED_TALENT_REMINDER_PATTERNS
+        )
+        cur = conn.execute(
+            "UPDATE scheduled_actions "
+            "SET status = 'cancelled', "
+            "    awaiting_response_since = NULL, "
+            "    last_error = 'cancelled: talent/staff-onboarding feature removed' "
+            "WHERE status IN ('pending', 'running') "
+            "  AND kind = 'ad_hoc' AND department = '' "
+            f"  AND ({shape})",
+            _ORPHANED_TALENT_REMINDER_PATTERNS,
+        )
+        # Delivered talent reminders still marked as awaiting a reply would
+        # keep feeding the nudge engine ("chase the open commitment …") about
+        # a dead candidate. Clear the flag; leave the rows as history.
+        conn.execute(
+            "UPDATE scheduled_actions SET awaiting_response_since = NULL "
+            "WHERE awaiting_response_since IS NOT NULL AND status = 'done' "
+            "  AND kind = 'ad_hoc' AND department = '' "
+            f"  AND ({shape})",
+            _ORPHANED_TALENT_REMINDER_PATTERNS,
+        )
+        return int(cur.rowcount)
 
 
 def get_scheduled_action(
@@ -1318,14 +2335,30 @@ def get_scheduled_action(
     return ScheduledAction(**dict(row)) if row else None
 
 
+# The kind of the done row a send writes when it delivers one of the
+# Executive's own briefs or digests to its reader (``orchestrator.schedule_tools.
+# recorded_as``). It still counts for the outbound guard, but it is not work
+# done for anyone: the activity feed and the heatmap leave it out, so a brief
+# never reads its own last message back as news.
+BRIEF_DELIVERY_KIND = "brief_delivery"
+
+
 def list_scheduled_actions(
     *,
     status: str | None = None,
     limit: int = 100,
     order: str = "asc",
+    exclude_internal: bool = False,
+    kinds: Collection[str] | None = None,
     db_path: Path | None = None,
 ) -> list[ScheduledAction]:
-    """List scheduled actions, optionally filtered by status.
+    """List scheduled actions, optionally filtered by status (and ``kinds``,
+    in the query, so ``limit`` counts only what matches).
+
+    ``exclude_internal`` drops ``__internal__``-channel rows in SQL, so a
+    caller that only wants real sends (the activity feed) is not starved by
+    internal rows — open loops, heartbeats — filling its ``limit``. It drops
+    brief deliveries (``BRIEF_DELIVERY_KIND``) too.
 
     `order` sorts by `run_at`: "asc" (default) puts the soonest-due pending
     rows first — the right default for the upcoming queue; "desc" puts the
@@ -1338,17 +2371,27 @@ def list_scheduled_actions(
     resolved = _resolve_db_path(db_path)
     if not resolved.exists():
         return []
+    clauses: list[str] = []
+    params: list[Any] = []
+    if status is not None:
+        clauses.append("status = ?")
+        params.append(status)
+    if exclude_internal:
+        clauses.append("channel != '__internal__'")
+        clauses.append("kind != ?")
+        params.append(BRIEF_DELIVERY_KIND)
+    if kinds is not None:
+        wanted = sorted(kinds)
+        if not wanted:
+            return []
+        clauses.append(f"kind IN ({','.join('?' * len(wanted))})")
+        params += wanted
+    where = f"WHERE {' AND '.join(clauses)} " if clauses else ""
     with _get_conn(resolved) as conn:
-        if status is None:
-            rows = conn.execute(
-                f"SELECT * FROM scheduled_actions ORDER BY run_at {direction} LIMIT ?",
-                (limit,),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                f"SELECT * FROM scheduled_actions WHERE status = ? ORDER BY run_at {direction} LIMIT ?",
-                (status, limit),
-            ).fetchall()
+        rows = conn.execute(
+            f"SELECT * FROM scheduled_actions {where}ORDER BY run_at {direction} LIMIT ?",
+            (*params, limit),
+        ).fetchall()
     return [ScheduledAction(**dict(row)) for row in rows]
 
 
@@ -1363,6 +2406,8 @@ def list_pending_scheduled_actions(
     *,
     limit: int = 50,
     db_path: Path | None = None,
+    kinds: Collection[str] | None = None,
+    created_by_person_id: int | None = None,
 ) -> list[ScheduledAction]:
     """User-facing pending scheduled actions, soonest first.
 
@@ -1371,20 +2416,33 @@ def list_pending_scheduled_actions(
     "what's about to happen" without digging into the Scheduled Actions page.
     Excludes internal plumbing (the ``__internal__`` channel used by cadences /
     research scans / brief generators, and the ``nudge_scan`` heartbeat), the
-    same set the activity feed hides.
+    same set the activity feed hides. ``kinds`` and ``created_by_person_id``
+    narrow it in the query, so ``limit`` counts only what matches.
     """
     resolved = _resolve_db_path(db_path)
     if not resolved.exists():
         return []
     placeholders = ",".join("?" * len(_INTERNAL_ACTION_KINDS))
+    where = ""
+    params: list[Any] = [_INTERNAL_ACTION_CHANNEL, *_INTERNAL_ACTION_KINDS]
+    if kinds is not None:
+        wanted = sorted(kinds)
+        if not wanted:
+            return []
+        where += f"  AND kind IN ({','.join('?' * len(wanted))}) "
+        params += wanted
+    if created_by_person_id is not None:
+        where += "  AND created_by_person_id = ? "
+        params.append(created_by_person_id)
     with _get_conn(resolved) as conn:
         rows = conn.execute(
             "SELECT * FROM scheduled_actions "
             "WHERE status = 'pending' "
             "  AND channel != ? "
             f"  AND kind NOT IN ({placeholders}) "
+            f"{where}"
             "ORDER BY run_at LIMIT ?",
-            (_INTERNAL_ACTION_CHANNEL, *_INTERNAL_ACTION_KINDS, limit),
+            (*params, limit),
         ).fetchall()
     return [ScheduledAction(**dict(row)) for row in rows]
 
@@ -1415,7 +2473,17 @@ def list_awaiting_replies_by_person(
             "  AND assigned_to_person_id IS NOT NULL "
             "  AND status IN ('pending', 'done') "
             "  AND kind != 'proactive_nudge' "
-            "GROUP BY assigned_to_person_id"
+            # An open loop's awaiting_response_since is its DUE time: until
+            # then nobody is waiting on the owner (the nudge engine uses the
+            # same cut-off).
+            "  AND NOT (kind = 'open_loop' AND awaiting_response_since > ?) "
+            # A task from someone's own chat is theirs and its assignee's
+            # (attunement.open_loops.visible_to). These counts are the same for
+            # everyone who opens Today, so only the team's tasks count, the
+            # principal's own private ones included.
+            "  AND NOT (kind = 'open_loop' AND private_to_person_id IS NOT NULL) "
+            "GROUP BY assigned_to_person_id",
+            (datetime.now(UTC).isoformat(),),
         ).fetchall()
     return {int(r["pid"]): (int(r["cnt"]), r["oldest"]) for r in rows}
 
@@ -1441,233 +2509,34 @@ def last_contact_at_by_person(
             "FROM scheduled_actions "
             "WHERE assigned_to_person_id IS NOT NULL "
             "  AND status = 'done' "
+            # An open loop is a record of what someone owes, not a message
+            # we sent them — counting it would report contact that never
+            # happened.
+            "  AND kind != 'open_loop' "
             "GROUP BY assigned_to_person_id"
         ).fetchall()
     return {int(r["pid"]): r["last"] for r in rows}
 
 
-def format_for_prompt(
-    db_path: Path = DB_PATH,
-    max_chars: int = 2500,
-    session_id: str = "",
-) -> str:
-    """Render recent decisions, active initiatives, and recent advice for prompt injection.
-
-    When `session_id` is non-empty, decisions and advice are scoped to that
-    session only — used by Discord/Telegram/Slack/email thread handlers so
-    each conversation sees its own extracted context rather than a global mix
-    from unrelated conversations. Initiatives are always global (company-wide).
-
-    Output is bounded by `max_chars`. When over budget, oldest advice is dropped
-    first, then oldest decisions. Initiatives are always kept.
-    """
-    decisions = get_recent_decisions(limit=5, db_path=db_path, session_id=session_id)
-    initiatives = get_active_initiatives(db_path=db_path)
-    advice_items = get_recent_advice(limit=2, db_path=db_path, session_id=session_id)
-
-    if not decisions and not initiatives and not advice_items:
-        return ""
-
-    decision_lines: list[str] = []
-    for d in decisions:
-        date = d.timestamp[:10]
-        line = f"- {date} [{d.domain}]: {d.summary}"
-        if d.outcome:
-            line += f" (Outcome: {d.outcome})"
-        decision_lines.append(line)
-
-    # Defensive cap on rendered initiatives. Even with extraction-side
-    # dedup, an undisciplined run can sprawl — keep the prompt bounded
-    # and let the overflow show as a single "+N more" line so the model
-    # knows there's context it isn't seeing.
-    _MAX_INITIATIVES_RENDERED = 10
-    initiative_lines: list[str] = [
-        f"- {i.title} [{i.status}]: {i.summary}"
-        for i in initiatives[:_MAX_INITIATIVES_RENDERED]
-    ]
-    if len(initiatives) > _MAX_INITIATIVES_RENDERED:
-        initiative_lines.append(
-            f"- (+{len(initiatives) - _MAX_INITIATIVES_RENDERED} more active initiatives)"
-        )
-
-    advice_lines: list[str] = [
-        f"- [{a.domain}]: {a.advice_summary}" for a in advice_items
-    ]
-
-    def _render(d_lines: list[str], i_lines: list[str], a_lines: list[str]) -> str:
-        parts: list[str] = []
-        if d_lines:
-            parts.append("Recent decisions:")
-            parts.extend(d_lines)
-        if i_lines:
-            parts.append("\nActive initiatives:")
-            parts.extend(i_lines)
-        if a_lines:
-            parts.append("\nRecent strategic advice:")
-            parts.extend(a_lines)
-        return "\n".join(parts)
-
-    # Drop oldest advice first, then oldest decisions; initiatives are always kept.
-    rendered = _render(decision_lines, initiative_lines, advice_lines)
-    while len(rendered) > max_chars and advice_lines:
-        advice_lines.pop()
-        rendered = _render(decision_lines, initiative_lines, advice_lines)
-    while len(rendered) > max_chars and decision_lines:
-        decision_lines.pop()
-        rendered = _render(decision_lines, initiative_lines, advice_lines)
-
-    return rendered
-
-
-_EXTRACTION_TOOL: dict[str, Any] = {
-    "name": "store_memories",
-    "description": (
-        "Extract and store decisions, initiatives, and strategic advice from this conversation turn. "
-        "High bar: most turns produce empty arrays for all three categories. "
-        "Only fill an array when a future session would clearly suffer without that item. "
-        "When in doubt, leave the array empty. "
-        "Source attribution: only extract items the USER originated in the USER QUESTION block. "
-        "Prescriptive prose in the EXECUTIVE RESPONSE — including confident 'we will / we should / "
-        "the team will X' framing — is a proposal, not a commitment, and is never extracted unless "
-        "the USER explicitly endorses it in their own text. "
-        "STRUCTURAL RULE: every item MUST include a `user_commitment_quote` — verbatim text "
-        "copied from the USER QUESTION block that is a declarative commitment (not a question). "
-        "If you cannot locate such a quote in the USER QUESTION text, do NOT include the item. "
-        "Quotes are validated against the user text after extraction; fabricated or paraphrased "
-        "quotes will cause the item to be dropped."
-    ),
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "decisions": {
-                "type": "array",
-                "description": (
-                    "Concrete decisions the user explicitly committed to. Speculation, options still under "
-                    "consideration, and 'we should probably' are NOT decisions — leave empty in those cases. "
-                    "Most turns produce no decisions. The commitment language must come from the USER block; "
-                    "the executive proposing 'we should X' or 'the team will Y' is a proposal, not a decision."
-                ),
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "domain": {"type": "string", "enum": ["strategy", "finance", "hr", "legal", "operations", "marketing", "product", "board", "general"]},
-                        "summary": {"type": "string", "description": "One sentence: what was decided."},
-                        "rationale": {"type": "string", "description": "Why this decision was made. Leave empty if not stated."},
-                        "user_commitment_quote": {
-                            "type": "string",
-                            "description": (
-                                "Verbatim text from the USER QUESTION block that constitutes the user's "
-                                "commitment to this decision. Must be a declarative statement "
-                                "(e.g. 'we're going with X', 'let's kill Y', 'decided: Z'), NOT a question "
-                                "or a hypothetical. Copy the user's exact wording — paraphrases will be "
-                                "rejected by the post-extraction validator."
-                            ),
-                        },
-                    },
-                    "required": ["domain", "summary", "user_commitment_quote"],
-                },
-            },
-            "initiatives": {
-                "type": "array",
-                "description": (
-                    "Named, ongoing projects the user is actively running or just kicked off. "
-                    "Generic activities like 'improve marketing' are NOT initiatives — there must be a "
-                    "concrete project name or scope. Most turns produce no initiatives. "
-                    "If the conversation touches an initiative listed under EXISTING ACTIVE INITIATIVES "
-                    "in the user turn, use that exact existing title verbatim — do NOT rephrase or "
-                    "create a variant. Only invent a new title for a genuinely new project that does "
-                    "not already exist in that list. "
-                    "The initiative must come from the USER block; the executive proposing 'we should "
-                    "kick off project X' is a recommendation, not an initiative."
-                ),
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "title": {"type": "string", "description": "Short title for the initiative (3-6 words). REUSE an existing title from the list when applicable."},
-                        "status": {"type": "string", "enum": ["active", "paused", "completed", "planned"]},
-                        "summary": {"type": "string", "description": "One sentence describing the initiative and its goal."},
-                        "user_commitment_quote": {
-                            "type": "string",
-                            "description": (
-                                "Verbatim text from the USER QUESTION block where the user names "
-                                "or kicks off this initiative. Must be a declarative statement, "
-                                "not a question. Copy the user's exact wording — paraphrases will "
-                                "be rejected by the post-extraction validator."
-                            ),
-                        },
-                    },
-                    "required": ["title", "status", "summary", "user_commitment_quote"],
-                },
-            },
-            "advice": {
-                "type": "array",
-                "description": (
-                    "Company-specific guidance tied to a named situation at THIS company. "
-                    "Universal frameworks, general principles, and anything that would still make sense for a "
-                    "random other company (e.g. 'cash flow is king', 'validate before building') are NEVER advice. "
-                    "Only store advice that would lose meaning if the company name were removed. "
-                    "Most turns produce no advice — leave empty unless the guidance is unmistakably "
-                    "tied to this company's specifics. "
-                    "Store only advice the USER explicitly asked about or endorsed; the executive's "
-                    "own recommendations in the EXECUTIVE RESPONSE are proposals, not durable advice "
-                    "to persist across sessions."
-                ),
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "domain": {"type": "string", "enum": ["strategy", "finance", "hr", "legal", "operations", "marketing", "product", "board", "general"]},
-                        "query_summary": {"type": "string", "description": "What the user was asking about (one sentence)."},
-                        "advice_summary": {"type": "string", "description": "The core advice given (one to two sentences)."},
-                        "user_commitment_quote": {
-                            "type": "string",
-                            "description": (
-                                "Verbatim text from the USER QUESTION block where the user names "
-                                "this specific company situation as one worth durable advice — "
-                                "e.g. 'we're navigating X with Y constraint'. Must be a declarative "
-                                "statement, not a question. Copy the user's exact wording — "
-                                "paraphrases will be rejected by the post-extraction validator."
-                            ),
-                        },
-                    },
-                    "required": ["domain", "query_summary", "advice_summary", "user_commitment_quote"],
-                },
-            },
-        },
-        "required": ["decisions", "initiatives", "advice"],
-    },
+# Session-id prefixes the inbound channels mint (``email:<thread>``,
+# ``slack:dm:<user>``, …), and how a decision recorded on one is sourced in the
+# prompt. A web or CLI session id is a bare uuid and gets no tag.
+_DECISION_SOURCES = {
+    "email": "email",
+    "slack": "Slack",
+    "discord": "Discord",
+    "telegram": "Telegram",
+    "google_chat": "Google Chat",
 }
 
-_EXTRACTION_SYSTEM = (
-    "You are a memory extraction assistant. Most conversation turns produce NO memories — "
-    "empty arrays are the default and expected output. Only extract an item when a future session "
-    "would clearly suffer without it.\n"
-    "\n"
-    "Source attribution (read this first): only extract items the USER originated in the "
-    "USER QUESTION block. Prescriptive prose in the EXECUTIVE RESPONSE — including confident "
-    "'we will / we should / the team will X' framing — is a proposal, not a commitment, and is "
-    "never a decision, initiative, or advice unless the USER explicitly endorses it in their "
-    "own text. The executive's recommendations are the output of the conversation; they only "
-    "become memory when the user accepts them.\n"
-    "\n"
-    "Required for every item: a `user_commitment_quote` field with verbatim text copied from "
-    "the USER QUESTION block. The quote must be a declarative commitment — NOT a question, "
-    "NOT a hypothetical, NOT a paraphrase. If you cannot find such a quote in the USER QUESTION "
-    "text, do not include the item at all. A deterministic post-extraction validator will "
-    "drop any item whose quote does not appear verbatim in the USER QUESTION or whose quote "
-    "ends in a question mark — fabricating quotes wastes a tool call.\n"
-    "\n"
-    "Required signal for each category:\n"
-    "- Decision: the user explicitly committed to a specific course of action "
-    "(e.g. 'we'll hire 3 engineers in Q3', 'we're killing project X'). "
-    "Speculation, options under consideration, and 'we should probably' are NOT decisions.\n"
-    "- Initiative: a named, ongoing project the user is actively running or just kicked off. "
-    "Generic activities ('improve marketing') are NOT initiatives — there must be a concrete project name or scope.\n"
-    "- Advice: company-specific guidance tied to a named situation at THIS company. "
-    "Universal frameworks, general principles, and anything that would still make sense for a "
-    "random other company are NEVER advice.\n"
-    "When in doubt, extract nothing. Saving a marginal item is worse than missing one — "
-    "the user can always restate it. Never extract from clarifying questions, small talk, or exploratory discussion."
-)
+
+def _decision_source(session_id: str) -> str:
+    """Where a decision was recorded, from its session id — "" for the web
+    app, the CLI or a row with none. Rendered next to the decision so a row
+    extracted from mail before the untrusted-content policy (when any sender's
+    body could be stored) reads as mail, not as the principal's own word."""
+    prefix, sep, _rest = (session_id or "").partition(":")
+    return _DECISION_SOURCES.get(prefix, "") if sep else ""
 
 
 # Fold iOS / macOS smart-quote auto-substitution to ASCII so the LLM (which
@@ -1751,172 +2620,3 @@ def _is_valid_user_commitment(quote: str, user_message: str) -> bool:
             # Ran off the end of the message without seeing '?' — accept.
             return True
         search_from = pos + 1
-
-
-_MAX_INPUT_CHARS = 20_000  # cap each side to avoid runaway cost
-
-# Minimum combined chars (user + assistant) required to schedule extraction.
-# Below this floor, the turn is a clarifying question or small-talk exchange
-# and the LLM gate's cost isn't justified. Both stream_chat and the committee
-# path use this constant — keeping them symmetric prevents the committee path
-# from firing 2.5x more often than streaming, which it used to.
-MIN_TURN_CHARS_FOR_EXTRACTION = 1500
-
-
-async def extract_and_store(
-    user_message: str,
-    assistant_response: str,
-    db_path: Path = DB_PATH,
-    session_id: str = "",
-) -> None:
-    """Extract memorable items from a conversation turn and persist them.
-
-    `session_id` is forwarded to store_decision/store_advice so the stored
-    rows can later be scoped back to this conversation via format_for_prompt.
-    Runs as a background task — never blocks the response stream.
-    """
-    try:
-        from openexecutive.audit.usage import log_model_usage
-        from openexecutive.config import get_settings
-        from openexecutive.providers import get_provider
-
-        routing_model = get_settings().routing_model
-
-        # Show the LLM what initiatives already exist so it can reuse a
-        # canonical title instead of inventing a slight rephrase. Without
-        # this the same real-world project ("AI Opportunity Assessment")
-        # ends up stored as 9 separate rows under variant names because
-        # store_initiative's upsert is exact-string match only.
-        #
-        # Cap to the 30 most-recently-updated rows to bound per-turn cost
-        # on a database that is already sprawled — draining duplicates is
-        # the job of the consolidate-initiatives CLI, not this block.
-        _MAX_EXISTING_TITLES = 30
-        active = get_active_initiatives(db_path=db_path)[:_MAX_EXISTING_TITLES]
-        if active:
-            existing_block = "EXISTING ACTIVE INITIATIVES (reuse the title verbatim if this turn touches one — do NOT rephrase or create a variant):\n" + "\n".join(
-                f"- {i.title}" for i in active
-            ) + "\n\n"
-        else:
-            existing_block = ""
-
-        response = await get_provider(routing_model).messages_create(
-            model=routing_model,
-            max_tokens=1024,
-            system=_EXTRACTION_SYSTEM,
-            tools=[_EXTRACTION_TOOL],
-            tool_choice={"type": "auto"},
-            messages=[
-                {
-                    "role": "user",
-                    "content": (
-                        f"{existing_block}"
-                        f"USER QUESTION:\n{user_message[:_MAX_INPUT_CHARS]}\n\n"
-                        f"EXECUTIVE RESPONSE:\n{assistant_response[:_MAX_INPUT_CHARS]}"
-                    ),
-                }
-            ],
-        )
-
-        log_model_usage(response, model=routing_model, actor="memory_extractor")
-
-        for block in response.content:
-            if block.type != "tool_use" or block.name != "store_memories":
-                continue
-
-            inp = block.input
-            # Validate every item against the user's actual text. The LLM has
-            # repeatedly proven willing to log the executive's recommendations
-            # as if the user had committed to them — see the May 27 incident
-            # where "Should we scope as fixed POC or hourly?" produced a
-            # decision "First $30K deal will be structured as fixed POC".
-            # The user_commitment_quote field + this validator are the
-            # hard gate that catches that pattern; the prompt is now just
-            # the soft instruction layer.
-            for d in inp.get("decisions", []):
-                domain = d.get("domain", "general")
-                summary = d.get("summary", "")
-                quote = d.get("user_commitment_quote", "")
-                if not summary:
-                    continue
-                if not _is_valid_user_commitment(quote, user_message):
-                    logger.debug(
-                        "Dropping decision — invalid user_commitment_quote %r (summary=%r)",
-                        quote[:120],
-                        summary[:80],
-                    )
-                    continue
-                store_decision(
-                    domain=domain,
-                    summary=summary,
-                    rationale=d.get("rationale", ""),
-                    session_id=session_id,
-                    db_path=db_path,
-                )
-            for i in inp.get("initiatives", []):
-                title = i.get("title", "")
-                status = i.get("status", "active")
-                summary = i.get("summary", "")
-                quote = i.get("user_commitment_quote", "")
-                if not (title and summary):
-                    continue
-                if not _is_valid_user_commitment(quote, user_message):
-                    logger.debug(
-                        "Dropping initiative — invalid user_commitment_quote %r (title=%r)",
-                        quote[:120],
-                        title[:80],
-                    )
-                    continue
-                store_initiative(title=title, status=status, summary=summary, db_path=db_path)
-            for a in inp.get("advice", []):
-                domain = a.get("domain", "general")
-                query_summary = a.get("query_summary", "")
-                advice_summary = a.get("advice_summary", "")
-                quote = a.get("user_commitment_quote", "")
-                if not (query_summary and advice_summary):
-                    continue
-                if not _is_valid_user_commitment(quote, user_message):
-                    logger.debug(
-                        "Dropping advice — invalid user_commitment_quote %r (query=%r)",
-                        quote[:120],
-                        query_summary[:80],
-                    )
-                    continue
-                store_advice(
-                    domain=domain,
-                    query_summary=query_summary,
-                    advice_summary=advice_summary,
-                    session_id=session_id,
-                    db_path=db_path,
-                )
-
-    except Exception:
-        logger.exception("Episodic memory extraction failed — skipping silently")
-
-
-def schedule_extraction(
-    user_message: str,
-    assistant_response: str,
-    session_id: str = "",
-) -> None:
-    """Fire-and-forget extraction. Safe to call from sync or async context.
-
-    Pass `session_id` to tag extracted decisions and advice with the
-    originating conversation so format_for_prompt can scope them later.
-    """
-    try:
-        loop = asyncio.get_running_loop()
-        task = loop.create_task(
-            extract_and_store(user_message, assistant_response, session_id=session_id)
-        )
-        # Hold a strong reference so GC cannot cancel the task mid-flight.
-        _background_tasks.add(task)
-        task.add_done_callback(_background_tasks.discard)
-    except RuntimeError:
-        # No running event loop (CLI context) — run in a daemon thread.
-        threading.Thread(
-            target=lambda: asyncio.run(
-                extract_and_store(user_message, assistant_response, session_id=session_id)
-            ),
-            daemon=True,
-        ).start()

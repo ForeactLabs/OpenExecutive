@@ -1,24 +1,114 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
+import Link from "next/link";
 import Message from "./Message";
-import BrandMark from "./BrandMark";
-import CommitteePhaseIndicator from "./CommitteePhaseIndicator";
+import { ChatActionCards } from "@/components/ActionCards";
+import { heldCardIds } from "@/lib/actionChips";
+import { dropAllOks } from "@/lib/okAfterReply";
+import { onChatShown, type TurnPlace } from "@/lib/turnAway";
+import HeldStepsCard, { APPROVE_MESSAGE } from "./HeldStepsCard";
+import { APPROVED_MESSAGE } from "./ChatHeldActionCard";
+import BrowserExtensionCard, { BROWSER_GO_AHEAD } from "./browser/BrowserExtensionCard";
+import BrowserWelcomeCard from "./browser/BrowserWelcomeCard";
+import { browserWelcomeClosed, closeBrowserWelcome, showBrowserWelcome } from "@/lib/browserWelcome";
+import BrandMark, { CouncilMark } from "./BrandMark";
+import TurnStatusRow, { useTurnClock } from "./TurnStatusRow";
+import TurnSteps from "./TurnSteps";
+import HandOverAsk from "./HandOverAsk";
+import { toHandOverAsk, type HandOverAsk as HandOverAskState } from "@/lib/handOverAsk";
 import Icon from "./Icon";
+import MicButton from "./MicButton";
 import InfoTip from "./InfoTip";
+import OverflowMenu from "./ui/OverflowMenu";
+import { SharePanel } from "./sessions/ChatHistory";
+import { MemoryUpdatedChip } from "./memories/MemoryChanges";
+import { AlongsideNote, CarriedCard, MovedNote } from "./ChatBranch";
+import FocusOfferCard, { focusOfferYesText } from "./FocusOfferCard";
 import {
+  ACCEPTED_FILE_TYPES,
   MAX_FILES_PER_TURN,
+  dragHasFiles,
+  filesFromTransfer,
   mergePickedFiles,
 } from "@/lib/file-attachments";
 import {
   ActionTaken,
+  addChatMessage,
   ChatMessage,
   CommitteePhase,
   DebugEvent,
+  FALLBACK_ACTIVITY_LABEL,
+  getBrowserStarters,
+  getBrowserStatus,
+  getFollowupSuggestion,
+  getFocusOffer,
+  declineFocusOffer,
+  seeFocusOffer,
+  type FocusOffer,
+  getSession,
+  startBackgroundChat,
+  type AlongsideOf,
+  moveToNewChat,
+  undoChatMove,
+  type CarriedFrom,
+  type MovedOut,
+  getSessionMessages,
+  getSessionPeople,
   getSuggestedPrompts,
+  leaveRunningChat,
+  leaveSharedChat,
+  rewindSession,
+  sendTyping,
+  setMessageFeedback,
   streamChat,
+  type ChatPeople,
+  type LiveChatEvent,
 } from "@/lib/api";
+import { betterDictation, joinDictation, type PlacedDictation } from "@/lib/dictation";
+import { initials } from "@/lib/initials";
+import {
+  applyLiveEvent,
+  EMPTY_LIVE,
+  peopleLine,
+  TYPING_EVERY_MS,
+  typingLine,
+  type LiveState,
+  type LiveTurn,
+} from "@/lib/liveChat";
+import { useLiveChat } from "@/lib/useLiveChat";
+import { useEmbed } from "@/components/embed/EmbedProvider";
+import { useExecutiveName } from "@/components/executive/ExecutiveStatusContext";
+import { confirmRedoText, dropLastTurn, lastTurn, moveFrom, movedAnchor } from "@/lib/chatTurns";
+import { answerSourcesFrom, type AnswerSources } from "@/lib/answerSources";
+import { matchingMessages } from "@/lib/chatSearch";
+import { isAbortError, useStoppableTurn } from "@/lib/use-stoppable-turn";
+import {
+  WRITING_FROM_CHARS,
+  addReads,
+  addStep,
+  applyProgress,
+  liveLineKind,
+  type ReadCounts,
+  type TurnProgress,
+} from "@/lib/turnSteps";
+import {
+  composerText,
+  markTaken,
+  settleQueue,
+  type QueuedMessage,
+} from "@/lib/queuedMessages";
+import { newClientTurnId } from "@/lib/turn-id";
+import { nudgeWorkingNow, useWorkingNow } from "@/lib/workingNow";
+import RepeatOfferCard from "@/components/jobs/RepeatOfferCard";
+import { RunningJobs } from "@/components/RunningJobs";
+import type { RepeatOffer } from "@/lib/api";
+import { plainLabel, turnStatus } from "@/lib/turnStatus";
+import { isNearBottom, lastUserIndex, pinScrollTop, pinSpacerHeight } from "@/lib/chatPin";
+import { isImeComposing } from "@/lib/imeComposing";
+import StepsChip, { StepsPanel } from "@/components/StepsTimeline";
+import { timelineFrom, type TurnTimeline } from "@/lib/turnTimeline";
 
 interface ChatProps {
   onDebugEvent?: (event: DebugEvent) => void;
@@ -36,9 +126,43 @@ interface ChatProps {
   // already committed by clicking the action; making them hit Send again
   // is friction. One-shot per mount; ignored on subsequent prop updates.
   autoSubmitInitialInput?: boolean;
+  // Sent with the auto-submitted `initialInput` only: the short line peer
+  // memory records instead of the seed, which quotes the Executive's own
+  // briefing card. Typed messages record exactly what was typed.
+  initialMemoryText?: string;
+  // Files to start the composer with, to send with the first message (a
+  // screenshot dropped or pasted on Home's ask box). Read on mount only.
+  initialFiles?: File[];
+  // What was left out of `initialFiles` (not a kind it reads, over the cap).
+  initialFileNotes?: string[];
   onTurnComplete?: (sessionId: string) => void;
   onTurnStart?: () => void;
+  // Words to find in the opened chat (it was opened from a search on the
+  // Chats page): the chat starts at the newest message containing them and
+  // steps through the others.
+  initialFind?: string;
+  // A chat someone else shared with the viewer: they write in it with its
+  // owner, without rating, Try again or Edit, and can leave it.
+  member?: { sharedBy: string; onLeft?: () => void };
+  // Bumped by the parent to open the Share panel (its ⋯ menu's Share).
+  shareRequest?: number;
+  // Opened from a working row's Watch on Home: the chat may have a turn
+  // running on the server with no page of its own (an approved card's turn),
+  // which saves nothing until it ends, so follow it live meanwhile.
+  watch?: boolean;
+  // Open another of the caller's chats (one this chat's messages moved to,
+  // or came from), and read the chat list again.
+  onOpenChat?: (sessionId: string) => void;
+  // The focus area this chat is in, named on a line over it.
+  focusArea?: { id: number; name: string };
+  // A new chat started from a focus area's page: its first turn files it
+  // there (the server checks the area is the caller's).
+  startInFocusArea?: number;
 }
+
+// The browser's own highlight for found words, where it has one
+// (CSS Custom Highlight API); elsewhere only the message is outlined.
+const FIND_HIGHLIGHT = "chat-find";
 
 // Static fallbacks used only when the /chat/suggested-prompts fetch fails
 // entirely (network error, aborted, etc). The backend always returns these
@@ -50,35 +174,195 @@ const SUGGESTED_PROMPTS = [
   "What's changed since our last sync?",
 ];
 
+const DEFAULT_PLACEHOLDER = "What's on your mind?";
+const WORKING_PLACEHOLDER = "Add something while it works…";
+
+// A follow-up is only worth suggesting when the conversation ends on a
+// persisted reply — the backend keys its suggestion on that reply's id.
+function endsOnReply(messages: ChatMessage[] | undefined): boolean {
+  const last = messages?.[messages.length - 1];
+  return last?.role === "assistant" && Boolean(last.id);
+}
+
 const FALLBACK_SUBTITLE =
   "Pick up where we left off — decisions to revisit, drafts to push forward, people to pull in.";
 
-export default function Chat({ onDebugEvent, initialMessages, initialSessionId, initialInput, autoSubmitInitialInput, onTurnComplete, onTurnStart }: ChatProps) {
+export default function Chat({ onDebugEvent, initialMessages, initialSessionId, initialInput, autoSubmitInitialInput, initialMemoryText, initialFiles, initialFileNotes, onTurnComplete, onTurnStart, initialFind, member, shareRequest, watch, onOpenChat, focusArea, startInFocusArea }: ChatProps) {
+  const embed = useEmbed();
   const { data: session } = useSession();
   const firstName = session?.user?.name?.trim().split(/\s+/)[0];
+  const executiveName = useExecutiveName();
 
   const [messages, setMessages] = useState<ChatMessage[]>(initialMessages ?? []);
   const [input, setInput] = useState(initialInput ?? "");
+  // While the mic listens: what the box held when it started (the heard
+  // words go after it), and the browser's guess at the latest words, drawn
+  // tinted after the box's text until they settle.
+  const dictationBaseRef = useRef<string | null>(null);
+  // Where the live words went, for the written-out version that follows.
+  const dictationPlacedRef = useRef<PlacedDictation | null>(null);
+  const [dictating, setDictating] = useState(false);
+  const [heardPending, setHeardPending] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const { isStopping, beginTurn, stop: handleStop, serverAcknowledgedStop, endTurn } =
+    useStoppableTurn();
   const [sessionId, setSessionId] = useState<string | undefined>(initialSessionId);
   const [streamingContent, setStreamingContent] = useState("");
+  // The streaming reply is being looked at again (`second_look`).
+  const [secondLook, setSecondLook] = useState(false);
   // Inline action chips that arrived for the in-flight assistant message.
   // Reset on every turn; frozen onto the message at `done` event time.
   const [streamingActions, setStreamingActions] = useState<ActionTaken[]>([]);
+  // The cards this turn's held steps wait on, for the live slot.
+  const heldNow = useMemo(() => heldCardIds(streamingActions), [streamingActions]);
+  // A yes pressed on a card while its reply ran goes only from this chat:
+  // closing it drops them, as does switching to another chat (lib/okAfterReply).
+  useEffect(() => dropAllOks, []);
+  // An offer to do what they keep asking for on a schedule, under the reply
+  // to the repeated ask (workflows/repeat_asks.py). Gone once answered or
+  // when they send the next message; it stays on Workflows until answered.
+  const [repeatOffer, setRepeatOffer] = useState<{ offer: RepeatOffer; sessionId?: string } | null>(null);
+  // Replies this browser saw finish, by row id: the window the "Memory
+  // updated" chip under each looks in; `memorySeen` keeps a change on one
+  // chip only.
+  const [memoryWatch, setMemoryWatch] = useState<Record<number, { sessionId: string; since: string }>>({});
+  const memorySeen = useMemo(() => new Set<string>(), []);
+  // Replies whose Memory updated chip has rows: only those drop their own
+  // remember_fact chip, so a saved fact always shows one or the other.
+  const [memoryShown, setMemoryShown] = useState<Set<number>>(() => new Set());
+  const markMemoryShown = useCallback((id: number) => {
+    setMemoryShown((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
+  }, []);
   const [isConsulting, setIsConsulting] = useState(false);
+  // The reply whose held steps the person put off with Not now (its index).
+  const [heldDismissed, setHeldDismissed] = useState<number | null>(null);
+  const [browserDismissed, setBrowserDismissed] = useState<number | null>(null);
+  // "Your browser is connected" on a new chat
+  // (components/browser/BrowserWelcomeCard.tsx): asked once per page.
+  const [browserWelcome, setBrowserWelcome] = useState<string[] | null>(null);
+  const [browserWelcomeShut, setBrowserWelcomeShut] = useState(false);
+  const browserWelcomeWanted = !member && !(initialMessages && initialMessages.length > 0);
+  useEffect(() => {
+    if (!browserWelcomeWanted || browserWelcomeClosed()) return;
+    const ctrl = new AbortController();
+    getBrowserStatus()
+      .then(async (status) => {
+        if (!status.connected || status.available === false || ctrl.signal.aborted) return;
+        const starters = await getBrowserStarters(ctrl.signal);
+        if (!ctrl.signal.aborted) setBrowserWelcome(starters);
+      })
+      .catch(() => undefined);
+    return () => ctrl.abort();
+  }, [browserWelcomeWanted]);
+  const [activityLabel, setActivityLabel] = useState<string | null>(null);
+  // The running turn's steps (lib/turnSteps.ts), and whether the person
+  // pressed I'll finish it and the turn is writing up what it has.
+  const [turnSteps, setTurnSteps] = useState<string[]>([]);
+  // What the turn shows while it works, if it sent any (task, live line,
+  // used, found), the reads counted from its rounds, the card's live line,
+  // and whether the reply itself is being written (answer text since the
+  // last tool round).
+  const [turnProgress, setTurnProgress] = useState<TurnProgress | null>(null);
+  // The running turn's "What I did" timeline (lib/turnTimeline.ts), and which
+  // one is open: the running turn's ("live", which becomes its reply's once
+  // the reply lands) or a reply's, by its index.
+  const [turnTimeline, setTurnTimeline] = useState<TurnTimeline | null>(null);
+  // "live" keeps the index its reply will land at, so a turn that ends with no
+  // reply (stopped, failed) never shows an older reply's steps.
+  const [stepsOpen, setStepsOpen] = useState<{ live: number } | number | null>(null);
+  const [turnReads, setTurnReads] = useState<ReadCounts>({});
+  const [liveLine, setLiveLine] = useState<string | null>(null);
+  const [writingReply, setWritingReply] = useState(false);
+  const [handingOver, setHandingOver] = useState(false);
+  // A step in their browser only they can do, asked here with Done and Stop
+  // while the turn waits (components/HandOverAsk.tsx).
+  const [handOverAsk, setHandOverAsk] = useState<HandOverAskState | null>(null);
   const [committeeEnabled, setCommitteeEnabled] = useState(false);
   const [committeePhase, setCommitteePhase] = useState<CommitteePhase | null>(null);
+  const turnClock = useTurnClock(isLoading);
   const [suggested, setSuggested] = useState<string[]>([]);
   const [subtitle, setSubtitle] = useState<string>(FALLBACK_SUBTITLE);
   const [isLoadingPrompts, setIsLoadingPrompts] = useState(true);
-  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
-  const [fileError, setFileError] = useState<string | null>(null);
+  const [pendingFiles, setPendingFiles] = useState<File[]>(() => initialFiles ?? []);
+  // A file is being dragged over the chat: it shows where to let go.
+  const [dragging, setDragging] = useState(false);
+  const dragDepthRef = useRef(0);
+  const [fileError, setFileError] = useState<string | null>(() => initialFileNotes?.length ? initialFileNotes.join(" ") : null);
+  // Suggested next message, shown as the composer's greyed placeholder and
+  // accepted with Tab / → or the inline chip. Refreshed after every reply.
+  const [followup, setFollowup] = useState<string | null>(null);
+  const followupCtrlRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  // Scrolling: the message you send moves to the top of the view with room
+  // under it for the reply (lib/chatPin). Until you send one (an opened
+  // chat, someone else's turn), the view follows the bottom while you are
+  // at it.
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const spacerRef = useRef<HTMLDivElement>(null);
+  const [pinned, setPinned] = useState(false);
+  const pinScrollPendingRef = useRef(false);
+  const followBottomRef = useRef(true);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const adoptedSessionIdRef = useRef<string | undefined>(initialSessionId);
+  // Messages typed while a turn runs (see lib/queuedMessages). The ref is
+  // what the turn reads when it ends; the state is what renders.
+  const [queued, setQueuedState] = useState<QueuedMessage[]>([]);
+  const queuedRef = useRef<QueuedMessage[]>([]);
+  function setQueued(next: QueuedMessage[]) {
+    queuedRef.current = next;
+    setQueuedState(next);
+  }
+  // The running turn's id, which addresses it for POST /chat/add.
+  const turnIdRef = useRef<string | null>(null);
+  // Where the running turn answers, and whether the person left it (lib/turnAway).
+  const turnPlaceRef = useRef<TurnPlace>({ turnChat: undefined, away: false });
+  // The chat the parent shows now (`initialSessionId`), for the stream's closure.
+  const shownChatRef = useRef<string | undefined>(initialSessionId);
+  // Find-in-chat (opened from a search). `findPos` indexes `findHits`; null
+  // means "the newest", so a chat opens on the match its snippet showed.
+  const [find, setFind] = useState<string | null>(initialFind?.trim() || null);
+  const [findPos, setFindPos] = useState<number | null>(null);
+  const findHits = useMemo(() => (find ? matchingMessages(messages, find) : []), [find, messages]);
+  const findIndex = findHits.length ? (findPos ?? findHits.length - 1) : -1;
+  const findMessage = findIndex >= 0 ? findHits[findIndex] : -1;
+  const messagesRef = useRef<HTMLDivElement>(null);
+  const closeFind = () => {
+    setFind(null);
+    setFindPos(null);
+  };
+  // Try again / Edit on the last turn. `editingReplyId` is the reply the
+  // edit replaces: once the chat's last reply changes, the edit is over.
+  const [editingReplyId, setEditingReplyId] = useState<number | null>(null);
+  const [redoing, setRedoing] = useState(false);
+  const [redoError, setRedoError] = useState<string | null>(null);
+
+  // A shared chat (more than one person in it): who is in it, someone
+  // else's turn as it runs, who is typing, and whether this viewer lost it.
+  // Kept with the chat it is for, so another chat never shows its people.
+  const [peopleOf, setPeopleOf] = useState<{ sessionId: string; people: ChatPeople } | null>(null);
+  const [peopleVersion, setPeopleVersion] = useState(0);
+  const [live, setLiveState] = useState<LiveState>(EMPTY_LIVE);
+  const liveRef = useRef<LiveState>(EMPTY_LIVE);
+  // Someone else's turn that just ended, kept on screen until the saved
+  // chat (which has it) has been read again.
+  const [settling, setSettling] = useState<LiveTurn | null>(null);
+  const [closed, setClosed] = useState<"removed" | "deleted" | null>(null);
+  const [sharing, setSharing] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [leaveError, setLeaveError] = useState<string | null>(null);
+  const [clock, setClock] = useState(() => Date.now());
+  // Turns this page sent, whose own stream shows them: the live copy skips them.
+  const myTurnKeysRef = useRef<Set<string>>(new Set());
+  const isLoadingRef = useRef(false);
+  const reloadPendingRef = useRef(false);
+  const lastTypingRef = useRef(0);
+  const chatPeople = peopleOf && peopleOf.sessionId === sessionId ? peopleOf.people : null;
+  const shared = (chatPeople?.people.length ?? 0) > 1;
 
   useEffect(() => {
+    // Someone else's chat is never empty: nothing to suggest.
+    if (member) return;
     const ctrl = new AbortController();
     getSuggestedPrompts(ctrl.signal)
       .then((r) => {
@@ -95,22 +379,364 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
         setIsLoadingPrompts(false);
       });
     return () => ctrl.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function clearFollowup() {
+    followupCtrlRef.current?.abort();
+    followupCtrlRef.current = null;
+    setFollowup(null);
+  }
+
+  // A chat that moved on into a new one (components/ChatBranch): where this
+  // chat's messages went, and what it carried over from the chat it came out
+  // of. Kept with its chat. The chat never offers a move by itself: a
+  // follow-up read as a new topic broke into the talk, so moving is by hand.
+  const [branchOf, setBranchOf] = useState<{
+    sessionId: string;
+    carried?: CarriedFrom;
+    moved: MovedOut[];
+    alongside?: AlongsideOf;
+  } | null>(null);
+  const [branchBusy, setBranchBusy] = useState(false);
+  const branchCtrlRef = useRef<AbortController | null>(null);
+  const branch = branchOf && branchOf.sessionId === sessionId ? branchOf : null;
+
+  function loadBranch(id: string) {
+    branchCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    branchCtrlRef.current = ctrl;
+    void getSession(id)
+      .catch(() => null)
+      .then((meta) => {
+        if (branchCtrlRef.current !== ctrl) return;
+        setBranchOf({
+          sessionId: id,
+          carried: meta?.carried_from,
+          moved: meta?.moved_out ?? [],
+          alongside: meta?.alongside_of,
+        });
+      });
+  }
+
+  async function handleMove(fromReplyId: number) {
+    if (!sessionId || branchBusy) return;
+    setBranchBusy(true);
+    setRedoError(null);
+    try {
+      const moved = await moveToNewChat(sessionId, fromReplyId);
+      onOpenChat?.(moved.session_id);
+    } catch (err) {
+      setRedoError(err instanceof Error ? err.message : "Couldn't move these messages.");
+    } finally {
+      setBranchBusy(false);
+    }
+  }
+
+  async function handleUndoMove(moveId: number) {
+    if (branchBusy) return;
+    setBranchBusy(true);
+    setRedoError(null);
+    try {
+      const back = await undoChatMove(moveId);
+      if (back === adoptedSessionIdRef.current) {
+        // Undone from the chat the messages went back to: it stays open,
+        // so read it again in place (opening the same chat changes nothing).
+        await reloadMessages();
+        loadBranch(back);
+      }
+      // Also refreshes the chat list, where the new chat is gone.
+      onOpenChat?.(back);
+    } catch (err) {
+      setRedoError(err instanceof Error ? err.message : "Couldn't put these messages back.");
+    } finally {
+      setBranchBusy(false);
+    }
+  }
+
+  // The offer under the latest reply to make this chat's busy topic a focus
+  // area (components/FocusOfferCard). The owner's own chats only; a channel's
+  // chat lives in that app.
+  const [focusOfferOf, setFocusOfferOf] = useState<{ sessionId: string; offer: FocusOffer } | null>(null);
+  const focusOfferCtrlRef = useRef<AbortController | null>(null);
+  const focusOffer = focusOfferOf && focusOfferOf.sessionId === sessionId ? focusOfferOf.offer : null;
+
+  function loadFocusOffer(id: string, replyId: number | undefined) {
+    focusOfferCtrlRef.current?.abort();
+    focusOfferCtrlRef.current = null;
+    // No reset here: a stale offer never shows, since it must match this
+    // chat and its latest reply.
+    if (member || !replyId || id.includes(":")) return;
+    const ctrl = new AbortController();
+    focusOfferCtrlRef.current = ctrl;
+    getFocusOffer(id, replyId, ctrl.signal)
+      .then((offer) => {
+        if (focusOfferCtrlRef.current !== ctrl || !offer) return;
+        setFocusOfferOf({ sessionId: id, offer });
+        // It counts from here: one fetched and dropped before it showed
+        // (a message sent straight away) costs nothing.
+        void seeFocusOffer(id, offer.topic_id, offer.reply_id).catch(() => {});
+      })
+      .catch(() => {});
+  }
+
+  function clearFocusOffer() {
+    focusOfferCtrlRef.current?.abort();
+    focusOfferCtrlRef.current = null;
+    setFocusOfferOf(null);
+  }
+
+  function loadFollowup(id: string) {
+    followupCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    followupCtrlRef.current = ctrl;
+    getFollowupSuggestion(id, ctrl.signal)
+      .then((suggestion) => {
+        // A newer fetch (or a send) superseded this one.
+        if (followupCtrlRef.current === ctrl) setFollowup(suggestion);
+      })
+      // Abort or network failure: keep the static placeholder.
+      .catch(() => {});
+  }
+
+  // Opening an existing session suggests a follow-up to its last reply.
+  // Later session switches are handled in the sync effect below.
+  useEffect(() => {
+    if (initialSessionId && endsOnReply(initialMessages)) loadFollowup(initialSessionId);
+    if (initialSessionId) loadBranch(initialSessionId);
+    if (initialSessionId && endsOnReply(initialMessages))
+      loadFocusOffer(initialSessionId, initialMessages?.[initialMessages.length - 1]?.id);
+    return () => {
+      followupCtrlRef.current?.abort();
+      branchCtrlRef.current?.abort();
+      focusOfferCtrlRef.current?.abort();
+      // Leaving the page mid-answer: the turn goes on, and its reply is new.
+      if (turnIdRef.current) leaveRunningChat(turnIdRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Sync when parent selects a different session (or clears for new chat).
   // Skip when the prop change is the parent echoing back an id this turn
   // already adopted locally — otherwise we'd wipe the just-streamed reply.
   useEffect(() => {
+    // Moving to another chat mid-answer: the reply left behind is new, until
+    // they come back to that chat before it finishes (lib/turnAway). Before
+    // the early return: the old turn's stream re-adopts its own chat.
+    shownChatRef.current = initialSessionId;
+    if (turnIdRef.current) {
+      const say = onChatShown(turnPlaceRef.current, initialSessionId);
+      if (say) {
+        turnPlaceRef.current.away = say === "away";
+        leaveRunningChat(turnIdRef.current, say === "away");
+      }
+    }
     if (initialSessionId === adoptedSessionIdRef.current) return;
     adoptedSessionIdRef.current = initialSessionId;
+    // A yes kept in the chat left behind never goes from this one.
+    dropAllOks();
     setMessages(initialMessages ?? []);
+    setPinned(false);
+    pinScrollPendingRef.current = false;
+    followBottomRef.current = true;
     setSessionId(initialSessionId);
     setStreamingContent("");
+    setSecondLook(false);
+    setFind(initialFind?.trim() || null);
+    setFindPos(null);
+    clearFollowup();
+    liveRef.current = EMPTY_LIVE;
+    setLiveState(EMPTY_LIVE);
+    setSettling(null);
+    setClosed(null);
+    setStepsOpen(null);
+    setSharing(false);
+    // What was started alongside the chat left behind is not this one's.
+    setStartedAlongside(null);
+    setChoiceOpen(false);
+    if (initialSessionId && endsOnReply(initialMessages)) loadFollowup(initialSessionId);
+    if (initialSessionId) loadBranch(initialSessionId);
+    if (initialSessionId && endsOnReply(initialMessages))
+      loadFocusOffer(initialSessionId, initialMessages?.[initialMessages.length - 1]?.id);
+    else focusOfferCtrlRef.current?.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialSessionId]);
 
+  // Once the turn has ended, a panel opened on it settles on its reply, or
+  // closes when it left none, so a later reply (a teammate's) never opens it.
+  // (Adjusted while rendering, when the turn's loading flag drops.)
+  const [stepsTurnLoading, setStepsTurnLoading] = useState(isLoading);
+  if (stepsTurnLoading !== isLoading) {
+    setStepsTurnLoading(isLoading);
+    if (!isLoading && stepsOpen !== null && typeof stepsOpen === "object") {
+      const reply = messages.findIndex((m, j) => j >= stepsOpen.live && m.role === "assistant");
+      setStepsOpen(reply < 0 ? null : reply);
+    }
+  }
+
+  // Who is in this chat. Read when it opens, after its first turn names it,
+  // and whenever someone joins or leaves.
   useEffect(() => {
+    if (!sessionId) return;
+    const ctrl = new AbortController();
+    getSessionPeople(sessionId, ctrl.signal)
+      .then((people) => setPeopleOf({ sessionId, people }))
+      .catch(() => {
+        // A chat with no row yet, or a network blip: nobody else is in it.
+      });
+    return () => ctrl.abort();
+  }, [sessionId, peopleVersion]);
+
+  // The parent's ⋯ menu asked for the Share panel (adjusted while rendering,
+  // as React suggests over an effect).
+  const [seenShareRequest, setSeenShareRequest] = useState(shareRequest);
+  if (shareRequest !== seenShareRequest) {
+    setSeenShareRequest(shareRequest);
+    if (shareRequest) setSharing(true);
+  }
+
+  // Read the saved chat again: someone else's turn ended, or the live
+  // stream (re)connected. Waits for this page's own turn to finish, whose
+  // reply the read would otherwise drop.
+  const reloadMessages = useCallback(async () => {
+    const id = adoptedSessionIdRef.current;
+    if (!id) return;
+    if (isLoadingRef.current) {
+      reloadPendingRef.current = true;
+      return;
+    }
+    try {
+      const fresh = await getSessionMessages(id);
+      if (adoptedSessionIdRef.current !== id) return;
+      if (isLoadingRef.current) {
+        reloadPendingRef.current = true;
+        return;
+      }
+      setMessages(fresh);
+      // The saved list can line up differently from the shown one: a panel
+      // open on a reply by its place could now show another reply's steps.
+      setStepsOpen((open) => (typeof open === "number" ? null : open));
+    } catch {
+      // Kept as shown; the next turn or reconnect reads it again.
+    }
+    setSettling(null);
+  }, []);
+
+  // Watch (see the prop): follow the server's turn live while the chat it
+  // opened has nothing saved, until that turn ends.
+  const [watchDone, setWatchDone] = useState<string | null>(null);
+  const watching = Boolean(watch) && Boolean(sessionId) && sessionId === initialSessionId
+    && watchDone !== sessionId && messages.length === 0 && !isLoading && !streamingContent;
+
+  const onLiveEvent = (event: LiveChatEvent) => {
+    const before = liveRef.current;
+    const step = applyLiveEvent(before, event, {
+      mine: (key) => myTurnKeysRef.current.has(key),
+      you: chatPeople?.you ?? null,
+      now: Date.now(),
+    });
+    if (event.type === "turn_ended" && before.turn && !step.state.turn) setSettling(before.turn);
+    liveRef.current = step.state;
+    setLiveState(step.state);
+    if (step.state.typing.length) setClock(Date.now());
+    if (step.reload) void reloadMessages();
+    if (step.people) setPeopleVersion((v) => v + 1);
+    // A watched chat that isn't shared has no one to close it: a "removed"
+    // there means the turn hasn't started or left nothing saved, so stop
+    // following instead of showing the chat as closed.
+    if (watching && (event.type === "turn_ended" || step.closed)) setWatchDone(sessionId ?? null);
+    else if (step.closed) setClosed(step.closed);
+  };
+  useLiveChat(sessionId, (shared || watching || live.turn !== null) && !closed, onLiveEvent);
+
+  // "Is typing" fades on its own: tick while anyone is.
+  useEffect(() => {
+    if (live.typing.length === 0) return;
+    const timer = setInterval(() => setClock(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [live.typing.length]);
+
+  const pinnedIndex = pinned ? lastUserIndex(messages) : null;
+
+  // Size the room under the chat so the pinned message can reach the top,
+  // and keep it sized as the reply, cards or the window change. Written to
+  // the DOM directly: it must apply before the scroll in the same frame.
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    const content = messagesRef.current;
+    const spacer = spacerRef.current;
+    if (!scroller || !content || !spacer) return;
+    const size = () => {
+      const msg =
+        pinnedIndex === null
+          ? null
+          : content.querySelector<HTMLElement>(`[data-msg-index="${pinnedIndex}"]`);
+      if (!msg) {
+        spacer.style.height = "0px";
+        return null;
+      }
+      const top = msg.getBoundingClientRect().top;
+      spacer.style.height = `${pinSpacerHeight(
+        scroller.clientHeight,
+        top,
+        content.getBoundingClientRect().bottom,
+      )}px`;
+      return top;
+    };
+    const top = size();
+    if (top !== null && pinScrollPendingRef.current) {
+      pinScrollPendingRef.current = false;
+      scroller.scrollTo({
+        top: pinScrollTop(scroller.scrollTop, top, scroller.getBoundingClientRect().top),
+        behavior: "smooth",
+      });
+    }
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => void size());
+    observer.observe(content);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [pinnedIndex, messages.length]);
+
+  // Not pinned: follow new content while at the bottom.
+  useEffect(() => {
+    // While finding, the chat stays on the match instead.
+    if (find || pinned || !followBottomRef.current) return;
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, streamingContent]);
+  }, [messages, streamingContent, live.turn, settling, find, pinned]);
+
+  function onScroll() {
+    const el = scrollerRef.current;
+    if (!el || pinned) return;
+    followBottomRef.current = isNearBottom(el.scrollTop, el.clientHeight, el.scrollHeight);
+  }
+
+  // Bring the current match into view and mark every occurrence of the words.
+  useEffect(() => {
+    const root = messagesRef.current;
+    if (!root || !find || findMessage < 0) return;
+    root
+      .querySelector(`[data-msg-index="${findMessage}"]`)
+      ?.scrollIntoView({ block: "center" });
+    const highlights = typeof CSS !== "undefined" ? CSS.highlights : undefined;
+    if (!highlights || typeof Highlight === "undefined") return;
+    const needle = find.toLowerCase();
+    const ranges: Range[] = [];
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = (node.textContent ?? "").toLowerCase();
+      for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + needle.length);
+        ranges.push(range);
+      }
+    }
+    highlights.set(FIND_HIGHLIGHT, new Highlight(...ranges));
+    return () => {
+      highlights.delete(FIND_HIGHLIGHT);
+    };
+  }, [find, findMessage, messages]);
 
   // One-shot auto-submit of the initialInput on mount when the parent
   // requests it (briefing handoffs). Guarded by a ref so prop churn can't
@@ -118,64 +744,333 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
   // We pass the prompt explicitly into handleSend so the state-clearing in
   // handleSend doesn't race with React batching `setInput("")` after the
   // submit reads it back.
+  // Escape stops the turn, wherever focus is: a document listener rather than
+  // the textarea's onKeyDown, so it works with focus on the page too. Not
+  // while something is being typed to add to the turn, where Escape throwing
+  // away the answer would be a nasty surprise.
+  useEffect(() => {
+    if (!isLoading) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (textareaRef.current?.value.trim()) return;
+      // An overlay that consumed this Escape (a tooltip, a dialog) calls
+      // preventDefault. Stopping the turn as well would make one keypress do
+      // two unrelated things.
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      void handleStop();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [isLoading, handleStop]);
+
   const didAutoSubmitRef = useRef(false);
+  // A handoff turn stopped before any output is returned to the composer as
+  // its seed. Resent unchanged it is still the Executive's text, so it keeps
+  // recording the short memory line; anything else sent next (an edit, a
+  // new question, a suggestion chip) records its own text. Cleared on send.
+  const restoredHandoffRef = useRef<{ seed: string; memoryText: string } | undefined>(undefined);
   useEffect(() => {
     if (didAutoSubmitRef.current) return;
     if (!autoSubmitInitialInput) return;
     const seed = (initialInput ?? "").trim();
     if (!seed) return;
     didAutoSubmitRef.current = true;
-    handleSend(seed);
+    handleSend(seed, initialMemoryText);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function handleSend(text?: string) {
-    const message = (text ?? input).trim();
-    if ((!message && pendingFiles.length === 0) || isLoading) return;
+  // Every streamed event carries the resolved session id, not just `done`.
+  // Adopting it as soon as it is seen means a turn that ends without `done`
+  // (an aborted stream) still leaves the client pointing at the right session,
+  // rather than falling back to "" and orphaning the conversation.
+  function adoptSessionId(id: string) {
+    // Only this page's own turn's stream adopts: that is where it answers.
+    turnPlaceRef.current.turnChat = id;
+    // Learned the turn's chat after saying away, and it's the one shown: back.
+    const turnId = turnIdRef.current;
+    if (turnId && onChatShown(turnPlaceRef.current, shownChatRef.current) === "back") {
+      turnPlaceRef.current.away = false;
+      leaveRunningChat(turnId, false);
+    }
+    if (adoptedSessionIdRef.current === id) return;
+    adoptedSessionIdRef.current = id;
+    setSessionId(id);
+  }
 
-    const filesForTurn = pendingFiles;
+  // Sending while the Executive works asks first: Add to this (the running
+  // turn takes it) or Start alongside (a new chat works on it at the same
+  // time). The person picks; Enter again means Add to this.
+  const [choiceOpen, setChoiceOpen] = useState(false);
+  const [alongsideBusy, setAlongsideBusy] = useState(false);
+  // The chat just started alongside, for its "Started alongside · Open" line.
+  // `waits` (from the server) holds until a newer Working now read than the
+  // one at the start says otherwise.
+  const [startedAlongside, setStartedAlongside] = useState<{
+    sessionId: string;
+    text: string;
+    waits: boolean;
+    seen: ReturnType<typeof useWorkingNow>;
+  } | null>(null);
+  const workingNow = useWorkingNow();
+  const workingNowRef = useRef(workingNow);
+  workingNowRef.current = workingNow;
+  // A chat started alongside while three already run waits its turn: it has
+  // nothing to open until it starts.
+  const alongsideWaits = Boolean(
+    startedAlongside &&
+      ((startedAlongside.waits && workingNow === startedAlongside.seen) ||
+        workingNow.chats.some((c) => c.session_id === startedAlongside.sessionId && c.state === "waiting")),
+  );
+  // Only while the turn runs and there is something typed to place.
+  const showChoice = choiceOpen && isLoading && Boolean(input.trim());
+
+  async function startAlongside() {
+    const text = input.trim();
+    // A new chat started alongside takes only words: attached files would
+    // be left behind for the busy chat, so it waits until they are sent.
+    if (!text || alongsideBusy || pendingFiles.length > 0) return;
+    setAlongsideBusy(true);
+    setRedoError(null);
+    try {
+      const { sessionId: id, waits } = await startBackgroundChat(text, undefined, {
+        alongsideOf: sessionId || undefined,
+      });
+      setInput("");
+      if (textareaRef.current) textareaRef.current.style.height = "auto";
+      setChoiceOpen(false);
+      setStartedAlongside({ sessionId: id, text, waits, seen: workingNowRef.current });
+      nudgeWorkingNow();
+    } catch (err) {
+      setRedoError(err instanceof Error ? err.message : "Couldn't start that. Try again.");
+    } finally {
+      setAlongsideBusy(false);
+    }
+  }
+
+  // A message typed while the Executive works goes to the running turn, which
+  // folds it into the answer it is writing. If the turn can't take it any
+  // more, it is sent as the next turn when this one ends.
+  function addWhileWorking() {
+    const text = input.trim();
+    const turnId = turnIdRef.current;
+    if (!text || !turnId) return;
+    const id = newClientTurnId();
+    setInput("");
+    if (textareaRef.current) textareaRef.current.style.height = "auto";
+    setQueued([...queuedRef.current, { id, text, taken: false }]);
+    void addChatMessage(turnId, id, text);
+  }
+
+  // `queuedFollowup`: the leftovers of a turn, sent on their own. They carry
+  // no files and leave alone whatever is being typed in the composer now.
+  async function handleSend(
+    text?: string,
+    memoryText?: string,
+    queuedFollowup = false,
+    approveCard?: { id: number; input?: Record<string, string>; allow?: boolean },
+    focusOfferTopicId?: number,
+    tapped = false,
+  ) {
+    // Carrying on in the chat ends the find, so the reply scrolls into view.
+    closeFind();
+    if (isLoading && text === undefined) {
+      if (!showChoice && input.trim()) {
+        setChoiceOpen(true);
+        return;
+      }
+      setChoiceOpen(false);
+      addWhileWorking();
+      return;
+    }
+    const message = (text ?? input).trim();
+    // The ref too: two sends in one render (two kept yeses going at once)
+    // both still see isLoading false.
+    if ((!message && pendingFiles.length === 0) || isLoading || isLoadingRef.current) return;
+    setChoiceOpen(false);
+    setRedoError(null);
+    const restored = restoredHandoffRef.current;
+    restoredHandoffRef.current = undefined;
+    const turnMemoryText =
+      memoryText ??
+      (text === undefined && restored?.seed === message ? restored.memoryText : undefined);
+
+    const filesForTurn = queuedFollowup ? [] : pendingFiles;
     const userBubbleContent = filesForTurn.length
       ? `${message}${message ? "\n\n" : ""}📎 ${filesForTurn.length} file${filesForTurn.length === 1 ? "" : "s"} attached`
       : message;
 
-    setInput("");
-    setPendingFiles([]);
-    setFileError(null);
+    if (!queuedFollowup) {
+      setInput("");
+      setPendingFiles([]);
+      setFileError(null);
+    }
+    clearFollowup();
+    clearFocusOffer();
     setMessages((prev) => [...prev, { role: "user", content: userBubbleContent }]);
+    pinScrollPendingRef.current = true;
+    setPinned(true);
     setIsLoading(true);
+    isLoadingRef.current = true;
+    turnClock.start();
+    // Back a little, so a clock a few seconds ahead of the server's still
+    // catches what this turn keeps.
+    const turnSince = new Date(Date.now() - 30_000).toISOString();
     setStreamingContent("");
+    setSecondLook(false);
     setStreamingActions([]);
+    setRepeatOffer(null);
     setIsConsulting(false);
+    setActivityLabel(null);
+    setTurnSteps([]);
+    setTurnProgress(null);
+    setTurnTimeline(null);
+    // A new turn closes the panel: Try again or Edit drops the last reply, and
+    // the new one would land where the open one was.
+    setStepsOpen(null);
+    setTurnReads({});
+    setLiveLine(null);
+    setWritingReply(false);
+    setHandingOver(false);
+    setHandOverAsk(null);
     setCommitteePhase(null);
+    const { clientTurnId, signal } = beginTurn();
+    turnIdRef.current = clientTurnId;
+    // The ref the stream uses: `sessionId` lags for a queued follow-up.
+    turnPlaceRef.current = { turnChat: adoptedSessionIdRef.current, away: false };
+    myTurnKeysRef.current.add(clientTurnId);
+    setQueued([]);
     onTurnStart?.();
 
-    if (textareaRef.current) {
+    if (textareaRef.current && !queuedFollowup) {
       textareaRef.current.style.height = "auto";
     }
 
-    try {
-      let accumulated = "";
-      // Local mirror of streamingActions so the closure builds the final
-      // message without depending on the async setState applying first.
-      const turnActions: ActionTaken[] = [];
+    // Declared outside the try so the abort path in `catch` can still commit
+    // whatever streamed before the stop.
+    let accumulated = "";
+    // Answer text since the last tool round (WRITING_FROM_CHARS).
+    let roundText = 0;
+    // The reply is being written again whole (`rewrite`): what shows stays
+    // on screen until the new words start, then they replace it.
+    let rewriting = false;
+    // The check sent the reply round again (`second_look`): what shows stays
+    // as it is (`lookedFrom`), the new reply builds out of sight, and it
+    // takes the first one's place, its changes marked, when the turn ends.
+    let lookedFrom: string | null = null;
+    const editedFrom = () =>
+      lookedFrom !== null && accumulated.trim() !== lookedFrom.trim() ? lookedFrom : undefined;
+    // Whether this round's show_progress already set the live line.
+    let progressThisRound = false;
+    // Local mirror of streamingActions so the closure builds the final
+    // message without depending on the async setState applying first.
+    const turnActions: ActionTaken[] = [];
+    // What the reply looked at; sent once, just before `done`.
+    let turnSources: AnswerSources | undefined;
+    let turnDone: TurnTimeline | undefined;
+    // Steps the turn held for an outside read; sent once, just before `done`.
+    let turnHeld: string[] | undefined;
+    let turnFlags: string[] | undefined;
+    let turnBrowser: { store_url: string | null } | undefined;
+    let wasStopped = false;
+    // Row id of the persisted reply, from `done`; it is what makes the reply
+    // rateable with 👍/👎.
+    let replyId: number | undefined;
+    // Session id from `done`, used to fetch the follow-up for this reply.
+    let doneSessionId: string | undefined;
+    // What the queue left to send as the next turn, once this one settles.
+    let nextTurn: string | null = null;
+    // Messages the turn took, shown before its reply. Each settle path that
+    // keeps the reply also keeps these.
+    const settleWithReply = () => {
+      const settled = settleQueue(queuedRef.current);
+      setQueued([]);
+      nextTurn = settled.next;
+      return settled.taken.map((t): ChatMessage => ({ role: "user", content: t }));
+    };
 
-      for await (const item of streamChat(message, sessionId, {
+    try {
+      // The ref, not the state: a turn sent straight after the previous one
+      // (a message queued while it worked) runs before the state catches up,
+      // and must still continue the conversation it was typed in.
+      for await (const item of streamChat(message, adoptedSessionIdRef.current, {
         committeeReview: committeeEnabled,
         files: filesForTurn,
+        clientTurnId,
+        signal,
+        memoryText: turnMemoryText,
+        approveCard,
+        focusOfferTopicId,
+        tapped,
+        focusAreaId: adoptedSessionIdRef.current ? undefined : startInFocusArea,
       })) {
+        turnClock.markEvent();
         if (item.type === "debug_event") {
           onDebugEvent?.(item);
           continue;
         }
         if (item.type === "chunk" && item.content) {
+          if (item.session_id) adoptSessionId(item.session_id);
+          // Only words replace the answer: blank space ahead of them keeps
+          // it, as the server counts that as nothing written.
+          if (rewriting && !item.content.trim()) continue;
+          if (rewriting) {
+            accumulated = "";
+            rewriting = false;
+          }
           accumulated += item.content;
+          roundText += item.content.length;
+          if (roundText >= WRITING_FROM_CHARS) setWritingReply(true);
           setIsConsulting(false);
-          setStreamingContent(accumulated);
+          setActivityLabel(null);
+          // Words of the reply: the step it asked about is over.
+          setHandOverAsk(null);
+          if (lookedFrom === null) setStreamingContent(accumulated);
+        } else if (item.type === "second_look") {
+          // Only the first: a later look still changes what they saw first.
+          if (lookedFrom === null && accumulated.trim()) {
+            lookedFrom = accumulated;
+            setSecondLook(true);
+          }
+        } else if (item.type === "rewrite") {
+          // Written again whole: the next chunks replace what came so far.
+          // Until they come the answer stays on screen, rather than vanishing
+          // while the next round works.
+          rewriting = true;
+          roundText = 0;
+        } else if (item.type === "activity") {
+          // Arrives immediately before `thinking`, so the label is in place
+          // before the indicator turns on. Deliberately not cleared by
+          // `action_taken`: a chip can land while the same round is still
+          // running, and clearing there would flicker the line off and on.
+          setActivityLabel(item.label);
+          // A new round: the ask the last one waited on was answered.
+          setHandOverAsk(null);
+          setTurnSteps((prev) => addStep(prev, item.label));
+          setTurnReads((prev) => addReads(prev, item.reads));
+          // The turn's own words for this round, when it sent them just
+          // before (show_progress comes ahead of the round's activity), say
+          // more than the generic label.
+          if (!progressThisRound) setLiveLine(item.label);
+          progressThisRound = false;
+          roundText = 0;
+          setWritingReply(false);
+        } else if (item.type === "progress") {
+          setTurnProgress((prev) => applyProgress(prev, item));
+          if (item.now?.trim()) {
+            setLiveLine(item.now.trim());
+            progressThisRound = true;
+          }
+        } else if (item.type === "handing_over") {
+          setHandingOver(true);
+        } else if (item.type === "hand_over") {
+          setHandOverAsk(toHandOverAsk(item));
         } else if (item.type === "thinking") {
           setIsConsulting(true);
         } else if (item.type === "phase" && item.phase) {
           setCommitteePhase(item.phase);
           setIsConsulting(false);
+          setActivityLabel(null);
         } else if (item.type === "committee_critique") {
           // Severity preview only; full critique stays server-side.
           // Nothing to render yet — phase indicator already reflects the
@@ -183,10 +1078,40 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
         } else if (item.type === "action_taken") {
           turnActions.push(item);
           setStreamingActions([...turnActions]);
+        } else if (item.type === "repeat_offer") {
+          setRepeatOffer({ offer: item.offer, sessionId: item.session_id });
+        } else if (item.type === "sources") {
+          turnSources = answerSourcesFrom(item);
+        } else if (item.type === "timeline") {
+          const t = timelineFrom(item);
+          if (t) {
+            turnDone = t;
+            setTurnTimeline(t);
+          }
+        } else if (item.type === "held_steps") {
+          turnHeld = item.steps.length > 0 ? item.steps : undefined;
+        } else if (item.type === "flags") {
+          turnFlags = item.flags.length > 0 ? item.flags : undefined;
+        } else if (item.type === "browser_needed") {
+          turnBrowser = { store_url: item.store_url ?? null };
+        } else if (item.type === "message_added") {
+          setQueued(markTaken(queuedRef.current, item.ids));
+        } else if (item.type === "stopped") {
+          // The server acknowledged the stop and is winding the turn down
+          // itself; `done` follows over the same stream. Stand the abort
+          // fallback down, or it would fire mid-wind-down and cost us the
+          // terminal events — including the `session_id` a first turn needs.
+          wasStopped = true;
+          serverAcknowledgedStop();
+          if (item.session_id) adoptSessionId(item.session_id);
         } else if (item.type === "done") {
+          // Broke during a second look: the first reply was sent back whole
+          // and kept, unedited.
+          if (item.failed) lookedFrom = null;
+          if (item.message_id) replyId = item.message_id;
           if (item.session_id) {
-            adoptedSessionIdRef.current = item.session_id;
-            setSessionId(item.session_id);
+            doneSessionId = item.session_id;
+            adoptSessionId(item.session_id);
             onTurnComplete?.(item.session_id);
           }
         } else if (item.type === "error") {
@@ -194,43 +1119,385 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
         }
       }
 
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          content: accumulated,
-          actions: turnActions.length > 0 ? turnActions : undefined,
-        },
-      ]);
+      // Stopped during a second look: the first reply, all they saw, stands
+      // (the server saves it too), not the half-written new one.
+      if (wasStopped && lookedFrom !== null) accumulated = lookedFrom;
+
+      // A stop before any output persists nothing server-side — not even the
+      // user's message, because saving it alone would break the user/assistant
+      // alternation the stored history relies on. So rather than leave a pair
+      // of bubbles that silently vanish on reload, take the message back and
+      // return the text to the composer: the user stopped before it started,
+      // and can edit and resend. Skipped when files were attached — dropping a
+      // file selection without saying so would be worse than the mismatch.
+      if (wasStopped && !accumulated && turnActions.length === 0) {
+        // Nothing was saved, so nothing typed while it worked was either.
+        const extra = queuedRef.current;
+        setQueued([]);
+        if (filesForTurn.length === 0) {
+          setMessages((prev) =>
+            prev.length && prev[prev.length - 1].role === "user"
+              ? prev.slice(0, -1)
+              : prev,
+          );
+          setInput(composerText(message, extra));
+          restoredHandoffRef.current = turnMemoryText && extra.length === 0
+            ? { seed: message, memoryText: turnMemoryText }
+            : undefined;
+        } else if (extra.length > 0) {
+          setInput(composerText("", extra));
+        }
+      } else if (accumulated || turnActions.length > 0) {
+        const takenBubbles = settleWithReply();
+        setMessages((prev) => [
+          ...prev,
+          ...takenBubbles,
+          {
+            role: "assistant",
+            content: accumulated,
+            edited_from: editedFrom(),
+            actions: turnActions.length > 0 ? turnActions : undefined,
+            stopped: wasStopped || undefined,
+            sources: turnSources,
+            steps: turnDone?.done ? turnDone : undefined,
+            id: replyId,
+            held_steps: turnHeld,
+            flags: turnFlags,
+            browser_needed: turnBrowser,
+          },
+        ]);
+        // Only a complete, persisted reply gets a follow-up: a stopped one
+        // is half an answer, and without an id there is nothing to key on.
+        if (!wasStopped && replyId && doneSessionId) loadFollowup(doneSessionId);
+        if (replyId && doneSessionId) loadBranch(doneSessionId);
+        if (!wasStopped && replyId && doneSessionId) loadFocusOffer(doneSessionId, replyId);
+        if (replyId && doneSessionId) {
+          const watched = { sessionId: doneSessionId, since: turnSince };
+          const id = replyId;
+          setMemoryWatch((prev) => ({ ...prev, [id]: watched }));
+        }
+      }
       setStreamingContent("");
+      setSecondLook(false);
       setStreamingActions([]);
     } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
-      setMessages((prev) => [
-        ...prev,
-        { role: "assistant", content: `Something went wrong: ${detail}` },
-      ]);
+      if (isAbortError(err)) {
+        // Our own safety-net abort fired (the server never sent `stopped`).
+        // Keep whatever streamed; this is a stop, not a failure.
+        if (lookedFrom !== null) accumulated = lookedFrom;
+        if (accumulated || turnActions.length > 0) {
+          const takenBubbles = settleWithReply();
+          setMessages((prev) => [
+            ...prev,
+            ...takenBubbles,
+            {
+              role: "assistant",
+              content: accumulated,
+              edited_from: editedFrom(),
+              actions: turnActions.length > 0 ? turnActions : undefined,
+              stopped: true,
+              sources: turnSources,
+              steps: turnDone?.done ? turnDone : undefined,
+            },
+          ]);
+        } else if (queuedRef.current.length > 0) {
+          setInput(composerText("", queuedRef.current));
+          setQueued([]);
+        }
+        // `done` never arrived, so nothing else will clear the parent's
+        // in-flight state or refresh the sidebar. Safe to call with an empty
+        // id: the parent only adopts a truthy one (see handleTurnComplete).
+        onTurnComplete?.(adoptedSessionIdRef.current ?? sessionId ?? "");
+      } else {
+        const detail = err instanceof Error ? err.message : String(err);
+        // A failed turn saved nothing: give back what was typed while it
+        // worked rather than sending it into the same failure.
+        if (queuedRef.current.length > 0) {
+          setInput(composerText("", queuedRef.current));
+          setQueued([]);
+        }
+        // No card comes back under a failed reply to send a yes kept during
+        // it: drop them, and the card asks again wherever it shows next.
+        dropAllOks();
+        setMessages((prev) => [
+          ...prev,
+          { role: "assistant", content: `Something went wrong: ${detail}` },
+        ]);
+      }
       setStreamingContent("");
+      setSecondLook(false);
       setStreamingActions([]);
     } finally {
+      endTurn();
+      turnIdRef.current = null;
       setIsLoading(false);
+      isLoadingRef.current = false;
+      // Someone else's turn ended while this one ran: read the chat now.
+      if (reloadPendingRef.current) {
+        reloadPendingRef.current = false;
+        void reloadMessages();
+      }
       setIsConsulting(false);
+      setActivityLabel(null);
+      setTurnSteps([]);
+      setTurnProgress(null);
+      setTurnReads({});
+      setLiveLine(null);
+      setWritingReply(false);
+      setHandingOver(false);
+      setHandOverAsk(null);
       setCommitteePhase(null);
       textareaRef.current?.focus();
     }
+    // What was typed while it worked and the turn never got to: its own turn
+    // now, in the same conversation.
+    if (nextTurn) void handleSend(nextTurn, undefined, true);
   }
 
+  // 👍/👎 on a persisted reply, applied optimistically and rolled back if
+  // the save fails. Clicking the active rating again clears it.
+  function handleFeedback(index: number, value: "up" | "down" | null) {
+    const target = messages[index];
+    if (!sessionId || target?.role !== "assistant" || !target.id) return;
+    const previous = target.feedback ?? null;
+    const apply = (v: "up" | "down" | null) =>
+      setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, feedback: v } : m)));
+    apply(value);
+    setMessageFeedback(sessionId, target.id, value).catch(() => apply(previous));
+  }
+
+  // What the last turn allows. Not while anything is in flight, never in
+  // someone else's chat, and in a shared one only on the viewer's own words.
+  const turn = lastTurn(messages, sessionId);
+  const lastAsker = turn.userIndex !== null ? messages[turn.userIndex].sender_person_id : undefined;
+  const ownLastTurn = !shared || lastAsker === undefined || lastAsker === chatPeople?.you;
+  const othersTurn = live.turn ?? settling;
+  const canRedo =
+    !member && ownLastTurn && turn.canRedo && !isLoading && !redoing && !streamingContent &&
+    queued.length === 0 && !othersTurn;
+  // Not tied to canRedo: the edit stays on while its rewind is in flight.
+  const editing = !member && editingReplyId !== null && editingReplyId === turn.replyId;
+
+  // Takes the last turn back on the server, then here. Returns the words it
+  // answered, or null when the server refused (the reason shows above the
+  // composer and nothing else changes).
+  async function takeBackLastTurn(): Promise<string | null> {
+    if (!sessionId || turn.replyId === null) return null;
+    if (turn.didSomething) {
+      const reply = turn.replyIndex !== null ? messages[turn.replyIndex] : undefined;
+      if (!window.confirm(confirmRedoText(reply?.actions))) return null;
+    }
+    setRedoError(null);
+    setRedoing(true);
+    try {
+      const asked = await rewindSession(sessionId, turn.replyId);
+      clearFollowup();
+      setMessages((prev) => dropLastTurn(prev));
+      return asked;
+    } catch (err) {
+      setRedoError(err instanceof Error ? err.message : "Couldn't redo that answer.");
+      return null;
+    } finally {
+      setRedoing(false);
+    }
+  }
+
+  // Try again: the same words as a new turn. Sent like a queued follow-up so
+  // whatever is in the composer (text, files) stays there.
+  async function handleRetry() {
+    const asked = await takeBackLastTurn();
+    if (asked !== null) void handleSend(asked, undefined, true);
+  }
+
+  // Edit: the last message goes back in the composer; sending replaces it
+  // and its answer.
+  function startEdit() {
+    if (turn.replyIndex === null || turn.userIndex === null) return;
+    const words = dropLastTurn(messages).length;
+    const text = messages
+      .slice(words, turn.replyIndex)
+      .filter((m) => m.role === "user")
+      .map((m) => m.content)
+      .join("\n\n");
+    setRedoError(null);
+    setEditingReplyId(turn.replyId);
+    setInput(text);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(text.length, text.length);
+      el.style.height = "auto";
+      el.style.height = Math.min(el.scrollHeight, 160) + "px";
+    });
+  }
+
+  function cancelEdit() {
+    setEditingReplyId(null);
+    setInput("");
+    if (textareaRef.current) textareaRef.current.style.height = "auto";
+  }
+
+  async function sendEdit() {
+    const text = input.trim();
+    if (!text) return;
+    const asked = await takeBackLastTurn();
+    if (asked === null) return;
+    setEditingReplyId(null);
+    setInput("");
+    if (textareaRef.current) textareaRef.current.style.height = "auto";
+    // Files picked before the edit stay for the next message.
+    void handleSend(text, undefined, true);
+  }
+
+  // Enter and the Send button: an edit replaces the last turn.
+  function submit() {
+    if (redoing) return;
+    // The mic is still listening or writing it out: stop it first.
+    if (dictating) return;
+    // One turn at a time in a shared chat: wait for someone else's to end.
+    if (!editing && !isLoading && liveRef.current.turn) return;
+    if (editing) void sendEdit();
+    else void handleSend();
+  }
+
+  // The "still working" line: before the reply starts, and again under the
+  // partial reply whenever the Executive goes quiet to run a tool.
+  const status = turnStatus({
+    isLoading,
+    hasText: Boolean(streamingContent),
+    isConsulting,
+    activityLabel,
+    inCommittee: committeePhase !== null,
+    committeePhase,
+    msSinceTurnStart: turnClock.msSinceTurnStart,
+    msSinceLastEvent: turnClock.msSinceLastEvent,
+    fallbackLabel: FALLBACK_ACTIVITY_LABEL,
+  });
+
+  // One "still working" line a turn: the steps line on a long turn, else the
+  // plain status. Never both (lib/turnSteps.ts liveLineKind).
+  const liveKind = liveLineKind({
+    isLoading,
+    steps: turnSteps,
+    hasProgress: turnProgress !== null,
+    inCommittee: committeePhase !== null,
+    statusShown: status.show,
+  });
+  const elapsedSeconds = Math.floor(turnClock.msSinceTurnStart / 1000);
+  const liveTimeline = isLoading && turnTimeline && !turnTimeline.done ? turnTimeline : null;
+  const liveStatus =
+    liveKind === "steps" && liveTimeline ? (
+      <div>
+        <StepsChip
+          timeline={liveTimeline}
+          elapsed={elapsedSeconds}
+          nowLabel={handingOver ? "Writing up what I have so far" : writingReply ? "Writing the answer" : null}
+          onOpen={() => setStepsOpen({ live: messages.length })}
+          showMark={Boolean(streamingContent)}
+        />
+      </div>
+    ) : liveKind === "steps" ? (
+      <TurnSteps
+        progress={turnProgress}
+        reads={turnReads}
+        liveLine={writingReply ? "Writing the answer" : liveLine}
+        elapsed={status.elapsed}
+        handingOver={handingOver}
+        showMark={Boolean(streamingContent)}
+      />
+    ) : liveKind === "status" ? (
+      <TurnStatusRow status={status} showMark={Boolean(streamingContent)} />
+    ) : null;
+  // The open timeline: the running turn's until its reply lands, then that
+  // reply's; or the reply it was opened from.
+  const liveOpen = stepsOpen !== null && typeof stepsOpen === "object";
+  // While the turn streams, its own timeline, even once the finished one has
+  // come and the reply is not in the list yet.
+  const runningTimeline = isLoading ? turnTimeline : null;
+  // The turn's reply is the first one from where it was opened: messages the
+  // person queued while it ran land just before it.
+  const liveReply = liveOpen ? messages.findIndex((m, i) => i >= stepsOpen.live && m.role === "assistant") : -1;
+  const openIndex = liveOpen ? (runningTimeline || liveReply < 0 ? null : liveReply) : stepsOpen;
+  const openTimeline =
+    liveOpen && runningTimeline
+      ? runningTimeline
+      : openIndex !== null && openIndex >= 0
+        ? timelineFrom(messages[openIndex]?.steps)
+        : null;
+  const stepsPanel = (
+    <StepsPanel
+      timeline={openTimeline}
+      elapsed={elapsedSeconds}
+      open={stepsOpen !== null && openTimeline !== null}
+      onClose={() => setStepsOpen(null)}
+    />
+  );
+
+  // The ask the turn waits on, under the line.
+  const liveSlot =
+    liveStatus || (isLoading && handOverAsk) ? (
+      <>
+        {liveStatus}
+        {isLoading && handOverAsk && (
+          <HandOverAsk key={handOverAsk.id} ask={handOverAsk} onAnswered={() => setHandOverAsk(null)} />
+        )}
+      </>
+    ) : null;
+
+  // Fill the composer with the suggestion without sending it, so the user
+  // can edit first. The suggestion is kept: clearing the box shows it again.
+  function acceptFollowup() {
+    if (!followup) return;
+    setInput(followup);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(followup.length, followup.length);
+      el.style.height = "auto";
+      el.style.height = Math.min(el.scrollHeight, 160) + "px";
+    });
+  }
+
+  const showFollowup = Boolean(followup) && !input && !isLoading && !live.turn && !dictating;
+
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === "Enter" && !e.shiftKey) {
+    // Tab / → take the suggestion only while the box is empty; otherwise
+    // both keep their usual meaning (focus move, caret move).
+    if (
+      showFollowup &&
+      ((e.key === "Tab" && !e.shiftKey) || e.key === "ArrowRight")
+    ) {
       e.preventDefault();
-      handleSend();
+      acceptFollowup();
+      return;
+    }
+    if (e.key === "Enter" && !isImeComposing(e) && !e.shiftKey) {
+      e.preventDefault();
+      submit();
+    }
+    if (e.key === "Escape" && editing) {
+      e.preventDefault();
+      cancelEdit();
+    }
+    if (e.key === "Escape" && showChoice) {
+      e.preventDefault();
+      setChoiceOpen(false);
     }
   }
 
   function handleTextareaChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
     setInput(e.target.value);
+    // The others in a shared chat see who is writing.
+    if (shared && sessionId && e.target.value.trim() && Date.now() - lastTypingRef.current > TYPING_EVERY_MS) {
+      lastTypingRef.current = Date.now();
+      void sendTyping(sessionId);
+    }
     e.target.style.height = "auto";
-    e.target.style.height = Math.min(e.target.scrollHeight, 160) + "px";
+    // Emptied: drop the pixel height so the textarea stretches to its grid
+    // cell again, which the suggestion ghost may have made taller.
+    if (e.target.value) e.target.style.height = Math.min(e.target.scrollHeight, 160) + "px";
   }
 
   function handleFilesPicked(e: React.ChangeEvent<HTMLInputElement>) {
@@ -238,9 +1505,63 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     // Reset the input so re-picking the same file re-fires onChange.
     e.target.value = "";
     if (picked.length === 0) return;
+    addFiles(picked);
+  }
+
+  // Picked, dropped or pasted: the same limits, and a line for what's left out.
+  function addFiles(picked: File[], notTaken: string[] = []) {
+    if (isLoading || editing) {
+      setFileError(
+        editing
+          ? "An edit changes the words only. Send it, then add the file."
+          : "Add the file once this answer is done.",
+      );
+      return;
+    }
     const result = mergePickedFiles(pendingFiles, picked);
+    const lines = [...notTaken, ...result.rejected];
+    if (result.capped) lines.push(`Up to ${MAX_FILES_PER_TURN} files go with one message.`);
     setPendingFiles(result.files);
-    setFileError(result.rejected.length > 0 ? result.rejected.join(" ") : null);
+    setFileError(lines.length > 0 ? lines.join(" ") : null);
+    textareaRef.current?.focus();
+  }
+
+  // A file dragged anywhere on the chat attaches to the message being
+  // written. The browser would otherwise open it in place of the chat.
+  function handleDragEnter(e: React.DragEvent) {
+    if (!dragHasFiles(e.dataTransfer?.types)) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setDragging(true);
+  }
+
+  function handleDragOver(e: React.DragEvent) {
+    if (!dragHasFiles(e.dataTransfer?.types)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  }
+
+  function handleDragLeave(e: React.DragEvent) {
+    if (!dragHasFiles(e.dataTransfer?.types)) return;
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDragging(false);
+  }
+
+  function handleDrop(e: React.DragEvent) {
+    if (!dragHasFiles(e.dataTransfer?.types)) return;
+    e.preventDefault();
+    dragDepthRef.current = 0;
+    setDragging(false);
+    const dropped = filesFromTransfer(Array.from(e.dataTransfer.files), e.dataTransfer.types);
+    if (dropped.files.length > 0 || dropped.rejected.length > 0) addFiles(dropped.files, dropped.rejected);
+  }
+
+  // A screenshot pasted into the box attaches, as it does in other chats.
+  function handlePaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const pasted = filesFromTransfer(Array.from(e.clipboardData.files), e.clipboardData.types, { paste: true });
+    if (pasted.files.length === 0 && pasted.rejected.length === 0) return;
+    e.preventDefault();
+    addFiles(pasted.files, pasted.rejected);
   }
 
   function removePendingFile(index: number) {
@@ -253,25 +1574,207 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
 
-  const isEmpty = messages.length === 0 && !isLoading && !streamingContent;
+  async function handleLeave() {
+    if (!sessionId) return;
+    setLeaveError(null);
+    try {
+      await leaveSharedChat(sessionId);
+      setLeaving(false);
+      setClosed("removed");
+      member?.onLeft?.();
+    } catch (err) {
+      setLeaveError(err instanceof Error ? err.message : "Couldn't leave this chat.");
+    }
+  }
 
+  const isEmpty = messages.length === 0 && !isLoading && !streamingContent && !othersTurn;
+  const you = chatPeople?.you ?? null;
+  const others = (chatPeople?.people ?? []).filter((p) => p.person_id !== you);
+  const firstOf = (name: string) => name.trim().split(/\s+/)[0] || name;
+  const typingNow = shared ? typingLine(live.typing, clock) : null;
+  // Someone else's turn is running: one turn at a time, so Send waits.
+  const blockedBy = !isLoading && live.turn ? firstOf(live.turn.senderName) : null;
+
+  const canDrop = !closed;
   return (
-    <div className="flex flex-col h-full">
+    <div
+      className="relative flex flex-col h-full"
+      onDragEnter={canDrop ? handleDragEnter : undefined}
+      onDragOver={canDrop ? handleDragOver : undefined}
+      onDragLeave={canDrop ? handleDragLeave : undefined}
+      onDrop={canDrop ? handleDrop : undefined}
+    >
+      {dragging && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-2 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed border-accent bg-surface/85 backdrop-blur-sm"
+        >
+          <span className="flex items-center gap-2 text-base font-medium text-fg">
+            <Icon name="paperclip" size="w-5 h-5" className="text-accent" />
+            Drop to add to your message
+          </span>
+        </div>
+      )}
+      {focusArea && !member && (
+        <div className="border-b border-line bg-surface">
+          <div className="max-w-3xl mx-auto px-4 sm:px-6 py-1.5 text-sm text-fg-muted">
+            In{" "}
+            <Link href={`/chats/area/${focusArea.id}`} className="font-medium text-accent hover:underline">
+              {focusArea.name}
+            </Link>
+            {/* The server leaves the area's notes out of a chat someone else
+                can read, so the line doesn't promise them there. */}
+            <span className="text-fg-subtle">
+              {shared
+                ? " · its notes stay out of shared chats"
+                : " · its notes, documents and people are in mind here"}
+            </span>
+          </div>
+        </div>
+      )}
+      {/* Who is in a shared chat, with Share (its owner) or Leave (the others). */}
+      {sessionId && (shared || sharing || member) && !closed && (
+        <div className="border-b border-line bg-surface">
+          <div className="max-w-3xl mx-auto px-4 sm:px-6 py-2 flex items-center gap-3">
+            {shared && (
+              <div className="flex flex-shrink-0" aria-hidden>
+                {(chatPeople?.people ?? []).slice(0, 4).map((p, i) => (
+                  <span
+                    key={p.person_id}
+                    className={
+                      "inline-flex h-7 w-7 items-center justify-center rounded-full border-2 border-surface bg-surface-overlay text-[11px] font-semibold text-fg" +
+                      (i > 0 ? " -ml-2" : "")
+                    }
+                  >
+                    {initials(p.full_name)}
+                  </span>
+                ))}
+              </div>
+            )}
+            <p
+              className="mr-auto min-w-0 truncate text-sm text-fg-muted"
+              title={(chatPeople?.people ?? []).map((p) => p.full_name).join(", ") || undefined}
+            >
+              {shared ? peopleLine(others.map((p) => p.full_name)) : member ? `${member.sharedBy} added you` : "Only you"}
+            </p>
+            {member ? (
+              <button
+                type="button"
+                onClick={() => setLeaving((v) => !v)}
+                className="min-h-[2.25rem] px-3 rounded-lg border border-line text-sm font-medium text-fg hover:bg-surface-overlay cursor-pointer"
+              >
+                Leave
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setSharing((v) => !v)}
+                aria-expanded={sharing}
+                className="min-h-[2.25rem] px-3 rounded-lg border border-line text-sm font-medium text-fg hover:bg-surface-overlay cursor-pointer"
+              >
+                Share
+              </button>
+            )}
+          </div>
+          {sharing && !member && (
+            <div className="max-w-3xl mx-auto">
+              <SharePanel
+                sessionId={sessionId}
+                onClose={() => setSharing(false)}
+                onSaved={() => setPeopleVersion((v) => v + 1)}
+              />
+            </div>
+          )}
+          {leaving && member && (
+            <div className="max-w-3xl mx-auto border-t border-line px-4 sm:px-6 py-3 space-y-2">
+              <p className="text-sm text-fg">
+                Leave this chat? It goes from your chats, and {firstOf(member.sharedBy)} can add you again.
+              </p>
+              {leaveError && (
+                <p role="alert" className="text-sm text-red-400">
+                  {leaveError}
+                </p>
+              )}
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setLeaving(false)}
+                  className="min-h-[2.25rem] px-3 rounded-lg text-sm font-medium text-fg-muted hover:text-fg hover:bg-surface-overlay cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleLeave()}
+                  className="min-h-[2.25rem] px-3 rounded-lg bg-red-600 text-sm font-medium text-white hover:bg-red-600/90 cursor-pointer"
+                >
+                  Leave chat
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
       {/* Messages */}
-      <div className="flex-1 overflow-y-auto">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
-          {isEmpty ? (
+      <div ref={scrollerRef} onScroll={onScroll} className="flex-1 overflow-y-auto">
+        {find && (
+          <div
+            role="status"
+            className="sticky top-0 z-10 border-b border-line bg-surface/95 backdrop-blur"
+          >
+            <div className="max-w-3xl mx-auto px-4 sm:px-6 py-2 flex items-center gap-2 text-sm">
+              <span className="mr-auto min-w-0 truncate text-fg-muted">
+                {findHits.length === 0
+                  ? `\u201c${find}\u201d isn't in this chat`
+                  : `\u201c${find}\u201d \u00b7 match ${findIndex + 1} of ${findHits.length}`}
+              </span>
+              {findHits.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Previous match"
+                    onClick={() => setFindPos(Math.max(0, findIndex - 1))}
+                    disabled={findIndex <= 0}
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-overlay hover:text-fg disabled:opacity-40 cursor-pointer"
+                  >
+                    <Icon name="chevron-right" size="w-4 h-4" className="-rotate-90" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Next match"
+                    onClick={() => setFindPos(Math.min(findHits.length - 1, findIndex + 1))}
+                    disabled={findIndex >= findHits.length - 1}
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-overlay hover:text-fg disabled:opacity-40 cursor-pointer"
+                  >
+                    <Icon name="chevron-right" size="w-4 h-4" className="rotate-90" />
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                aria-label="Stop finding"
+                onClick={closeFind}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-overlay hover:text-fg cursor-pointer"
+              >
+                <Icon name="close" size="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+        <div ref={messagesRef} className="max-w-3xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
+          {isEmpty && member ? (
+            <p className="py-10 text-center text-[15px] text-fg-muted">This chat is empty.</p>
+          ) : isEmpty ? (
             /* Empty state */
             <div className="flex flex-col items-center justify-center min-h-[60vh] text-center">
               <div className="mb-6">
                 <BrandMark size="lg" />
               </div>
-              <h2 className="text-xl font-semibold text-fg mb-2">
-                {firstName
-                  ? `Here's where we are, ${firstName}.`
-                  : "Here's where we are."}
+              {/* Not the briefing's headline: Home already greets you. */}
+              <h2 className="text-2xl font-bold tracking-tight text-fg mb-2">
+                {firstName ? `What's on your mind, ${firstName}?` : "What's on your mind?"}
               </h2>
-              <p className="text-fg-muted text-sm max-w-sm mb-10">
+              <p className="text-fg-muted text-[15px] max-w-md mb-10">
                 {subtitle}
               </p>
 
@@ -286,7 +1789,7 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                       <div
                         key={i}
                         aria-hidden
-                        className="min-h-touch rounded-xl bg-surface-overlay/60 border border-line animate-pulse motion-reduce:animate-none"
+                        className="min-h-[52px] rounded-2xl bg-surface-overlay/60 border border-line animate-pulse motion-reduce:animate-none"
                       />
                     ))
                   : suggested.map((prompt) => (
@@ -294,68 +1797,401 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
                         type="button"
                         key={prompt}
                         onClick={() => handleSend(prompt)}
-                        className="text-left px-4 py-3 min-h-touch rounded-xl bg-surface-overlay/60 border border-line hover:border-line-strong hover:bg-surface-overlay text-fg-muted hover:text-fg text-sm transition-all duration-150 cursor-pointer"
+                        className="text-left px-4 py-3.5 min-h-[52px] rounded-2xl bg-surface-elevated border border-line hover:border-line-strong hover:bg-surface-hover text-fg-muted hover:text-fg text-[15px] transition-all duration-150 cursor-pointer"
                       >
                         {prompt}
                       </button>
                     ))}
               </div>
+              {browserWelcome &&
+                showBrowserWelcome({
+                  landing: isEmpty,
+                  connected: true,
+                  starters: browserWelcome,
+                  closed: browserWelcomeShut,
+                }) && (
+                  <BrowserWelcomeCard
+                    starters={browserWelcome}
+                    onPick={(text) => {
+                      setBrowserWelcomeShut(true);
+                      closeBrowserWelcome();
+                      setInput(text);
+                    }}
+                    onClose={() => {
+                      setBrowserWelcomeShut(true);
+                      closeBrowserWelcome();
+                    }}
+                  />
+                )}
             </div>
           ) : (
             <>
+              {branch?.alongside && (
+                <AlongsideNote
+                  alongside={branch.alongside}
+                  onOpen={branch.alongside.session_id && !member ? () => onOpenChat?.(branch.alongside?.session_id as string) : undefined}
+                />
+              )}
+              {branch?.carried && (
+                <CarriedCard
+                  carried={branch.carried}
+                  onOpen={branch.carried.session_id && !member ? () => onOpenChat?.(branch.carried?.session_id as string) : undefined}
+                />
+              )}
+              {branch?.moved
+                .filter((m) => movedAnchor(messages, m.after_message_id) === 0)
+                .map((m) => (
+                  <MovedNote
+                    key={m.move_id}
+                    moved={m}
+                    busy={branchBusy}
+                    onOpen={() => onOpenChat?.(m.session_id)}
+                    onUndo={member ? undefined : () => void handleUndoMove(m.move_id)}
+                  />
+                ))}
               {messages.map((msg, i) => (
-                <Message
+                <div
                   key={i}
+                  data-msg-index={i}
+                  className={
+                    i === findMessage
+                      ? "rounded-2xl ring-2 ring-accent/40 ring-offset-4 ring-offset-surface"
+                      : undefined
+                  }
+                >
+                <Message
                   role={msg.role}
                   content={msg.content}
-                  actions={msg.role === "assistant" ? msg.actions : undefined}
+                  actions={
+                    msg.role !== "assistant"
+                      ? undefined
+                      : msg.id && memoryShown.has(msg.id)
+                        ? // The Memory updated chip below says it, with an Undo.
+                          msg.actions?.filter((a) => a.tool !== "remember_fact")
+                        : msg.actions
+                  }
+                  stopped={msg.role === "assistant" ? msg.stopped : undefined}
+                  editedFrom={msg.role === "assistant" ? msg.edited_from : undefined}
+                  sources={msg.role === "assistant" ? msg.sources : undefined}
+                  steps={msg.role === "assistant" ? timelineFrom(msg.steps) : undefined}
+                  onOpenSteps={() => setStepsOpen(i)}
+                  feedback={msg.role === "assistant" && !member ? msg.feedback : undefined}
+                  author={
+                    shared && msg.role === "user" && msg.sender_name
+                      ? { name: msg.sender_name, mine: msg.sender_person_id === you }
+                      : undefined
+                  }
+                  onFeedback={
+                    !member && msg.role === "assistant" && msg.id && sessionId
+                      ? (v) => handleFeedback(i, v)
+                      : undefined
+                  }
+                  // Sent on its own (`queuedFollowup`): no files from the composer,
+                  // which would take the upload route that approves nothing.
+                  onApproveCard={
+                    member ? undefined : (id, input, allow) => handleSend(APPROVED_MESSAGE, undefined, true, { id, input, allow })
+                  }
+                  approveDisabled={isLoading}
+                  onRetry={canRedo && i === turn.replyIndex ? () => void handleRetry() : undefined}
+                  onEdit={canRedo && !editing && i === turn.userIndex ? startEdit : undefined}
+                  onMove={
+                    member || isLoading || !onOpenChat || !sessionId || sessionId.includes(":")
+                      ? undefined
+                      : moveFrom(messages, i)
+                        ? () => void handleMove(moveFrom(messages, i) as number)
+                        : undefined
+                  }
+                  memory={
+                    msg.role === "assistant" && msg.id && memoryWatch[msg.id] ? (
+                      <MemoryUpdatedChip
+                        {...memoryWatch[msg.id]}
+                        seen={memorySeen}
+                        onShown={() => markMemoryShown(msg.id as number)}
+                      />
+                    ) : undefined
+                  }
                 />
+                {!member &&
+                  msg.role === "assistant" &&
+                  i === messages.length - 1 &&
+                  heldDismissed !== i &&
+                  msg.held_steps &&
+                  msg.held_steps.length > 0 && (
+                    <HeldStepsCard
+                      steps={msg.held_steps}
+                      reasons={msg.flags}
+                      disabled={isLoading}
+                      onApprove={() => void handleSend(APPROVE_MESSAGE, undefined, false, undefined, undefined, true)}
+                      onDismiss={() => setHeldDismissed(i)}
+                    />
+                  )}
+                {msg.role === "assistant" &&
+                  msg.id !== undefined &&
+                  branch?.moved
+                    .filter((m) => movedAnchor(messages, m.after_message_id) === msg.id)
+                    .map((m) => (
+                      <MovedNote
+                        key={m.move_id}
+                        moved={m}
+                        busy={branchBusy}
+                        onOpen={() => onOpenChat?.(m.session_id)}
+                        onUndo={member ? undefined : () => void handleUndoMove(m.move_id)}
+                      />
+                    ))}
+                {!member &&
+                  !isLoading &&
+                  msg.role === "assistant" &&
+                  i === messages.length - 1 &&
+                  focusOffer &&
+                  focusOffer.reply_id === msg.id && (
+                    <FocusOfferCard
+                      offer={focusOffer}
+                      onYes={() => void handleSend(focusOfferYesText(focusOffer), undefined, true, undefined, focusOffer.topic_id)}
+                      onNotNow={() => {
+                        clearFocusOffer();
+                        if (sessionId) void declineFocusOffer(sessionId, focusOffer.topic_id).catch(() => {});
+                      }}
+                    />
+                  )}
+                {msg.role === "assistant" && i === messages.length - 1 && browserDismissed !== i && msg.browser_needed && (
+                  <BrowserExtensionCard
+                    storeUrl={msg.browser_needed.store_url}
+                    onDismiss={() => setBrowserDismissed(i)}
+                    disabled={isLoading}
+                    onGoAhead={() => {
+                      setBrowserDismissed(i);
+                      void handleSend(BROWSER_GO_AHEAD, undefined, false, undefined, undefined, true);
+                    }}
+                  />
+                )}
+                </div>
               ))}
 
-              {streamingContent && (
+              {queued.map((q) => (
+                <div key={q.id} className="flex flex-col items-end mb-6">
+                  <div className="max-w-xl px-4 py-3 rounded-2xl rounded-tr-sm bg-surface-overlay text-fg text-sm leading-relaxed">
+                    <p className="whitespace-pre-wrap">{q.text}</p>
+                  </div>
+                  <p className="mt-1 text-xs text-fg-muted" aria-live="polite">
+                    {q.taken ? "👀 Seen, taking it into this answer" : "Sent while it works"}
+                  </p>
+                </div>
+              ))}
+
+              {streamingContent ? (
                 <Message
                   role="assistant"
                   content={streamingContent}
                   isStreaming
+                  secondLook={secondLook}
+                  paused={status.show}
                   actions={streamingActions.length > 0 ? streamingActions : undefined}
+                  status={liveSlot ?? undefined}
+                  cardsShownBelow
                 />
-              )}
-
-              {isLoading && !streamingContent && (
-                <div className="flex gap-4 mb-8">
-                  <div className="flex-shrink-0 mt-1">
-                    <BrandMark size="md" />
-                  </div>
-                  <div className="flex-1 pt-1.5">
-                    <div className="text-xs text-fg-muted mb-3 font-medium tracking-wide uppercase">Executive</div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <div className="flex gap-1.5" aria-label="Thinking">
-                        {[0, 1, 2].map((i) => (
-                          <div
-                            key={i}
-                            className="w-1.5 h-1.5 bg-fg-muted rounded-full animate-bounce motion-reduce:animate-none"
-                            style={{ animationDelay: `${i * 0.15}s` }}
-                          />
-                        ))}
-                      </div>
-                      {committeePhase ? (
-                        <CommitteePhaseIndicator phase={committeePhase} />
-                      ) : isConsulting ? (
-                        <span className="text-xs text-fg-muted italic">Consulting specialists…</span>
-                      ) : null}
+              ) : (
+                liveSlot && (
+                  <div className="flex gap-4 mb-8">
+                    {/* While it works, the bare mark in the accent colour; a
+                        written reply's avatar (Message) keeps its circle. */}
+                    <div className="flex-shrink-0 mt-1">
+                      <CouncilMark consulting className="w-7 h-7 text-accent" />
+                    </div>
+                    <div className="flex-1 pt-1.5">
+                      <div className="text-xs text-fg-muted mb-3 font-medium tracking-wide uppercase">{executiveName}</div>
+                      {liveSlot}
                     </div>
                   </div>
+                )
+              )}
+              {/* A step that waits shows its card at once, before the reply
+                  has any words, and it stays put when they come: one place
+                  for both, lined up under the reply. Approve waits for the
+                  turn to end. */}
+              {heldNow.length > 0 && (streamingContent || liveSlot) && (
+                // The reply has no avatar column on a phone; the progress line's mark is always there.
+                <div className={`-mt-8 mb-8 ${streamingContent ? "sm:pl-11" : "pl-11"}`}>
+                  <ChatActionCards ids={heldNow} lockApprove keepYes={!member} />
                 </div>
+              )}
+
+              {stepsPanel}
+              {/* Someone else's turn, as it happens. */}
+              {othersTurn && (
+                <>
+                  <Message
+                    role="user"
+                    content={othersTurn.content}
+                    author={{ name: othersTurn.senderName, mine: othersTurn.senderPersonId === you }}
+                  />
+                  {othersTurn.reply ? (
+                    <Message
+                      role="assistant"
+                      content={othersTurn.reply}
+                      isStreaming={Boolean(live.turn)}
+                      secondLook={othersTurn.secondLook}
+                      actions={othersTurn.actions.length > 0 ? othersTurn.actions : undefined}
+                    />
+                  ) : (
+                    <div className="flex gap-4 mb-8">
+                      <div className="flex-shrink-0 mt-1">
+                        <CouncilMark consulting className="w-7 h-7 text-accent" />
+                      </div>
+                      <div className="flex-1 pt-1.5">
+                        <div className="text-xs text-fg-muted mb-3 font-medium tracking-wide uppercase">{executiveName}</div>
+                        <p className="text-sm text-fg-muted" aria-live="polite">
+                          {plainLabel(othersTurn.activity, FALLBACK_ACTIVITY_LABEL)}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
             </>
           )}
+          <RunningJobs
+            sessionId={sessionId ?? null}
+            checkKey={messages.length}
+            onFinished={() => void reloadMessages()}
+            className="mb-8 sm:ml-12"
+          />
+          {repeatOffer && !isLoading && (!repeatOffer.sessionId || repeatOffer.sessionId === sessionId) && (
+            <RepeatOfferCard
+              offer={repeatOffer.offer}
+              onDone={() => setRepeatOffer(null)}
+              className="mb-8 sm:ml-12"
+            />
+          )}
           <div ref={bottomRef} />
         </div>
+        <div ref={spacerRef} aria-hidden="true" />
       </div>
 
-      {/* Input */}
+      {closed ? (
+        <div className="border-t border-line bg-surface px-4 sm:px-6 py-3 sm:py-4">
+          <div className="max-w-3xl mx-auto flex flex-wrap items-center gap-3">
+            <p role="status" className="mr-auto text-sm text-fg-muted">
+              {closed === "deleted" ? "This chat was deleted." : "You're no longer in this chat."}
+            </p>
+          </div>
+        </div>
+      ) : (
+      /* Input */
       <div className="border-t border-line bg-surface px-4 sm:px-6 py-3 sm:py-4">
         <div className="max-w-3xl mx-auto">
+          {typingNow && (
+            <p aria-live="polite" className="mb-1.5 px-1 text-xs text-fg-muted">
+              {typingNow}
+            </p>
+          )}
+          {redoError && (
+            <div role="alert" className="mb-2 flex items-start gap-2 rounded-lg border border-line bg-surface-elevated px-3 py-2 text-sm text-fg">
+              <span className="mr-auto">{redoError}</span>
+              <button
+                type="button"
+                onClick={() => setRedoError(null)}
+                aria-label="Dismiss"
+                className="-my-1 inline-flex h-8 w-8 items-center justify-center rounded-md text-fg-muted hover:text-fg hover:bg-surface-overlay cursor-pointer"
+              >
+                <Icon name="close" size="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+          {editing && (
+            <div className="mb-2 flex items-center gap-2 rounded-lg border border-accent/40 bg-accent/10 px-3 py-1.5 text-sm text-fg">
+              <span className="mr-auto">Editing your last message. Sending replaces it and its answer.</span>
+              <button
+                type="button"
+                onClick={cancelEdit}
+                className="min-h-[2rem] px-2 rounded-md font-medium text-fg-muted hover:text-fg hover:bg-surface-overlay cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+          {showChoice && (
+            <div
+              role="group"
+              aria-label="What to do with this message"
+              className="mb-2 rounded-xl border border-accent/30 bg-surface-elevated p-3 shadow-sm"
+            >
+              <p className="mb-2 text-sm text-fg-muted">I&apos;m still working on this. What should I do with your message?</p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChoiceOpen(false);
+                    addWhileWorking();
+                  }}
+                  className="flex min-h-[3.25rem] flex-col items-start justify-center rounded-lg border border-line bg-surface px-3 py-2 text-left hover:bg-surface-overlay cursor-pointer"
+                >
+                  <span className="text-sm font-semibold text-fg">Add to this</span>
+                  <span className="text-xs text-fg-muted">Use it in what I&apos;m doing now</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void startAlongside()}
+                  disabled={alongsideBusy || pendingFiles.length > 0}
+                  className="flex min-h-[3.25rem] flex-col items-start justify-center rounded-lg bg-accent-strong px-3 py-2 text-left text-white hover:bg-accent-strong/90 disabled:opacity-60 cursor-pointer"
+                >
+                  <span className="text-sm font-semibold">{alongsideBusy ? "Starting…" : "Start alongside"}</span>
+                  <span className="text-xs text-white/80">
+                    {pendingFiles.length > 0
+                      ? "Not with files attached: they go with your next message here"
+                      : "A new chat works on it at the same time"}
+                  </span>
+                </button>
+              </div>
+              <p className="mt-2 text-xs text-fg-subtle">Enter again adds it to this. Esc to keep typing.</p>
+            </div>
+          )}
+          {startedAlongside && (
+            <div role="status" className="mb-2 flex items-center gap-2 rounded-lg border border-line bg-surface-elevated px-3 py-2 text-sm text-fg">
+              <span className="min-w-0 flex-1 truncate">
+                Started alongside: <span className="text-fg-muted">{startedAlongside.text}</span>
+              </span>
+              {alongsideWaits && <span className="flex-shrink-0 text-xs text-fg-subtle">Starts soon</span>}
+              {onOpenChat && !alongsideWaits && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = startedAlongside.sessionId;
+                    setStartedAlongside(null);
+                    onOpenChat(id);
+                  }}
+                  className="flex-shrink-0 font-semibold text-accent hover:underline cursor-pointer"
+                >
+                  Open
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setStartedAlongside(null)}
+                aria-label="Dismiss"
+                className="-my-1 inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md text-fg-muted hover:text-fg hover:bg-surface-overlay cursor-pointer"
+              >
+                <Icon name="close" size="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+          {/* Committee review is switched in the + menu; while it is on, this
+              chip says so and turns it off. */}
+          {committeeEnabled && (
+            <div className="mb-2">
+              <button
+                type="button"
+                onClick={() => setCommitteeEnabled(false)}
+                disabled={isLoading}
+                aria-pressed
+                title="Committee review: slower, higher-quality response — adversarial review pass before sending. Click to turn off."
+                className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-2.5 text-xs font-medium text-accent hover:bg-accent/15 disabled:opacity-50 cursor-pointer"
+              >
+                <Icon name="users" size="w-3.5 h-3.5" />
+                Committee review on
+                <Icon name="close" size="w-3 h-3" />
+              </button>
+            </div>
+          )}
           {pendingFiles.length > 0 && (
             <div className="flex flex-wrap gap-2 mb-2" aria-label="Pending attachments">
               {pendingFiles.map((f, i) => (
@@ -383,78 +2219,179 @@ export default function Chat({ onDebugEvent, initialMessages, initialSessionId, 
               {fileError}
             </p>
           )}
-          <div className="relative flex items-end gap-2 sm:gap-3 bg-surface-overlay/50 border border-line-strong rounded-2xl px-3 sm:px-4 py-3 focus-within:border-fg-muted transition-colors">
+          <div className="ask-box relative flex items-end gap-1.5 sm:gap-2 rounded-2xl p-1.5 sm:p-2 transition-shadow">
             <input
               ref={fileInputRef}
               type="file"
               multiple
-              accept="image/png,image/jpeg,image/gif,image/webp,.pdf,.docx,.doc,.txt,.md,.csv"
+              accept={ACCEPTED_FILE_TYPES}
               onChange={handleFilesPicked}
               className="hidden"
               aria-hidden="true"
             />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={isLoading || pendingFiles.length >= MAX_FILES_PER_TURN}
-              title={
-                pendingFiles.length >= MAX_FILES_PER_TURN
-                  ? `Limit ${MAX_FILES_PER_TURN} files per message`
-                  : "Attach files or photos (PDF, DOCX, TXT, MD, CSV, images)"
-              }
-              aria-label="Attach files"
-              className="flex-shrink-0 min-h-touch min-w-touch w-10 h-10 rounded-xl bg-surface-overlay border border-line-strong text-fg-muted hover:text-fg hover:border-line-strong disabled:opacity-30 disabled:cursor-not-allowed transition-all duration-150 flex items-center justify-center cursor-pointer"
-            >
-              <Icon name="paperclip" size="w-4 h-4" />
-            </button>
-            <textarea
-              ref={textareaRef}
-              value={input}
-              onChange={handleTextareaChange}
-              onKeyDown={handleKeyDown}
-              placeholder="What's on your mind?"
-              rows={1}
-              disabled={isLoading}
-              aria-label="Message"
-              className="flex-1 bg-transparent text-fg placeholder:text-fg-muted text-sm sm:text-base leading-relaxed resize-none focus:outline-none disabled:opacity-50 max-h-40 overflow-y-auto"
-              style={{ minHeight: "24px" }}
+            {/* The + menu: attach files, and committee review (on/off). */}
+            <OverflowMenu
+              label="Add to your message"
+              align="left"
+              placement="up"
+              icon={<Icon name="plus" size="w-5 h-5" />}
+              items={[
+                {
+                  label:
+                    pendingFiles.length >= MAX_FILES_PER_TURN
+                      ? `Attach files (limit ${MAX_FILES_PER_TURN} per message)`
+                      : "Attach files or photos",
+                  onSelect: () => fileInputRef.current?.click(),
+                  // An edit replaces the words only.
+                  disabled: isLoading || editing || pendingFiles.length >= MAX_FILES_PER_TURN,
+                },
+                {
+                  label: committeeEnabled ? "Turn off committee review" : "Committee review (slower, reviewed)",
+                  onSelect: () => setCommitteeEnabled((v) => !v),
+                  disabled: isLoading,
+                },
+              ]}
             />
-            <button
-              type="button"
-              onClick={() => setCommitteeEnabled((v) => !v)}
-              disabled={isLoading}
-              title="Committee review: slower, higher-quality response — adversarial review pass before sending"
-              aria-pressed={committeeEnabled}
-              className={
-                "flex-shrink-0 min-h-touch px-3 rounded-xl text-xs font-medium transition-all duration-150 border cursor-pointer " +
-                (committeeEnabled
-                  ? "bg-indigo-500/15 border-indigo-500/60 text-indigo-300 hover:bg-indigo-500/20"
-                  : "bg-surface-overlay border-line-strong text-fg-muted hover:text-fg hover:border-line-strong") +
-                " disabled:opacity-30 disabled:cursor-not-allowed"
-              }
-            >
-              Committee
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSend()}
-              disabled={(!input.trim() && pendingFiles.length === 0) || isLoading}
-              aria-label="Send message"
-              className="flex-shrink-0 min-h-touch min-w-touch w-10 h-10 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-30 disabled:cursor-not-allowed transition-all duration-150 flex items-center justify-center cursor-pointer"
-            >
-              <Icon name="arrow-send" size="w-4 h-4" className="text-white" />
-            </button>
+            {/* The suggestion is drawn by a ghost layer sharing the textarea's
+                grid cell rather than by the native placeholder, which a
+                one-row textarea clips to its first line. The cell grows to
+                the ghost's wrapped height; the placeholder attribute still
+                carries the text for screen readers, just painted transparent. */}
+            <div className="grid flex-1 min-w-0 self-center py-2">
+              {showFollowup && (
+                <div
+                  aria-hidden
+                  className="col-start-1 row-start-1 pointer-events-none text-fg-muted text-sm sm:text-base leading-relaxed whitespace-pre-wrap break-words max-h-40 overflow-hidden"
+                >
+                  {followup}
+                </div>
+              )}
+              {dictating && heardPending && (
+                <div
+                  aria-hidden
+                  className="col-start-1 row-start-1 pointer-events-none text-sm sm:text-base leading-relaxed whitespace-pre-wrap break-words max-h-40 overflow-hidden"
+                >
+                  <span className="text-transparent">{input ? `${input} ` : ""}</span>
+                  <span className="text-fg-muted bg-accent/15 rounded">{heardPending}</span>
+                </div>
+              )}
+              <textarea
+                ref={textareaRef}
+                value={input}
+                onChange={handleTextareaChange}
+                onKeyDown={handleKeyDown}
+                onPaste={handlePaste}
+                readOnly={dictating}
+                placeholder={
+                  dictating
+                    ? heardPending
+                      ? ""
+                      : "Listening… start talking"
+                    : isLoading
+                    ? WORKING_PLACEHOLDER
+                    : blockedBy
+                      ? `The Executive is answering ${blockedBy}…`
+                      : followup ?? DEFAULT_PLACEHOLDER
+                }
+                rows={1}
+                aria-label="Message"
+                className={
+                  "col-start-1 row-start-1 w-full bg-transparent text-fg text-sm sm:text-base leading-relaxed resize-none focus:outline-none disabled:opacity-50 max-h-40 overflow-y-auto " +
+                  (showFollowup ? "placeholder:text-transparent" : "placeholder:text-fg-muted")
+                }
+                style={{ minHeight: "24px" }}
+              />
+            </div>
+            {/* Talk instead of typing: the words land in the box to send. */}
+            {!isLoading && (
+              <MicButton
+                disabled={Boolean(blockedBy)}
+                onLive={(settled, pending) => {
+                  if (dictationBaseRef.current === null) dictationBaseRef.current = input;
+                  setDictating(true);
+                  setInput(joinDictation(dictationBaseRef.current, settled));
+                  setHeardPending(pending);
+                }}
+                onText={(text) => {
+                  const base = dictationBaseRef.current ?? input;
+                  dictationBaseRef.current = null;
+                  setDictating(false);
+                  setHeardPending("");
+                  const placed = joinDictation(base, text);
+                  dictationPlacedRef.current = { base, placed };
+                  setInput(placed);
+                  setFileError(null);
+                  textareaRef.current?.focus();
+                }}
+                onBetter={(_heard, better) => {
+                  // The written-out words replace the live ones, unless
+                  // the box changed since they went in.
+                  const placed = dictationPlacedRef.current;
+                  dictationPlacedRef.current = null;
+                  setInput((prev) => betterDictation(prev, placed, better));
+                }}
+                onError={setFileError}
+              />
+            )}
+            {isLoading && (
+              <button
+                type="button"
+                onClick={handleStop}
+                disabled={isStopping}
+                aria-label="Stop the executive"
+                title="Stop — whatever has been written so far is kept"
+                className="flex-shrink-0 w-11 h-11 rounded-xl bg-surface-overlay border border-line-strong text-fg hover:border-fg-muted disabled:opacity-30 disabled:cursor-not-allowed transition-all duration-150 flex items-center justify-center cursor-pointer"
+              >
+                <Icon name="stop" size="w-3.5 h-3.5" fill="currentColor" />
+              </button>
+            )}
+            {/* While it works, Send appears once there is something to add. */}
+            {(!isLoading || input.trim()) && (
+              <button
+                type="button"
+                onClick={submit}
+                disabled={
+                  editing
+                    ? dictating || !input.trim() || redoing
+                    : dictating || Boolean(blockedBy) || (!input.trim() && pendingFiles.length === 0)
+                }
+                aria-label={isLoading ? "Add to what it's working on" : editing ? "Send edited message" : "Send message"}
+                className="flex-shrink-0 w-11 h-11 rounded-xl bg-accent-strong hover:bg-accent-strong/90 disabled:opacity-30 disabled:cursor-not-allowed transition-all duration-150 flex items-center justify-center cursor-pointer"
+              >
+                <Icon name="arrow-send" size="w-4 h-4" className="text-white" />
+              </button>
+            )}
           </div>
           <p className="text-center text-xs text-fg-muted mt-2 inline-flex items-center justify-center gap-1.5 w-full">
             <span className="hidden sm:inline">Enter to send · Shift+Enter for new line</span>
             <span className="sm:hidden">Tap send</span>
+            {/* The suggestion's hint is also its button: Tab on a keyboard,
+                a tap or click anywhere else. */}
+            {showFollowup && (
+              <button
+                type="button"
+                onClick={acceptFollowup}
+                title="Use the suggested follow-up (Tab)"
+                aria-label={`Use suggested follow-up: ${followup}`}
+                className="min-h-touch px-1 text-accent hover:underline font-medium cursor-pointer"
+              >
+                <span className="hidden sm:inline">· Tab ↹ to use suggestion</span>
+                <span className="sm:hidden">· Use suggestion</span>
+              </button>
+            )}
             <InfoTip align="right">
               Your Executive routes your question to the right specialist
               behind the scenes — you don&apos;t pick which one.
             </InfoTip>
           </p>
+          {/* Always under the box, so everyone who asks sees it. Embedded,
+              it names the host's product, the one the page is branded as. */}
+          <p className="text-center text-xs text-fg-muted mt-1">
+            {(embed.embedded && embed.init?.productName) || "Open Executive"} uses AI and can make mistakes.
+          </p>
         </div>
       </div>
+      )}
     </div>
   );
 }

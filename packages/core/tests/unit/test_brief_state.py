@@ -136,6 +136,44 @@ def test_handled_since_reads_review_audit_events(tmp_path: Path, monkeypatch: py
     assert brief_state.handled_since(datetime.now(UTC) + timedelta(hours=1)) == []
 
 
+def test_handled_since_keeps_private_rows_for_the_principals_own_view(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.audit import logger as audit_logger
+
+    al = audit_logger.AuditLogger(db_path=tmp_path / "audit.db")
+    al.initialize_db()
+    monkeypatch.setattr(audit_logger, "get_audit_logger", lambda: al)
+    al.log("alert_review_routed", "Routed 'Acme renewal' to Dana", actor="executive")
+    al.log("alert_review_closed", "Resolved 'Note from a contact'", actor="executive", private=True)
+
+    since = datetime.now(UTC) - timedelta(hours=1)
+    assert [h["kind"] for h in brief_state.handled_since(since)] == ["routed"]
+    both = brief_state.handled_since(since, include_private=True)
+    assert sorted(h["kind"] for h in both) == ["closed", "routed"]
+
+
+def test_handled_since_gives_one_persons_own_rows_only_to_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # What an email watch on Dana's own inbox found quietly is Dana's row:
+    # it reaches her own /today, never a brief or anyone else's view.
+    from openexecutive.audit import logger as audit_logger
+
+    al = audit_logger.AuditLogger(db_path=tmp_path / "audit.db")
+    al.initialize_db()
+    monkeypatch.setattr(audit_logger, "get_audit_logger", lambda: al)
+    al.log("alert_review_routed", "Routed 'Acme renewal' to Dana", actor="executive")
+    al.log("watch_found_quietly", "Found 'Offer from Acme'", actor="scheduler", private=True, private_to_person=7)
+
+    since = datetime.now(UTC) - timedelta(hours=1)
+    assert [h["kind"] for h in brief_state.handled_since(since)] == ["routed"]
+    assert [h["kind"] for h in brief_state.handled_since(since, include_private=True)] == ["routed"]
+    assert [h["kind"] for h in brief_state.handled_since(since, owned_by=8)] == ["routed"]
+    mine = brief_state.handled_since(since, owned_by=7)
+    assert sorted(h["kind"] for h in mine) == ["quiet_watch_found", "routed"]
+
+
 def test_fingerprint_moves_with_pending_watch_suggestions() -> None:
     since = datetime.now(UTC) - timedelta(hours=12)
     base = dict(today_data={"proposals": [], "departments": [], "people": []}, activity=[], handled=[], since=since)
@@ -217,3 +255,80 @@ def test_fingerprint_moves_when_a_carried_item_is_rewritten() -> None:
     assert brief_state.build_brief_fingerprint(
         today_data={"proposals": [again], "departments": [], "people": []}, **base,
     ) == fp_rewritten
+
+
+def test_fingerprint_counts_the_live_world_only_when_given() -> None:
+    since = datetime.now(UTC) - timedelta(hours=12)
+    base = {"today_data": {}, "activity": [], "handled": [], "since": since}
+    legacy = brief_state.build_brief_fingerprint(**base)
+    # Nothing live → the fingerprint is exactly what it was before.
+    empty_live = {"inbound": [], "stuck": [], "drafts": 0, "conversations": [], "calendar": ""}
+    assert brief_state.build_brief_fingerprint(**base, live_keys=empty_live) == legacy
+    mail = brief_state.build_brief_fingerprint(
+        **base, live_keys={**empty_live, "inbound": ["sam@x.com|renewal|1"]},
+    )
+    assert mail != legacy
+    assert brief_state.build_brief_fingerprint(
+        **base, reflection_flags="- **Regions LP buyout deadline:** x",
+    ) != legacy
+    # A note naming neither a card nor a subject rewords what the board holds.
+    assert brief_state.build_brief_fingerprint(**base, reflection_flags="- x") == legacy
+    # Chats with the Executive are background, never a reason to brief again.
+    assert brief_state.build_brief_fingerprint(
+        **base, live_keys={**empty_live, "conversations": ["Offer tracker"]},
+    ) == legacy
+
+
+def test_fingerprint_ignores_how_the_reflection_words_the_same_notes() -> None:
+    """Braden, 22-27 Nov: the reflection flagged the same two cards every
+    morning in new words, so no brief was ever "unchanged"."""
+    since = datetime.now(UTC) - timedelta(hours=12)
+    base = {"today_data": {}, "activity": [], "handled": [], "since": since}
+    monday = (
+        "- **Alert 255 (medium):** a draft DM to Annamarie has waited 3.5 days.\n"
+        "- **Pine View Crossing II LP buyout (card 220):** still awaiting your yes.\n"
+        "- **Regions LP buyout deadline:** execute before December 15, 2027."
+    )
+    tuesday = (
+        "- **Alert 255 (medium):** the draft DM is still waiting, now about 4 days. "
+        "Email is her reliable channel.\n"
+        "- **Pine View Crossing II LP buyout (card 220):** no answer yet.\n"
+        "- **Regions LP buyout deadline:** the $275K AHP loan timing still holds."
+    )
+    assert brief_state.reflection_keys(monday) == [
+        "card:220", "card:255", "note:regions lp buyout deadline",
+    ]
+    assert brief_state.build_brief_fingerprint(**base, reflection_flags=monday) == (
+        brief_state.build_brief_fingerprint(**base, reflection_flags=tuesday)
+    )
+    new_card = tuesday + "\n- **Card 261:** Josef sent the closing statement."
+    assert brief_state.build_brief_fingerprint(**base, reflection_flags=new_card) != (
+        brief_state.build_brief_fingerprint(**base, reflection_flags=tuesday)
+    )
+    # A plain note, no card and no bold subject, is still news.
+    plain = "- Pine View counteroffer expires Friday noon; worth a call today"
+    assert brief_state.reflection_keys(plain) == ["note:pine view counteroffer expires"]
+    assert brief_state.build_brief_fingerprint(**base, reflection_flags=plain) != (
+        brief_state.build_brief_fingerprint(**base)
+    )
+
+
+def test_reflection_flags_since_reads_the_latest_reflection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openexecutive.workflows import persistence
+
+    monkeypatch.setattr(persistence, "DB_PATH", tmp_path / "runs.db")
+    persistence.initialize_runs_db()
+    since = datetime.now(UTC) - timedelta(hours=1)
+    assert brief_state.reflection_flags_since(since) == ""
+    persistence.create_run("r", "executive_reflection", "Executive Reflection", {})
+    persistence.complete_run(
+        "r", "**Flagged for the brief:**\n- Board deck due Friday\n\n**Quiet:** rest is calm",
+    )
+    assert brief_state.reflection_flags_since(since) == "- Board deck due Friday"
+    later = datetime.now(UTC) + timedelta(minutes=1)
+    assert brief_state.reflection_flags_since(later) == ""  # older than the window
+    persistence.create_run("s", "executive_reflection", "Executive Reflection", {})
+    persistence.complete_run("s", "**Acted on:**\n- DM'd Sam")
+    assert brief_state.reflection_flags_since(since) == ""  # latest has no flags

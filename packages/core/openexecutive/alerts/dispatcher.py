@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from openexecutive.alerts import sse_bus
 from openexecutive.alerts.models import Alert, AlertChannel
@@ -39,39 +42,99 @@ async def dispatch_persisted(alert: Alert) -> bool:
     return True
 
 
+# The lowest severity sent to a chat app on its own; the rest wait on Home.
+_CHAT_DM_MIN_SEVERITY = "high"
+
+
 async def dispatch_slack_dm(alert: Alert) -> bool:
-    # Phase 2 — deferred. Currently a no-op; future implementation will reuse
-    # the Bolt client from integrations.slack_bot.
-    logger.info("dispatch_slack_dm: phase-2 stub, alert=%s", alert.id)
-    return False
+    """A high or urgent alert to its person's own chat app: the one it was
+    routed to, else the principal (always the principal for a private one;
+    never for a personal card, ``PERSONAL_SOURCES``, which is its person's or
+    no one's),
+    on the first of their Slack, Discord or Telegram DMs that sends
+    (``people.reach``; ``scheduler.notices``, chat apps only), opened with
+    the alert's line, unless their phone or browser already showed it. Not during their quiet hours, unless it is urgent and they let
+    urgent things through; it still waits on Home. The channel keeps its old
+    name, ``slack_dm``, in stored preferences."""
+    from openexecutive.alerts.models import SEVERITY_RANK
+    from openexecutive.scheduler import notices
+
+    if SEVERITY_RANK.get(str(alert.severity), 0) < SEVERITY_RANK[_CHAT_DM_MIN_SEVERITY]:
+        return False
+    try:
+        person = _alert_person(alert)
+        if person is None:
+            return False
+        if not _awake_for(person, alert):
+            logger.info("dispatch_slack_dm: alert=%s waits on Home (quiet hours)", alert.id)
+            return False
+        link, words = _open_link(alert, person.id)
+        # Not again when their phone or browser already showed it
+        # (scheduler.notices): one copy.
+        delivery = await notices.tell(person, alert_notice(alert, link=link, words=words), chat_only=True)
+    except Exception:
+        logger.exception("dispatch_slack_dm failed for alert=%s", alert.id)
+        return False
+    if not delivery.ok:
+        logger.info("dispatch_slack_dm: alert=%s not sent: %s", alert.id, delivery.detail)
+    return delivery.ok
+
+
+def _alert_person(alert: Alert) -> Any:
+    """Who an alert reaches outside Home: the person it was routed to, else
+    the principal (always the principal for a private one); a personal card
+    (``PERSONAL_SOURCES``) is its person's or no one's. None when no one."""
+    from openexecutive.alerts.models import is_one_persons, is_private_alert
+    from openexecutive.people.store import find_principal_person, get_person
+
+    person = get_person(alert.routed_to_person_id) if alert.routed_to_person_id is not None else None
+    if is_one_persons(alert) and (person is None or person.archived):
+        # One person's own card goes to them or nowhere, never on to the
+        # principal (an email watch's sender and subject).
+        return None
+    if person is None or person.archived or is_private_alert(alert):
+        person = find_principal_person()
+    return person
+
+
+def _awake_for(person: Any, alert: Alert) -> bool:
+    """Whether ``person`` may be reached about ``alert`` now: not in their
+    quiet hours, unless it is urgent and they let urgent things through.
+    Otherwise it waits on Home."""
+    from openexecutive.people.channel import is_within_availability
+
+    urgent = str(alert.severity) == "urgent"
+    return bool(is_within_availability(person, now=datetime.now(UTC), quiet_hours=True, urgent=urgent))
 
 
 async def dispatch_email(alert: Alert) -> bool:
-    from openexecutive.config import get_settings
-    from openexecutive.orchestrator.mcp_gateway import get_active_gateway
+    """The alert to its person's own address (``_alert_person``), outside
+    their quiet hours like the chat DM (``_awake_for``), the way a brief
+    reaches them (``scheduler.notices``, email only), with the headline as
+    the subject and a link to where it is answered (``card_refs.open_link``).
+    Not when their phone or browser already showed it: one copy."""
+    from openexecutive.scheduler import notices
 
-    gateway = get_active_gateway()
-    if gateway is None:
-        logger.warning("dispatch_email: MCP gateway not available — skipping")
-        return False
-
-    settings = get_settings()
     try:
-        subject = f"[{alert.severity.upper()}] {alert.headline}"
-        body = f"{alert.body}\n\nSuggested action: {alert.suggested_action or 'None'}"
-        await gateway.call_tool({
-            "name": "google_workspace__send_gmail_message",
-            "arguments": {
-                "user_google_email": settings.exec_email_address,
-                "to": settings.exec_email_address,
-                "subject": subject,
-                "body": body,
-            },
-        })
-        return True
+        person = _alert_person(alert)
+        if person is None or not person.email:
+            return False
+        if not _awake_for(person, alert):
+            logger.info("dispatch_email: alert=%s waits on Home (quiet hours)", alert.id)
+            return False
+        # The headline and body quote outside mail and pages: like a brief,
+        # only links into the app stay clickable.
+        link, words = _open_link(alert, person.id)
+        note = alert_notice(alert, link=link, words=words)
+        subject = f"Urgent: {alert.headline}" if str(alert.severity) == "urgent" else alert.headline
+        note = replace(note, label=subject)
+        delivery = await notices.tell(person, note, email_only=True)
     except Exception:
         logger.exception("dispatch_email failed for alert=%s", alert.id)
         return False
+    if not delivery.ok:
+        logger.info("dispatch_email: alert=%s not sent: %s", alert.id, delivery.detail)
+    return delivery.ok
 
 
 # Tags that MUST NOT broadcast — even if the triage prompt would have
@@ -87,6 +150,10 @@ async def dispatch_email(alert: Alert) -> bool:
 # spelling triage might emit; new sensitive vocabulary must be added
 # here explicitly.
 _PRIVACY_SENSITIVE_TAGS: frozenset[str] = frozenset({
+    # models.PRIVATE_ALERT_TAG: an alert only the principal may see. The
+    # pipeline already keeps such an alert off every broadcast channel; this
+    # is the backstop.
+    "private:principal",
     "board",
     "comp",
     "compensation",
@@ -114,6 +181,41 @@ def _violates_privacy_invariant(alert: Alert) -> bool:
     if not alert.topic_tags:
         return False
     return any(tag.lower() in _PRIVACY_SENSITIVE_TAGS for tag in alert.topic_tags)
+
+
+def _open_link(alert: Alert, person_id: Any) -> tuple[str, str]:
+    """Where the alert is answered: the chat a held step came from when it
+    is theirs, the run that failed, else the card on Home
+    (``card_refs.open_link``)."""
+    from openexecutive.alerts.card_refs import open_link
+
+    try:
+        link, words = open_link(alert, person_id)
+    except Exception:
+        logger.warning("dispatcher: no link for alert=%s", alert.id, exc_info=True)
+        return "", ""
+    return link, words
+
+
+def alert_notice(alert: Alert, *, link: str = "", words: str = "") -> Any:
+    """An alert as ``scheduler.notices`` takes it: its headline and body
+    are the facts; its body, what to do and the link go under the line. The
+    body quotes outside mail and pages: like a brief, only links into the
+    app stay clickable (``card_refs.keep_app_links``)."""
+    from openexecutive.alerts.card_refs import keep_app_links
+    from openexecutive.scheduler import notices
+
+    parts = [str(alert.body or "").strip()]
+    if alert.suggested_action:
+        parts.append(str(alert.suggested_action).strip())
+    if link:
+        parts.append(f"[{words or 'Open it in the app'}]({link})")
+    headline = keep_app_links(str(alert.headline or ""))
+    return notices.Notice(
+        notices.ALERT, headline, keep_app_links(str(alert.body or "")),
+        detail=keep_app_links("\n\n".join(p for p in parts if p)), line=headline, label="Alert",
+        ref={"alert_id": alert.id},
+    )
 
 
 def _format_broadcast_body(alert: Alert) -> str:
@@ -225,7 +327,7 @@ async def dispatch_company_broadcast(
 
 
 # Per-channel single-arg dispatchers — used for channels that need no
-# extra routing context (web, persisted, email, the slack_dm stub).
+# extra routing context (web, persisted, email, a chat DM).
 # The two broadcast channels are dispatched separately in dispatch_all
 # because they need the department_slug / broadcast_integration kwargs.
 _SIMPLE_DISPATCHERS = {
@@ -255,6 +357,9 @@ async def dispatch_all(
     """
     attempted: list[str] = []
     delivered: list[str] = []
+    if alert.superseded_by_alert_id is not None:
+        # It joined another card (alerts.one_card): that card is what's told.
+        return attempted, delivered
     for ch in channels:
         attempted.append(ch.value)
         ok = False

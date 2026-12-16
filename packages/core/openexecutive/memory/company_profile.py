@@ -4,11 +4,18 @@ import contextlib
 import os
 import secrets
 import stat
+import threading
 from pathlib import Path
 from typing import Any
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
+
+# Held around a load → change → save of the profile by the writers that edit
+# it in place (PATCH /company-profile, the update_company_profile chat tool),
+# so two concurrent edits never silently drop one another. save_to_yaml's
+# rename already keeps the file itself whole.
+PROFILE_EDIT_LOCK = threading.Lock()
 
 
 class TargetCustomer(BaseModel):
@@ -46,6 +53,8 @@ class CompanyProfile(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     name: str = ""
+    # The company's own site, as setup read it (https://example.com/).
+    website: str = ""
     industry: str = ""
     stage: str = ""
     founding_year: int | None = None
@@ -153,6 +162,8 @@ class CompanyProfile(BaseModel):
 
         lines = ["## Company Context", ""]
         lines.append(f"**Company**: {self.name}")
+        if self.website:
+            lines.append(f"**Website**: {self.website}")
         if self.industry:
             lines.append(f"**Industry**: {self.industry}")
         if self.stage:

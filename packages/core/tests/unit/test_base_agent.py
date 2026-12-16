@@ -42,36 +42,19 @@ def _run_analyze(**kwargs: str) -> AsyncMock:
     return create_mock
 
 
-def test_analyze_includes_past_decisions_block_when_episodic_context_given() -> None:
-    create_mock = _run_analyze(episodic_context="Recent decisions:\n- 2026-01-01 [strategy]: Expand to EU")
-    user_content = create_mock.await_args.kwargs["messages"][0]["content"]
-    assert "<past_decisions>" in user_content
-    assert "Expand to EU" in user_content
-    assert "</past_decisions>" in user_content
-
-
-def test_analyze_omits_past_decisions_block_when_empty() -> None:
-    create_mock = _run_analyze(episodic_context="")
-    user_content = create_mock.await_args.kwargs["messages"][0]["content"]
-    assert "<past_decisions>" not in user_content
-
-
-def test_analyze_block_order_past_decisions_outermost() -> None:
-    """Block order in user turn: <past_decisions> > <relevant_knowledge> > <conversation_context> > query.
-
-    The model reads top-down; episodic memory frames everything that follows.
-    """
+def test_analyze_block_order_knowledge_then_context_then_query() -> None:
+    """Block order in user turn: <relevant_knowledge> > <conversation_context> > query,
+    and no <past_decisions> block: projects are no longer read into a turn."""
     create_mock = _run_analyze(
-        episodic_context="EPISODIC",
         retrieved_knowledge="KNOWLEDGE",
         context="CONTEXT",
     )
     content = create_mock.await_args.kwargs["messages"][0]["content"]
-    past_idx = content.index("<past_decisions>")
     knowledge_idx = content.index("<relevant_knowledge>")
     context_idx = content.index("<conversation_context>")
     query_idx = content.index("What should we do?")
-    assert past_idx < knowledge_idx < context_idx < query_idx
+    assert knowledge_idx < context_idx < query_idx
+    assert "<past_decisions>" not in content
 
 
 def test_analyze_works_with_only_query() -> None:
@@ -122,3 +105,26 @@ def test_analyze_with_tools_model_and_deep_reasoning_overrides_apply() -> None:
     kwargs = create_mock.await_args.kwargs
     assert kwargs["model"] == "claude-cheap-research"
     assert "thinking" not in kwargs  # deep reasoning off → no adaptive thinking
+
+
+def test_a_specialists_timeout_leaves_room_to_write_its_whole_answer() -> None:
+    """The output cap and the timeout agree: a long analysis is never lost
+    to the clock before it could be written."""
+    from openexecutive.agents.base import _WRITE_TOKENS_PER_SECOND
+
+    kwargs = _run_analyze().await_args.kwargs
+    assert kwargs["timeout"] >= kwargs["max_tokens"] / _WRITE_TOKENS_PER_SECOND
+    tools_kwargs = _run_analyze_with_tools(max_tokens=2_048).await_args.kwargs
+    # Thinking raises max_tokens to 16,000; the timeout follows it.
+    assert tools_kwargs["timeout"] >= tools_kwargs["max_tokens"] / _WRITE_TOKENS_PER_SECOND
+    # A caller's own timeout stands.
+    assert _run_analyze_with_tools(timeout_seconds=30.0).await_args.kwargs["timeout"] == 30.0
+
+
+def test_a_specialists_analysis_writes_at_most_8000_tokens() -> None:
+    """Specialists are held to SPECIALIST_MAX_TOKENS; the Executive's own
+    answers keep MAX_OUTPUT_TOKENS."""
+    from openexecutive.providers.feature_gate import MAX_OUTPUT_TOKENS, SPECIALIST_MAX_TOKENS
+
+    assert SPECIALIST_MAX_TOKENS == 8_000 < MAX_OUTPUT_TOKENS
+    assert _run_analyze().await_args.kwargs["max_tokens"] == SPECIALIST_MAX_TOKENS

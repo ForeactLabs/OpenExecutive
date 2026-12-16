@@ -1,45 +1,191 @@
 "use client";
 
-import CadenceSection, { FollowUpsCard } from "./CadenceSection";
-import MemorySection from "./MemorySection";
-import PulseHeader from "./PulseHeader";
+import { useEffect, useId, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 
-// The Pulse page is the Executive's memory + heartbeat: what it knows
-// (durable episodic memory) and the rhythm it runs on (recurring briefs,
-// reflections, department check-ins, and internal scans). Both halves are
-// built from data that already exists — episodic memory rows and the
-// scheduled_actions queue grouped by `kind`.
-//
-// Layout: an at-a-glance header (stat strip + heartbeat heatmap) spans the
-// full width, then Cadence ("Heartbeat") and Memory ("What it knows") sit
-// side by side on wide screens and stack on smaller ones.
+import { readLastVisit, writeLastVisit } from "@/lib/memoryChanges";
+import { isMemoryView, pulseViewFor, type PulseView } from "@/lib/pulseView";
+import { RecentActivity } from "./CadenceSection";
+import SectionTabs, { sectionPanelProps } from "@/components/ui/SectionTabs";
+import KnowsOverview from "./KnowsOverview";
+import { NewSinceCard } from "./MemoryChanges";
+import MemoryList from "./MemorySection";
+import { HeartbeatCard, usePulseData } from "./PulseHeader";
+import { ComingUp, DoneForYou, FocusedScreen } from "./PulseOverview";
+import { ValueScreen } from "./ValueSection";
+import HeldBack from "@/components/briefing/HeldBack";
+import { getHeldBack, type HeldBackItem } from "@/lib/api";
+import { scheduleHref } from "@/lib/schedule";
+
+// The Memory page (it was Pulse): what the Executive knows and what it does.
+// Two tabs. What it knows: the person's You page and topic pages, What I
+// learned and How I do things, with everything by kind (About you, About the
+// company) a link away (KnowsOverview). What it does: the
+// heartbeat card with its numbers, then Coming up beside Done for you. Each
+// links to a focused screen picked by `?tab=`, so older links still land
+// (lib/pulseView.ts). What it learned about the signed-in person is theirs
+// alone; its switches stay in Settings → About you.
+
+const SCREENS: Record<Exclude<PulseView, "overview" | "does" | "schedule">, { title: string; description: string }> = {
+  value: {
+    title: "Done for you",
+    description: "What the Executive did for you, counted from the record.",
+  },
+  activity: {
+    title: "Activity",
+    description: "What the Executive did on its own, newest first.",
+  },
+  worked_out: {
+    title: "What it worked out",
+    description: "Figures from its own work, with where they came from and when. Only you see these.",
+  },
+  topics: {
+    title: "Topics",
+    description:
+      "One page for each thing we work on: what I know, where it stands, and what I've done. I check these first when you ask about something. Only you see your pages.",
+  },
+  everything: {
+    title: "Everything it knows, by kind",
+    description:
+      "What it learned about you and what you said, and what you told it and worked out about the business, as one list. Each also shows on the topic page it's about.",
+  },
+  skills: {
+    title: "How I do things",
+    description:
+      "Ways of doing your jobs that I worked out with you. I read the right one before I start, and fix it when something changes. These never let me do anything on my own: your Approvals still decide every step. Only you see these.",
+  },
+  advice: {
+    title: "Older advice",
+    description: "Advice its specialists gave before it kept figures instead.",
+  },
+  corrections: {
+    title: "What you taught it",
+    description: "Facts, corrections and decisions you asked it to keep.",
+  },
+  history: {
+    title: "Your notes",
+    description: "What you said, in chat and in replies you approved. Only you see these.",
+  },
+  reflection: {
+    title: "Learning",
+    description: "I learn from every chat. These are the lessons I use, in your words.",
+  },
+};
 
 export default function PulsePage() {
+  const router = useRouter();
+  // `/memories?tab=corrections` (the chat chip after remember_fact),
+  // `?tab=history` (Settings) and the other screen names open that screen.
+  const wanted = useSearchParams().get("tab");
+  const view = pulseViewFor(wanted);
+  const top = useRef<HTMLDivElement>(null);
+  // The visit before this one, for "New since your last visit". New since
+  // shows on What it does, so a visit counts (and clears the dot on Memory)
+  // only once that tab is open: a look at What it knows leaves them waiting.
+  const [lastVisit] = useState<string | null>(() => (typeof window === "undefined" ? null : readLastVisit()));
+  const seesNewSince = view === "does";
+  useEffect(() => {
+    if (seesNewSince) writeLastVisit(new Date().toISOString());
+  }, [seesNewSince]);
+
+  // The People tab moved to Settings → About you; old links follow it there.
+  useEffect(() => {
+    if (wanted === "people") router.replace("/settings/memory");
+  }, [router, wanted]);
+
+  // Its schedule is one page now, under Work: older links land there.
+  const toSchedule = view === "schedule";
+  useEffect(() => {
+    if (toSchedule) router.replace(scheduleHref());
+  }, [router, toSchedule]);
+
+  // Moving between the overview and a screen starts at the top.
+  useEffect(() => {
+    top.current?.scrollIntoView({ block: "start" });
+  }, [view]);
+
+  if (toSchedule) return null;
   return (
-    <div className="max-w-6xl mx-auto px-6 py-8 space-y-10">
-      <PulseHeader />
-
-      {/* `min-w-0` on each grid child: fr tracks default to min-width:auto, so
-          a long unbreakable line (e.g. an activity summary) would otherwise
-          force the track — and the whole page — wider than the viewport. */}
-      <div className="grid gap-8 xl:grid-cols-[1.05fr_0.95fr]">
-        <section className="min-w-0">
-          <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-fg-subtle mb-4">
-            Heartbeat — the rhythm it runs on
-          </h2>
-          <CadenceSection />
-        </section>
-
-        <section className="min-w-0 space-y-8">
-          <div>
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-fg-subtle mb-4">
-              Memory — what it knows
-            </h2>
-            <MemorySection />
-          </div>
-          <FollowUpsCard />
-        </section>
-      </div>
+    <div ref={top} className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+      {view === "overview" || view === "does" ? (
+        <Overview view={view} lastVisit={lastVisit} />
+      ) : (
+        <FocusedScreen
+          {...SCREENS[view]}
+          backHref={view === "activity" || view === "value" ? "/memories?tab=does" : "/memories"}
+        >
+          {view === "activity" && <RecentActivity />}
+          {view === "value" && <ValueScreen />}
+          {isMemoryView(view) && <MemoryList view={view} />}
+          {view === "everything" && <Everything />}
+        </FocusedScreen>
+      )}
     </div>
   );
+}
+
+/** Everything it knows, listed by kind (the link under What it knows). */
+function Everything() {
+  const pulse = usePulseData();
+  return <KnowsOverview pulse={pulse} view="everything" />;
+}
+
+type Tab = "overview" | "does";
+
+/** Loaded each time it's shown, so counts reflect edits made on a list. */
+function Overview({ view, lastVisit }: { view: Tab; lastVisit: string | null }) {
+  const router = useRouter();
+  const pulse = usePulseData();
+  const idBase = useId();
+  return (
+    <>
+      <header>
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-fg">Memory</h1>
+        <p className="text-[15px] text-fg-muted mt-1.5 max-w-2xl">
+          What your Executive knows and where it came from, and what it does on its own.
+        </p>
+      </header>
+      <SectionTabs<Tab>
+        tabs={[
+          { id: "overview", label: "What it knows" },
+          { id: "does", label: "What it does" },
+        ]}
+        active={view}
+        onChange={(id) => router.replace(id === "does" ? "/memories?tab=does" : "/memories")}
+        label="Memory"
+        idBase={idBase}
+      />
+      <div {...sectionPanelProps(idBase, view)} className="space-y-6">
+        {view === "overview" ? (
+          <KnowsOverview pulse={pulse} />
+        ) : (
+          <>
+            {/* What it kept since the last visit, with Undo, folded to one line. */}
+            <NewSinceCard since={lastVisit} />
+            <HeartbeatCard pulse={pulse} />
+            <LeftOutOfBrief />
+            <div className="grid gap-6 md:grid-cols-2">
+              <ComingUp pulse={pulse} />
+              <DoneForYou />
+            </div>
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** "Left out of your brief": the lines grounding held back from the briefs
+ *  in the last day (the brief's note points here). Nothing when none were. */
+function LeftOutOfBrief() {
+  const [items, setItems] = useState<HeldBackItem[]>([]);
+  useEffect(() => {
+    const controller = new AbortController();
+    getHeldBack(controller.signal)
+      .then(setItems)
+      .catch(() => { /* nothing left out is better than a broken block */ });
+    return () => controller.abort();
+  }, []);
+  if (items.length === 0) return null;
+  return <HeldBack items={items} />;
 }

@@ -14,7 +14,7 @@ Context-independent.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from unittest import mock
 
 import pytest
 
@@ -92,3 +92,33 @@ def test_set_turn_exit_runs_even_on_exception() -> None:
             assert get_active_ids() == ("leaky-s", "leaky-t")
             raise RuntimeError("boom")
     assert get_active_ids() == (None, None)
+
+
+# --------------------------------------------------------------------- #
+# Fire-and-forget actors must carry the scheduling turn with them
+# --------------------------------------------------------------------- #
+
+
+def test_schedule_evaluation_carries_the_scheduling_turn() -> None:
+    """Same contract for triage, which is a copy of the same pattern."""
+    from openexecutive.alerts import pipeline
+    from openexecutive.alerts.models import AlertEvent
+    from openexecutive.audit.context import get_active_ids, set_turn
+
+    seen: list[tuple[str | None, str | None]] = []
+
+    async def _fake_eval(*_a: object, **_k: object) -> None:
+        seen.append(get_active_ids())
+
+    async def _go() -> None:
+        with mock.patch.object(pipeline, "evaluate_and_dispatch", _fake_eval):
+            with set_turn(session_id="s-2", turn_id="t-2"):
+                pipeline.schedule_evaluation(
+                    AlertEvent(source="test", external_id="e-1", title="t", body="b")
+                )
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+
+    asyncio.run(_go())
+    assert seen == [("s-2", "t-2")]
+

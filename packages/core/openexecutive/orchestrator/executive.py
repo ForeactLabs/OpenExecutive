@@ -1,17 +1,23 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
+import itertools
 import json
 import logging
+import re
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Collection
+from contextvars import ContextVar
+from datetime import UTC, datetime
 from typing import Any
 
-from openexecutive.audit import bind_turn, clear_turn, set_turn
+from openexecutive.audit import bind_turn, clear_turn, private_rows, set_turn
 from openexecutive.audit import log_event as audit_log
 from openexecutive.audit.redaction import (
+    ERROR_DETAIL_LEN,
     audit_tool_input,
     audit_tool_input_full,
     audit_tool_result,
@@ -19,15 +25,61 @@ from openexecutive.audit.redaction import (
 )
 from openexecutive.audit.usage import log_model_usage
 from openexecutive.config import get_settings
+from openexecutive.delegation import texts as delegation_texts
+from openexecutive.delegation.lockdown import (
+    mail_turn_withholds,
+)
+from openexecutive.delegation.settings import (
+    block0_delegation_on,
+    pin_turn_delegation,
+    turn_delegation,
+)
+from openexecutive.memory import replay as chat_replay
+from openexecutive.memory.facts import render_facts_for_prompt
 from openexecutive.memory.honcho_client import ReasoningLevel as HonchoReasoningLevel
+from openexecutive.memory.workspace_settings import (
+    effective_principal_role,
+    effective_workspace_mode,
+    pin_turn_principal_role,
+    pin_turn_workspace_mode,
+)
+from openexecutive.orchestrator import (
+    app_control_catalog,  # noqa: F401  (fills the app tools' catalog)
+    app_links,
+    claim_check,
+    content_scan,
+    extensions,
+    known_words,
+    levels,
+    outside_content,
+    reply_card_tools,
+    setter_message,
+    take_the_lead,
+    tool_groups,
+    tool_images,
+    turn_live,
+    turn_progress,
+)
+from openexecutive.orchestrator import pushback as pushback_mod
+from openexecutive.orchestrator import web_search_tool as web_searches
 from openexecutive.orchestrator.action_chips import summarize_action
+from openexecutive.orchestrator.activity_labels import (
+    fallback_activity,
+    summarize_activity,
+)
+from openexecutive.orchestrator.activity_tools import ACTIVITY_TOOL_HANDLERS, ACTIVITY_TOOLS
 from openexecutive.orchestrator.alert_tools import (
     CREATE_ALERT_TOOL,
     handle_create_alert,
 )
+from openexecutive.orchestrator.answer_sources import TurnSources, record_web_sources
+from openexecutive.orchestrator.app_control import (
+    APP_TOOL_HANDLERS,
+    APP_TOOLS,
+)
 from openexecutive.orchestrator.artifact_tools import (
-    DRAFT_ARTIFACT_TOOL,
-    handle_draft_artifact,
+    DRAFT_ARTIFACT_TOOL_HANDLERS,
+    DRAFT_ARTIFACT_TOOLS,
 )
 from openexecutive.orchestrator.broadcast_tools import (
     BROADCAST_TOOL_HANDLERS,
@@ -36,26 +88,113 @@ from openexecutive.orchestrator.broadcast_tools import (
 from openexecutive.orchestrator.calendar_tools import (
     CALENDAR_TOOL_HANDLERS,
     CALENDAR_TOOLS,
+    typed_booking_only,
+)
+from openexecutive.orchestrator.chat_search_tools import (
+    CHAT_SEARCH_TOOL_HANDLERS,
+    CHAT_SEARCH_TOOL_NAMES,
+    CHAT_SEARCH_TOOLS,
+    recent_chats_block,
+    search_person,
+)
+from openexecutive.orchestrator.content_trust import (
+    principal_only_withheld,
+    principal_speaking,
+)
+from openexecutive.orchestrator.correction_tools import (
+    CORRECTION_TOOL_HANDLERS,
+    CORRECTION_TOOLS,
+    pending_followups_block,
 )
 from openexecutive.orchestrator.debug_events import DebugCollector
+from openexecutive.orchestrator.decision_tools import (
+    DECISION_TOOL_HANDLERS,
+    DECISION_TOOLS,
+)
+from openexecutive.orchestrator.delegation_tools import (
+    DELEGATION_TOOL_HANDLERS,
+    DELEGATION_TOOL_NAMES,
+    DELEGATION_TOOLS,
+    MAILBOX_TOOL_NAMES,
+)
 from openexecutive.orchestrator.department_tools import (
     DEPARTMENT_TOOL_HANDLERS,
     DEPARTMENT_TOOLS,
 )
+from openexecutive.orchestrator.document_tools import (
+    DOCUMENT_TOOL_HANDLERS,
+    DOCUMENT_TOOLS,
+)
+from openexecutive.orchestrator.fact_tools import (
+    FACT_TOOL_HANDLERS,
+    FACT_TOOLS,
+    own_chat_person,
+    private_owner,
+)
+from openexecutive.orchestrator.figure_tools import (
+    WORKED_OUT_TOOL_HANDLERS,
+    WORKED_OUT_TOOLS,
+)
+from openexecutive.orchestrator.file_tools import FILE_TOOL_HANDLERS, FILE_TOOLS
 from openexecutive.orchestrator.form_tools import (
     FORM_TOOL_HANDLERS,
     FORM_TOOLS,
     PROPOSE_FORM_VALUES,
     build_form_patch_event,
 )
-from openexecutive.orchestrator.mcp_gateway import MCP_TOOL_NAMES, MCP_TOOLS, MCPGateway
-from openexecutive.orchestrator.onboarding_tools import (
-    ONBOARDING_TOOL_HANDLERS,
-    ONBOARDING_TOOLS,
+from openexecutive.orchestrator.guide_tools import (
+    GUIDE_TOOL_HANDLERS,
+    GUIDE_TOOLS,
+)
+from openexecutive.orchestrator.history_tools import (
+    HISTORY_TOOL_HANDLERS,
+    HISTORY_TOOL_NAMES,
+)
+from openexecutive.orchestrator.learned_skill_tools import (
+    LEARNED_SKILL_TOOL_HANDLERS,
+    LEARNED_SKILL_TOOLS,
+)
+from openexecutive.orchestrator.links_tools import (
+    LINKS_TOOL_HANDLERS,
+    LINKS_TOOL_NAMES,
+)
+from openexecutive.orchestrator.mcp_gateway import (
+    MCP_TOOL_NAMES,
+    MCP_TOOLS,
+    MCPGateway,
+    gateway_reconnect_needed,
+    gateway_server_names,
+)
+from openexecutive.orchestrator.open_loop_tools import (
+    OPEN_LOOP_TOOL_HANDLERS,
+    OPEN_LOOP_TOOLS,
 )
 from openexecutive.orchestrator.people_tools import (
     PEOPLE_TOOL_HANDLERS,
     PEOPLE_TOOLS,
+    is_principal_on_verified_surface,
+    turn_is_private_to_principal,
+)
+from openexecutive.orchestrator.reading import (
+    CUT_OFF_NOTE,
+    CUT_OFF_RESULT,
+    FULL_NOTE,
+    MAX_EMPTY_CUT_ROUNDS,
+    MAX_STEPS,
+    PRESS_REPEAT_LIMIT,
+    REPEAT_LIMIT,
+    REPEATING_NOTE,
+    STEPS_NOTE,
+    TurnReadingBudget,
+    apply_loop_cache_marker,
+    last_written_block,
+    says_something,
+    with_turn_limits,
+)
+from openexecutive.orchestrator.recall_tools import (
+    RECALL_TOOL_HANDLERS,
+    RECALL_TOOL_NAMES,
+    RECALL_TOOLS,
 )
 from openexecutive.orchestrator.research_tools import (
     RESEARCH_TOOL_HANDLERS,
@@ -64,27 +203,41 @@ from openexecutive.orchestrator.research_tools import (
 from openexecutive.orchestrator.router import (
     SPECIALIST_TOOLS,
     partition_specialist_fanout,
+    principal_role_context,
     route_parallel,
 )
 from openexecutive.orchestrator.schedule_tools import (
+    PRIVATE_TURN_WITHHELD_TOOLS,
+    READ_ONLY_WITHHELD_TOOLS,
     SCHEDULE_TOOL_HANDLERS,
     SCHEDULE_TOOLS,
+    SHARED_CHAT_WITHHELD_TOOLS,
+    UNATTENDED_WITHHELD_TOOLS,
     current_session,
+    filter_tools_for_workspace_mode,
+    private_turn_withholds,
+    read_only_turn,
+    read_only_withholds,
+    shared_chat_withholds,
+    tools_withheld_in_mode,
+    withheld_tool_error,
 )
 from openexecutive.orchestrator.session import Session
-from openexecutive.orchestrator.skills_tools import SKILL_TOOL_HANDLERS, SKILL_TOOLS
-from openexecutive.orchestrator.talent_tools import (
-    TALENT_TOOL_HANDLERS,
-    TALENT_TOOLS,
+from openexecutive.orchestrator.teammate_mail import guard_call_tool
+from openexecutive.orchestrator.text_tools import TEXT_TOOL_HANDLERS, TEXT_TOOLS
+from openexecutive.orchestrator.turn_inbox import (
+    HAND_OVER_EMPTY_REPLY,
+    HAND_OVER_NOTE,
+    TurnInbox,
+    render_added_messages,
+    with_added,
 )
 from openexecutive.orchestrator.watchlist_tools import (
     WATCHLIST_TOOL_HANDLERS,
     WATCHLIST_TOOLS,
+    speakers_own_row,
 )
-from openexecutive.orchestrator.web_search_tool import (
-    WEB_SEARCH_TOOL_NAME,
-    build_web_search_tool,
-)
+from openexecutive.orchestrator.web_search_tool import WEB_SEARCH_TOOL_NAME
 from openexecutive.orchestrator.workflow_authoring_tools import (
     WORKFLOW_AUTHORING_TOOL_HANDLERS,
     WORKFLOW_AUTHORING_TOOLS,
@@ -95,9 +248,204 @@ from openexecutive.orchestrator.workflow_run_tools import (
 )
 from openexecutive.prompts.cache_manager import build_system_blocks
 from openexecutive.providers import get_provider
+from openexecutive.providers.feature_gate import MAX_OUTPUT_TOKENS
+from openexecutive.providers.registry import (
+    cut_thought,
+    reading_limits_for,
+    sees_images,
+    thinking_dropped_from,
+    thinking_for_unattended,
+    without_thinking,
+)
 from openexecutive.providers.translator import reasoning_replay_block
+from openexecutive.workflows import python_job, step_script, turn_files
+from openexecutive.workflows.action_step import looks_like_error
+from openexecutive.workflows.python_job import PYTHON_JOB_TOOL_HANDLERS, PYTHON_JOB_TOOLS
 
 logger = logging.getLogger(__name__)
+
+
+# Bound by ``Executive.chat`` to a list that a round the model refused
+# (stop_reason "refusal") appends to, so the collected reply never sends what
+# the refused round began writing.
+_REFUSED: ContextVar[list[int] | None] = ContextVar("executive_refused", default=None)
+
+# What ``Executive.chat`` answers for a turn the model refused.
+REFUSED_REPLY = "I can't help with that one."
+
+
+def _with_refusal(collected: str, refused_chars: int) -> str:
+    """A collected reply whose last round the model refused: the earlier
+    rounds' text without the refused round's (its last ``refused_chars``),
+    then ``REFUSED_REPLY``."""
+    kept = collected[: max(0, len(collected) - refused_chars)].strip()
+    return f"{kept}\n\n{REFUSED_REPLY}" if kept else REFUSED_REPLY
+
+# The tools that read the speaker's own notes or earlier chats, or what is
+# linked to a name across them (look_up): private rows, withheld from the
+# process log, and checked like a mail read.
+_OWN_RECALL_TOOL_NAMES: frozenset[str] = (
+    HISTORY_TOOL_NAMES | CHAT_SEARCH_TOOL_NAMES | LINKS_TOOL_NAMES | RECALL_TOOL_NAMES
+)
+
+
+def _own_tool_names(handlers: Any, *, scripts: bool, withheld: Collection[str] = ()) -> set[str]:
+    """The turn's own built-in tools a ``call_tool`` may name: its handlers,
+    and the script tools when the turn offers them (``scripts``: never on a
+    replay, which withholds them). run_script asked for
+    through the gateway is still run_script: held as a gateway call, its
+    Approve card would replay it to a gateway that has no such tool."""
+    names = set(handlers)
+    if scripts and step_script.RUN_SCRIPT_TOOL not in withheld:
+        names |= {step_script.RUN_SCRIPT_TOOL, step_script.LIST_SAVED_TOOLS_TOOL}
+    return names
+
+
+def _own_tool_call(tu: dict[str, Any], handlers: Any) -> dict[str, Any] | None:
+    """A ``call_tool`` that names one of the turn's own built-in tools, as
+    that tool's call (same id), or None. Only a plain name the gateway can't
+    hold (no server prefix) with object arguments."""
+    if tu.get("name") != "call_tool" or not isinstance(tu.get("input"), dict):
+        return None
+    named = tu["input"].get("name")
+    if not isinstance(named, str) or not named or "__" in named or named in MCP_TOOL_NAMES:
+        return None
+    if named not in handlers:
+        return None
+    arguments = tu["input"].get("arguments")
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except (ValueError, RecursionError):
+            return None
+    if arguments is None:
+        arguments = {}
+    if not isinstance(arguments, dict):
+        return None
+    return {**tu, "name": named, "input": arguments}
+
+
+def _private_to_principal(session: Any) -> bool:
+    """Whether this turn is about the principal's private mail (set by the
+    email poller for mail from a contact and mail the principal forwarded)."""
+    return getattr(session, "private_to_principal", False) is True
+
+
+def _mail_turn_words(session: Any, own_text: str, *, touched_mail: bool, host_words: bool) -> str:
+    """What a turn that touched the speaker's own mailbox may still teach:
+    the words they typed, never the reply (it quotes mail and a draft built
+    from it). Empty for any other turn, and for a replay, a host page's words
+    or mail private to the principal from someone else."""
+    if not touched_mail or host_words or chat_replay.is_replay(session) or _private_to_principal(session):
+        return ""
+    return own_text or ""
+
+
+def _sync_mail_turn_words(words: str, *, person_id: int | None, session_id: str | None) -> None:
+    """Peer memory from a mail turn: only the speaker's own words, with no
+    reply, no one else in the session and no department mirror, so what it
+    learns is what they said about their own mail and stays with them."""
+    from openexecutive.memory.honcho_client import sync_turn as _honcho_sync
+
+    _honcho_sync(words, "", person_id=person_id, session_id=session_id, co_present_person_ids=None)
+
+
+def _contacts_in_prompt(session: Any) -> bool:
+    """Whether this turn's system prompt lists the principal's contacts.
+
+    Contacts are private to the principal, so only a turn the principal
+    started on a verified surface sees them (the same rule as reaching them:
+    ``people_tools.is_principal_on_verified_surface``). Every other turn gets the
+    team-only org block. Fails closed.
+    """
+    try:
+        from openexecutive.orchestrator.people_tools import is_principal_on_verified_surface
+
+        return is_principal_on_verified_surface(session)
+    except Exception:
+        logger.exception("contacts_in_prompt: check failed — contacts left out")
+        return False
+
+
+# A tool name as the process log may show it (see _loggable_tool).
+_LOGGABLE_TOOL_RE = re.compile(r"[a-z0-9_]{1,64}")
+
+
+def _loggable_tool(label: str) -> str:
+    """``label`` for the process log. A call_tool's inner name is the model's
+    own text: on a turn private to the principal, or one that read their
+    mail, it can carry that mail, and the log is not private to anyone. So
+    anything not shaped like a tool name is logged as unlisted (the private
+    audit row keeps it)."""
+    return label if _LOGGABLE_TOOL_RE.fullmatch(label) else "call_tool:<unlisted>"
+
+
+def _log_replaced_text(label: str, *, session_id: str | None, turn_id: str | None, iteration: int) -> None:
+    """A text written again to the same conversation in one round: its
+    earlier version went on no card (only the last one did), so the audit
+    trail says so next to its "waiting for approval" row. Kept private,
+    as a text from someone's own phone is theirs."""
+    audit_log(
+        "tool_invocation",
+        f"{label} replaced by a later version of the same text",
+        session_id=session_id,
+        turn_id=turn_id,
+        actor="executive",
+        details={"tool": label, "iteration": iteration, "ok": False, "card": False, "replaced": True},
+        private=True,
+    )
+
+
+def _step_of(tu: dict[str, Any]) -> tuple[str, dict[str, Any] | None, bool]:
+    """The step a tool call is, as a card holds it: a connected app's call
+    (``call_tool``) is that app's tool and its arguments; any other call is
+    itself. The input is None when it can't be held as asked (arguments that
+    aren't an object)."""
+    name, tool_input = tu["name"], tu["input"]
+    if name == "call_tool" and isinstance(tool_input, dict):
+        named = tool_input.get("name")
+        arguments = tool_input.get("arguments")
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments)
+            except (ValueError, RecursionError):
+                arguments = None
+        if isinstance(named, str) and named and isinstance(arguments, dict | None):
+            return named, dict(arguments or {}), True
+        return name, None, False
+    return name, tool_input if isinstance(tool_input, dict) else None, False
+
+
+def _plain_app_call(tu: dict[str, Any], tool: str, tool_input: dict[str, Any], *, booking_offered: bool) -> bool:
+    """Whether a connected app's call reaches its tool as asked, with none of
+    the wrappers around the gateway's ``call_tool`` (``teammate_mail.
+    guard_call_tool``, ``calendar_tools.typed_booking_only``,
+    ``setter_message.call_tool_for``) refusing, changing or keeping it: only
+    such a call may wait on a card before the round runs, since Approve
+    carries out the call as the card holds it."""
+    from openexecutive.orchestrator.calendar_tools import raw_booking_refusal
+    from openexecutive.orchestrator.teammate_mail import is_mail_call
+
+    if is_mail_call(tool, tool_input):
+        return False
+    if booking_offered and raw_booking_refusal(tu["input"]) is not None:
+        return False
+    return setter_message.setter_of(current_session.get()) is None
+
+
+def _log_value(tool_name: str, value: Any) -> str:
+    """A tool's input or result for the process log, which is not private to
+    anyone: withheld for the tools that read the speaker's own mailbox or
+    notes, and for every tool once the turn has read their mail (the private
+    audit row keeps it)."""
+    from openexecutive.delegation.settings import turn_touched_delegate_mail
+
+    if (
+        tool_name in DELEGATION_TOOL_NAMES or tool_name in _OWN_RECALL_TOOL_NAMES
+        or turn_touched_delegate_mail()
+    ):
+        return "<private>"
+    return _trunc(value)
 
 
 def _trunc(value: Any, limit: int = 200) -> str:
@@ -111,6 +459,229 @@ def _trunc(value: Any, limit: int = 200) -> str:
     if len(s) <= limit:
         return s
     return f"{s[:limit]}…[truncated {len(s) - limit} chars]"
+
+
+# The history breakpoint lives an hour: people answer in minutes, not
+# seconds, and a 5m entry would be gone before most next messages.
+_HISTORY_CACHE_CONTROL: dict[str, str] = {"type": "ephemeral", "ttl": "1h"}
+
+
+def _apply_history_cache_marker(
+    system_blocks: list[dict[str, Any]], messages: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Cache the conversation so far, so the next message reads it back.
+
+    Marks the newest non-empty message before the caller's last one (the
+    turn being answered): normally the previous reply. History turns are
+    stored as plain text and rebuilt identically every turn, so on the next
+    message everything up to that point is a cache read, and only what is
+    new (the last exchange, this turn's context) is written. Without it the
+    loop marker (``apply_loop_cache_marker``) writes the whole history again
+    on every turn, because the previous turn's cached prefix ended inside
+    that turn's own context and tool calls, which history does not keep.
+
+    The API allows four breakpoints and the other three are spoken for, so
+    the history marker takes the slot of the 5m company-profile block's.
+    That block still sits in the cached prefix (covered by this marker),
+    and dropping its 5m marker keeps the TTLs in the order the API requires:
+    tools 1h, persona 1h, history 1h, then the 5m loop marker.
+
+    Returns new lists; the caller's blocks and messages are left as they
+    were. With no history (a first message, an unattended run) both come
+    back unchanged.
+    """
+    target = -1
+    for i in range(len(messages) - 2, -1, -1):
+        content = messages[i].get("content")
+        if isinstance(content, str) and content:
+            target = i
+            break
+        if isinstance(content, list) and any(
+            isinstance(b, dict) and b.get("type") == "text" and b.get("text") for b in content
+        ):
+            target = i
+            break
+    if target < 0:
+        return system_blocks, messages
+
+    content = messages[target]["content"]
+    if isinstance(content, str):
+        marked_content: list[dict[str, Any]] = [
+            {"type": "text", "text": content, "cache_control": dict(_HISTORY_CACHE_CONTROL)}
+        ]
+    else:
+        marked_content = [
+            {k: v for k, v in b.items() if k != "cache_control"} if isinstance(b, dict) else b
+            for b in content
+        ]
+        last_text = max(
+            j for j, b in enumerate(marked_content)
+            if isinstance(b, dict) and b.get("type") == "text" and b.get("text")
+        )
+        marked_content[last_text] = {
+            **marked_content[last_text], "cache_control": dict(_HISTORY_CACHE_CONTROL)
+        }
+    new_messages = list(messages)
+    new_messages[target] = {**messages[target], "content": marked_content}
+
+    new_system = [
+        {k: v for k, v in b.items() if k != "cache_control"}
+        if isinstance(b, dict)
+        and isinstance(b.get("cache_control"), dict)
+        and b["cache_control"].get("ttl") != "1h"
+        else b
+        for b in system_blocks
+    ]
+    return new_system, new_messages
+
+
+# The turn's own message (the question plus this turn's context: facts,
+# memory, knowledge excerpts) is cached for the loop's first call only. It is
+# the slot the loop marker takes from the second call on, so the request
+# never carries more than the API's four breakpoints.
+_TURN_CACHE_CONTROL: dict[str, str] = {"type": "ephemeral"}
+
+
+def _mark_turn_message(messages: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Cache the message being answered on the loop's first call, in place.
+
+    Without it the first call sends the turn's context uncached, and the
+    second call (after the first tool use, which is most turns) writes the
+    same tokens to the cache: the context is paid twice. With it the first
+    call writes it once and every later call reads it back.
+
+    Replaces the last message with a marked copy (the caller owns the
+    original dict) and returns that copy, so ``_clear_turn_marker`` can take
+    the marker off once the loop marker moves past it. Returns None when
+    there is nothing to mark: no messages, the last one is not the user's,
+    or it carries no text.
+    """
+    if not messages or messages[-1].get("role") != "user":
+        return None
+    content = messages[-1].get("content")
+    if isinstance(content, str):
+        if not content:
+            return None
+        marked: list[dict[str, Any]] = [
+            {"type": "text", "text": content, "cache_control": dict(_TURN_CACHE_CONTROL)}
+        ]
+    elif isinstance(content, list):
+        texts = [
+            j for j, b in enumerate(content)
+            if isinstance(b, dict) and b.get("type") == "text" and b.get("text")
+        ]
+        if not texts:
+            return None
+        marked = [dict(b) if isinstance(b, dict) else b for b in content]
+        marked[texts[-1]]["cache_control"] = dict(_TURN_CACHE_CONTROL)
+    else:
+        return None
+    message = {**messages[-1], "content": marked}
+    messages[-1] = message
+    return message
+
+
+def _clear_turn_marker(message: dict[str, Any] | None) -> None:
+    """Take ``_mark_turn_message``'s marker off its copy, in place."""
+    if message is None:
+        return
+    for block in message.get("content") or []:
+        if isinstance(block, dict):
+            block.pop("cache_control", None)
+
+
+def _with_notice(result: Any, notice: str) -> Any:
+    """``result`` with the content check's notice before it
+    (``outside_content.FLAG_NOTICE``): text gets it as a prefix, content
+    blocks get it as a first text block."""
+    if isinstance(result, list):
+        return [{"type": "text", "text": notice}, *result]
+    if isinstance(result, str):
+        return notice + result
+    # Anything else as the JSON the model would read without the notice.
+    return notice + json.dumps(result, default=str)
+
+
+def _tool_error_result(tool_name: str, exc: BaseException) -> str:
+    """Render a crashed tool handler as a JSON tool_result the model can read.
+
+    Tool handlers are *supposed* to return a JSON error string rather than
+    raise (see the `_err` helpers in the orchestrator tool modules), but a bug
+    in one of them — or in a library it calls — used to abort the entire turn,
+    because `asyncio.gather` propagates the first exception. The adapter then
+    showed the user a generic apology with no way to tell which tool failed.
+    Converting the exception into a normal error tool_result keeps the turn
+    alive and lets the model recover on the next iteration.
+
+    Only the exception's TYPE goes to the model. Its message can carry
+    filesystem paths, a validation error echoing the input, or a third-party
+    HTTP body — and anything in model context can end up quoted back to the
+    user. The full repr stays in the server log and the audit row.
+    """
+    return json.dumps(
+        {
+            "error": (
+                f"{tool_name} failed with {type(exc).__name__}. The failure is "
+                "recorded; do not retry the same call unchanged."
+            )
+        }
+    )
+
+
+def _drive_memory_block(session: Session, person_id: int | None) -> str:
+    """The speaker's ``<drive_memory>`` body for this session, or "": only
+    their own reads, none on a turn that may not keep them, and a store
+    failure never blocks the turn."""
+    from openexecutive.memory.drive_reads import format_drive_memory, may_remember
+
+    try:
+        if person_id is None or person_id != session.caller_person_id or not may_remember(session):
+            return ""
+        return format_drive_memory(session.session_id, person_id)
+    except Exception:
+        logger.exception("drive_reads: failed to load drive memory")
+        return ""
+
+
+def _focus_area_block(session: Session, person_id: int | None) -> str:
+    """The ``<focus_area>`` body for this turn, or "". Privacy: it is read
+    only in a conversation that is the area owner's own (``own_chat_person``:
+    their web chat nobody else is in, their own DM or call; never a channel,
+    a shared chat, a meeting, an email or a turn another app's page sent),
+    so their notes never reach a reply someone else reads. Elsewhere the turn
+    goes on without it, and a store failure never blocks it."""
+    from openexecutive.memory.chat_topics import focus_context
+    from openexecutive.orchestrator.fact_tools import own_chat_person
+
+    try:
+        if person_id is None or getattr(session, "from_host", False):
+            return ""
+        if own_chat_person(session) != person_id:
+            return ""
+        return focus_context(session.session_id, person_id)
+    except Exception:
+        logger.exception("chat_topics: failed to load focus area")
+        return ""
+
+
+def _current_time_block(now: datetime | None = None) -> str:
+    """Render the body of a <current_time> hint: when this turn is, in the
+    workspace's timezone (``get_user_timezone``, as the briefs use).
+
+    Without it a chat turn carries no date at all, so the model guesses one,
+    for instance from the newest record a tool returned, and "yesterday",
+    "this week" or "overdue" resolve against the wrong day.
+    """
+    from openexecutive.memory.workspace_settings import get_user_timezone
+
+    zone = get_user_timezone()
+    local = (now or datetime.now(UTC)).astimezone(zone)
+    offset = local.strftime("%z")
+    return (
+        f"{local:%A} {local.day} {local:%B %Y}, {local:%H:%M} "
+        f"({getattr(zone, 'key', None) or local.tzname()}, UTC{offset[:3]}:{offset[3:]}). "
+        "Resolve today, yesterday, this week, this month and other relative dates against this."
+    )
 
 
 def _build_current_speaker_block(person_id: int | None) -> str | None:
@@ -151,39 +722,235 @@ def _build_current_speaker_block(person_id: int | None) -> str | None:
 
 
 _ALL_SKILL_TOOLS = [
-    *SKILL_TOOLS,
     CREATE_ALERT_TOOL,
-    DRAFT_ARTIFACT_TOOL,
+    *DRAFT_ARTIFACT_TOOLS,
     *SCHEDULE_TOOLS,
     *CALENDAR_TOOLS,
     *PEOPLE_TOOLS,
+    *OPEN_LOOP_TOOLS,
+    *CORRECTION_TOOLS,
     *DEPARTMENT_TOOLS,
+    *DECISION_TOOLS,
+    *FACT_TOOLS,
+    *WORKED_OUT_TOOLS,
+    *LEARNED_SKILL_TOOLS,
+    *DOCUMENT_TOOLS,
     *BROADCAST_TOOLS,
     *WATCHLIST_TOOLS,
+    *ACTIVITY_TOOLS,
     *RESEARCH_TOOLS,
     *WORKFLOW_AUTHORING_TOOLS,
     *WORKFLOW_RUN_TOOLS,
-    *TALENT_TOOLS,
-    *ONBOARDING_TOOLS,
     *FORM_TOOLS,
+    *GUIDE_TOOLS,
+    *TEXT_TOOLS,
+    *PYTHON_JOB_TOOLS,
+    *FILE_TOOLS,
+    *APP_TOOLS,
 ]
+
+
+def _offered_skill_tools() -> list[dict[str, Any]]:
+    """_ALL_SKILL_TOOLS with the Python job tool as this instance describes it
+    (python_job.offered_definition: a runner's extra libraries)."""
+    offered = python_job.offered_definition()
+    return [offered if t["name"] == python_job.TOOL_NAME else t for t in _ALL_SKILL_TOOLS]
+
+
 _ALL_SKILL_HANDLERS = {
-    **SKILL_TOOL_HANDLERS,
     "create_alert": handle_create_alert,
-    "draft_artifact": handle_draft_artifact,
+    **DRAFT_ARTIFACT_TOOL_HANDLERS,
     **SCHEDULE_TOOL_HANDLERS,
     **CALENDAR_TOOL_HANDLERS,
     **PEOPLE_TOOL_HANDLERS,
+    **OPEN_LOOP_TOOL_HANDLERS,
+    **CORRECTION_TOOL_HANDLERS,
     **DEPARTMENT_TOOL_HANDLERS,
+    **DECISION_TOOL_HANDLERS,
+    **FACT_TOOL_HANDLERS,
+    **WORKED_OUT_TOOL_HANDLERS,
+    **LEARNED_SKILL_TOOL_HANDLERS,
+    **DOCUMENT_TOOL_HANDLERS,
     **BROADCAST_TOOL_HANDLERS,
     **WATCHLIST_TOOL_HANDLERS,
+    **ACTIVITY_TOOL_HANDLERS,
     **RESEARCH_TOOL_HANDLERS,
     **WORKFLOW_AUTHORING_TOOL_HANDLERS,
     **WORKFLOW_RUN_TOOL_HANDLERS,
-    **TALENT_TOOL_HANDLERS,
-    **ONBOARDING_TOOL_HANDLERS,
     **FORM_TOOL_HANDLERS,
+    **GUIDE_TOOL_HANDLERS,
+    **TEXT_TOOL_HANDLERS,
+    **PYTHON_JOB_TOOL_HANDLERS,
+    **FILE_TOOL_HANDLERS,
+    **APP_TOOL_HANDLERS,
 }
+
+
+def builtin_tool_names() -> frozenset[str]:
+    """Every tool name the chat loop knows itself, which an extension's tool
+    may not take (orchestrator/extensions.py)."""
+    return frozenset({
+        *(t["name"] for t in SPECIALIST_TOOLS),
+        *_ALL_SKILL_HANDLERS,
+        *DELEGATION_TOOL_HANDLERS,
+        *MAILBOX_TOOL_NAMES,
+        *HISTORY_TOOL_HANDLERS,
+        *LINKS_TOOL_HANDLERS,
+        *RECALL_TOOL_HANDLERS,
+        *MCP_TOOL_NAMES,
+        step_script.RUN_SCRIPT_TOOL,
+        step_script.LIST_SAVED_TOOLS_TOOL,
+        tool_groups.OPEN_TOOLS,
+        tool_groups.USE_TOOL,
+        turn_progress.SHOW_PROGRESS,
+        WEB_SEARCH_TOOL_NAME,
+    })
+
+
+def _private_tool_row(tool_name: str, tool_input: Any = None, result: Any = None) -> bool:
+    """Whether a tool's dispatch audit row is private to the principal: Act as
+    me reads the speaker's own mailbox, and the fact tools' input quotes the
+    principal verbatim and ties a fact to their chat session and turn, which
+    ``GET /memories/facts`` hides from everyone else. A kept figure
+    (``keep_figure``) is the speaker's own and may come from their mail."""
+    return (
+        tool_name in DELEGATION_TOOL_NAMES
+        or tool_name in FACT_TOOL_HANDLERS
+        or tool_name in WORKED_OUT_TOOL_HANDLERS
+        # A learned skill (keep_skill / open_skill) is the speaker's own.
+        or tool_name in LEARNED_SKILL_TOOL_HANDLERS
+        or tool_name in _OWN_RECALL_TOOL_NAMES
+        # An installed extension's tool that quotes the speaker's own data
+        # (orchestrator/extensions.py, private_row).
+        or extensions.private_row(tool_name)
+        # A watch on the speaker's own inbox (watchlist_tools.speakers_own_row).
+        or speakers_own_row(tool_name, tool_input, result)
+    )
+
+
+def _artifact_row_owner(tool_name: str, tool_input: Any = None, result: Any = None) -> int | None:
+    """The person a dispatch row belongs to alone, else None: a document
+    tool's input and result quote the speaker's own documents, and a
+    watch-list call on their own inbox quotes their mail."""
+    if tool_name not in DRAFT_ARTIFACT_TOOL_HANDLERS and not speakers_own_row(
+        tool_name, tool_input, result
+    ):
+        return None
+    from openexecutive.orchestrator.artifact_records import current_viewer
+
+    return current_viewer().person_id
+
+
+def _pushback_for_turn(
+    settings: Any, session: Session, text: str, normal_model: str
+) -> pushback_mod.Pushback | None:
+    """The pushback model for this turn, when the person pushed back on the
+    last answer (``orchestrator.pushback``). The Executive's Council pick
+    wins over ``PUSHBACK_MODEL``. None runs the turn on ``normal_model``."""
+    try:
+        from openexecutive.agents.overrides import EXECUTIVE_AGENT_ID, get_override
+
+        ov = get_override(EXECUTIVE_AGENT_ID)
+        return pushback_mod.for_turn(
+            session_id=session.session_id,
+            text=text,
+            history=session.conversation_history,
+            normal_model=normal_model,
+            override_pick=ov.pushback_model if ov is not None else None,
+            default=getattr(settings, "pushback_model", "") or "",
+        )
+    except Exception:
+        logger.warning("pushback: couldn't pick the turn's model", exc_info=True)
+        return None
+
+
+def _log_pushback(
+    pushback: pushback_mod.Pushback | None, session: Session, turn_id: str
+) -> None:
+    if pushback is None:
+        return
+    audit_log(
+        "pushback_model",
+        f"Pushback on the last answer ({pushback.reason}); this answer on {pushback.model}",
+        session_id=session.session_id,
+        turn_id=turn_id,
+        actor="executive",
+        details={"reason": pushback.reason, "model": pushback.model},
+    )
+
+
+def _note_outside_chat(session: Session, outside_turn: Any) -> None:
+    """Mark the chat when its turn read outside text, so a skill kept later in
+    it is marked too (``memory.learned_skills.note_outside_chat``). Called as
+    the turn's outside record closes, before its history is saved, so a turn
+    that is cut off still marks it. The SQLite write runs on a worker thread,
+    handed off without awaiting, so it never blocks the event loop and a
+    cancelled turn still makes it. Never raises."""
+    from openexecutive.memory.learned_skills import note_outside_chat, read_outside
+
+    if not read_outside(outside_turn):
+        return
+    session_id = getattr(session, "session_id", None)
+    try:
+        asyncio.get_running_loop().run_in_executor(None, note_outside_chat, session_id)
+    except RuntimeError:  # no running loop (a sync caller): write it here
+        note_outside_chat(session_id)
+
+
+def _speaker_text(memory_text: str | None, user_message: str) -> str:
+    """The speaker's own words for this turn, which every post-turn pass reads
+    instead of the prompt — open loops and peer memory:
+    the caller's ``memory_text`` when given (``""`` included — it means
+    "nothing the person wrote"), else the prompt itself."""
+    return memory_text if memory_text is not None else user_message
+
+
+def _first_look_block(session: Session) -> str:
+    """What First look learned from this person's own mail
+    (``briefing.first_look``): only in their own conversation, since it came
+    from their private mailbox. Never raises."""
+    try:
+        from openexecutive.briefing.first_look import block_for
+
+        return block_for(own_chat_person(session))
+    except Exception:
+        logger.warning("first look block failed", exc_info=True)
+        return ""
+
+
+def _turn_lessons(session: Session, person_id: int | None, text: str) -> str:
+    """The ``<lessons>`` body for this turn (``memory.lessons``), counted
+    under the surface the turn is on: the session's ``memory_surface`` when
+    its caller set one, an email for a turn that answers one, else a chat.
+    A turn with no single speaker (a shared call) reads the lessons of
+    ``session.lessons_person_id``, whoever the call belongs to, and is not
+    graded against them: nobody there is that person speaking alone."""
+    from openexecutive.memory import lessons as lessons_store
+
+    surface = str(getattr(session, "memory_surface", "") or "")
+    if surface not in lessons_store.SURFACES:
+        surface = (
+            lessons_store.SURFACE_EMAIL
+            if getattr(session, "origin_channel", "") == "email"
+            else lessons_store.SURFACE_CHAT
+        )
+    owner_id = getattr(session, "lessons_person_id", None)
+    shared = person_id is None and owner_id is not None
+    return lessons_store.build_lessons_block(
+        owner_id if shared else person_id,
+        text,
+        count=not chat_replay.is_replay(session),
+        surface=surface,
+        graded=not shared,
+    )
+
+
+def _lookup_text(memory_text: str | None, user_message: str) -> str:
+    """What the memory lookups (lessons, figures, standing facts) rank
+    against: the speaker's own words when the caller gave them, so notes put
+    before the question (a call's recap, a shared screen) don't steer them;
+    the prompt when there are none."""
+    return _speaker_text(memory_text, user_message).strip() or user_message
 
 
 def _sync_consulted_departments_to_honcho(
@@ -239,11 +1006,15 @@ def _system_block_names(blocks: list[dict[str, Any]]) -> list[str]:
     the timeline can show which cached blocks were live during each step.
     Block layout in cache_manager.build_system_blocks() is fixed:
       0 = persona + knowledge_index (1h TTL)
-      1 = company_profile + org_context (5m TTL)
+      1 = company_profile + org_context (5m TTL, or unmarked when the
+          agent loop's history marker took its slot)
     """
     names: list[str] = []
     for i, b in enumerate(blocks):
-        ttl = (b.get("cache_control") or {}).get("ttl", "5m")
+        cc = b.get("cache_control")
+        # No marker: the block rides inside a later breakpoint's prefix (the
+        # history marker takes the company block's slot).
+        ttl = cc.get("ttl", "5m") if isinstance(cc, dict) else "none"
         if i == 0:
             names.append(f"persona+knowledge_index (ttl={ttl})")
         elif i == 1:
@@ -258,18 +1029,19 @@ def _emit_memory_snapshot(
     session_id: str | None,
     turn_id: str,
     user_message: str,
-    episodic_context: str,
     retrieved_context: str,
     system_blocks: list[dict[str, Any]],
     history_len: int,
     company_profile: Any,
     model: str,
     committee: bool,
+    working_style: str = "",
+    standing_facts: str = "",
 ) -> None:
     """One memory_snapshot per turn: what was in the prompt before the API call.
 
     Fire-and-forget. Captures both the *summary* (for the audit list view)
-    and the *full* episodic + profile text (for the flow-chart detail pane).
+    and the *full* retrieved + profile text (for the flow-chart detail pane).
     """
     # Only hash the company profile — the rendered prompt block can contain
     # revenue, headcount, hiring plans, and other commercially sensitive
@@ -287,7 +1059,7 @@ def _emit_memory_snapshot(
             profile_hash = None
     audit_log(
         "memory_snapshot",
-        f"turn entry: model={model} history={history_len} episodic={len(episodic_context)}c rag={len(retrieved_context)}c",
+        f"turn entry: model={model} history={history_len} rag={len(retrieved_context)}c",
         session_id=session_id,
         turn_id=turn_id,
         actor="executive",
@@ -295,23 +1067,38 @@ def _emit_memory_snapshot(
             "model": model,
             "committee_review": committee,
             "history_len": history_len,
-            "episodic_chars": len(episodic_context),
             "retrieved_chars": len(retrieved_context),
             "user_message_preview": user_message[:160],
             "company_profile_hash": profile_hash,
             "system_blocks": _system_block_names(system_blocks),
+            "working_style_chars": len(working_style),
+            "standing_facts_chars": len(standing_facts),
         },
         # Do NOT duplicate the raw user_message here — chat_turn already
-        # persists it in its own row. The episodic_context and
-        # retrieved_context are LLM-generated summaries / retrieved chunks
-        # already produced for this turn; capturing them here lets the
+        # persists it in its own row. The retrieved_context is the
+        # retrieved chunks already produced for this turn; capturing it
+        # here lets the
         # flow chart show "what the agent saw" without re-running RAG.
         full={
-            "episodic_context": episodic_context,
             "retrieved_context": retrieved_context,
             "system_blocks": _system_block_names(system_blocks),
+            "working_style": working_style,
+            "standing_facts": standing_facts,
         },
+        # Recall that quotes the speaker's own documents keeps the row theirs.
+        **_recalled_documents_owner(retrieved_context),
     )
+
+
+def _recalled_documents_owner(retrieved_context: str) -> dict[str, Any]:
+    """`private` / `private_to_person` for a row quoting ``retrieved_context``
+    when it recalled a published document (`knowledge.retriever` labels them),
+    else nothing."""
+    if "[published artifact " not in retrieved_context:
+        return {}
+    from openexecutive.orchestrator.artifact_records import current_viewer
+
+    return {"private": True, "private_to_person": current_viewer().person_id}
 
 
 def _emit_cache_event(
@@ -337,6 +1124,194 @@ def _emit_cache_event(
     )
 
 
+# What the person sees for a round that was cut off: the step it was on was
+# writing something long, not the read before it.
+CUT_OFF_LABEL = "Writing it in shorter parts…"
+REPEATING_EMPTY_REPLY = (
+    "I stopped because the same step kept coming back the same way, and "
+    "nothing was ready to show yet."
+)
+STEPS_EMPTY_REPLY = (
+    "I've used all the steps I get for one message. Ask me to carry on and "
+    "I'll pick up the rest."
+)
+# A long web search can pause a round (``pause_turn``); at most this many
+# are carried on in one turn.
+MAX_PAUSES = 5
+FULL_EMPTY_REPLY = (
+    "I've read all I can hold for this one question. Ask me to carry on and "
+    "I'll pick up the rest."
+)
+# Said when it ends that way.
+EMPTY_CUTS_REPLY = (
+    "I kept running out of room before I could finish a step of this. "
+    "Ask me to carry on, or to do it in smaller steps."
+)
+
+
+# Said in place of a round's results when nothing came back to put there (a
+# round the model ended on a tool call the loop had no call for). The API
+# refuses a user message with no content, which would end the whole turn
+# mid-task, after its earlier steps already ran.
+EMPTY_ROUND_NOTE = (
+    "Nothing came back from that step. Carry on from where you are: make the "
+    "call again if you still need it, or answer from what you have."
+)
+
+async def _kept_if_unwritten(stream: AsyncIterator[Any], thinking: str) -> AsyncIterator[Any]:
+    """``stream`` as is, except that a ``rewrite`` whose new reply writes
+    nothing (an empty round, a stop or a cut-off before its first word)
+    streams the first reply again, so every reader (the saved reply, the web
+    and phone chats, an email or chat app) ends with words, never a blank."""
+    since: list[str] = []
+    before: list[str] = []
+    rewritten = False
+    async for item in stream:
+        if item == {"type": "rewrite"}:
+            # A second rewrite keeps the newest words anyone saw.
+            if "".join(since).strip():
+                before = since
+            since, rewritten = [], True
+        elif isinstance(item, str) and item != thinking:
+            since.append(item)
+        yield item
+    if rewritten and not "".join(since).strip() and before:
+        # Exactly as it streamed, so a reader can tell it from a new reply.
+        yield "".join(before)
+
+
+def _round_separator(tail: str, text: str) -> str:
+    """What goes between the text already streamed (its last characters,
+    ``tail``) and a new round's first ``text``: a paragraph break, less what
+    either already has."""
+    if tail.endswith("\n\n") or text.startswith("\n\n"):
+        return ""
+    if tail.endswith("\n") or text.startswith("\n"):
+        return "\n"
+    return "\n\n"
+
+
+# Longest text before a tool call that is still a working note.
+WORKING_NOTE_MAX_CHARS = 300
+# A sentence that only says what it does next: how a working note reads
+# ("Now the live data.", "Let me check the folder.", "Checking the sheet
+# now."). Matched whole: a short sentence with no comma, colon or figure,
+# so a sentence that carries a finding ("Searching the CRM turned up
+# nothing.", "Now the bad news: Acme churned.") is never one.
+_NEXT_STEP_RE = re.compile(
+    r"^(?:(?:let me|let's) (?:check|look|pull|find|search|try|see|get|grab|open|read|dig)\b"
+    r"|now (?:to|for|on to|let me|i'll|i will)\b|next (?:to|let me|i'll|i will)\b"
+    r"|(?:now|next) the \w+(?: \w+)?[.!]?$|time to (?:check|look|search|pull|find|dig)\b"
+    r"|i'll (?:check|look|search|pull|find|try)\b|i will (?:check|look|search|pull|find|try)\b"
+    r"|(?:checking|looking|searching|pulling)\b.*\bnow[.!]?$)",
+    re.IGNORECASE,
+)
+# Longest sentence a working note's step can be.
+NEXT_STEP_MAX_CHARS = 80
+_SENTENCE_END_RE = re.compile(r"(?<=[.!?])\s+")
+# A call that only looks something up (whole name segments, as in "search_gmail_messages").
+_LOOKUP_CALL_RE = re.compile(
+    r"(?:^|_)(?:search|read|get|list|find|lookup|query|fetch|consult|retrieve|recall|open)(?:_|$)", re.IGNORECASE
+)
+# Calls that neither look nor act: they don't change what a round is.
+_NEUTRAL_CALLS = frozenset({"show_progress"})
+
+
+def _only_looks(tool_uses: list[dict[str, Any]]) -> bool:
+    """Whether every call a round made only looks something up: a connected
+    app's call (call_tool) or a group's (use_tool) by the tool it runs. A
+    round that also acts (a send, a save) wrote its text as part of the
+    answer ("Runway is 14 months." before the email with it)."""
+    names = []
+    for tu in tool_uses:
+        name = str(tu.get("name", ""))
+        given = tu.get("input")
+        if name in ("call_tool", "use_tool") and isinstance(given, dict):
+            name = str(given.get("name") or name)
+        if name not in _NEUTRAL_CALLS:
+            names.append(name)
+    return bool(names) and all(_LOOKUP_CALL_RE.search(n) for n in names)
+
+
+def _is_next_step(sentence: str) -> bool:
+    return (
+        len(sentence) <= NEXT_STEP_MAX_CHARS
+        and not any(c.isdigit() or c in ",:;" for c in sentence)
+        and _NEXT_STEP_RE.match(sentence) is not None
+    )
+
+
+def _less_notes(text: str) -> str | None:
+    """A round's text before its lookups without its working-note
+    sentences (``_is_next_step``), when it had any, else None. Only a line
+    or two with no list or table is looked at, so "Yes, Acme signed it. Let
+    me pull the signed copy." keeps its answer."""
+    note = text.strip()
+    if not note or len(note) > WORKING_NOTE_MAX_CHARS or "\n" in note or "|" in note:
+        return None
+    sentences = _SENTENCE_END_RE.split(note)
+    kept = [
+        s for s in sentences if not _is_next_step(s)
+    ]
+    if len(kept) == len(sentences):
+        return None
+    if not kept:
+        return ""
+    # Its paragraph break before it (the round's separator) stays.
+    return text[: len(text) - len(text.lstrip())] + " ".join(kept)
+
+
+def _without_notes(rounds: list[tuple[str, bool]]) -> str | None:
+    """The reply without its working notes, when it had any, else None.
+    ``rounds`` is each round's streamed text (its separator first) and
+    whether the round went on only to look something up (``_only_looks``,
+    and not the rest of a cut round's text). A note stays when no round
+    after it wrote anything: then it is all the reply there is."""
+    last_text = max((i for i, (text, _) in enumerate(rounds) if text.strip()), default=-1)
+    out = ""
+    changed = cut = False
+    for i, (text, looked) in enumerate(rounds):
+        rest = _less_notes(text) if looked and i < last_text else None
+        if cut and out.strip() and text and not out[-1:].isspace() and not text[:1].isspace():
+            # Text after a web search in the same round follows the note
+            # with nothing between; with the note gone it needs its break.
+            out += _round_separator(out[-2:], text)
+        cut = rest is not None
+        if rest is None:
+            out += text
+        else:
+            changed = True
+            out += rest
+    if not changed:
+        return None
+    return out.lstrip()
+
+
+def _round_parts(
+    lead: str, text: str, content: list[dict[str, Any]], looked: bool, carries_on: bool
+) -> list[tuple[str, bool]]:
+    """A round's text for ``_without_notes``, split where it ran a web
+    search: a web search runs inside the round, so the text before one was
+    written before a lookup, like the text before a lookup call. ``lead`` is
+    the round's separator, ``looked`` whether its calls only look
+    (``_only_looks``) and ``carries_on`` whether it starts with the rest of
+    a cut round's text."""
+    parts: list[str] = []
+    current = ""
+    for block in content:
+        if block.get("type") == "text":
+            current += str(block.get("text", ""))
+        elif block.get("type") == "server_tool_use" and block.get("name") == WEB_SEARCH_TOOL_NAME and current:
+            parts.append(current)
+            current = ""
+    if not parts or "".join(parts) + current != text:
+        return [(lead + text, looked)]
+    out = [(part, not (i == 0 and carries_on)) for i, part in enumerate(parts)]
+    out[0] = (lead + out[0][0], out[0][1])
+    out.append((current, looked))
+    return out
+
+
 class Executive:
     """The Executive orchestrator — the single voice the user always interacts with.
 
@@ -349,42 +1324,70 @@ class Executive:
         self._settings = get_settings()
         self._mcp_gateway = mcp_gateway
         self._mcp_tools = MCP_TOOLS if mcp_gateway is not None else []
+        # run_script (workflows/step_script.py): one sandboxed script over the
+        # gateway tools a conversation has found, each call checked as a
+        # call_tool. Only with a gateway, and a constant definition so the
+        # cached tool prefix is stable.
+        self._script_tools = (
+            [step_script.CHAT_TOOL_DEFINITION, step_script.LIST_SAVED_TOOLS_DEFINITION]
+            if mcp_gateway is not None
+            and self._settings.chat_scripts
+            and step_script.available()
+            else []
+        )
 
     def _build_messages(
         self,
         session: Session,
         user_message: str,
         retrieved_context: str = "",
-        episodic_context: str = "",
         attachment_blocks: list[dict[str, Any]] | None = None,
         peer_memory_context: str = "",
         person_id: int | None = None,
         briefing_context: str = "",
+        channel_context_block: str = "",
         page_context_block: str = "",
+        working_style: str = "",
+        standing_facts: str = "",
+        lessons: str = "",
+        worked_out: str = "",
+        skills: str = "",
+        first_look: str = "",
+        focus_area: str | None = None,
     ) -> list[dict[str, Any]]:
         messages: list[dict[str, Any]] = []
         history = session.get_recent_history()
 
-        for i, turn in enumerate(history):
-            msg: dict[str, Any] = {"role": turn["role"], "content": turn["content"]}
-            # Cache the penultimate assistant turn to build a rolling cache
+        for turn in history:
+            # No cache_control here. The agent loop marks the newest history
+            # turn itself (_apply_history_cache_marker), taking the company
+            # block's slot so the request stays at the API's 4 breakpoints;
+            # other users of these messages (the committee revision) keep
+            # the plain layout. A rolling marker on every history turn used
+            # to claim a latent fifth, which Anthropic rejects outright.
+            prev = messages[-1] if messages else None
             if (
-                turn["role"] == "assistant"
-                and i == len(history) - 2
-                and self._settings.enable_caching
+                prev is not None
+                and prev["role"] == turn["role"]
+                and isinstance(prev["content"], str)
                 and isinstance(turn["content"], str)
             ):
-                msg["content"] = [
-                    {
-                        "type": "text",
-                        "text": turn["content"],
-                        "cache_control": {"type": "ephemeral"},
-                    }
-                ]
-            messages.append(msg)
+                # Two user rows in a row: a message the person sent while
+                # the Executive was working (turn_inbox) is stored as its own
+                # row after the turn's message. One turn per role keeps the
+                # history alternating.
+                prev["content"] = f"{prev['content']}\n\n{turn['content']}"
+                continue
+            messages.append({"role": turn["role"], "content": turn["content"]})
 
         user_content_parts: list[dict[str, Any]] = []
 
+        # When this turn is, so relative dates resolve against today rather
+        # than a guess. Changes every turn, so the user turn, never a cached
+        # system block.
+        user_content_parts.append(
+            {"type": "text", "text": f"<current_time>\n{_current_time_block()}\n</current_time>"}
+        )
         # Name the human in the room first so the model never offers to loop
         # in / DM the person it is replying to. Lives in the user turn (never
         # the cached system block) since the speaker varies per request.
@@ -393,10 +1396,42 @@ class Executive:
             user_content_parts.append(
                 {"type": "text", "text": f"<current_speaker>\n{speaker_block}\n</current_speaker>"}
             )
-
-        if episodic_context:
+        # How this speaker likes replies (attunement.style) — only ever their
+        # own rules, in the user turn, never a cached system block.
+        if working_style:
             user_content_parts.append(
-                {"type": "text", "text": f"<past_decisions>\n{episodic_context}\n</past_decisions>"}
+                {"type": "text", "text": f"<working_style>\n{working_style}\n</working_style>"}
+            )
+        # What this workspace asked for differently before (memory.lessons):
+        # learned from turns the conversation review graded a miss, in the
+        # person's own words. Preferences only, in the user turn.
+        if lessons:
+            user_content_parts.append({"type": "text", "text": f"<lessons>\n{lessons}\n</lessons>"})
+        # Figures it worked out for this person before (memory.worked_out),
+        # with source and date: their own, ranked against this message.
+        if worked_out:
+            user_content_parts.append(
+                {"type": "text", "text": f"<worked_out>\n{worked_out}\n</worked_out>"}
+            )
+        # How it did jobs like this for this person before
+        # (memory.learned_skills): name and one line each, their own.
+        if skills:
+            user_content_parts.append({"type": "text", "text": f"<skills>\n{skills}\n</skills>"})
+        # What First look learned from this person's own mail when they
+        # connected it (briefing.first_look): their own conversation only,
+        # in the user turn.
+        if first_look:
+            user_content_parts.append(
+                {"type": "text", "text": f"<first_look>\n{first_look}\n</first_look>"}
+            )
+
+        # Facts and corrections the principal asked to keep (memory/facts.py).
+        # The same block every unattended prompt reads, so a correction made
+        # here holds in the briefs, scheduled runs and alert review too. User
+        # turn, never a cached system block: it changes whenever a fact does.
+        if standing_facts:
+            user_content_parts.append(
+                {"type": "text", "text": f"<standing_facts>\n{standing_facts}\n</standing_facts>"}
             )
         # Current open-alert digest (the items behind the /today "What's going
         # on" narrative + proposal cards) so the Executive can discuss an item
@@ -406,8 +1441,20 @@ class Executive:
             user_content_parts.append(
                 {"type": "text", "text": f"<briefing>\n{briefing_context}\n</briefing>"}
             )
+        # Which surface the principal is talking to us on, and what can and
+        # cannot be completed there. Chat adapters (Slack, Discord, Telegram)
+        # set this; the web app leaves it empty because the model is already
+        # in the app. User turn, never a cached system block — it varies per
+        # request and would otherwise invalidate the prompt cache.
+        if channel_context_block:
+            user_content_parts.append(
+                {
+                    "type": "text",
+                    "text": f"<channel>\n{channel_context_block}\n</channel>",
+                }
+            )
         # Per-person memory from Honcho (when HONCHO_ENABLED + person_id
-        # available). Goes in the user turn alongside episodic / retrieved
+        # available). Goes in the user turn alongside the retrieved
         # context so it never lives in the cached system block.
         if peer_memory_context:
             user_content_parts.append(
@@ -422,6 +1469,18 @@ class Executive:
             user_content_parts.append(
                 {"type": "text", "text": f"<page_context>\n{page_context_block}\n</page_context>"}
             )
+        # The focus area this chat is in (memory.chat_topics): the person's
+        # own notes for it, its documents and its people. Read fresh each turn
+        # (they edit it as they go), so the user turn, never a cached block.
+        focus = _focus_area_block(session, person_id) if focus_area is None else focus_area
+        if focus:
+            user_content_parts.append({"type": "text", "text": f"<focus_area>\n{focus}\n</focus_area>"})
+        # The person's yes to making a busy topic of theirs a focus area
+        # (memory.focus_offer): that topic and what its chats were about. Set
+        # by the chat route for this turn only, in their own chat only.
+        offer = str(getattr(session, "focus_offer_context", "") or "")
+        if offer and person_id is not None and own_chat_person(session) == person_id:
+            user_content_parts.append({"type": "text", "text": f"<focus_offer>\n{offer}\n</focus_offer>"})
         if retrieved_context:
             user_content_parts.append(
                 {
@@ -429,6 +1488,53 @@ class Executive:
                     "text": f"<retrieved_context>\n{retrieved_context}\n</retrieved_context>",
                 }
             )
+        # The Drive files this conversation already found or opened, and the
+        # searches that matched nothing (memory.drive_reads), so "the file you
+        # found earlier" resolves after history has kept only the prose.
+        # Per session, so the user turn — never a cached system block.
+        drive_memory = _drive_memory_block(session, person_id)
+        if drive_memory:
+            user_content_parts.append(
+                {"type": "text", "text": f"<drive_memory>\n{drive_memory}\n</drive_memory>"}
+            )
+        # The titles of the speaker's own topic pages (memory.topics), so a
+        # message about one reaches recall before earlier chats. Only on a
+        # turn that is theirs alone, where recall is offered; changes as the
+        # look-back writes them, so the user turn.
+        from openexecutive.memory.topics import index_block as topics_index_block
+
+        topic_titles = topics_index_block(person_id, session)
+        if topic_titles:
+            user_content_parts.append(
+                {"type": "text", "text": f"<topics>\n{topic_titles}\n</topics>"}
+            )
+        # The speaker's own chats from the last two days, titles only
+        # (chat_search_tools.recent_chats_block), so "we did it earlier"
+        # reaches search_past_chats. Only where that tool is offered; per
+        # turn, so the user turn.
+        recent_chats = recent_chats_block(session)
+        if recent_chats:
+            user_content_parts.append(
+                {"type": "text", "text": f"<recent_chats>\n{recent_chats}\n</recent_chats>"}
+            )
+        # The follow-ups this speaker scheduled that haven't gone out
+        # (correction_tools.pending_followups_block), so a turn about the
+        # thing one waits for closes it instead of leaving it to fire stale.
+        # Changes as they are set and sent, so the user turn.
+        followups = pending_followups_block(session)
+        if followups:
+            user_content_parts.append(
+                {"type": "text", "text": f"<pending_followups>\n{followups}\n</pending_followups>"}
+            )
+        # What this speaker asked for in the last day, in any chat or app,
+        # that went or waits on its card (take_the_lead.done_lately_block),
+        # so the same ask sent again in a new chat is that ask, not a second
+        # email or card. Changes with every step, so the user turn.
+        from openexecutive.orchestrator.take_the_lead import done_lately_block
+
+        lately = done_lately_block(session)
+        if lately:
+            user_content_parts.append({"type": "text", "text": f"<done_lately>\n{lately}\n</done_lately>"})
 
         # Attachment blocks (images) are inserted before the text message so
         # the model sees the visual context first, then the user's question.
@@ -450,18 +1556,26 @@ class Executive:
         user_message: str,
         session: Session,
         retrieved_context: str = "",
-        episodic_context: str = "",
         debug_collector: DebugCollector | None = None,
-        max_iterations: int = 15,
         attachment_blocks: list[dict[str, Any]] | None = None,
         person_id: int | None = None,
         co_present_person_ids: list[int] | None = None,
         peer_memory_reasoning_level: HonchoReasoningLevel = "minimal",
         peer_memory_context: str | None = None,
         briefing_context: str = "",
+        channel_context_block: str = "",
         page_context_block: str = "",
+        turn_id: str | None = None,
+        memory_text: str | None = None,
+        turn_sources: TurnSources | None = None,
+        standing_facts: str | None = None,
+        inbox: TurnInbox | None = None,
     ) -> AsyncIterator[str | dict[str, Any]]:
         """Stream a response from the Executive, routing to specialists as needed.
+
+        ``turn_sources`` (the web chat route passes one) collects what the
+        answer looked at and which areas it had to leave out; see
+        ``orchestrator.answer_sources``. Other callers pass nothing.
 
         ``person_id`` (when provided) keys the Honcho per-person memory
         prefetch + post-turn sync. The integration adapters (Slack,
@@ -476,11 +1590,23 @@ class Executive:
         reasoning (via the ``ask_about_person`` tool) has data.
 
         ``peer_memory_reasoning_level`` trades latency for synthesis
-        depth on Honcho's dialectic prefetch. Default ``"minimal"``
+        depth on Honcho's dialectic prefetch; it applies only when
+        ``HONCHO_PREFETCH_MODE=dialectic`` (the default representation
+        mode reads derived memory with no LLM call and ignores it). Default ``"minimal"``
         bounds Honcho's synthesis depth — production telemetry showed
         ``"low"`` was hitting the ~5s tail consistently for power-user
         peers as their representations grew. The committee path keeps
         ``"medium"`` since it already pays the deep-review latency cost.
+
+        ``memory_text`` is the person's own words for this turn — what peer
+        memory records, and what the open-loop pass
+        must quote a commitment from; ``None`` uses ``user_message``. Pass it
+        whenever ``user_message`` carries text the person did not write (an
+        inbound email's headers and quoted chain, a briefing card's body, an
+        attachment's extracted text): Honcho derives facts about the person
+        from everything recorded under their peer, and a quote gate satisfied
+        by the Executive's own words stores its recommendation as the
+        person's decision or open loop.
         """
         logger.info(
             "chat turn: %s",
@@ -490,11 +1616,16 @@ class Executive:
         # Expose the current session to tool handlers (e.g. schedule_followup)
         # without threading it through every signature.
         current_session.set(session)
+        # The resolved speaker for THIS turn (None for an unrostered sender),
+        # so tool handlers can tell who is asking — e.g. close_open_loop only
+        # lets the principal or the loop's owner close a loop.
+        session.caller_person_id = person_id
         # Persona and model can be overridden via the Agent Council admin UI.
         # Override is admin-set (not per-request dynamic), so placing it in the
         # cached block is fine — cache misses once on change, then hits normally.
         # Wrap in try/except so an override-store outage doesn't block chat.
         persona_override: str | None = None
+        persona_instructions: str | None = None
         voice_persona_body: str | None = None
         effective_model = self._settings.default_model
         try:
@@ -510,16 +1641,48 @@ class Executive:
             # (an empty persona sent to the API would produce garbled output).
             if _ov is not None and _ov.prompt:
                 persona_override = _ov.prompt
+            if _ov is not None:
+                persona_instructions = _ov.instructions
             if _ov is not None and _ov.model:
                 effective_model = _ov.model
-            voice_persona_body = _get_voice_body(_ov.voice_persona_slug if _ov else None)
+            voice_persona_body = _get_voice_body(
+                session.voice_persona_slug
+                or (_ov.voice_persona_slug if _ov else None)
+            )
         except Exception:
             logger.exception("Failed to load executive override; using defaults")
+        # Pushback on the last answer: this one answer on the pushback model.
+        pushback = _pushback_for_turn(
+            self._settings, session, _speaker_text(memory_text, user_message), effective_model
+        )
+        if pushback is not None:
+            effective_model = pushback.model
+        # Solo / team, resolved once per turn and pinned on the session, so the
+        # persona, the org block, the toolkit the loop offers and every tool
+        # handler agree even if the setting flips mid-turn (Session override →
+        # workspace).
+        workspace_mode = pin_turn_workspace_mode(session)
+        # Solo: the principal's role (the session's override, else the
+        # workspace's), pinned for the turn with the mode so the org block,
+        # every specialist's <principal_role> tag and any workflow the turn
+        # starts describe the same role. Team pins an empty role and renders
+        # none.
+        principal_role = pin_turn_principal_role(session, workspace_mode)
+        # Act as me, pinned with the mode so the tool list, the handler and
+        # the turn's audit privacy agree even if the setting flips mid-turn.
+        delegation_pin = pin_turn_delegation(session, _speaker_text(memory_text, user_message))
         system_blocks = build_system_blocks(
             session.company_profile,
             mcp_enabled=self._mcp_gateway is not None,
             persona_override=persona_override,
             voice_persona_body=voice_persona_body,
+            workspace_mode=workspace_mode,
+            principal_role=principal_role if workspace_mode == "solo" else None,
+            include_contacts=_contacts_in_prompt(session),
+            delegation=block0_delegation_on(session),
+            mcp_servers=gateway_server_names(self._mcp_gateway),
+            needs_reconnect=gateway_reconnect_needed(self._mcp_gateway),
+            persona_instructions=persona_instructions,
         )
         # turn_id ties every downstream audit row (knowledge_retrieval,
         # specialist_consult, tool_invocation, cache_event, peer_memory)
@@ -528,18 +1691,24 @@ class Executive:
         # Bound BEFORE prefetch so the Honcho audit row inherits the
         # turn link (otherwise it lands with session_id=NULL and is
         # invisible in the session-grouped audit view).
-        turn_id = f"t-{uuid.uuid4().hex[:12]}"
+        # A caller-supplied id wins: the SSE route binds the turn at route
+        # level and must agree with us, or one turn splits across two ids.
+        # Every other entry point passes nothing and keeps its own id.
+        # `is None`, not `or`: an explicitly-passed empty string would
+        # otherwise silently mint a second id and split one turn in two.
+        turn_id = f"t-{uuid.uuid4().hex[:12]}" if turn_id is None else turn_id
 
         t0 = time.monotonic()
         full_response = ""
         with set_turn(session_id=session.session_id, turn_id=turn_id):
+            _log_pushback(pushback, session, turn_id)
             # Per-person prefetch from Honcho. Runs once per turn (NOT inside
             # the tool-call loop) so a long multi-tool turn doesn't accrue
             # multiple round trips. The wrapper enforces a hard timeout and
             # returns "" on any error, so a Honcho outage degrades silently.
             #
-            # Callers can pre-resolve this in parallel with RAG and episodic
-            # context (see api/routes/chat.py) and pass the result through —
+            # Callers can pre-resolve this in parallel with RAG
+            # (see api/routes/chat.py) and pass the result through —
             # in that case we skip the await here entirely.
             if peer_memory_context is None:
                 from openexecutive.memory.honcho_client import prefetch as _honcho_prefetch
@@ -549,44 +1718,104 @@ class Executive:
                     session_id=session.session_id,
                     reasoning_level=peer_memory_reasoning_level,
                 )
+            from openexecutive.attunement.style import build_style_block
+
+            working_style = build_style_block(person_id)
+            # What this workspace asked for differently before (memory.lessons):
+            # a SQLite read, off the event loop like the facts.
+            lessons = await asyncio.to_thread(
+                _turn_lessons, session, person_id, _lookup_text(memory_text, user_message)
+            )
+            from openexecutive.memory.worked_out import build_worked_out_block
+
+            worked_out = await asyncio.to_thread(
+                build_worked_out_block, person_id, _lookup_text(memory_text, user_message), session=session
+            )
+            from openexecutive.memory.learned_skills import build_skills_block
+
+            skills = await asyncio.to_thread(
+                build_skills_block, person_id, _lookup_text(memory_text, user_message), session=session
+            )
+            if standing_facts is None:
+                # A SQLite read: off the event loop, like the other context.
+                standing_facts = await asyncio.to_thread(
+                    render_facts_for_prompt, query=_lookup_text(memory_text, user_message),
+                    # Their own private decisions, in their own chat only.
+                    reader=own_chat_person(session),
+                )
+            # A SQLite read: off the event loop, like the other context.
+            focus_area = await asyncio.to_thread(_focus_area_block, session, person_id)
             messages = self._build_messages(
                 session,
                 user_message,
                 retrieved_context,
-                episodic_context,
                 attachment_blocks,
                 peer_memory_context=peer_memory_context,
                 person_id=person_id,
                 briefing_context=briefing_context,
+                channel_context_block=channel_context_block,
                 page_context_block=page_context_block,
+                working_style=working_style,
+                standing_facts=standing_facts,
+                lessons=lessons,
+                worked_out=worked_out,
+                skills=skills,
+                first_look=await asyncio.to_thread(_first_look_block, session),
+                focus_area=focus_area,
             )
 
             _emit_memory_snapshot(
                 session_id=session.session_id,
                 turn_id=turn_id,
                 user_message=user_message,
-                episodic_context=episodic_context,
                 retrieved_context=retrieved_context,
                 system_blocks=system_blocks,
                 history_len=len(session.get_recent_history()),
                 company_profile=session.company_profile,
                 model=effective_model,
                 committee=False,
+                working_style=working_style,
+                standing_facts=standing_facts,
+            )
+            # What this turn reads from outside the team, starting with the
+            # message's own attachments and any synced excerpt retrieved for it
+            # (orchestrator.outside_content). Closed when the loop ends; nothing
+            # between the two can leave it open.
+            outside_turn = outside_content.begin_turn(
+                session,
+                user_message=user_message,
+                attachment_blocks=attachment_blocks,
+                retrieved_context=retrieved_context,
+                own_words=memory_text,
             )
             consulted: list[str] = []
-            async for item in self._stream_agent_loop(
-                system_blocks,
-                messages,
-                model=effective_model,
-                max_iterations=max_iterations,
-                episodic_context=episodic_context,
-                debug_collector=debug_collector,
-                consulted_out=consulted,
-                turn_id=turn_id,
-            ):
-                if isinstance(item, str) and item != self._THINKING:
-                    full_response += item
-                yield item
+            turn_calls: list[tuple[str, str]] = []
+            try:
+                async for item in _kept_if_unwritten(self._stream_agent_loop(
+                    system_blocks,
+                    messages,
+                    model=effective_model,
+                    debug_collector=debug_collector,
+                    consulted_out=consulted,
+                    calls_out=turn_calls,
+                    turn_id=turn_id,
+                    turn_sources=turn_sources,
+                    workspace_mode=workspace_mode,
+                    principal_role_tag=principal_role_context(principal_role),
+                    inbox=inbox,
+                ), self._THINKING):
+                    if isinstance(item, str) and item != self._THINKING:
+                        full_response += item
+                    elif item == {"type": "rewrite"}:
+                        # Written again whole: the history keeps only the new reply.
+                        full_response = ""
+                    yield item
+            finally:
+                levels.end_round(delegation_pin)
+                outside_content.end_turn(outside_turn)
+                # Before the history that holds what it read is saved, and
+                # even when the turn is cut off (learned skills, from_outside).
+                _note_outside_chat(session, outside_turn)
 
         if debug_collector:
             evt = debug_collector.emit("synthesis_done", {
@@ -596,7 +1825,15 @@ class Executive:
             yield debug_collector.to_sse_dict(evt)
 
         session.add_user_message(user_message)
+        for added_text in inbox.taken_texts() if inbox is not None else []:
+            session.add_user_message(added_text)
         session.add_assistant_message(full_response)
+        # A turn that read or drafted in the speaker's own mailbox (Act as me)
+        # stays private to them from here on, and teaches only their own
+        # private memory, from what they typed (its reply quotes a draft built
+        # from other people's mail). Read from this turn's own pin (a
+        # concurrent turn on the session has its own).
+        touched_mail = delegation_pin.touched_mail
 
         # Audit the Executive's outbound response. Without this, the audit
         # log only records the *inputs* to a turn (inbound message, memory
@@ -606,7 +1843,7 @@ class Executive:
         # entry point (web stream, .chat() wrapper used by Discord / Slack
         # / Telegram / Email / Google Chat) flows through.
         # Only emit on real text — an empty response means the agent loop
-        # produced only tool_use blocks or hit max_iterations without text,
+        # produced only tool_use blocks and no text,
         # and an audit row for "" adds noise without signal.
         if full_response.strip():
             audit_log(
@@ -623,64 +1860,186 @@ class Executive:
                     "committee": False,
                 },
                 full={"response": full_response},
+                private=touched_mail,
             )
 
-        from openexecutive.memory.episodic import (
-            MIN_TURN_CHARS_FOR_EXTRACTION,
-            schedule_extraction,
-        )
-        if len(full_response) + len(user_message) >= MIN_TURN_CHARS_FOR_EXTRACTION:
-            schedule_extraction(user_message, full_response, session_id=session.session_id)
+        # Everything below reads the speaker's own words, not the prompt: the
+        # open-loop pass accepts an item only with a verbatim
+        # quote from this text, and peer memory records it as what the person
+        # said. A quoted Executive email or a briefing card's body in the
+        # prompt would otherwise satisfy that quote gate with the Executive's
+        # own words. A turn that touched the speaker's own mailbox (Act as me)
+        # teaches only what is theirs alone, from what they typed
+        # (``mail_words``): their private notes and their own peer memory,
+        # without the reply (it quotes a draft built from other people's
+        # mail). Its lessons come from the review (``record_turn``'s
+        # ``mail``). Open loops and style skip it.
+        own_text = with_added(_speaker_text(memory_text, user_message), inbox)
+        # A host-surface turn (Session.from_host) is kept nowhere either: its
+        # words may be a script's on the host's page, never the person's own.
+        host_words = getattr(session, "from_host", False) is True
+        speaker_text = "" if touched_mail or host_words else own_text
+        # A replay of a graded turn (memory.replay) is kept nowhere: no open
+        # loops, style, review or mirror of it (schedule_chat_notes refuses
+        # a replay session itself).
+        kept = not touched_mail and not host_words and not chat_replay.is_replay(session)
+        repeat_offer: dict[str, Any] | None = None
+        mail_words = _mail_turn_words(session, own_text, touched_mail=touched_mail, host_words=host_words)
 
-        # Mirror the completed exchange into Honcho so its server-side
-        # extraction can update the peer card. Fire-and-forget; the
-        # wrapper no-ops when person_id is None or Honcho is disabled.
-        #
         # Re-bind the audit ContextVars for the duration of these calls so
         # the fire-and-forget tasks they schedule can snapshot the right
         # session_id/turn_id (the main `with set_turn(...)` block above
         # exited at the end of the `async for` so the ContextVars are back
-        # to None by now). Without this wrapper, every sync_turn /
-        # sync_department_turn audit row would land with session_id=NULL
-        # and be invisible in the per-session audit view.
-        with set_turn(session_id=session.session_id, turn_id=turn_id):
-            from openexecutive.memory.honcho_client import sync_turn as _honcho_sync
-            _honcho_sync(
-                user_message,
-                full_response,
-                person_id=person_id,
-                session_id=session.session_id,
-                co_present_person_ids=co_present_person_ids,
+        # to None by now). Without this wrapper, every
+        # sync_turn / sync_department_turn audit row would land with
+        # session_id=NULL and be invisible in the per-session audit view.
+        # private_rows: the passes scheduled here copy the context, so a turn
+        # that touched the speaker's mailbox keeps their rows private too.
+        with set_turn(session_id=session.session_id, turn_id=turn_id), private_rows(touched_mail):
+            # Open loops from ANY rostered speaker (not just the principal):
+            # "I'll send the quote Thursday" becomes a loop the nudge engine
+            # chases once due. `person_id` is the resolved speaker, so an
+            # unrostered sender (None) records nothing.
+            from openexecutive.attunement.open_loops import schedule_open_loop_pass
+
+            if kept:
+                schedule_open_loop_pass(
+                    speaker_text, full_response, person_id=person_id,
+                    session_id=session.session_id,
+                    # The turn's pinned mode. Both modes open the principal's
+                    # own dated commitments, but only when this surface
+                    # verified the speaker is the principal.
+                    workspace_mode=workspace_mode,
+                    principal_verified=is_principal_on_verified_surface(session),
+                    private_to_person_id=private_owner(session),
+                )
+            # Re-learn this speaker's working style once enough new
+            # messages have arrived (paced and budgeted inside).
+            from openexecutive.attunement.style import schedule_style_pass
+
+            if kept:
+                schedule_style_pass(person_id, session_id=session.session_id)
+
+            # Always in the loop: private notes of what the speaker said, when
+            # they turned it on and this surface verified it is them
+            # (history_chat). Their own words only, never the reply.
+            from openexecutive.memory.history_chat import schedule_chat_notes
+
+            # A turn that touched their mailbox notes their own words too:
+            # notes are theirs alone (memory.history), and own_text is what
+            # they typed, never the mail or the draft.
+            schedule_chat_notes(
+                speaker_text or mail_words, session=session, person_id=person_id,
+                added=inbox.taken_texts() if inbox is not None else (),
             )
-            # Per-dept mirror for every department whose specialist contributed
-            # this turn. Runs after the person-side sync so dept and person
-            # syncs are visible in the audit log as a related pair.
-            _sync_consulted_departments_to_honcho(
-                consulted,
-                user_message,
-                full_response,
-                person_id=person_id,
-                session_id=session.session_id,
-                co_present_person_ids=co_present_person_ids,
-            )
+
+            # Kept for the conversation review once the chat goes quiet
+            # (memory.chat_review): a verified speaker's own words, the reply
+            # and the tools the turn ran. A turn that touched their mailbox is
+            # kept too, for their own review only (record_turn's ``mail``).
+            from openexecutive.memory.chat_review import record_turn
+
+            if not chat_replay.is_replay(session):
+                record_turn(own_text, full_response, session=session,
+                            person_id=person_id, calls=turn_calls, mail=touched_mail)
+
+            # The same ask on a few different days: offer to do it on a
+            # schedule (workflows.repeat_asks), under this reply and on
+            # Workflows. Only words they typed: not a turn private to their
+            # mailbox, a host page's or a replay (``kept``), nor one whose
+            # words were composed for them (``memory_text``: a card's
+            # Approve line, a hand-off, a shared chat's or attachment's).
+            if kept and memory_text is None:
+                from openexecutive.workflows.repeat_asks import note_ask
+
+                repeat_offer = await asyncio.to_thread(
+                    note_ask, own_text, session=session, person_id=person_id, calls=turn_calls,
+                )
+
+            # What it worked out (memory.worked_out): the figures the
+            # Executive chose to keep this turn (keep_figure), checked against
+            # the reply now that it is written and kept for this person alone
+            # (private when the turn touched their mailbox).
+            from openexecutive.memory.worked_out import KEEP_TOOL, keep_turn_figures
+
+            # Not from a turn the person wrote nothing in (``memory_text=""``,
+            # e.g. an app's own ask): its numbers repeat what it was shown.
+            # Most turns keep nothing: only a turn that called keep_figure
+            # opens the database.
+            if own_text.strip() and any(name == KEEP_TOOL for name, _ in turn_calls):
+                await asyncio.to_thread(keep_turn_figures, full_response, turn_calls, session=session,
+                                        person_id=person_id, private=touched_mail)
+
+            # How it did the job (memory.learned_skills): the skills the
+            # Executive chose to keep this turn (keep_skill), for this person
+            # alone (private when the turn touched their mailbox).
+            from openexecutive.memory.learned_skills import KEEP_TOOL as KEEP_SKILL_TOOL
+            from openexecutive.memory.learned_skills import keep_turn_skills, read_outside
+
+            if own_text.strip() and any(name == KEEP_SKILL_TOOL for name, _ in turn_calls):
+                await asyncio.to_thread(keep_turn_skills, turn_calls, session=session,
+                                        person_id=person_id, private=touched_mail,
+                                        outside=read_outside(outside_turn))
+
+            # Mirror the completed exchange into Honcho so its server-side
+            # extraction can update the peer card. Fire-and-forget; the
+            # wrapper no-ops when person_id is None or Honcho is disabled.
+            # Never for a turn private to the principal (mail from one of
+            # their contacts, mail they forwarded): the reply summarises that
+            # mail, and peer and department memory are read on other people's
+            # turns. Nor for a turn that touched the speaker's own mailbox.
+            if not _private_to_principal(session) and kept and own_text.strip():
+                from openexecutive.memory.honcho_client import sync_turn as _honcho_sync
+                _honcho_sync(
+                    speaker_text,
+                    full_response,
+                    person_id=person_id,
+                    session_id=session.session_id,
+                    co_present_person_ids=co_present_person_ids,
+                )
+                # Per-dept mirror for every department whose specialist
+                # contributed this turn. Runs after the person-side sync so
+                # dept and person syncs are visible in the audit log as a
+                # related pair.
+                _sync_consulted_departments_to_honcho(
+                    consulted,
+                    speaker_text,
+                    full_response,
+                    person_id=person_id,
+                    session_id=session.session_id,
+                    co_present_person_ids=co_present_person_ids,
+                )
+            elif mail_words:
+                _sync_mail_turn_words(mail_words, person_id=person_id, session_id=session.session_id)
+
+        # Outside the turn's context block: the next step may run on another task.
+        if repeat_offer is not None:
+            yield {"type": "repeat_offer", "offer": repeat_offer, "session_id": session.session_id}
 
     async def stream_chat_with_committee(
         self,
         user_message: str,
         session: Session,
         retrieved_context: str = "",
-        episodic_context: str = "",
         debug_collector: DebugCollector | None = None,
-        max_iterations: int = 15,
         attachment_blocks: list[dict[str, Any]] | None = None,
         person_id: int | None = None,
         co_present_person_ids: list[int] | None = None,
         peer_memory_reasoning_level: HonchoReasoningLevel = "medium",
         peer_memory_context: str | None = None,
         briefing_context: str = "",
+        channel_context_block: str = "",
         page_context_block: str = "",
+        turn_id: str | None = None,
+        memory_text: str | None = None,
+        turn_sources: TurnSources | None = None,
+        standing_facts: str | None = None,
+        inbox: TurnInbox | None = None,
     ) -> AsyncIterator[str | dict[str, Any]]:
         """Committee-reviewed variant of stream_chat.
+
+        ``turn_sources`` is as in ``stream_chat``: the draft's searches and
+        specialists record into it.
 
         Flow: drafting (silent — text chunks accumulated, debug events
         passed through) → reviewing (3 parallel critique calls) →
@@ -701,8 +2060,13 @@ class Executive:
             extra={"turn_break": True},
         )
         current_session.set(session)
+        # The resolved speaker for THIS turn (None for an unrostered sender),
+        # so tool handlers can tell who is asking — e.g. close_open_loop only
+        # lets the principal or the loop's owner close a loop.
+        session.caller_person_id = person_id
 
         persona_override: str | None = None
+        persona_instructions: str | None = None
         voice_persona_body: str | None = None
         effective_model = self._settings.default_model
         try:
@@ -716,24 +2080,50 @@ class Executive:
             _ov = _get_override(EXECUTIVE_AGENT_ID)
             if _ov is not None and _ov.prompt:
                 persona_override = _ov.prompt
+            if _ov is not None:
+                persona_instructions = _ov.instructions
             if _ov is not None and _ov.model:
                 effective_model = _ov.model
-            voice_persona_body = _get_voice_body(_ov.voice_persona_slug if _ov else None)
+            voice_persona_body = _get_voice_body(
+                session.voice_persona_slug
+                or (_ov.voice_persona_slug if _ov else None)
+            )
         except Exception:
             logger.exception("Failed to load executive override; using defaults")
+        # Pushback on the last answer: this one answer on the pushback model.
+        pushback = _pushback_for_turn(
+            self._settings, session, _speaker_text(memory_text, user_message), effective_model
+        )
+        if pushback is not None:
+            effective_model = pushback.model
 
+        workspace_mode = pin_turn_workspace_mode(session)
+        principal_role = pin_turn_principal_role(session, workspace_mode)
+        delegation_pin = pin_turn_delegation(session, _speaker_text(memory_text, user_message))
         system_blocks = build_system_blocks(
             session.company_profile,
             mcp_enabled=self._mcp_gateway is not None,
             persona_override=persona_override,
             voice_persona_body=voice_persona_body,
+            workspace_mode=workspace_mode,
+            principal_role=principal_role if workspace_mode == "solo" else None,
+            include_contacts=_contacts_in_prompt(session),
+            delegation=block0_delegation_on(session),
+            mcp_servers=gateway_server_names(self._mcp_gateway),
+            needs_reconnect=gateway_reconnect_needed(self._mcp_gateway),
+            persona_instructions=persona_instructions,
         )
         # turn_id covers both the draft and (later) the revision pass so a
         # committee-reviewed turn renders as one flow chart, not two.
         # Generated and bound BEFORE the Honcho prefetch so the peer_memory
         # audit row inherits the turn link (else it lands with
         # session_id=NULL and is invisible in the session-grouped view).
-        turn_id = f"t-{uuid.uuid4().hex[:12]}"
+        # A caller-supplied id wins: the SSE route binds the turn at route
+        # level and must agree with us, or one turn splits across two ids.
+        # Every other entry point passes nothing and keeps its own id.
+        # `is None`, not `or`: an explicitly-passed empty string would
+        # otherwise silently mint a second id and split one turn in two.
+        turn_id = f"t-{uuid.uuid4().hex[:12]}" if turn_id is None else turn_id
         # Stash on the function frame so the closing audit_log("committee_review")
         # at the end of this function can carry the same turn_id.
         _committee_turn_id = turn_id
@@ -752,6 +2142,7 @@ class Executive:
         # refactor adds a raising step in this window, wrap that step in
         # try/finally with clear_turn() or migrate to `with set_turn`.
         bind_turn(session_id=session.session_id, turn_id=turn_id)
+        _log_pushback(pushback, session, turn_id)
 
         # Per-person prefetch from Honcho (see stream_chat for rationale).
         # Skip when caller pre-resolved (e.g. parallel context fetch in route).
@@ -763,16 +2154,45 @@ class Executive:
                 session_id=session.session_id,
                 reasoning_level=peer_memory_reasoning_level,
             )
+        from openexecutive.attunement.style import build_style_block
+
+        working_style = build_style_block(person_id)
+        lessons = await asyncio.to_thread(
+            _turn_lessons, session, person_id, _lookup_text(memory_text, user_message)
+        )
+        from openexecutive.memory.worked_out import build_worked_out_block
+
+        worked_out = await asyncio.to_thread(
+            build_worked_out_block, person_id, _lookup_text(memory_text, user_message), session=session
+        )
+        from openexecutive.memory.learned_skills import build_skills_block
+
+        skills = await asyncio.to_thread(
+            build_skills_block, person_id, _lookup_text(memory_text, user_message), session=session
+        )
+        if standing_facts is None:
+            standing_facts = await asyncio.to_thread(
+                render_facts_for_prompt, query=_lookup_text(memory_text, user_message),
+                reader=own_chat_person(session),
+            )
+        focus_area = await asyncio.to_thread(_focus_area_block, session, person_id)
         messages = self._build_messages(
             session,
             user_message,
             retrieved_context,
-            episodic_context,
             attachment_blocks,
             peer_memory_context=peer_memory_context,
             person_id=person_id,
             briefing_context=briefing_context,
+            channel_context_block=channel_context_block,
             page_context_block=page_context_block,
+            working_style=working_style,
+            standing_facts=standing_facts,
+            lessons=lessons,
+            worked_out=worked_out,
+            skills=skills,
+            first_look=await asyncio.to_thread(_first_look_block, session),
+            focus_area=focus_area,
         )
 
         # ----- Phase 1: drafting -----------------------------------------
@@ -790,34 +2210,69 @@ class Executive:
             session_id=session.session_id,
             turn_id=turn_id,
             user_message=user_message,
-            episodic_context=episodic_context,
             retrieved_context=retrieved_context,
             system_blocks=system_blocks,
             history_len=len(session.get_recent_history()),
             company_profile=session.company_profile,
             model=effective_model,
             committee=True,
+            working_style=working_style,
+            standing_facts=standing_facts,
         )
 
-        async for item in self._stream_agent_loop(
-            system_blocks,
-            messages,
-            model=effective_model,
-            max_iterations=max_iterations,
-            episodic_context=episodic_context,
-            debug_collector=debug_collector,
-            consulted_out=consulted,
-            specialist_outputs_out=specialist_outputs,
-            turn_id=turn_id,
-        ):
-            # Swallow draft text and the THINKING sentinel — the user sees
-            # only the revised stream. Pass debug-event dicts through so the
-            # UI still gets specialist routing visibility.
-            if isinstance(item, str):
-                if item != self._THINKING:
-                    draft += item
-            else:
-                yield item
+        # What this turn reads from outside the team, starting with the
+        # message's own attachments and any synced excerpt retrieved for it
+        # (orchestrator.outside_content). Closed when the loop ends; nothing
+        # between the two can leave it open.
+        outside_turn = outside_content.begin_turn(
+            session,
+            user_message=user_message,
+            attachment_blocks=attachment_blocks,
+            retrieved_context=retrieved_context,
+            own_words=memory_text,
+        )
+        turn_calls: list[tuple[str, str]] = []
+        # A refused draft goes to no review or revision: they could rewrite
+        # it into an answer.
+        draft_refused: list[int] = []
+        refusing = _REFUSED.set(draft_refused)
+        try:
+            async for item in _kept_if_unwritten(self._stream_agent_loop(
+                system_blocks,
+                messages,
+                model=effective_model,
+                debug_collector=debug_collector,
+                consulted_out=consulted,
+                specialist_outputs_out=specialist_outputs,
+                calls_out=turn_calls,
+                turn_id=turn_id,
+                turn_sources=turn_sources,
+                workspace_mode=workspace_mode,
+                principal_role_tag=principal_role_context(principal_role),
+                inbox=inbox,
+            ), self._THINKING):
+                # Swallow draft text and the THINKING sentinel — the user sees
+                # only the revised stream. Pass debug-event dicts through so the
+                # UI still gets specialist routing visibility.
+                if isinstance(item, str):
+                    if item != self._THINKING:
+                        draft += item
+                elif item == {"type": "rewrite"}:
+                    # The draft is written again whole: reviewers see only that.
+                    draft = ""
+                elif isinstance(item, dict) and item.get("type") == "second_look":
+                    # The draft's own retry: the person sees only the revision.
+                    pass
+                else:
+                    yield item
+        finally:
+            # Closed from another context (a client that went away), the
+            # token can't be reset there; the turn still ends.
+            with contextlib.suppress(ValueError):
+                _REFUSED.reset(refusing)
+            levels.end_round(delegation_pin)
+            outside_content.end_turn(outside_turn)
+            _note_outside_chat(session, outside_turn)
 
         draft_ms = round((time.monotonic() - t0) * 1000)
         logger.info(
@@ -827,11 +2282,11 @@ class Executive:
             len(draft),
         )
 
-        # If the draft came back empty (timeout, max_iterations, etc.) skip
+        # If the draft came back empty (a timeout, a turn that wrote nothing) skip
         # review — there is nothing to critique. Still emit the remaining
         # phase events so the UI's stepper completes; otherwise it stays
         # frozen on "drafting" until the connection closes.
-        if not draft.strip():
+        if draft_refused or not draft.strip():
             yield {
                 "type": "phase",
                 "phase": "reviewing",
@@ -842,9 +2297,14 @@ class Executive:
                 "phase": "finalizing",
                 "session_id": session.session_id,
             }
-            fallback = "I was unable to complete the analysis. Please try again."
+            fallback = (
+                REFUSED_REPLY if draft_refused
+                else "I was unable to complete the analysis. Please try again."
+            )
             yield fallback
             session.add_user_message(user_message)
+            for added_text in inbox.taken_texts() if inbox is not None else []:
+                session.add_user_message(added_text)
             session.add_assistant_message(fallback)
             # Reset audit ContextVars so this task doesn't leak the turn_id
             # to a follow-up turn that runs on the same task.
@@ -942,7 +2402,7 @@ class Executive:
         revision_final_msg: Any = None
         async with get_provider(effective_model).messages_stream(
             model=effective_model,
-            max_tokens=8192,
+            max_tokens=MAX_OUTPUT_TOKENS,
             system=system_blocks,  # type: ignore[arg-type]
             messages=revision_messages,  # type: ignore[arg-type]
         ) as stream:
@@ -986,6 +2446,11 @@ class Executive:
             yield debug_collector.to_sse_dict(evt)
 
         session.add_user_message(user_message)
+        for added_text in inbox.taken_texts() if inbox is not None else []:
+            session.add_user_message(added_text)
+        # Act as me: a turn that touched the speaker's mailbox stays private
+        # and teaches only their own private memory (see stream_chat).
+        touched_mail = delegation_pin.touched_mail
         # Guard against a revision pass that produced no text (only tool_use
         # blocks, model_stop, etc.). Persisting an empty assistant turn
         # corrupts the in-memory history with a phantom turn that future
@@ -1013,6 +2478,7 @@ class Executive:
                     "draft_length": len(draft),
                 },
                 full={"response": final_response, "draft": draft},
+                private=touched_mail,
             )
 
         audit_log(
@@ -1021,6 +2487,7 @@ class Executive:
             session_id=session.session_id,
             turn_id=_committee_turn_id,
             actor="committee",
+            private=touched_mail,
             details={
                 "draft_length": len(draft),
                 "final_length": len(final_response),
@@ -1039,31 +2506,100 @@ class Executive:
             },
         )
 
-        from openexecutive.memory.episodic import (
-            MIN_TURN_CHARS_FOR_EXTRACTION,
-            schedule_extraction,
-        )
-        if len(final_response) + len(user_message) >= MIN_TURN_CHARS_FOR_EXTRACTION:
-            schedule_extraction(user_message, final_response, session_id=session.session_id)
+        # The speaker's own words, for open loops and peer
+        # memory alike — none for a turn that touched their mailbox; see
+        # stream_chat.
+        own_text = with_added(_speaker_text(memory_text, user_message), inbox)
+        # A host-surface turn (Session.from_host) is kept nowhere either: its
+        # words may be a script's on the host's page, never the person's own.
+        host_words = getattr(session, "from_host", False) is True
+        speaker_text = "" if touched_mail or host_words else own_text
+        # private_rows: see stream_chat — the scheduled passes copy it.
+        # A replay (memory.replay) is kept nowhere — see stream_chat.
+        kept = not touched_mail and not host_words and not chat_replay.is_replay(session)
+        repeat_offer: dict[str, Any] | None = None
+        mail_words = _mail_turn_words(session, own_text, touched_mail=touched_mail, host_words=host_words)
+        with private_rows(touched_mail):
+            # Open loops — see stream_chat.
+            from openexecutive.attunement.open_loops import schedule_open_loop_pass
+
+            if kept:
+                schedule_open_loop_pass(
+                    speaker_text, final_response, person_id=person_id,
+                    session_id=session.session_id, workspace_mode=workspace_mode,
+                    principal_verified=is_principal_on_verified_surface(session),
+                    private_to_person_id=private_owner(session),
+                )
+            from openexecutive.attunement.style import schedule_style_pass
+
+            if kept:
+                schedule_style_pass(person_id, session_id=session.session_id)
+
+            # Always in the loop — see stream_chat.
+            from openexecutive.memory.history_chat import schedule_chat_notes
+
+            schedule_chat_notes(
+                speaker_text or mail_words, session=session, person_id=person_id,
+                added=inbox.taken_texts() if inbox is not None else (),
+            )
+
+            # Conversation review — see stream_chat.
+            from openexecutive.memory.chat_review import record_turn
+
+            if not chat_replay.is_replay(session):
+                record_turn(own_text, final_response, session=session,
+                            person_id=person_id, calls=turn_calls, mail=touched_mail)
+
+            # Repeated asks — see stream_chat.
+            if kept and memory_text is None:
+                from openexecutive.workflows.repeat_asks import note_ask
+
+                repeat_offer = await asyncio.to_thread(
+                    note_ask, own_text, session=session, person_id=person_id, calls=turn_calls,
+                )
+
+            # What it worked out — see stream_chat.
+            from openexecutive.memory.worked_out import KEEP_TOOL, keep_turn_figures
+
+            if own_text.strip() and any(name == KEEP_TOOL for name, _ in turn_calls):
+                await asyncio.to_thread(keep_turn_figures, final_response, turn_calls, session=session,
+                                        person_id=person_id, private=touched_mail)
+
+            # Learned skills — see stream_chat.
+            from openexecutive.memory.learned_skills import KEEP_TOOL as KEEP_SKILL_TOOL
+            from openexecutive.memory.learned_skills import keep_turn_skills, read_outside
+
+            if own_text.strip() and any(name == KEEP_SKILL_TOOL for name, _ in turn_calls):
+                await asyncio.to_thread(keep_turn_skills, turn_calls, session=session,
+                                        person_id=person_id, private=touched_mail,
+                                        outside=read_outside(outside_turn))
 
         # Mirror the completed exchange into Honcho (see stream_chat for
-        # rationale). Fire-and-forget; no-ops when person_id is None.
-        from openexecutive.memory.honcho_client import sync_turn as _honcho_sync
-        _honcho_sync(
-            user_message,
-            final_response,
-            person_id=person_id,
-            session_id=session.session_id,
-            co_present_person_ids=co_present_person_ids,
-        )
-        _sync_consulted_departments_to_honcho(
-            consulted,
-            user_message,
-            final_response,
-            person_id=person_id,
-            session_id=session.session_id,
-            co_present_person_ids=co_present_person_ids,
-        )
+        # rationale, and for why a turn private to the principal — or one
+        # that touched the speaker's own mailbox — is not).
+        if not _private_to_principal(session) and kept and own_text.strip():
+            from openexecutive.memory.honcho_client import sync_turn as _honcho_sync
+            _honcho_sync(
+                speaker_text,
+                final_response,
+                person_id=person_id,
+                session_id=session.session_id,
+                co_present_person_ids=co_present_person_ids,
+            )
+            _sync_consulted_departments_to_honcho(
+                consulted,
+                speaker_text,
+                final_response,
+                person_id=person_id,
+                session_id=session.session_id,
+                co_present_person_ids=co_present_person_ids,
+            )
+        elif mail_words:
+            with private_rows(True):
+                _sync_mail_turn_words(mail_words, person_id=person_id, session_id=session.session_id)
+
+        if repeat_offer is not None:
+            yield {"type": "repeat_offer", "offer": repeat_offer, "session_id": session.session_id}
 
         # Reset audit ContextVars at normal completion. The abandoned-stream
         # case (SSE client drop mid-yield) doesn't reach here — accept that
@@ -1076,31 +2612,277 @@ class Executive:
         system_blocks: list[dict[str, Any]],
         messages: list[dict[str, Any]],
         model: str = "",
-        max_iterations: int = 15,
-        episodic_context: str = "",
         debug_collector: DebugCollector | None = None,
         consulted_out: list[str] | None = None,
         specialist_outputs_out: dict[str, str] | None = None,
         turn_id: str | None = None,
+        turn_sources: TurnSources | None = None,
+        workspace_mode: str | None = None,
+        principal_role_tag: str | None = None,
+        inbox: TurnInbox | None = None,
+        calls_out: list[tuple[str, str]] | None = None,
     ) -> AsyncIterator[str | dict[str, Any]]:
         """Tool-use loop that yields text deltas as they arrive.
 
         Yields _THINKING before each specialist call round so callers can send
         keepalive/progress events while the blocking specialist calls run.
         Also yields debug event dicts when a debug_collector is provided.
-        """
-        current_messages = list(messages)
-        last_full_text = ""
-        specialists_consulted: list[str] = []
 
-        for iteration in range(1, max_iterations + 1):
+        ``turn_sources`` collects the documents and web pages the turn looked
+        at, and which specialists failed or answered; its owner (the web chat
+        route) sends it once the reply is over.
+
+        ``workspace_mode`` is the turn's solo/team mode (the caller resolves it
+        once, for the system blocks too); None resolves it from the current
+        session. Solo withholds the team-only tools and refuses a call to one.
+
+        ``principal_role_tag`` is the specialists' ``<principal_role>`` body
+        for the turn, resolved by the caller with the mode ("" for none);
+        None resolves it here from the current session — solo only.
+
+        ``inbox`` holds messages the person sent while this turn runs (the
+        web chat's POST /chat/add). Whatever has arrived is added after each
+        round's tool results, and a ``message_added`` event names it.
+        """
+        if workspace_mode is None:
+            workspace_mode = effective_workspace_mode(current_session.get())
+        if principal_role_tag is None:
+            principal_role_tag = (
+                principal_role_context(effective_principal_role(current_session.get()))
+                if workspace_mode == "solo"
+                else ""
+            )
+        # An unattended run (the scheduler's proactive trigger) is also not
+        # offered the principal-only tools; its tool list is a stable variant
+        # of its own, like each mode's.
+        unattended_withheld = (
+            UNATTENDED_WITHHELD_TOOLS
+            if bool(getattr(current_session.get(), "unattended", False))
+            else frozenset()
+        )
+        # A turn private to the principal (mail from one of their contacts,
+        # mail they forwarded) may reach the principal and nobody else: it is
+        # not offered the tools that post to other people, publish where they
+        # read, or start work outside the turn — again a stable list of its
+        # own — and of the MCP tools, only Google Workspace reads and the
+        # recipient-gated Gmail send (`PRIVATE_TURN_MCP_TOOLS`).
+        private_turn = turn_is_private_to_principal()
+        private_withheld = PRIVATE_TURN_WITHHELD_TOOLS if private_turn else frozenset()
+        # The untrusted-content policy: a tool that changes the install for
+        # every later turn (load_mcp_server) is offered only while the
+        # principal is speaking on a verified, interactive surface — never on
+        # an inbound email, a teammate's turn or Google Chat
+        # (`content_trust.principal_only_withheld`).
+        principal_withheld = principal_only_withheld(current_session.get())
+        # Python jobs need the sandbox the API image installs: without it the
+        # tool is not offered (fixed per process, so the prefix stays stable).
+        sandbox_missing = frozenset() if python_job.available() else frozenset({python_job.TOOL_NAME})
+        # Texts, while the install has them off (``delegation.texts.available``;
+        # fixed per process).
+        if not delegation_texts.available():
+            sandbox_missing = sandbox_missing | frozenset(t["name"] for t in TEXT_TOOLS)
+        # A turn that may only read and advise (`read_only_turn`: a page in
+        # another app, or a scheduled run a teammate queued, whose message the
+        # runner sends): nothing that sends, posts, books, schedules, runs or
+        # changes stored state runs without the owner's card
+        # (`READ_ONLY_WITHHELD_TOOLS`, `levels.READ_ONLY`). Another AI app's
+        # turn is the signed-in person's own: Approvals decides it like the
+        # web chat.
+        mcp_client = read_only_turn(current_session.get())
+        mcp_client_withheld = READ_ONLY_WITHHELD_TOOLS if mcp_client else frozenset()
+        # A chat space that lets in people not on People (a Google Chat
+        # space) whose last line wasn't the speaker's
+        # (`Session.others_spoke_last`): its sends to people and contact
+        # changes are noticed as `levels.SHARED` (`SHARED_CHAT_WITHHELD_TOOLS`,
+        # and the gateway's mail writes through `shared_chat_withholds`). A
+        # shared web chat is only the team's, so it never sets it: whoever
+        # speaks there asks at the company's level.
+        others_spoke = (
+            getattr(current_session.get(), "shared_chat", False) is True
+            and getattr(current_session.get(), "others_spoke_last", False) is True
+        )
+        shared_withheld = SHARED_CHAT_WITHHELD_TOOLS if others_spoke else frozenset()
+        # Someone on no People entry (an unmatched Google Chat sender, a web
+        # sign-in on nobody's entry) has no level of their own: everything
+        # they ask to send or change waits on the owner's card at every level.
+        unrostered = levels.unrostered_speaker(current_session.get())
+        # A replay of a graded turn (memory.replay): nothing that runs a
+        # script or a job, or changes the install; its acting tools are
+        # faked below, after the gates.
+        replaying = chat_replay.is_replay(current_session.get())
+        replay_withheld = chat_replay.WITHHELD_TOOLS if replaying else frozenset()
+        # The gates' tools are offered at every level: the one check
+        # (orchestrator.levels) decides at dispatch whether a call they
+        # notice runs (Hands-off) or waits on an Approve card.
+        not_offered = sandbox_missing | replay_withheld
+        withheld_tools = tools_withheld_in_mode(workspace_mode) | not_offered
+        # Act as me: ghostwrite_email joins the toolkit only on a turn
+        # pin_turn_delegation offered it to. Its own registry, never
+        # _ALL_SKILL_TOOLS, and a per-turn handler map built from it — so on
+        # any other turn a call to it is an unknown tool, not a refusal to argue
+        # with.
+        pinned_delegation = turn_delegation(current_session.get())
+        # Nor on a replay (memory.replay): Act as me's tools save drafts,
+        # reminders and files for real, and its reads mark a chat mail-private.
+        ghostwrite_offered = (
+            not mcp_client and not replaying
+            and pinned_delegation is not None and pinned_delegation.offered
+        )
+        delegation_tools = DELEGATION_TOOLS if ghostwrite_offered else []
+        turn_handlers = (
+            {**_ALL_SKILL_HANDLERS, **DELEGATION_TOOL_HANDLERS}
+            if ghostwrite_offered
+            else _ALL_SKILL_HANDLERS
+        )
+        # Memory first: recall reads every store of what the Executive knows
+        # for the speaker (facts, their own notes, figures, what is linked to
+        # a name) in one step, and search_past_chats is the next step when
+        # memory has nothing. Both join on a turn whose speaker is verified
+        # in a chat nobody else reads (chat_search_tools.search_person);
+        # recall's notes only where they may read their notes at all
+        # (history_tools.recall_person). recall stands in for recall_history
+        # and look_up, which the chat no longer offers.
+        if not mcp_client and not replaying and search_person(current_session.get()) is not None:
+            delegation_tools = [*delegation_tools, *RECALL_TOOLS, *CHAT_SEARCH_TOOLS]
+            turn_handlers = {**turn_handlers, **RECALL_TOOL_HANDLERS, **CHAT_SEARCH_TOOL_HANDLERS}
+        # The inbox's work turn on a reply card (delegation.card_work):
+        # update_reply_card hands back what it did, with Act as me's tools.
+        if ghostwrite_offered and reply_card_tools.offered(current_session.get()):
+            delegation_tools = [*delegation_tools, *reply_card_tools.REPLY_CARD_TOOLS]
+            turn_handlers = {**turn_handlers, **reply_card_tools.REPLY_CARD_TOOL_HANDLERS}
+        # Tools an installed extension adds (orchestrator/extensions.py): only
+        # on a turn someone is in, never a turn private to the principal, and
+        # only where each tool says it is offered. An unattended run a team
+        # person set up themselves (a follow-up they scheduled) gets the ones
+        # that only read and say so (``unattended_read``).
+        if not private_turn and not mcp_client and not replaying:
+            extra_tools = (
+                extensions.offered_unattended_tools(current_session.get())
+                if unattended_withheld
+                else extensions.offered_tools(current_session.get())
+            )
+            if extra_tools:
+                delegation_tools = [*delegation_tools, *(t.definition for t in extra_tools)]
+                turn_handlers = {**turn_handlers, **{t.name: t.handler for t in extra_tools}}
+        # Take the lead as the Executive: an unattended run's acting tools,
+        # its own and the MCP ones, go through the gate (take_the_lead).
+        leading = bool(unattended_withheld) and take_the_lead.executive_on()
+        if leading:
+            turn_handlers = take_the_lead.gated_handlers(turn_handlers, source="scheduled")
+        # A step someone asked for on a turn that isn't the owner's own ask
+        # (a teammate, a contact's mail) also meets the owner's Waits rules,
+        # then In training, after Approvals.
+        asked_checks = not leading and not replaying and take_the_lead.asked_checks_apply(current_session.get())
+        if asked_checks:
+            turn_handlers = take_the_lead.asked_handlers(turn_handlers)
+        # A team member's turn runs like the owner's: Approvals decides each
+        # step (orchestrator.levels), and a held one is their own card.
+        # A replay (memory.replay): outermost, so a tool that would send,
+        # post, book, schedule, run or change stored state is recorded on the
+        # session and answered "done" before any gate or handler sees it;
+        # reads still go through every gate above.
+        if replaying:
+            turn_handlers = chat_replay.faked_handlers(turn_handlers, current_session.get())
+        # A follow-up's run that writes the message for the person who set it:
+        # a send to them is that message, which the runner sends once
+        # (setter_message), never a second copy or a card of its own.
+        turn_handlers = setter_message.handlers_for(turn_handlers, current_session.get())
+        # Something new came in on a channel (mail, Slack, Telegram, …): with
+        # Take the lead on, the reflection looks at it soon, batched.
+        origin = str(getattr(current_session.get(), "origin_channel", "") or "")
+        if origin and not unattended_withheld and not replaying:
+            take_the_lead.wake(take_the_lead.arrival_reason(origin))
+        current_messages = list(messages)
+        if self._settings.enable_caching:
+            system_blocks, current_messages = _apply_history_cache_marker(
+                system_blocks, current_messages
+            )
+        turn_marked = (
+            _mark_turn_message(current_messages) if self._settings.enable_caching else None
+        )
+        # Tool calls this turn's scripts have made, in all and per own tool
+        # (settings.chat_script_max_calls, step_script.CHAT_OWN_TOOL_CAPS).
+        script_counts: dict[str, int] = {}
+        # The fan-out hint (step_script.FANOUT_HINT) goes out once a turn.
+        fanout_hinted = False
+        # Shallow copy — the caller owns every dict up to this index.
+        caller_message_count = len(current_messages)
+        # The last round paused on a long web search and was sent back as it
+        # is (pause_turn), so the next round continues the same turn.
+        carried_pause = False
+        # The end of the text this turn has streamed so far, across rounds:
+        # a round's text after an earlier round's (the model's words before a
+        # tool call, then its answer) starts a new paragraph, so the two
+        # never run together ("...stock.Yes. ITEM-1...").
+        streamed_tail = ""
+        # Each round's streamed text (its separator first) and whether it went
+        # on only to look something up, since the reply was last written
+        # again: the working notes among them leave the reply at the end
+        # (_without_notes).
+        rounds: list[tuple[str, bool]] = []
+        # Web searches this turn has run: one budget for the whole turn
+        # (web_search_tool.turn_search_tool); spent_at is the count when the
+        # turn was told it had spent it.
+        searches_used = 0
+        spent_at: int | None = None
+        # Rounds a long web search paused (pause_turn), carried on.
+        pauses = 0
+        # Set by a round cut off mid-text: the next round's text carries it
+        # on, so that round alone gets no paragraph break before its text.
+        run_on = False
+        specialists_consulted: list[str] = []
+        # What this turn's tool results have put in the prompt so far: every
+        # one is re-sent on each later call.
+        reading_budget = TurnReadingBudget(reading_limits_for(model))
+
+        # Every tool call this turn with the start of its result, for the
+        # end-of-turn check that the reply claims nothing it didn't do
+        # (claim_check); checked once a turn.
+        # Every tool the turn ran with its result: for the claim check, and
+        # (``calls_out``) for the conversation review's record of the turn.
+        turn_calls: list[tuple[str, str]] = calls_out if calls_out is not None else []
+        # What the after-reply check reads (claim_check): each call with what
+        # it was asked to do, since a result's first line rarely says it all.
+        claim_calls: list[tuple[str, str]] = []
+        # Reply text of cut rounds the next round carries on: the claim
+        # check reads it with the round that finishes the reply.
+        cut_text = ""
+        # Cut rounds in a row that wrote nothing (MAX_EMPTY_CUT_ROUNDS).
+        empty_cuts = 0
+        # A round that spent its whole output thinking: later rounds think at
+        # low effort, so the turn gets somewhere rather than thinking itself out.
+        thought_out = False
+        # Claim checks made this turn (claim_check.MAX_CHECKS): the first
+        # reply's, and a retry's.
+        claim_checks = 0
+        # Set once the person asks to finish the work themselves: the next
+        # round writes up what the turn has, and runs no tool.
+        handing_over = False
+        # Set once the same call came back the same REPEAT_LIMIT times: the next
+        # round writes up what the turn has, and runs no tool, as on a hand-over.
+        repeating = False
+        # What a write-up that wrote nothing says: why it was asked for.
+        write_up_empty = REPEATING_EMPTY_REPLY
+        # What the turn last showed the person (show_progress), so each call
+        # adds to it, and the reads it made, counted once each for the card.
+        shown_progress: turn_progress.Progress | None = None
+        turn_reads = turn_progress.Reads()
+
+        for iteration in itertools.count(1):
             logger.info(
-                "iter %d/%d", iteration, max_iterations,
+                "iter %d", iteration,
                 extra={"iter_marker": True},
             )
             full_text = ""
+            # The separator streamed before this round's text (_round_separator).
+            round_sep = 0
+            round_sep_text = ""
+            carries_on, run_on = run_on, False
             tool_uses: list[dict[str, Any]] = []
             response_content: list[dict[str, Any]] = []
+            # The content check's notice on each result this round, for every
+            # part of it (orchestrator.reading).
+            read_notices: dict[str, str] = {}
 
             # If specialists were already consulted, this is the synthesis pass.
             # Emit synthesis_start before text chunks begin streaming.
@@ -1115,25 +2897,48 @@ class Executive:
             # last one carries the cache_control marker. Anthropic server-side
             # tools (e.g. web_search) are appended after — they use a `type`
             # field instead of input_schema and cannot accept cache_control.
-            client_tools = sorted(
-                [*SPECIALIST_TOOLS, *_ALL_SKILL_TOOLS, *self._mcp_tools],
-                key=lambda t: t["name"],
+            # Solo withholds the team-only tools before the sort, so each mode
+            # has its own stable, sorted tool prefix (as do an unattended run
+            # and a turn private to the principal).
+            # The less common tools are offered through open_tools/use_tool
+            # rather than one by one (tool_groups), so the list is short and
+            # stays the same whichever groups the turn opens.
+            direct_tools, deferred_tools = tool_groups.split(
+                t for t in filter_tools_for_workspace_mode(
+                    [
+                        *SPECIALIST_TOOLS, *_offered_skill_tools(), *self._mcp_tools,
+                        *self._script_tools, *delegation_tools, turn_progress.SHOW_PROGRESS_TOOL,
+                    ],
+                    workspace_mode,
+                )
+                if t["name"] not in not_offered
+            )
+            client_tools = sorted(direct_tools, key=lambda t: t["name"])
+            booking_offered = any(
+                isinstance(t, dict) and t.get("name") == "create_calendar_event"
+                for t in [*direct_tools, *deferred_tools]
             )
             tools_with_cache: list[dict[str, Any]] = [
                 *client_tools[:-1],
                 {**client_tools[-1], "cache_control": {"type": "ephemeral", "ttl": "1h"}},
             ]
-            web_search_tool = build_web_search_tool()
+            web_search_tool = web_searches.turn_search_tool()
             if web_search_tool is not None:
                 tools_with_cache.append(web_search_tool)
             stream_model = model or self._settings.default_model
-            async with get_provider(stream_model).messages_stream(
-                model=stream_model,
-                max_tokens=8192,
-                system=system_blocks,  # type: ignore[arg-type]
-                tools=tools_with_cache,  # type: ignore[arg-type,list-item]
-                messages=current_messages,  # type: ignore[arg-type]
-            ) as stream:
+            round_kwargs: dict[str, Any] = {
+                "model": stream_model,
+                "max_tokens": MAX_OUTPUT_TOKENS,
+                "system": system_blocks,
+                "tools": tools_with_cache,
+                "messages": current_messages,
+            }
+            if bool(getattr(current_session.get(), "unattended", False)):
+                # Nobody is watching: think as hard as UNATTENDED_EFFORT says.
+                round_kwargs = thinking_for_unattended(stream_model, round_kwargs)
+                if thought_out and isinstance(round_kwargs.get("output_config"), dict):
+                    round_kwargs["output_config"] = {**round_kwargs["output_config"], "effort": "low"}
+            async with get_provider(stream_model).messages_stream(**round_kwargs) as stream:
                 async for event in stream:
                     if (
                         hasattr(event, "type")
@@ -1142,7 +2947,15 @@ class Executive:
                         and hasattr(event.delta, "type")
                         and event.delta.type == "text_delta"
                     ):
+                        if not full_text and streamed_tail and event.delta.text and not carries_on:
+                            separator = _round_separator(streamed_tail, event.delta.text)
+                            if separator:
+                                yield separator
+                                streamed_tail = separator
+                                round_sep = len(separator)
+                                round_sep_text = separator
                         full_text += event.delta.text
+                        streamed_tail = (streamed_tail + event.delta.text)[-2:]
                         yield event.delta.text
 
                 final_msg = await stream.get_final_message()
@@ -1179,12 +2992,49 @@ class Executive:
                             web_search_queries.append(query)
                 elif block.type == "web_search_tool_result":
                     response_content.append(block.model_dump(exclude_none=True))
+                    # Results the model read before writing this round's
+                    # tool calls (outside_content).
+                    outside_content.mark(outside_content.WEB)
+                elif block.type in ("thinking", "redacted_thinking"):
+                    # Sent back unchanged with the round's calls: a tool loop
+                    # with thinking on must return each round's thinking.
+                    response_content.append(block.model_dump(exclude_none=True))
                 elif (replay := reasoning_replay_block(block)) is not None:
                     # OpenRouter reasoning continuity across tool iterations
                     # (replayed as ``reasoning_details`` by the translator).
                     response_content.append(replay)
-
-            last_full_text = full_text
+            if turn_sources is not None:
+                record_web_sources(turn_sources, final_msg.content)
+            # What it wrote this round is its own: read again later (a notice
+            # it mailed, its reply quoted back), the content check leaves it
+            # out (orchestrator.known_words).
+            await asyncio.to_thread(
+                known_words.note_said, response_content, current_messages, current_session.get(),
+            )
+            rounds.extend(_round_parts(
+                round_sep_text,
+                full_text,
+                response_content,
+                final_msg.stop_reason == "tool_use" and not carries_on and _only_looks(tool_uses),
+                carries_on,
+            ))
+            # A web search is a look, like any read: the after-reply check
+            # sees it with the turn's other calls.
+            claim_calls.extend(web_searches.searched(response_content))
+            searches_used += web_searches.searches_run(response_content)
+            # A search the round stopped before its result came back is sent
+            # back only to carry on a paused round (pause_turn); anywhere
+            # else the API refuses the next request over it.
+            if carried_pause:
+                # This round carries on a paused one: one assistant turn
+                # between them, so a search the pause left open and this
+                # round finished pairs up, and one still open goes below.
+                # (A new list: the request just sent keeps what it sent.)
+                response_content = [*current_messages[-1]["content"], *response_content]
+                current_messages = current_messages[:-1]
+                carried_pause = False
+            paused_round = response_content
+            response_content = web_searches.answered(response_content)
 
             if web_search_queries:
                 session_id = getattr(current_session.get(), "session_id", None)
@@ -1213,12 +3063,447 @@ class Executive:
                         },
                     )
 
-            if final_msg.stop_reason != "tool_use":
+            # Cut off at MAX_OUTPUT_TOKENS mid-answer: carry on rather than
+            # end the turn on half a step. A cut tool call is answered with
+            # CUT_OFF_RESULT below and never runs; cut text gets CUT_OFF_NOTE.
+            reading_budget.saw(getattr(final_msg, "usage", None))
+            cut_off = final_msg.stop_reason == "max_tokens"
+            # The call the round was still writing when it was cut off is the
+            # last one; its input is unfinished, so nothing reads or runs it.
+            # Only text and calls count as written: a reasoning block that a
+            # translated provider (OpenRouter, OpenAI) puts last is skipped.
+            # A call followed by text or by a call the provider dropped closed
+            # before the cut and runs. A translated provider lists text first,
+            # so its last call always counts as cut and is asked for again.
+            # A thought the cut fell in is not sent back, and a call before
+            # it had closed: it runs.
+            thought_after = False
+            if cut_off:
+                response_content, thought_after = cut_thought(response_content)
+            last_written = last_written_block(response_content)
+            if thought_after and last_written is not None and last_written.get("type") == "tool_use":
+                last_written = None
+            # A cut round got somewhere when its cut fell in text (shown, and
+            # carried on) or a call closed before the cut (it runs). A round
+            # cut while writing its only call got nowhere, however much it
+            # wrote before it: that call never runs.
+            cut_in_call = last_written is not None and last_written.get("type") == "tool_use"
+            closed_calls = sum(b.get("type") == "tool_use" for b in response_content) - int(cut_in_call)
+            got_somewhere = closed_calls > 0 or (
+                last_written is not None and not cut_in_call and says_something(str(last_written.get("text", "")))
+            )
+            empty_cuts = empty_cuts + 1 if cut_off and not got_somewhere else 0
+            if empty_cuts > MAX_EMPTY_CUT_ROUNDS:
+                logger.warning("round %d: %d cut rounds in a row wrote nothing; ending the turn", iteration, empty_cuts)
+                yield ("\n\n" if streamed_tail else "") + EMPTY_CUTS_REPLY
+                return
+            if cut_off:
+                logger.warning(
+                    "round %d cut off at max_tokens=%d; carrying on", iteration, MAX_OUTPUT_TOKENS,
+                )
+                if not tool_uses:
+                    if not any(b.get("type") == "text" and str(b.get("text", "")).strip() for b in response_content):
+                        # Nothing was said: the step was writing something
+                        # long (a call the provider dropped whole).
+                        yield {"type": "activity", "label": CUT_OFF_LABEL, "tool": "", "iteration": iteration}
+                    # A cut thought may be unfinished; with no calls it isn't owed back.
+                    kept = without_thinking(response_content)
+                    thought_out = thought_out or (thought_after and not kept)
+                    response_content = kept
+                    if response_content:
+                        current_messages.append({"role": "assistant", "content": response_content})
+                    cut_text += "".join(
+                        str(b.get("text", "")) for b in response_content if b.get("type") == "text"
+                    )
+                    if reading_budget.window_full:
+                        # Another cut round would not fit the window: what
+                        # it wrote stays shown and the turn ends plainly.
+                        logger.warning("round %d cut off with the window full; ending the turn", iteration)
+                        yield ("\n\n" if streamed_tail else "") + FULL_EMPTY_REPLY
+                        return
+                    note: list[dict[str, Any]] = [{"type": "text", "text": CUT_OFF_NOTE}]
+                    current_messages.append({"role": "user", "content": note})
+                    # The next round carries on the cut text where it
+                    # stopped: no paragraph break between them
+                    # (_round_separator). A cut that streamed nothing keeps
+                    # the break after earlier rounds' text, and any round
+                    # after the next gets the break as usual.
+                    run_on = bool(full_text)
+                    continue
+            if (
+                final_msg.stop_reason == "pause_turn" and paused_round and pauses < MAX_PAUSES
+                and not repeating and not handing_over
+            ):
+                # A long web search paused the round (the API's pause_turn):
+                # sent back as it is, it carries on where it stopped. It
+                # counts as a step; at most MAX_PAUSES in a turn. Past the
+                # turn's searches, it is told to write up instead.
+                pauses += 1
+                logger.info("round %d paused by a long web search; carrying on (%d)", iteration, pauses)
+                if web_search_tool is not None and web_searches.spent(searches_used):
+                    # A note follows, so the round no longer carries on: its
+                    # unfinished search goes.
+                    if response_content:
+                        current_messages.append({"role": "assistant", "content": response_content})
+                    current_messages.append(
+                        {"role": "user", "content": [{"type": "text", "text": web_searches.SEARCHES_OVER_NOTE}]},
+                    )
+                    repeating = True
+                    write_up_empty = web_searches.SEARCHES_EMPTY_REPLY
+                else:
+                    current_messages.append({"role": "assistant", "content": paused_round})
+                    carried_pause = True
+                run_on = bool(full_text)
+                continue
+            if final_msg.stop_reason != "tool_use" and not cut_off:
+                # A reply with no tool call still gets the queued files and
+                # synced excerpts checked, so what they tried is flagged to
+                # the person (outside_content.settle).
+                await outside_content.settle()
+                if final_msg.stop_reason == "refusal":
+                    # The model refused: no claim check or retry round, and
+                    # a caller collecting the reply learns of it (_REFUSED).
+                    logger.warning("round %d refused by the model", iteration)
+                    refused = _REFUSED.get()
+                    if refused is not None:
+                        # How much of the collected text the refused round
+                        # wrote, its separator included.
+                        refused.append(round_sep + len(full_text))
+                    else:
+                        # A streamed reply (the web chat) ends on a plain
+                        # refusal, not on what the refused round began.
+                        yield ("\n\n" if streamed_tail else "") + REFUSED_REPLY
+                    return
+                # Do what it says: a reply that claims a change no call this
+                # turn made gets one more round to make it or say it can't.
+                claim: claim_check.Claim | None = None
+                if claim_checks < claim_check.MAX_CHECKS and not (handing_over or repeating):
+                    claim_checks += 1
+                    reply_text = cut_text + "\n".join(
+                        str(b.get("text", "")) for b in response_content if b.get("type") == "text"
+                    )
+                    claim = await claim_check.unbacked_claim(
+                        claim_check.last_person_message(messages), reply_text, claim_calls,
+                    )
+                if claim is None:
+                    # The reply is the answer alone: a working note written
+                    # before a lookup ("Now the live data.") leaves it, on
+                    # every page and channel showing it (``rewrite``).
+                    clean = _without_notes(rounds)
+                    if clean is not None:
+                        yield {"type": "rewrite"}
+                        yield clean
+                    return
+                audit_log(
+                    "claim_check",
+                    "Reply claimed a change no tool made; one more round",
+                    session_id=getattr(current_session.get(), "session_id", None),
+                    turn_id=turn_id,
+                    actor="executive",
+                    details={
+                        "iteration": iteration, "calls": len(turn_calls), "check": claim_checks,
+                        "earlier": claim.earlier,
+                    },
+                    full={"claim": claim.text},
+                    private=private_turn,
+                )
+                current_messages.append({"role": "assistant", "content": response_content})
+                # The retry writes the whole reply again and it replaces the
+                # first, never trailing it as a correction: a collected reply
+                # (an email, a chat app) drops it before it is sent, and the
+                # web chat swaps it out on ``rewrite``. ``second_look`` says
+                # first that this is the check's retry, not a tidy-up: a chat
+                # page keeps the first reply up with a note that it is being
+                # looked at again, puts the new one in place whole when the
+                # turn ends, and marks it edited.
+                # With the words the check caught, for the chat's compare of
+                # the two replies (``claim_check.rewrite_matters``).
+                yield {"type": "second_look", "claim": claim.text}
+                yield {"type": "rewrite"}
+                # The retry is checked on its own words: nothing of the
+                # first reply (a cut round's text included) carries over.
+                streamed_tail, rounds, cut_text = "", [], ""
+                nudge: list[dict[str, Any]] = [
+                    {"type": "text", "text": claim_check.nudge(claim)}
+                ]
+                current_messages.append({"role": "user", "content": nudge})
+                # The retry's text gets its paragraph break from
+                # _round_separator, like any other round's.
+                continue
+
+            # Handed over (or repeating itself): the write-up asked for a tool
+            # anyway. Run nothing; what it wrote (if anything) is the reply.
+            if handing_over or repeating:
+                if not any(
+                    b.get("type") == "text" and str(b.get("text", "")).strip()
+                    for b in response_content
+                ):
+                    yield HAND_OVER_EMPTY_REPLY if handing_over else write_up_empty
                 return
 
-            specialist_tool_uses = [tu for tu in tool_uses if tu["name"] == "consult_specialist"]
-            skill_tool_uses = [tu for tu in tool_uses if tu["name"] in _ALL_SKILL_HANDLERS]
-            mcp_tool_uses = [tu for tu in tool_uses if tu["name"] in MCP_TOOL_NAMES]
+            cut_text = ""
+            # open_tools is answered here; a use_tool call becomes the call it
+            # stands for (same id), so every guard, handler, chip and audit
+            # row below sees the tool's own name, as for a direct call.
+            # show_progress is answered here too: nothing runs, and the chat
+            # gets it before this round's activity label.
+            group_results: dict[str, str] = {}
+            cut_id = (
+                tool_uses[-1]["id"]
+                if cut_off and tool_uses and last_written is not None
+                and last_written.get("type") == "tool_use"
+                and last_written.get("id") == tool_uses[-1]["id"]
+                else None
+            )
+            # The cut call's half-written input is never read: drop it from
+            # the history, which every later round sends again.
+            if cut_id is not None and last_written is not None:
+                last_written["input"] = {}
+            # Nothing below sees the cut call (no hand-over ask, no count of
+            # calls made): it only gets CUT_OFF_RESULT, after the others.
+            cut_results: list[dict[str, Any]] = []
+            if cut_id is not None:
+                tool_uses = [tu for tu in tool_uses if tu["id"] != cut_id]
+                cut_results.append({"type": "tool_result", "tool_use_id": cut_id, "content": CUT_OFF_RESULT})
+            # Only when this turn offers the script tools: a replay withholds
+            # them, and its call_tool stays the faked gateway call it was.
+            own_names = _own_tool_names(turn_handlers, scripts=bool(self._script_tools), withheld=withheld_tools)
+            for i, tu in enumerate(tool_uses):
+                if tu["name"] == turn_progress.SHOW_PROGRESS:
+                    result, progress_event, shown_progress = turn_progress.apply(
+                        tu["input"],
+                        shown_progress,
+                        alone=all(
+                            other["name"] == turn_progress.SHOW_PROGRESS for other in tool_uses
+                        ),
+                    )
+                    group_results[tu["id"]] = result
+                    if progress_event is not None:
+                        yield progress_event
+                elif tu["name"] == tool_groups.OPEN_TOOLS:
+                    group_results[tu["id"]] = tool_groups.open_result(tu["input"], deferred_tools)
+                elif tu["name"] == tool_groups.USE_TOOL:
+                    call, error = tool_groups.unwrap(tu)
+                    if call is None:
+                        group_results[tu["id"]] = error or ""
+                    else:
+                        tool_uses[i] = call
+                else:
+                    # A built-in tool asked for through the gateway
+                    # (call_tool name="create_alert") is that tool's own call,
+                    # checked by its own name: the gateway doesn't have it.
+                    # The script tools too (run_script): held as a gateway
+                    # call, its card would replay to a gateway that refuses it.
+                    own = _own_tool_call(tu, own_names)
+                    if own is not None:
+                        tool_uses[i] = own
+            # A repeat of a call whose result came back in parts is answered
+            # with its next part, never by running the tool again (it may
+            # have been a write).
+            for tu in tool_uses:
+                if tu["id"] not in group_results:
+                    replayed = reading_budget.replay(tu)
+                    if replayed is not None:
+                        group_results[tu["id"]] = replayed
+            # A read of the company's own Drive item is not outside content:
+            # look those up first, so source_of (and defers_read) pass them.
+            await outside_content.vet_reads(
+                [tu for tu in tool_uses if tu["id"] not in group_results], self._mcp_gateway
+            )
+            # The person just said go to what the last turn held: the first
+            # round that reads runs its other calls without those reads, so a
+            # re-read doesn't hold the approved steps again
+            # (orchestrator.outside_content.defers_read).
+            deferred = [
+                tu for tu in tool_uses
+                if tu["id"] not in group_results and outside_content.defers_read(tu["name"], tu["input"])
+            ]
+            if deferred:
+                for tu in deferred:
+                    named = tu["input"].get("name") if isinstance(tu["input"], dict) else None
+                    label = named[:200] if tu["name"] == "call_tool" and isinstance(named, str) and named else tu["name"]
+                    group_results[tu["id"]] = outside_content.go_first_error(label)
+                outside_content.go_first_round_done()
+                logger.info("go_first: deferred %d read(s) until the held steps ran", len(deferred))
+            dispatch_uses = [tu for tu in tool_uses if tu["id"] not in group_results]
+
+            specialist_tool_uses = [tu for tu in dispatch_uses if tu["name"] == "consult_specialist"]
+            skill_tool_uses = [tu for tu in dispatch_uses if tu["name"] in turn_handlers]
+            # Dispatch guard: a tool this mode does not offer never runs, even
+            # if the model emits it anyway — it gets an error tool_result.
+            withheld_uses = [tu for tu in skill_tool_uses if tu["name"] in withheld_tools]
+            if withheld_uses:
+                skill_tool_uses = [
+                    tu for tu in skill_tool_uses if tu["name"] not in withheld_tools
+                ]
+            mcp_tool_uses = [tu for tu in dispatch_uses if tu["name"] in MCP_TOOL_NAMES]
+            script_tool_uses = [
+                tu for tu in dispatch_uses
+                if self._script_tools
+                and tu["name"] in (step_script.RUN_SCRIPT_TOOL, step_script.LIST_SAVED_TOOLS_TOOL)
+            ]
+            # What the gates notice (they decide nothing): a step the
+            # owner's level then runs or puts on an Approve card
+            # (orchestrator.levels.decide, below).
+            script_ids = {tu["id"] for tu in script_tool_uses}
+
+            def _noticed(tu: dict[str, Any], script_ids: set[str] = script_ids) -> str | None:
+                name, given = tu["name"], tu["input"]
+                is_mcp = name in MCP_TOOL_NAMES
+                is_script = tu["id"] in script_ids
+                if name in unattended_withheld:
+                    return levels.UNATTENDED
+                if unrostered and (is_script or levels.acts(name, given)):
+                    return levels.STRANGER
+                if name in principal_withheld:
+                    return levels.NOT_OWNER
+                if private_turn and (
+                    name in private_withheld or is_script or (is_mcp and private_turn_withholds(name, given))
+                ):
+                    return levels.PRIVATE
+                if mcp_client and (
+                    name in mcp_client_withheld or is_script
+                    or (is_mcp and read_only_withholds(name, given))
+                ):
+                    return levels.READ_ONLY
+                if others_spoke and (name in shared_withheld or (is_mcp and shared_chat_withholds(name, given))):
+                    return levels.SHARED
+                if name == python_job.TOOL_NAME and python_job.names_sites(given):
+                    # A job that reaches sites on the internet reaches outside.
+                    return levels.JOB_SITES
+                return None
+
+            gate_reasons: dict[str, str] = {
+                tu["id"]: reason
+                for tu in [*skill_tool_uses, *mcp_tool_uses, *script_tool_uses]
+                if (reason := _noticed(tu)) is not None
+            }
+            # Act as me: once the turn has read the principal's own mail (in
+            # an earlier round, or with a ghostwrite_email, a mailbox read or
+            # recall_history in this one — a round's tools run together),
+            # nothing that opens a link, runs a script or workflow, or posts
+            # to everyone runs for the rest of the turn (delegation.lockdown).
+            # A later turn of that conversation stays private (touched_mail)
+            # but is not locked: it is the person asking again. The offered
+            # list stays as it is, so the cached prefix never changes
+            # mid-turn.
+            # These only notice; the level decides (levels.mail_reason, then
+            # levels.decide). Every mail read is checked once its round is
+            # done (check_mail_read below). On Balanced a step waits only if a
+            # read was flagged or left unchecked (too big, a script beside it,
+            # or an earlier round's), or it posts to everyone or changes
+            # People; a step asked in the round that reads mail was asked
+            # before that mail was seen, so it runs. Careful waits on all of
+            # it; Hands-off on none (delegation.lockdown.mail_turn_withholds).
+            mail_touched_uses: list[dict[str, Any]] = []
+            reads_mail_now = any(
+                tu["name"] in MAILBOX_TOOL_NAMES or tu["name"] in _OWN_RECALL_TOOL_NAMES for tu in dispatch_uses
+            )
+            # Until this round's reads are checked, only mail an earlier
+            # round left unchecked makes this round's steps wait
+            # (levels.mail_reason), in the loop and in every handler.
+            levels.mark_round(pinned_delegation, reads_mail=reads_mail_now)
+            if pinned_delegation is not None and (pinned_delegation.read_mail or reads_mail_now):
+                mail_touched_uses = [
+                    tu for tu in [*skill_tool_uses, *mcp_tool_uses, *script_tool_uses]
+                    if mail_turn_withholds(
+                        tu["name"], tu["input"], reading_now=reads_mail_now, pinned=pinned_delegation
+                    )
+                ]
+            # Outside content: once the turn has read anything from outside
+            # the team (an earlier round, or a web search in this response),
+            # what the Act as me lockdown withholds, contact writes and every
+            # gateway write stay shut for the rest of the turn
+            # (orchestrator.outside_content). A read in this round shuts the
+            # round's other such calls too, since a round's tools run
+            # together; the reads themselves run, and mark the turn once the
+            # round is done. The offered list stays as it is, as above.
+            # Reads queued for their check (an attachment, a synced excerpt)
+            # are checked first, so the owner's safety level can decide
+            # whether they hold this round (outside_content.settle). Under
+            # Hands-off a read in this round holds nothing either.
+            await outside_content.settle()
+            read_before_round = outside_content.read_outside()
+            round_sources = [] if outside_content.trusted_turn() else [
+                (tu, source) for tu in dispatch_uses
+                if (source := outside_content.source_of(tu["name"], tu["input"])) is not None
+            ]
+            round_source_ids = {tu["id"] for tu, _ in round_sources}
+            outside_uses: list[dict[str, Any]] = []
+            if read_before_round or round_sources:
+                outside_uses = [
+                    tu for tu in [*skill_tool_uses, *mcp_tool_uses, *script_tool_uses]
+                    if (read_before_round or tu["id"] not in round_source_ids)
+                    and outside_content.outside_withholds(
+                        tu["name"], tu["input"], pending=[source for _, source in round_sources]
+                    )
+                ]
+            # The one check: each step a gate noticed runs or waits on an
+            # Approve card, by the owner's level (orchestrator.levels).
+            stranger = outside_content.answers_off_team_mail()
+            noticed: dict[str, tuple[dict[str, Any], str]] = {
+                tu["id"]: (tu, gate_reasons[tu["id"]])
+                for tu in [*skill_tool_uses, *mcp_tool_uses, *script_tool_uses]
+                if tu["id"] in gate_reasons
+            }
+            # A step with several reasons keeps the one that waits on more
+            # levels (levels.stronger), so a shared chat never lets a
+            # flagged read's step run.
+            # The reply to a texter on People is decided at the company's
+            # level (levels.outside_step); every other step at the turn's.
+            step_modes: dict[str, str] = {}
+            outside_reasons: list[tuple[dict[str, Any], str]] = []
+            for tu in outside_uses:
+                why, mode = levels.outside_step(current_session.get(), tu["name"], tu["input"], stranger=stranger)
+                outside_reasons.append((tu, why))
+                if mode is not None and tu["id"] not in noticed:
+                    step_modes[tu["id"]] = mode
+            for tu, why in [
+                *((tu, levels.mail_reason(pinned_delegation, tool=tu["name"], tool_input=tu["input"]))
+                  for tu in mail_touched_uses),
+                *outside_reasons,
+            ]:
+                had = noticed.get(tu["id"])
+                if had is not None:
+                    step_modes.pop(tu["id"], None)
+                noticed[tu["id"]] = (tu, levels.stronger(had[1] if had else None, why))
+            held_uses = [
+                (tu, reason) for tu, reason in noticed.values()
+                # The level now, not the turn's first: a flagged read drops
+                # Hands-off to Balanced for the rest of the turn
+                # (outside_content._flag).
+                if levels.decide(reason, mode=step_modes.get(tu["id"])) == levels.CARD
+                and not levels.only_to_owner(tu["name"], tu["input"])
+                # A follow-up run's message to the person who set it is
+                # kept for the runner's one send (setter_message).
+                and not setter_message.keeps(current_session.get(), tu["name"], tu["input"])
+            ]
+            # Then Your rules, Careful and In training for a step someone
+            # asked for (take_the_lead.asked_wait), asked here before the
+            # round runs, so the round's steps held for one reason go on one
+            # card, shown under this reply like any held step.
+            lead_held: list[tuple[dict[str, Any], take_the_lead.Hit, str, dict[str, Any], bool]] = []
+            if asked_checks:
+                noticed_ids = {tu["id"] for tu, _ in held_uses}
+                for tu in [*skill_tool_uses, *mcp_tool_uses]:
+                    if tu["id"] in noticed_ids:
+                        continue
+                    step_tool, step_input, step_mcp = _step_of(tu)
+                    if step_input is None or (not step_mcp and step_tool in MCP_TOOL_NAMES):
+                        continue
+                    if step_mcp and not _plain_app_call(tu, step_tool, step_input, booking_offered=booking_offered):
+                        # The gateway's own wrappers decide these first (a
+                        # mailbox call, a raw booking, a follow-up's message
+                        # to its setter): asked at the call, as before.
+                        continue
+                    hit = take_the_lead.asked_wait(step_tool, step_input, mcp=step_mcp)
+                    if hit is not None:
+                        lead_held.append((tu, hit, step_tool, step_input, step_mcp))
+            held_ids = {tu["id"] for tu, _ in held_uses} | {tu["id"] for tu, *_ in lead_held}
+            if held_ids:
+                skill_tool_uses = [tu for tu in skill_tool_uses if tu["id"] not in held_ids]
+                mcp_tool_uses = [tu for tu in mcp_tool_uses if tu["id"] not in held_ids]
+                script_tool_uses = [tu for tu in script_tool_uses if tu["id"] not in held_ids]
 
             specialist_calls = [
                 {
@@ -1278,21 +3563,262 @@ class Executive:
                 })
                 yield debug_collector.to_sse_dict(evt)
 
+            # Name the round before the sentinel, so an ordered consumer has
+            # the label in hand by the time it switches its in-flight
+            # indicator on. Never fatal: a labelling bug must not take the
+            # turn down with it.
+            try:
+                # The progress call is not what the round is doing.
+                round_work = [
+                    tu for tu in tool_uses
+                    if tu["name"] != turn_progress.SHOW_PROGRESS
+                ]
+                activity = summarize_activity(round_work, iteration=iteration)
+                # What the round read, by kind, for the card when the turn
+                # names nothing itself.
+                reads = turn_reads.add(round_work)
+                if activity is not None and reads:
+                    activity["reads"] = reads
+                if cut_id is not None:
+                    # The step was writing something long, not the call's own
+                    # kind of work (which never ran).
+                    activity = {**(activity or fallback_activity(iteration=iteration)), "label": CUT_OFF_LABEL}
+                    # The call never ran: it reached no app.
+                    activity.pop("site", None)
+            except Exception:
+                logger.warning(
+                    "activity_label_failed iteration=%d", iteration, exc_info=True
+                )
+                activity = None
+            # Exactly one activity per sentinel, unconditionally. Skipping it
+            # on the None/raise paths would leave a client that keeps the last
+            # label it saw captioning this round with the previous round's
+            # work; an honest fallback beats a stale name.
+            yield activity or fallback_activity(iteration=iteration)
+            # A step in their browser only they can do is asked in the chat
+            # they're typing in, with Done and Stop, before it runs
+            # (browser.tools.hand_over_asks).
+            try:
+                from openexecutive.browser import tools as browser_tools
+
+                for ask in browser_tools.hand_over_asks(
+                    tool_uses, getattr(current_session.get(), "session_id", None)
+                ):
+                    yield ask
+            except Exception:
+                logger.warning("hand_over_ask_failed iteration=%d", iteration, exc_info=True)
+
             # Signal that tool calls are in flight so the client can show progress.
             yield self._THINKING
 
-            results_by_id: dict[str, str] = {}
+            results_by_id: dict[str, str] = dict(group_results)
 
             event_cursor = len(debug_collector._events) if debug_collector else 0
             session_id = getattr(current_session.get(), "session_id", None)
+            # Texts of this round so far, by where they go (own_device_slot).
+            held_texts: dict[str, list[tuple[str, str]]] = {}
+            to_card: dict[tuple[str, bool, str, str], list[tuple[dict[str, Any], str, dict[str, Any]]]] = {}
+            for tu, reason in held_uses:
+                # Never dropped: the exact step goes on an Approve card for
+                # the owner, or the model is told why it didn't run.
+                kind = "mcp" if tu["name"] in MCP_TOOL_NAMES else "skill"
+                label = tu["name"]
+                if label == "call_tool" and isinstance(tu["input"], dict):
+                    named = tu["input"].get("name")
+                    label = named[:200] if isinstance(named, str) and named else label
+                held_tool, step_input, held_mcp = _step_of(tu)
+                held_input: Any = tu["input"] if step_input is None else step_input
+                if held_tool == python_job.TOOL_NAME and isinstance(held_input, dict):
+                    # The chat it was asked in, where its result is posted
+                    # once approved: this turn's, never the model's. Only a
+                    # web chat someone on People is in shows a post made
+                    # later (``python_job_later.can_carry_on``); elsewhere
+                    # the job runs on the tap and answers there.
+                    asking = current_session.get(None)
+                    posts_later = (
+                        isinstance(session_id, str) and session_id
+                        and getattr(asking, "from_web_chat", False)
+                        and isinstance(getattr(asking, "caller_person_id", None), int)
+                    )
+                    held_input = {
+                        **{k: v for k, v in held_input.items() if k != python_job.HELD_CHAT_KEY},
+                        **({python_job.HELD_CHAT_KEY: session_id} if posts_later else {}),
+                    }
+                can_card = (
+                    tu["id"] not in script_ids
+                    and (held_mcp or tu["name"] not in MCP_TOOL_NAMES)
+                    and isinstance(held_input, dict)
+                    and levels.carriable(held_tool, mcp=held_mcp, tool_input=held_input, reason=reason)
+                )
+                logger.info("%s:%s held for approval (%s)", kind, _loggable_tool(label), reason)
+                audit_log(
+                    "tool_invocation",
+                    f"{kind}:{label} waiting for approval: {reason}",
+                    session_id=session_id,
+                    turn_id=turn_id,
+                    actor="executive",
+                    details={
+                        "tool": label,
+                        "kind": kind,
+                        "iteration": iteration,
+                        "ok": False,
+                        "held": reason,
+                        "card": can_card,
+                        "sources": sorted(getattr(outside_content.current(), "sources", ())),
+                    },
+                    private=private_turn or bool(
+                        pinned_delegation is not None and pinned_delegation.touched_mail
+                    ) or reason in (levels.OWN_MAIL, levels.MAIL_FLAGGED, levels.MAIL_UNCHECKED, levels.MAIL_SHARED, levels.PRIVATE),
+                )
+                if not can_card:
+                    results_by_id[tu["id"]] = levels.not_carriable_error(label, reason)
+                    continue
+                slot = take_the_lead.own_device_slot(
+                    held_tool, held_input, mcp=held_mcp, step_id=tu["id"], seen=held_texts,
+                )
+                to_card.setdefault((held_tool, held_mcp, reason, slot), []).append((tu, label, held_input))
+            # Steps of one kind held together (fourteen renames in a round)
+            # go on one card, so one Approve does them all. A text never
+            # joins one to someone else, and one written twice to the same
+            # person is one card for its last version.
+            for (held_tool, held_mcp, reason, _slot), all_of in to_card.items():
+                group = take_the_lead.latest_text_only(held_tool, all_of, mcp=held_mcp)
+                held_result = await asyncio.to_thread(
+                    levels.hold, held_tool, group[0][2],
+                    mcp=held_mcp, reason=reason, session=current_session.get(),
+                ) if len(group) == 1 else await asyncio.to_thread(
+                    levels.hold_many, held_tool, [held_input for _, _, held_input in group],
+                    mcp=held_mcp, reason=reason, session=current_session.get(),
+                )
+                kept_ids = {id(tu) for tu, _, _ in group}
+                for tu, label, _ in all_of:
+                    if id(tu) in kept_ids:
+                        results_by_id[tu["id"]] = held_result
+                        continue
+                    results_by_id[tu["id"]] = take_the_lead.replaced_text_result(held_result)
+                    _log_replaced_text(label, session_id=session_id, turn_id=turn_id, iteration=iteration)
+                # The card shows under this reply (the web chat) and goes to
+                # the chat app the turn came from (Executive.chat's cards).
+                held_chip = levels.waiting_chip(held_result, label=group[0][1], iteration=iteration)
+                if held_chip is not None:
+                    yield held_chip
+            # Steps Your rules, Careful or In training held: one card for each
+            # tool and reason, its steps in the order asked.
+            lead_texts: dict[str, list[tuple[str, str]]] = {}
+            lead_cards: dict[tuple[Any, ...], list[tuple[dict[str, Any], dict[str, Any]]]] = {}
+            lead_hits: dict[tuple[Any, ...], take_the_lead.Hit] = {}
+            for tu, hit, step_tool, step_input, step_mcp in lead_held:
+                # Joined only where one tap is right for each: steps whose
+                # card would be the same person's, and never texts from
+                # someone's phone, whose card names one conversation. In
+                # training: steps of one kind only (``run_workflow`` is a kind
+                # per workflow), so its "on its own next time" covers each.
+                grant = (
+                    take_the_lead.allowance(step_tool, step_input, mcp=step_mcp)
+                    if hit.kind == take_the_lead.TRAINING else None
+                )
+                key = (
+                    step_tool, step_mcp, hit.kind, hit.rule_id, hit.reason,
+                    take_the_lead.card_of(step_tool, step_input, hit, source="chat"),
+                    take_the_lead.own_device_slot(step_tool, step_input, mcp=step_mcp, step_id=tu["id"], seen=lead_texts),
+                    grant[0] if grant else "",
+                )
+                lead_cards.setdefault(key, []).append((tu, step_input))
+                lead_hits[key] = hit
+            for key, lead_all in lead_cards.items():
+                step_tool, step_mcp = key[0], key[1]
+                lead_group = take_the_lead.latest_text_only(step_tool, lead_all, mcp=step_mcp)
+                hit = lead_hits[key]
+                audit_log(
+                    "tool_invocation",
+                    f"{'mcp' if step_mcp else 'skill'}:{_loggable_tool(step_tool)} waiting for approval: {hit.kind}",
+                    session_id=session_id,
+                    turn_id=turn_id,
+                    actor="executive",
+                    details={
+                        "tool": step_tool, "iteration": iteration, "ok": False,
+                        "held": hit.kind, "card": True, "steps": len(lead_group),
+                    },
+                    private=private_turn,
+                )
+                try:
+                    decision_id = await asyncio.to_thread(
+                        take_the_lead.hold, step_tool, lead_group[0][1], hit,
+                        source="chat", mcp=step_mcp, more=[step for _, step in lead_group[1:]],
+                    )
+                    lead_result = levels.waiting_result(
+                        decision_id, hit.reason,
+                        together=(
+                            f" It is one card for all {len(lead_group)} of these {step_tool} calls: one tap does them all."
+                            if len(lead_group) > 1 else ""
+                        ),
+                    )
+                except Exception:
+                    logger.exception("take_the_lead: couldn't hold %s", step_tool)
+                    lead_result = json.dumps({
+                        "error": f"{step_tool} was not done and couldn't be put on a card for their OK. Do not retry.",
+                    })
+                kept_ids = {id(tu) for tu, _ in lead_group}
+                for tu, _ in lead_all:
+                    if id(tu) in kept_ids:
+                        results_by_id[tu["id"]] = lead_result
+                        continue
+                    results_by_id[tu["id"]] = take_the_lead.replaced_text_result(lead_result)
+                    _log_replaced_text(
+                        f"{'mcp' if step_mcp else 'skill'}:{_loggable_tool(step_tool)}",
+                        session_id=session_id, turn_id=turn_id, iteration=iteration,
+                    )
+                held_chip = levels.waiting_chip(lead_result, label=step_tool, iteration=iteration)
+                if held_chip is not None:
+                    yield held_chip
+            for tu in withheld_uses:
+                logger.warning(
+                    "skill:%s refused — not offered in %s mode", tu["name"], workspace_mode
+                )
+                results_by_id[tu["id"]] = withheld_tool_error(tu["name"], workspace_mode)
             if specialist_calls:
                 spec_t0 = time.monotonic()
+                failed_calls: list[int] = []
+                # Specialists get the stage from the same profile the
+                # Executive reasons over; no session profile → the router
+                # reads it from disk.
+                session_stage = getattr(
+                    getattr(current_session.get(), "company_profile", None), "stage", None
+                )
                 specialist_results = await route_parallel(
                     run_calls,
-                    episodic_context=episodic_context,
                     session_id=session_id,
                     debug_collector=debug_collector,
+                    company_stage=(
+                        session_stage if isinstance(session_stage, str) else None
+                    ),
+                    # Solo: what the principal does, so a specialist advises
+                    # a VP inside a large company differently from an owner.
+                    # Resolved with the turn's mode; team sends no tag.
+                    principal_role=principal_role_tag,
+                    record_source=turn_sources.add if turn_sources is not None else None,
+                    failed_calls_out=failed_calls,
+                    # The web chat shows a missing area under the reply;
+                    # everywhere else the reply itself has to say so.
+                    tell_user_when_unavailable=not getattr(
+                        current_session.get(), "from_web_chat", False
+                    ),
                 )
+                # Only a specialist that actually answered counts as
+                # consulted: the committee picks its critics from that list,
+                # and each consulted department's memory records the turn.
+                answered = [
+                    (call, result)
+                    for i, (call, result) in enumerate(
+                        zip(run_calls, specialist_results, strict=True)
+                    )
+                    if i not in failed_calls
+                ]
+                if turn_sources is not None:
+                    for i in failed_calls:
+                        turn_sources.mark_unavailable(run_calls[i]["specialist"])
+                    for call, _ in answered:
+                        turn_sources.mark_answered(call["specialist"])
                 spec_ms = round((time.monotonic() - spec_t0) * 1000)
                 for tu, result in zip(
                     run_tool_uses, specialist_results, strict=True
@@ -1308,13 +3834,13 @@ class Executive:
                         fanout_cap,
                         len(skipped_results),
                     )
+                # Every dispatched call, failed ones too: this list only marks
+                # the next round as the synthesis pass in the debug panel.
                 specialists_consulted.extend(c["specialist"] for c in run_calls)
                 if consulted_out is not None:
-                    consulted_out.extend(c["specialist"] for c in run_calls)
+                    consulted_out.extend(call["specialist"] for call, _ in answered)
                 if specialist_outputs_out is not None:
-                    for call, result in zip(
-                        run_calls, specialist_results, strict=True
-                    ):
+                    for call, result in answered:
                         # Last-write-wins if the same specialist is consulted
                         # in multiple iterations — committee only needs a
                         # representative excerpt per domain.
@@ -1343,22 +3869,79 @@ class Executive:
 
             if skill_tool_uses:
                 for tu in skill_tool_uses:
-                    logger.info("→ skill:%s  input=%s", tu["name"], _trunc(tu["input"]))
-                skill_results = await asyncio.gather(
-                    *(_ALL_SKILL_HANDLERS[tu["name"]](tu["input"]) for tu in skill_tool_uses)
-                )
-                for tu, result in zip(skill_tool_uses, skill_results, strict=True):
-                    logger.info("← skill:%s  result=%s", tu["name"], _trunc(result))
+                    logger.info("→ skill:%s  input=%s", tu["name"], _log_value(tu["name"], tu["input"]))
+                # return_exceptions=True: one crashing handler must not abort
+                # the whole turn. See `_tool_error_result`.
+                # What a running tool says meanwhile (a workflow's steps)
+                # streams as it happens (orchestrator.turn_live).
+                # Bound only while the task is made (it copies the context),
+                # never across a yield.
+                feed = turn_live.Feed()
+                with feed.bound():
+                    skill_task = asyncio.ensure_future(asyncio.gather(
+                        *(
+                            with_turn_limits(reading_budget.limits, turn_handlers[tu["name"]](tu["input"]))
+                            for tu in skill_tool_uses
+                        ),
+                        return_exceptions=True,
+                    ))
+                # Closed here, so a turn that stops at a yield cancels the
+                # tools at once, not when the generator is collected.
+                async with contextlib.aclosing(feed.until(skill_task)) as live_events:
+                    async for live in live_events:
+                        yield live
+                skill_results = skill_task.result()
+                # `raw` rather than `result` so the narrowed value keeps the
+                # plain `str` type the rest of this function's loops use.
+                for tu, raw in zip(skill_tool_uses, skill_results, strict=True):
+                    if isinstance(raw, BaseException):
+                        # Cancellation is not a tool failure — `gather` captures
+                        # it like any other exception, so re-raise it or the
+                        # turn-timeout / client-disconnect paths in
+                        # api/routes/chat.py silently stop working.
+                        if isinstance(raw, asyncio.CancelledError):
+                            raise raw
+                        logger.exception(
+                            "skill:%s raised — session=%s turn=%s iteration=%d",
+                            tu["name"], session_id, turn_id, iteration,
+                            exc_info=raw,
+                        )
+                        audit_log(
+                            "tool_invocation",
+                            f"skill:{tu['name']} FAILED: {type(raw).__name__}",
+                            session_id=session_id,
+                            turn_id=turn_id,
+                            actor="executive",
+                            details={
+                                "tool": tu["name"],
+                                "kind": "skill",
+                                "iteration": iteration,
+                                "ok": False,
+                                "error": repr(raw)[:ERROR_DETAIL_LEN],
+                            },
+                            # Act as me reads the speaker's own mailbox; the
+                            # fact tools carry the principal's own words.
+                            private=_private_tool_row(tu["name"], tu["input"])
+                            or tu["name"] in DRAFT_ARTIFACT_TOOL_HANDLERS,
+                            private_to_person=_artifact_row_owner(tu["name"], tu["input"]),
+                        )
+                        # Hand the model an error tool_result and move on. No
+                        # chip: summarize_action must never see an exception.
+                        results_by_id[tu["id"]] = _tool_error_result(tu["name"], raw)
+                        continue
+                    result = raw
+                    logger.info("← skill:%s  result=%s", tu["name"], _log_value(tu["name"], result))
                     results_by_id[tu["id"]] = result
                     # Inline action chip for side-effecting tools. None
-                    # when the tool is read-only (search_skills, load_skill,
-                    # list_people, ask_about_person, lookup_person) or
+                    # when the tool is read-only (open_skill, list_people,
+                    # ask_about_person, lookup_person) or
                     # when the handler reported an error.
                     chip = summarize_action(
                         tool_name=tu["name"],
                         tool_input=tu["input"],
                         tool_result=result,
                         iteration=iteration,
+                        workspace_mode=workspace_mode,
                     )
                     if chip is not None:
                         yield chip
@@ -1397,12 +3980,32 @@ class Executive:
                             "result": audit_tool_result_full(tu["name"], result),
                             "active_prompt_blocks": _system_block_names(system_blocks),
                         },
+                        # A document tool quotes the speaker's own
+                        # documents: the row is theirs alone.
+                        private=_private_tool_row(tu["name"], tu["input"], result)
+                        or tu["name"] in DRAFT_ARTIFACT_TOOL_HANDLERS,
+                        private_to_person=_artifact_row_owner(tu["name"], tu["input"], result),
                     )
 
             if mcp_tool_uses and self._mcp_gateway is not None:
+                # A teammate's mail with the Executive stays theirs: every
+                # mailbox read the model makes is filtered (teammate_mail).
+                guarded_call_tool = setter_message.call_tool_for(typed_booking_only(booking_offered, guard_call_tool(
+                    take_the_lead.gated_call_tool(self._mcp_gateway.call_tool, source="scheduled")
+                    if leading
+                    else take_the_lead.asked_call_tool(self._mcp_gateway.call_tool)
+                    if asked_checks
+                    else self._mcp_gateway.call_tool
+                )), current_session.get())
                 _mcp_dispatch = {
-                    "search_tools": self._mcp_gateway.search_tools,
-                    "call_tool": self._mcp_gateway.call_tool,
+                    # An empty search names the groups open_tools opens.
+                    "search_tools": tool_groups.searching(self._mcp_gateway.search_tools, deferred_tools),
+                    # A replay (memory.replay) makes the reads and records the rest.
+                    "call_tool": (
+                        chat_replay.faked_call_tool(guarded_call_tool, current_session.get())
+                        if replaying
+                        else guarded_call_tool
+                    ),
                     "load_mcp_server": self._mcp_gateway.load_mcp_server,
                 }
                 for tu in mcp_tool_uses:
@@ -1410,16 +4013,67 @@ class Executive:
                         logger.info(
                             "→ %s  args=%s",
                             tu["input"].get("name", "call_tool"),
-                            _trunc(tu["input"].get("arguments", "")),
+                            _log_value(tu["name"], tu["input"].get("arguments", "")),
                         )
                     else:
-                        logger.info("→ %s  input=%s", tu["name"], _trunc(tu["input"]))
-                mcp_results = await asyncio.gather(
-                    *(_mcp_dispatch[tu["name"]](tu["input"]) for tu in mcp_tool_uses)
-                )
-                for tu, result in zip(mcp_tool_uses, mcp_results, strict=True):
+                        logger.info("→ %s  input=%s", tu["name"], _log_value(tu["name"], tu["input"]))
+                # Same isolation as the skill gather above: a gateway crash on
+                # one tool must not take the turn down with it.
+                try:
+                    mcp_results = await asyncio.gather(
+                        *(_mcp_dispatch[tu["name"]](tu["input"]) for tu in mcp_tool_uses),
+                        return_exceptions=True,
+                    )
+                except asyncio.CancelledError:
+                    # The turn was cut off (a deadline, a stop) with these
+                    # calls in flight. A request already sent may still run
+                    # on the server, a send included, so each gets its row,
+                    # as run_script's calls do.
+                    for tu in mcp_tool_uses:
+                        tool_label = tu["input"].get("name", tu["name"]) if tu["name"] == "call_tool" else tu["name"]
+                        audit_log(
+                            "tool_invocation",
+                            f"mcp:{tool_label} CANCELLED",
+                            session_id=session_id,
+                            turn_id=turn_id,
+                            actor="executive",
+                            details={
+                                "tool": tool_label,
+                                "kind": "mcp",
+                                "iteration": iteration,
+                                "ok": False,
+                                "cancelled": True,
+                            },
+                        )
+                    raise
+                for tu, raw in zip(mcp_tool_uses, mcp_results, strict=True):
                     tool_label = tu["input"].get("name", tu["name"]) if tu["name"] == "call_tool" else tu["name"]
-                    logger.info("← %s  result=%s", tool_label, _trunc(result))
+                    if isinstance(raw, BaseException):
+                        if isinstance(raw, asyncio.CancelledError):
+                            raise raw
+                        logger.exception(
+                            "mcp:%s raised — session=%s turn=%s iteration=%d",
+                            tool_label, session_id, turn_id, iteration,
+                            exc_info=raw,
+                        )
+                        audit_log(
+                            "tool_invocation",
+                            f"mcp:{tool_label} FAILED: {type(raw).__name__}",
+                            session_id=session_id,
+                            turn_id=turn_id,
+                            actor="executive",
+                            details={
+                                "tool": tool_label,
+                                "kind": "mcp",
+                                "iteration": iteration,
+                                "ok": False,
+                                "error": repr(raw)[:ERROR_DETAIL_LEN],
+                            },
+                        )
+                        results_by_id[tu["id"]] = _tool_error_result(tool_label, raw)
+                        continue
+                    result = raw
+                    logger.info("← %s  result=%s", tool_label, _log_value(tool_label, result))
                     results_by_id[tu["id"]] = result
                     # MCP chip emission. search_tools is read-only (gets
                     # filtered out by summarize_action's allowlist);
@@ -1451,33 +4105,541 @@ class Executive:
                         },
                     )
 
+            if script_tool_uses and self._mcp_gateway is not None:
+                # Each call a script makes is a call_tool in every way that
+                # matters: the gateway's own gates (discovery, deny-list,
+                # recipients), Take the lead's gate on an unattended run, and
+                # the same chip and audit row, as each call happens.
+                script_call = setter_message.call_tool_for(typed_booking_only(booking_offered, guard_call_tool(
+                    take_the_lead.gated_call_tool(self._mcp_gateway.call_tool, source="scheduled")
+                    if leading
+                    else take_the_lead.asked_call_tool(self._mcp_gateway.call_tool)
+                    if asked_checks
+                    else self._mcp_gateway.call_tool
+                )), current_session.get())
+                # The Executive's own tools a script may call this turn: the
+                # fixed list, less any this turn is not offered. Each runs
+                # through the turn's handler (Take the lead's gate included).
+                script_own = frozenset(
+                    n for n in step_script.CHAT_OWN_TOOLS
+                    if n in turn_handlers and n not in withheld_tools
+                )
+                # (call_tool input, result text, the exception if the call
+                # raised); an own tool's input is {"name", "arguments", "own": True}.
+                made: list[tuple[dict[str, Any], str, BaseException | None]] = []
+                # The safety check's notices on the script's reads: shown to
+                # the model above the script's result, never put into the
+                # text the script parses.
+                notices: list[str] = []
+
+                async def _script_call(
+                    tool: str,
+                    arguments: dict[str, Any],
+                    _call: Any = script_call,
+                    _made: list[tuple[dict[str, Any], str, BaseException | None]] = made,
+                    _notices: list[str] = notices,
+                    _own: frozenset[str] = script_own,
+                    _handlers: dict[str, Any] = turn_handlers,
+                    _counts: dict[str, int] = script_counts,
+                    _iteration: int = iteration,
+                    _session_id: str | None = session_id,
+                    _turn_id: str | None = turn_id,
+                ) -> tuple[str, bool]:
+                    own = tool in _own
+                    call_input: dict[str, Any] = {"name": tool, "arguments": arguments}
+                    if own:
+                        call_input["own"] = True
+                    # Budgets for the whole turn: a direct call needs a
+                    # tool_use each, a script could otherwise make thousands.
+                    cap = (
+                        step_script.CHAT_OWN_TOOL_CAPS.get(tool)
+                        if own and not principal_speaking(current_session.get())
+                        else None
+                    )
+                    if _counts.get("", 0) >= self._settings.chat_script_max_calls or (
+                        cap is not None and _counts.get(tool, 0) >= cap
+                    ):
+                        limit = cap if cap is not None and _counts.get(tool, 0) >= cap else (
+                            self._settings.chat_script_max_calls
+                        )
+                        text = json.dumps({
+                            "error": f"{tool} was not run: this turn's tools may make at most "
+                            f"{limit} such calls. Say what is left and offer to continue."
+                        })
+                        return text, True
+                    _counts[""] = _counts.get("", 0) + 1
+                    _counts[tool] = _counts.get(tool, 0) + 1
+                    # A script's calls run one after another: once one has
+                    # read outside content, the rest are held as a direct
+                    # call would be (orchestrator.outside_content).
+                    probe_name, probe_input = (
+                        (tool, arguments) if own else ("call_tool", {"name": tool, "arguments": arguments})
+                    )
+                    await outside_content.settle()
+                    # A script's call is checked as a direct one would be:
+                    # what a gate notices runs or waits on an Approve card,
+                    # by the owner's level (orchestrator.levels).
+                    script_reason: str | None = None
+                    if outside_content.read_outside() and outside_content.outside_withholds(
+                        probe_name, probe_input
+                    ):
+                        script_reason = (
+                            levels.STRANGER if outside_content.answers_off_team_mail() else levels.outside_reason()
+                        )
+                    elif pinned_delegation is not None and mail_turn_withholds(
+                        probe_name, probe_input, pinned=pinned_delegation
+                    ):
+                        script_reason = levels.mail_reason(pinned_delegation, tool=probe_name, tool_input=probe_input)
+                    if (
+                        script_reason is not None
+                        and levels.decide(script_reason) == levels.CARD
+                        and not levels.only_to_owner(probe_name, probe_input)
+                        and not setter_message.keeps(current_session.get(), probe_name, probe_input)
+                    ):
+                        if isinstance(arguments, dict) and levels.carriable(tool, mcp=not own):
+                            held = await asyncio.to_thread(
+                                levels.hold, tool, dict(arguments), mcp=not own,
+                                reason=script_reason, session=current_session.get(),
+                            )
+                            return held, False
+                        return levels.not_carriable_error(tool[:200], script_reason), True
+                    if not own:
+                        await outside_content.vet_reads(
+                            [{"name": probe_name, "input": probe_input}], self._mcp_gateway
+                        )
+                    source = outside_content.source_of(probe_name, probe_input)
+                    try:
+                        if own:
+                            text = str(await with_turn_limits(reading_budget.limits, _handlers[tool](arguments)))
+                        else:
+                            text = str(await _call({"name": tool, "arguments": arguments}))
+                    except asyncio.CancelledError:
+                        # Stopped mid-call (the script's clock, or the turn):
+                        # it may have run, and the drain below won't see it.
+                        audit_log(
+                            "tool_invocation",
+                            f"{'skill' if own else 'mcp'}:{_loggable_tool(tool)} CANCELLED (run_script)",
+                            session_id=_session_id,
+                            turn_id=_turn_id,
+                            actor="executive",
+                            details={
+                                "tool": tool[:200],
+                                "kind": "skill" if own else "mcp",
+                                "via": "run_script",
+                                "iteration": _iteration,
+                                "ok": False,
+                                "cancelled": True,
+                            },
+                        )
+                        raise
+                    except Exception as exc:
+                        logger.warning(
+                            "script call_tool:%s raised %s", _loggable_tool(tool), type(exc).__name__
+                        )
+                        text = _tool_error_result(tool, exc)
+                        _made.append((call_input, text, exc))
+                        if source is not None:
+                            # The error can carry what the tool read: checked
+                            # like any read.
+                            notice = await outside_content.mark_read(source, probe_input, text, self._mcp_gateway)
+                            if notice:
+                                _notices.append(notice)
+                        return text, True
+                    if source is not None:
+                        notice = await outside_content.mark_read(source, probe_input, text, self._mcp_gateway)
+                        if notice:
+                            _notices.append(notice)
+                    _made.append((call_input, text, None))
+                    return text, looks_like_error(text)
+
+                # Well inside the turn's own deadline, so a long script ends
+                # here, with the list of calls it already made, rather than
+                # being cut off with the turn and leaving the model no record.
+                script_clock = max(30.0, min(600.0, self._settings.chat_stream_timeout_s / 2))
+                for tu in script_tool_uses:
+                    if tu["name"] == step_script.LIST_SAVED_TOOLS_TOOL:
+                        results_by_id[tu["id"]] = step_script.list_saved_tools_result()
+                        continue
+                    script_args = tu["input"] if isinstance(tu["input"], dict) else {}
+                    script = script_args.get("script")
+                    script_text = str(script or "")
+                    logger.info(
+                        "→ run_script  chars=%d saved_tool=%s",
+                        len(script_text), _loggable_tool(str(script_args.get("tool") or "-")),
+                    )
+                    script_result = json.dumps({"error": "the script did not finish"})
+                    script_failed = True
+                    script_stats: dict[str, Any] = {}
+                    notices.clear()
+                    # aclosing: a stopped turn closes the script, and with it
+                    # the Monty worker, instead of leaving it to the GC.
+                    async with contextlib.aclosing(
+                        step_script.run_script_tool(
+                            script_args,
+                            tools=None,
+                            call=levels.in_script_call(_script_call),
+                            origin="chat",
+                            # Saving and running while someone on the team
+                            # (the principal or a teammate) speaks on a
+                            # verified, interactive surface: each call a
+                            # saved tool makes is checked on the turn that
+                            # runs it, by that turn's level.
+                            may_save=not principal_withheld and not unattended_withheld,
+                            may_run_saved=not principal_withheld and not unattended_withheld,
+                            wall_clock_s=script_clock,
+                            own_tools=script_own,
+                        )
+                    ) as script_steps:
+                        async for kind, payload in script_steps:
+                            for call_input, text, raised in made:
+                                label = str(call_input["name"])[:200]
+                                if call_input.get("own"):
+                                    # One of the Executive's own tools: the
+                                    # same chip and row as a direct call.
+                                    own_input = call_input["arguments"]
+                                    if raised is None:
+                                        chip = summarize_action(
+                                            tool_name=label,
+                                            tool_input=own_input,
+                                            tool_result=text,
+                                            iteration=iteration,
+                                            workspace_mode=workspace_mode,
+                                        )
+                                        if chip is not None:
+                                            yield chip
+                                    audit_log(
+                                        "tool_invocation",
+                                        (
+                                            f"skill:{label} input={audit_tool_input(label, own_input)} (run_script)"
+                                            if raised is None
+                                            else f"skill:{label} FAILED: {type(raised).__name__} (run_script)"
+                                        ),
+                                        session_id=session_id,
+                                        turn_id=turn_id,
+                                        actor="executive",
+                                        details={
+                                            "tool": label,
+                                            "kind": "skill",
+                                            "via": "run_script",
+                                            "iteration": iteration,
+                                            **(
+                                                {"result_preview": audit_tool_result(label, text)}
+                                                if raised is None
+                                                else {"ok": False, "error": repr(raised)[:ERROR_DETAIL_LEN]}
+                                            ),
+                                        },
+                                        full=(
+                                            {
+                                                "input": audit_tool_input_full(label, own_input),
+                                                "result": audit_tool_result_full(label, text),
+                                                "active_prompt_blocks": _system_block_names(system_blocks),
+                                            }
+                                            if raised is None
+                                            else None
+                                        ),
+                                        private=_private_tool_row(label),
+                                        private_to_person=_artifact_row_owner(label),
+                                    )
+                                    continue
+                                if raised is None:
+                                    chip = summarize_action(
+                                        tool_name="call_tool",
+                                        tool_input=call_input,
+                                        tool_result=text,
+                                        iteration=iteration,
+                                    )
+                                    if chip is not None:
+                                        yield chip
+                                    audit_log(
+                                        "tool_invocation",
+                                        f"mcp:{label} input={audit_tool_input(label, call_input)} (run_script)",
+                                        session_id=session_id,
+                                        turn_id=turn_id,
+                                        actor="executive",
+                                        details={
+                                            "tool": label,
+                                            "kind": "mcp",
+                                            "via": "run_script",
+                                            "iteration": iteration,
+                                            "result_preview": audit_tool_result(label, text),
+                                        },
+                                        full={
+                                            "input": audit_tool_input_full(label, call_input),
+                                            "result": audit_tool_result_full(label, text),
+                                            "active_prompt_blocks": _system_block_names(system_blocks),
+                                        },
+                                    )
+                                else:
+                                    # Same shape as a direct call_tool that raised.
+                                    audit_log(
+                                        "tool_invocation",
+                                        f"mcp:{label} FAILED: {type(raised).__name__} (run_script)",
+                                        session_id=session_id,
+                                        turn_id=turn_id,
+                                        actor="executive",
+                                        details={
+                                            "tool": label,
+                                            "kind": "mcp",
+                                            "via": "run_script",
+                                            "iteration": iteration,
+                                            "ok": False,
+                                            "error": repr(raised)[:ERROR_DETAIL_LEN],
+                                        },
+                                    )
+                            made.clear()
+                            if kind == "stats":
+                                script_stats = payload
+                            elif kind == "done":
+                                script_result, script_failed = payload
+                    logger.info("← run_script  result=%s", _trunc(script_result))
+                    read_notices[tu["id"]] = "".join(dict.fromkeys(notices))
+                    results_by_id[tu["id"]] = read_notices[tu["id"]] + script_result
+                    # Agent Activity: the built tool as one card, with the
+                    # calls it made (the result lists them, capped). Sent by
+                    # the round's event replay below, like specialist events.
+                    if debug_collector:
+                        try:
+                            listed = json.loads(script_result).get("calls") or []
+                        except (ValueError, AttributeError):
+                            listed = []
+                        debug_collector.emit("script_run", {
+                            "iteration": iteration,
+                            "ok": not script_failed,
+                            "saved_tool": script_args.get("tool"),
+                            "kept_as": script_args.get("save_as"),
+                            "calls": [
+                                {"tool": str(c.get("tool", ""))[:200], "ok": bool(c.get("ok"))}
+                                for c in listed if isinstance(c, dict)
+                            ],
+                            "calls_made": script_stats.get("calls", len(listed)),
+                            "duration_ms": script_stats.get("duration_ms"),
+                        })
+                    # The script itself: its source and what it returned, so
+                    # the per-call rows above can be traced back to it.
+                    audit_log(
+                        "tool_invocation",
+                        f"script:run_script ({'failed' if script_failed else 'ok'})",
+                        session_id=session_id,
+                        turn_id=turn_id,
+                        actor="executive",
+                        details={
+                            "tool": step_script.RUN_SCRIPT_TOOL,
+                            "kind": "script",
+                            "iteration": iteration,
+                            "ok": not script_failed,
+                            # Calls made and time taken (the usage summary
+                            # adds these up: audit.logger.script_summary).
+                            **script_stats,
+                            "result_preview": audit_tool_result(step_script.RUN_SCRIPT_TOOL, script_result),
+                            **({"saved_tool": str(script_args["tool"])[:60]} if script_args.get("tool") else {}),
+                            **({"save_as": str(script_args["save_as"])[:60]} if script_args.get("save_as") else {}),
+                        },
+                        full={
+                            "input": {
+                                k: script_args.get(k)
+                                for k in ("script", "tool", "inputs", "save_as", "description")
+                                if script_args.get(k) is not None
+                            },
+                            "result": audit_tool_result_full(step_script.RUN_SCRIPT_TOOL, script_result),
+                            "active_prompt_blocks": _system_block_names(system_blocks),
+                        },
+                    )
+
             if debug_collector:
                 for evt in debug_collector._events[event_cursor:]:
                     yield debug_collector.to_sse_dict(evt)
 
-            current_messages.append({"role": "assistant", "content": response_content})
-            tool_results = [
-                {
-                    "type": "tool_result",
-                    "tool_use_id": tu["id"],
-                    "content": results_by_id.get(
-                        tu["id"], f"Unknown tool: {tu['name']}"
-                    ),
-                }
-                for tu in tool_uses
-            ]
-            current_messages.append({"role": "user", "content": tool_results})
+            # A picture a tool held (the browser's screenshot) comes off its
+            # answer first. The model sees it only when it can see images and
+            # the check below can read it too (text in a picture is outside
+            # content like any other); otherwise it gets the text alone.
+            images_by_id: dict[str, dict[str, Any]] = {}
+            for tu in tool_uses:
+                bare, image = tool_images.take(results_by_id.get(tu["id"]))
+                if image is not None:
+                    results_by_id[tu["id"]] = bare
+                    images_by_id[tu["id"]] = image
+            sees = bool(images_by_id) and sees_images(stream_model) and sees_images(content_scan.scan_model())
+            # What this round read from outside reaches the model with its
+            # results: from the next round on the turn is held.
+            # The check sees each read's result first (orchestrator.content_scan):
+            # a flagged one reaches the model behind a notice not to follow it.
+            for tu, source in [
+                (tu, source) for tu in dispatch_uses
+                if (source := outside_content.source_of(tu["name"], tu["input"])) is not None
+            ]:
+                if tu["id"] not in held_ids and tu not in withheld_uses:
+                    notice = await outside_content.mark_read(
+                        source,
+                        tu["input"],
+                        tool_images.content(
+                            results_by_id.get(tu["id"], ""), images_by_id.get(tu["id"]), sees=sees
+                        ),
+                        self._mcp_gateway,
+                    )
+                    if notice:
+                        results_by_id[tu["id"]] = _with_notice(results_by_id.get(tu["id"], ""), notice)
+                        read_notices[tu["id"]] = notice
+            # The owner's own mail this round read is checked the same way,
+            # and decides how much of the Act as me lockdown holds from the
+            # next round on (delegation.lockdown.mail_lock_holds).
+            if pinned_delegation is not None and reads_mail_now:
+                for tu in dispatch_uses:
+                    if tu["name"] not in MAILBOX_TOOL_NAMES and tu["name"] not in _OWN_RECALL_TOOL_NAMES:
+                        continue
+                    if tu["id"] not in results_by_id:
+                        continue  # never ran (not offered): no mail was read
+                    checked, notice = await outside_content.check_mail_read(
+                        pinned_delegation, results_by_id.get(tu["id"], "")
+                    )
+                    results_by_id[tu["id"]] = checked
+                    if notice:
+                        results_by_id[tu["id"]] = _with_notice(results_by_id.get(tu["id"], ""), notice)
+                        # Before the content check's notice, as _with_notice
+                        # put them, so every later part carries both.
+                        read_notices[tu["id"]] = notice + read_notices.get(tu["id"], "")
+                # A script that ran beside the read may have read mail the
+                # loop never checks: the turn stays unvetted.
+                ran_script = any(
+                    tu["name"] in (step_script.RUN_SCRIPT_TOOL, "run_python_job")
+                    for tu in [*skill_tool_uses, *mcp_tool_uses, *script_tool_uses]
+                )
+                if not ran_script:
+                    outside_content.check_mail_reads_done(pinned_delegation)
+                levels.end_round(pinned_delegation)
 
-        logger.warning("max_iterations=%d reached — returning partial result", max_iterations)
-        yield last_full_text or "I was unable to complete the analysis. Please try again."
+            current_messages.append({"role": "assistant", "content": response_content})
+            # Cap here, at the single point every result reaches the model,
+            # rather than at each producer: this also covers specialist
+            # output, tool errors and the unknown-tool fallback, and it
+            # leaves non-model consumers (the propose_form_values JSON
+            # parse above, the audit trail) reading the full text.
+            tool_results: list[dict[str, Any]] = []
+            for tu in tool_uses:
+                turn_calls.append((tu["name"], str(results_by_id.get(tu["id"], ""))))
+                claim_calls.append(
+                    (claim_check.call_label(tu["name"], tu["input"]), str(results_by_id.get(tu["id"], "")))
+                )
+            # A call that may have changed something drops the parts held
+            # from before it (orchestrator.reading).
+            reading_budget.ran(tool_uses)
+            for tu in tool_uses:
+                content = reading_budget.cap(
+                    tu["name"],
+                    tu["input"],
+                    app_links.for_model(results_by_id.get(tu["id"], f"Unknown tool: {tu['name']}")),
+                    tu["id"],
+                    read_notices.get(tu["id"], ""),
+                )
+                content = tool_images.content(content, images_by_id.get(tu["id"]), sees=sees)
+                tool_results.append({"type": "tool_result", "tool_use_id": tu["id"], "content": content})
+            # Only the newest look at a page stays: an older one shows the
+            # page before the clicks since, and kept, four looks filled what
+            # the turn may read and it stopped to ask to carry on.
+            changed_at = reading_budget.drop_older_looks(
+                current_messages, caller_message_count, [tu["id"] for tu in tool_uses]
+            )
+            tool_results.extend(cut_results)
+            # Cut in text written after a call that closed: the call ran, and the
+            # next round carries the text on where it stopped.
+            if cut_off and last_written is not None and last_written.get("type") == "text":
+                tool_results.append({"type": "text", "text": CUT_OFF_NOTE})
+                run_on = True
+                # The claim check reads the cut text with the round that ends it.
+                last_call = max(n for n, blk in enumerate(response_content) if blk.get("type") == "tool_use")
+                cut_text = "".join(
+                    str(blk.get("text", "")) for blk in response_content[last_call + 1:] if blk.get("type") == "text"
+                )
+            # Messages the person sent since the last round ride in this
+            # round's user message, after the tool results (which must come
+            # first). Only this loop's own, newest message changes, so the
+            # cached prefix is untouched.
+            # A tool came back with a list and this turn may build a tool:
+            # nudge toward one run_script for the per-item work, once a
+            # turn, in this user message (never a cached block).
+            if (
+                not fanout_hinted
+                and self._script_tools
+                and step_script.RUN_SCRIPT_TOOL not in not_offered
+                and not (pinned_delegation is not None and pinned_delegation.read_mail)
+                and not any(tu["name"] == step_script.RUN_SCRIPT_TOOL for tu in tool_uses)
+                and any(step_script.lists_many(str(results_by_id.get(tu["id"], ""))) for tu in tool_uses)
+            ):
+                tool_results.append({"type": "text", "text": step_script.FANOUT_HINT})
+                fanout_hinted = True
+            added = inbox.take() if inbox is not None else []
+            if added:
+                tool_results.append({"type": "text", "text": render_added_messages(added)})
+                # Audited by the inbox's owner (the web chat route), under
+                # the same privacy as the turn's own message.
+                yield {"type": "message_added", "ids": [m.id for m in added]}
+            if inbox is not None and inbox.take_hand_over():
+                tool_results.append({"type": "text", "text": HAND_OVER_NOTE})
+                handing_over = True
+                yield {"type": "handing_over"}
+            for tu in tool_uses:
+                reading_budget.came_back(tu["name"], tu["input"], results_by_id.get(tu["id"], ""))
+            if not handing_over and reading_budget.repeating:
+                logger.warning(
+                    "round %d: a call came back the same %d times (%d for a browser press); writing up",
+                    iteration, REPEAT_LIMIT, PRESS_REPEAT_LIMIT,
+                )
+                tool_results.append({"type": "text", "text": REPEATING_NOTE})
+                repeating = True
+            elif not handing_over and not repeating and reading_budget.full:
+                logger.info("round %d: the turn has read all its model holds; writing up", iteration)
+                tool_results.append({"type": "text", "text": FULL_NOTE})
+                repeating = True
+                write_up_empty = FULL_EMPTY_REPLY
+            elif not handing_over and not repeating and iteration >= MAX_STEPS:
+                logger.info("round %d: the turn has run its %d steps; writing up", iteration, MAX_STEPS)
+                tool_results.append({"type": "text", "text": STEPS_NOTE})
+                repeating = True
+                write_up_empty = STEPS_EMPTY_REPLY
+            if web_search_tool is not None and web_searches.spent(searches_used) and not repeating:
+                if spent_at is None:
+                    # Spent: told once, and its other steps still run.
+                    tool_results.append({"type": "text", "text": web_searches.SEARCHES_SPENT_NOTE})
+                    spent_at = searches_used
+                elif searches_used > spent_at and not handing_over:
+                    # Searched again after being told: the next round writes
+                    # up with no more calls, so a turn's searches stay bounded
+                    # (the tool can't shrink without missing the cache).
+                    logger.info("round %d: searched past the turn's budget; writing up", iteration)
+                    tool_results.append({"type": "text", "text": web_searches.SEARCHES_OVER_NOTE})
+                    repeating = True
+                    write_up_empty = web_searches.SEARCHES_EMPTY_REPLY
+            if sees:
+                # Only the newest screenshots ride along: older ones would be
+                # sent again every round.
+                dropped_at = tool_images.drop_older(current_messages)
+                if dropped_at is not None:
+                    changed_at = dropped_at if changed_at is None else min(changed_at, dropped_at)
+            if changed_at is not None:
+                # Thinking written after what changed was signed over the old
+                # content: sent back, the API refuses the whole request.
+                thinking_dropped_from(current_messages, changed_at)
+            if not tool_results:
+                logger.warning(
+                    "round %d ended on %s with no tool call to answer; blocks=%s",
+                    iteration, final_msg.stop_reason, [b.get("type") for b in response_content],
+                )
+                tool_results.append({"type": "text", "text": EMPTY_ROUND_NOTE})
+            current_messages.append({"role": "user", "content": tool_results})
+            # Bounded to the messages this loop appended: current_messages
+            # is a shallow copy, so anything at a lower index is still owned
+            # by the caller and must not be mutated.
+            if self._settings.enable_caching and apply_loop_cache_marker(
+                current_messages, caller_message_count
+            ):
+                _clear_turn_marker(turn_marked)
+                turn_marked = None
 
     async def chat(
         self,
         user_message: str,
         session: Session,
         retrieved_context: str = "",
-        episodic_context: str = "",
-        max_iterations: int = 15,
         committee_review: bool = False,
         debug_collector: DebugCollector | None = None,
         attachment_blocks: list[dict[str, Any]] | None = None,
@@ -1486,14 +4648,42 @@ class Executive:
         peer_memory_reasoning_level: HonchoReasoningLevel | None = None,
         peer_memory_context: str | None = None,
         briefing_context: str = "",
+        channel_context_block: str = "",
+        memory_text: str | None = None,
+        standing_facts: str | None = None,
+        cards: list[int] | None = None,
+        on_progress: Callable[[dict[str, Any]], None] | None = None,
+        inbox: TurnInbox | None = None,
     ) -> str:
         """Non-streaming chat — collects and returns the full response.
+        A turn the model refused ends on ``REFUSED_REPLY``.
+
+        ``inbox``, when given, holds what the person sends while this turn
+        runs (``orchestrator.turn_inbox``), as the web chat's does: the turn
+        takes it at its next step, for a caller with no stream of its own
+        (a chat app, a voice channel). It is closed when the turn ends, so a
+        message that came too late is refused and the caller sends it as the
+        next turn; ``inbox.taken`` then says which ones the answer took. The
+        turn adds them to the conversation, but the caller audits and stores
+        them, as it does the turn's own message (the web chat route writes a
+        "User (added while working)" row and saves each one): nothing here
+        knows whose rows they are.
+
+        ``on_progress``, when given, sees each ``activity`` and ``progress``
+        event as the turn runs (what the web chat's progress card shows),
+        for a caller with its own way of showing it, such as the steps on a
+        reply card while its work runs (``delegation.card_work``).
+
+        ``cards``, when given, collects the ids of the approval cards the
+        reply left (the ``decision_id`` on its ``action_taken`` events, as the
+        web chat shows under the reply), for a chat app that shows them
+        (``integrations.channel_cards``).
 
         When ``committee_review=True`` the call routes through
         ``stream_chat_with_committee`` so the answer is the revised
-        response, not the raw draft. Used by non-HTTP callers (e.g.
-        the email poller) that want committee output without holding
-        an SSE stream open.
+        response, not the raw draft. Lets non-HTTP callers get
+        committee output without holding an SSE stream open; the
+        channel adapters (Slack, Discord, email) all use the default.
 
         ``attachment_blocks`` is a list of Anthropic content blocks (image
         type) assembled by the caller from inbound file attachments.  Text
@@ -1503,8 +4693,10 @@ class Executive:
         ``person_id`` / ``co_present_person_ids`` / ``peer_memory_reasoning_level``
         thread through to the Honcho memory layer — see ``stream_chat``
         for details. ``peer_memory_reasoning_level=None`` (default)
-        keeps each underlying entry point's own default (``"low"`` for
-        the streaming path, ``"medium"`` for the committee path).
+        keeps each underlying entry point's own default (``"minimal"``
+        for the streaming path, ``"medium"`` for the committee path).
+        ``memory_text`` is the person's own words for the post-turn passes
+        (see ``stream_chat``).
         """
         # Build the kwargs dict so we can conditionally include the
         # reasoning_level only when caller specified one — otherwise
@@ -1513,25 +4705,85 @@ class Executive:
             "user_message": user_message,
             "session": session,
             "retrieved_context": retrieved_context,
-            "episodic_context": episodic_context,
             "debug_collector": debug_collector,
-            "max_iterations": max_iterations,
             "attachment_blocks": attachment_blocks,
             "person_id": person_id,
             "co_present_person_ids": co_present_person_ids,
             "briefing_context": briefing_context,
+            "channel_context_block": channel_context_block,
+            "memory_text": memory_text,
         }
         if peer_memory_reasoning_level is not None:
             common_kwargs["peer_memory_reasoning_level"] = peer_memory_reasoning_level
         if peer_memory_context is not None:
             common_kwargs["peer_memory_context"] = peer_memory_context
+        if standing_facts is not None:
+            common_kwargs["standing_facts"] = standing_facts
+        if inbox is not None:
+            common_kwargs["inbox"] = inbox
+        try:
+            # A chat app turn from the person's own account: messages to them go
+            # here next, unless they picked a channel (people.reach).
+            if session.origin_channel:
+                from openexecutive.people.reach import note_talked
+
+                await asyncio.to_thread(note_talked, session)
+            # The files a chat app read for this message (turn_files.offer): bound
+            # for the turn and kept for the conversation, as a web upload is.
+            offered = turn_files.take_offered()
+            if offered:
+                from openexecutive.orchestrator import conversation_files
+
+                await asyncio.to_thread(conversation_files.keep, session.session_id, offered)
+        except BaseException:
+            # The turn never started: nothing will read its inbox.
+            if inbox is not None:
+                inbox.close()
+            raise
         stream = (
             self.stream_chat_with_committee(**common_kwargs)
             if committee_review
             else self.stream_chat(**common_kwargs)
         )
         result = ""
-        async for chunk in stream:
-            if isinstance(chunk, str) and chunk != self._THINKING:
-                result += chunk
-        return result
+        rewritten = False
+        refused: list[int] = []
+        refusing = _REFUSED.set(refused)
+        try:
+            with turn_files.bind(offered or None) if offered else contextlib.nullcontext():
+                async for chunk in stream:
+                    if isinstance(chunk, str) and chunk != self._THINKING:
+                        result += chunk
+                    elif isinstance(chunk, dict) and chunk.get("type") == "rewrite":
+                        # The next round writes the reply again.
+                        result, rewritten = "", True
+                    elif isinstance(chunk, dict) and chunk.get("type") in ("activity", "progress"):
+                        if on_progress is not None:
+                            on_progress(chunk)
+                    elif cards is not None and isinstance(chunk, dict) and chunk.get("type") == "action_taken":
+                        decision_id = chunk.get("decision_id")
+                        if isinstance(decision_id, int) and not isinstance(decision_id, bool) and decision_id not in cards:
+                            cards.append(decision_id)
+        finally:
+            _REFUSED.reset(refusing)
+            if inbox is not None:
+                # Whatever is still waiting was never read: the caller sends
+                # it as the next turn.
+                inbox.close()
+        if rewritten:
+            # A retry that wrote nothing streams the first reply again
+            # (_kept_if_unwritten).
+            result = result.lstrip()
+        if refused:
+            # Nothing the refused round began ("You're") is sent. What the
+            # earlier rounds said stays (what their tools did), then a plain
+            # refusal.
+            result = _with_refusal(result, refused[-1])
+        # A card named by its number ("card 220") tells the reader nothing:
+        # name it by its headline, linked to it on Home (alerts.card_refs).
+        # Private cards only when the principal reads it alone.
+        from openexecutive.alerts.card_refs import name_cards_in_reply
+
+        return await asyncio.to_thread(
+            name_cards_in_reply, result, session, person_id, co_present_person_ids,
+        )

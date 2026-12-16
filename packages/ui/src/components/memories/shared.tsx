@@ -3,7 +3,7 @@
 // sections — and the redesigned PulseHeader — can reuse them without
 // duplication. Holds three things: domain/format helpers, the scheduled-action
 // "rhythm" taxonomy (used by both the header stat strip and CadenceSection),
-// and a handful of presentational primitives (StatTile, LivePulse, etc.).
+// and a handful of presentational primitives (LivePulse, SectionHeading, etc.).
 
 import Icon, { type IconName } from "@/components/Icon";
 import type { ScheduledAction } from "@/lib/api";
@@ -20,7 +20,6 @@ export const DOMAINS = [
   "general",
 ];
 
-export const STATUSES = ["active", "paused", "completed", "planned"];
 
 /** ISO timestamp → YYYY-MM-DD. */
 export function formatDate(iso: string): string {
@@ -45,17 +44,9 @@ export function formatRunAt(iso: string): { absolute: string; relative: string }
   return { absolute, relative };
 }
 
-export const STATUS_PILL: Record<string, string> = {
-  pending: "bg-sky-500/15 text-sky-300 border-sky-500/30",
-  running: "bg-amber-500/15 text-amber-300 border-amber-500/30",
-  done: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
-  failed: "bg-red-500/15 text-red-300 border-red-500/30",
-  cancelled: "bg-surface-input/40 text-fg-muted border-line-strong/40",
-};
-
 export function EmptyState({ message }: { message: string }) {
   return (
-    <div className="text-center py-16 text-fg-muted text-sm">{message}</div>
+    <div className="text-center py-14 px-4 text-fg-muted text-[15px]">{message}</div>
   );
 }
 
@@ -90,13 +81,19 @@ export const KIND_META: Record<string, KindMeta> = {
     group: "daily",
     blurb: "What landed today and what's still open.",
   },
+  // Solo mode only: scheduled weekly, Friday afternoon by default.
+  principal_weekly_review: {
+    label: "Weekly review",
+    group: "daily",
+    blurb: "Goals graded, what's due, and next week's top three.",
+  },
   dept_cadence: { label: "Check-in", group: "departments" },
   awaiting_human: { label: "Awaiting a human reply", group: "awaiting" },
   proactive_nudge: { label: "Nudge", group: "awaiting" },
   nudge_scan: {
     label: "Nudge scan",
     group: "system",
-    blurb: "Chases stalled commitments and idle initiatives.",
+    blurb: "Chases stalled commitments and open loops.",
   },
   external_monitor_scan: {
     label: "External monitor",
@@ -146,39 +143,14 @@ export function groupByRhythm(
 // they render correctly in both light and dark mode.
 // ---------------------------------------------------------------------------
 
-type StatTone = "default" | "accent" | "emerald" | "amber";
+export type StatTone = "default" | "accent" | "emerald" | "amber";
 
-const STAT_VALUE_TONE: Record<StatTone, string> = {
+export const STAT_VALUE_TONE: Record<StatTone, string> = {
   default: "text-fg",
-  accent: "text-indigo-300",
-  emerald: "text-emerald-300",
-  amber: "text-amber-300",
+  accent: "text-accent",
+  emerald: "text-emerald-500",
+  amber: "text-amber-500",
 };
-
-/** A single at-a-glance metric: small label, big number, optional hint. */
-export function StatTile({
-  label,
-  value,
-  hint,
-  tone = "default",
-}: {
-  label: string;
-  value: string | number;
-  hint?: string;
-  tone?: StatTone;
-}) {
-  return (
-    <div className="rounded-xl border border-line bg-surface-elevated px-4 py-3 min-w-0">
-      <div className="text-[11px] font-medium uppercase tracking-wide text-fg-subtle truncate">
-        {label}
-      </div>
-      <div className={`mt-1 text-2xl font-semibold tabular-nums truncate ${STAT_VALUE_TONE[tone]}`}>
-        {value}
-      </div>
-      {hint && <div className="text-[11px] text-fg-muted mt-0.5 truncate">{hint}</div>}
-    </div>
-  );
-}
 
 /**
  * "Live" indicator: a beating emerald dot + optional label. The ping animation
@@ -200,7 +172,7 @@ export function LivePulse({
         <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
       </span>
       {label && (
-        <span className="text-[11px] font-medium uppercase tracking-wide text-emerald-300">
+        <span className="text-xs font-medium uppercase tracking-wide text-emerald-500">
           {label}
         </span>
       )}
@@ -211,14 +183,14 @@ export function LivePulse({
 export type TagTone = "info" | "muted";
 
 const TAG_TONE: Record<TagTone, string> = {
-  info: "bg-sky-500/15 text-sky-300 border-sky-500/30",
+  info: "bg-sky-500/15 text-sky-500 border-sky-500/30",
   muted: "bg-surface-input/40 text-fg-subtle border-line",
 };
 
 /** Small categorical pill (e.g. "Once a day · for you"). Reuses the app's pill recipe. */
 export function Tag({ label, tone = "muted" }: { label: string; tone?: TagTone }) {
   return (
-    <span className={`px-1.5 py-0.5 rounded border text-[10px] font-medium ${TAG_TONE[tone]}`}>
+    <span className={`px-2 py-0.5 rounded-lg border text-xs font-medium ${TAG_TONE[tone]}`}>
       {label}
     </span>
   );
@@ -244,13 +216,13 @@ export function SectionHeading({
     <div className="mb-3">
       <div className="flex items-center gap-2 flex-wrap">
         {icon && <Icon name={icon} size="w-4 h-4" className="text-fg-subtle" />}
-        <h3 className="text-sm font-semibold text-fg">{title}</h3>
+        <h3 className="text-base font-semibold text-fg">{title}</h3>
         {count != null && (
-          <span className="text-xs font-normal tabular-nums text-fg-subtle">{count}</span>
+          <span className="text-sm font-normal tabular-nums text-fg-subtle">{count}</span>
         )}
         {tag && <Tag label={tag} tone={tagTone} />}
       </div>
-      {subtitle && <p className="text-xs text-fg-muted mt-0.5">{subtitle}</p>}
+      {subtitle && <p className="text-sm text-fg-muted mt-1">{subtitle}</p>}
     </div>
   );
 }

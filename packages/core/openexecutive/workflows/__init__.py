@@ -22,8 +22,6 @@ from openexecutive.workflows.base import (
     WorkflowStepDef,
 )
 from openexecutive.workflows.board_prep import BoardPrepWorkflow
-from openexecutive.workflows.candidate_outreach import CandidateOutreachWorkflow
-from openexecutive.workflows.candidate_screen import CandidateScreenWorkflow
 from openexecutive.workflows.churn_deep_dive import ChurnDeepDiveWorkflow
 from openexecutive.workflows.comp_refresh import CompRefreshWorkflow
 from openexecutive.workflows.competitive_teardown import CompetitiveTeardownWorkflow
@@ -38,28 +36,22 @@ from openexecutive.workflows.executive_reflection import ExecutiveReflectionWork
 from openexecutive.workflows.executive_research import ExecutiveResearchWorkflow
 from openexecutive.workflows.fundraising_prep import FundraisingPrepWorkflow
 from openexecutive.workflows.gtm_launch import GTMLaunchWorkflow
-from openexecutive.workflows.interview_coordination import InterviewCoordinationWorkflow
 from openexecutive.workflows.investor_update import InvestorUpdateWorkflow
 from openexecutive.workflows.ma_evaluation import MAEvaluationWorkflow
 from openexecutive.workflows.mbr import MBRWorkflow
 from openexecutive.workflows.morning_brief import MorningBriefWorkflow
-from openexecutive.workflows.new_hire_onboarding import NewHireOnboardingWorkflow
-from openexecutive.workflows.offer_approval import OfferApprovalWorkflow
 from openexecutive.workflows.org_design import OrgDesignWorkflow
 from openexecutive.workflows.performance_review import PerformanceReviewWorkflow
 from openexecutive.workflows.pricing_review import PricingReviewWorkflow
 from openexecutive.workflows.product_strategy import ProductStrategyWorkflow
 from openexecutive.workflows.quarterly_plan import QuarterlyPlanWorkflow
-from openexecutive.workflows.reference_check import ReferenceCheckWorkflow
 from openexecutive.workflows.risk_register import RiskRegisterWorkflow
-from openexecutive.workflows.role_onboarding import RoleOnboardingWorkflow
+from openexecutive.workflows.weekly_review import WeeklyReviewWorkflow
 
 WORKFLOW_REGISTRY: dict[str, Workflow] = {
     "annual_plan": AnnualPlanWorkflow(),
     "department_check_in": DepartmentCheckInWorkflow(),
     "board_prep": BoardPrepWorkflow(),
-    "candidate_outreach": CandidateOutreachWorkflow(),
-    "candidate_screen": CandidateScreenWorkflow(),
     "churn_deep_dive": ChurnDeepDiveWorkflow(),
     "comp_refresh": CompRefreshWorkflow(),
     "competitive_teardown": CompetitiveTeardownWorkflow(),
@@ -70,36 +62,32 @@ WORKFLOW_REGISTRY: dict[str, Workflow] = {
     # and dispatches the artifact via DM.
     "morning_brief": MorningBriefWorkflow(),
     "end_of_day_digest": EndOfDayDigestWorkflow(),
+    # `weekly_review` is the principal's weekly rhythm: goals graded by area,
+    # commitments due, quiet projects, the week's decisions and older ones to
+    # revisit, next week's top three. The scheduler fires it weekly in solo
+    # mode (`principal_weekly_review`) and delivers it like the briefs.
+    "weekly_review": WeeklyReviewWorkflow(),
     # `executive_reflection` is the first workflow OE runs ON ITSELF —
     # not targeting a department or the principal but its own org
     # coordination decisions. Fires ~30 minutes before the morning
     # brief, can invoke real tools (DMs, broadcasts, follow-ups).
     "executive_reflection": ExecutiveReflectionWorkflow(),
+    # `exec_search_brief` is an ADVISORY deliverable (a hiring brief /
+    # scorecard from the CHRO), not part of the removed talent pipeline —
+    # it never touched the candidate/engagement tables.
     "exec_search_brief": ExecSearchBriefWorkflow(),
     "fundraising_prep": FundraisingPrepWorkflow(),
     "gtm_launch": GTMLaunchWorkflow(),
-    "interview_coordination": InterviewCoordinationWorkflow(),
     "engagement_value_report": EngagementValueReportWorkflow(),
     "investor_update": InvestorUpdateWorkflow(),
     "ma_evaluation": MAEvaluationWorkflow(),
     "mbr": MBRWorkflow(),
-    # `offer_approval` is the first BUILT-IN workflow to pause on a
-    # WaitForHumanEvent gate (previously only dynamic workflows did): it
-    # drafts the offer package, DMs the HIRING_SIGNOFF approver, and pauses.
-    # Paused runs never auto-resume — the pending_approval → extended
-    # transition is the explicit `extend_offer` tool/route, which consults
-    # the recorded resolution. `new_hire_onboarding` is the placed → Person
-    # handoff (roster record + 30/60/90 plan + milestone reminders).
-    "offer_approval": OfferApprovalWorkflow(),
-    "new_hire_onboarding": NewHireOnboardingWorkflow(),
     "org_design": OrgDesignWorkflow(),
     "performance_review": PerformanceReviewWorkflow(),
     "pricing_review": PricingReviewWorkflow(),
     "product_strategy": ProductStrategyWorkflow(),
     "quarterly_plan": QuarterlyPlanWorkflow(),
-    "reference_check": ReferenceCheckWorkflow(),
     "risk_register": RiskRegisterWorkflow(),
-    "role_onboarding": RoleOnboardingWorkflow(),
     # `executive_research` drives the 7-specialist council in research
     # mode with web_search, then runs the Executive's tool-use loop
     # (same shape as `executive_reflection`) so findings get routed
@@ -133,9 +121,30 @@ def get_workflow(name: str) -> Workflow:
     raise KeyError(f"Unknown workflow: {name}")
 
 
+def workflow_label(name: str) -> str:
+    """A workflow's name as people read it, wherever it is shown (Home,
+    cards, chat, mail): its title where one is known, also for one switched
+    off or deleted since, else its key in words ("weekly_laptop_restock" ->
+    "Weekly laptop restock"). Never the key itself."""
+    import contextlib
+
+    from openexecutive.workflows.dynamic_store import get_definition
+
+    with contextlib.suppress(Exception):
+        title = get_workflow(name).title.strip()
+        if title:
+            return title
+    with contextlib.suppress(Exception):
+        defn = get_definition(name)
+        if defn is not None and defn.title.strip():
+            return str(defn.title.strip())
+    words = " ".join(name.replace("_", " ").replace("-", " ").split())
+    return words[:1].upper() + words[1:] if words else "Workflow"
+
+
 def list_workflows() -> list[Workflow]:
-    """All runnable workflows: built-ins followed by active dynamic ones."""
-    builtins = list(WORKFLOW_REGISTRY.values())
+    """All runnable workflows: built-ins, then active dynamic ones."""
+    builtins: list[Workflow] = list(WORKFLOW_REGISTRY.values())
 
     from openexecutive.workflows.dynamic import DynamicWorkflow
     from openexecutive.workflows.dynamic_store import list_definitions
@@ -153,4 +162,5 @@ __all__ = [
     "WORKFLOW_REGISTRY",
     "get_workflow",
     "list_workflows",
+    "workflow_label",
 ]

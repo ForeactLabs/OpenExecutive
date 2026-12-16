@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from openexecutive.audit import logger as audit_logger_module
 from openexecutive.config import Settings
 from openexecutive.departments import registry as dept_registry
 from openexecutive.departments import store as dept_store
@@ -24,6 +25,10 @@ def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(people_store, "DB_PATH", db)
     monkeypatch.setattr(episodic, "DB_PATH", db)
     monkeypatch.setattr(wf_persistence, "DB_PATH", db)
+    # Initiative writes mirror to Honcho, which audits: keep those rows out
+    # of the default ./episodic_memory.db.
+    audit_log = audit_logger_module.AuditLogger(tmp_path / "audit.db")
+    monkeypatch.setattr(audit_logger_module, "get_audit_logger", lambda: audit_log)
 
     dept_registry.invalidate()
     people_registry.invalidate()
@@ -90,8 +95,6 @@ def _settings(**overrides: object) -> Settings:
         nudge_stalled_cooldown_hours=24,
         nudge_commitment_stale_days=3,
         nudge_commitment_cooldown_hours=48,
-        nudge_initiative_idle_days=7,
-        nudge_initiative_cooldown_days=7,
         nudge_max_defer_days=3,
         nudge_max_per_scan=10,
         nudge_max_per_person_per_scan=2,
@@ -139,6 +142,7 @@ class TestStalledWorkflowCandidates:
         assert out[0].scope_key == "nudge:stalled:run_a"
         assert out[0].source == "stalled"
         assert out[0].person_id == pid
+        assert out[0].title == 'Ask for a decision on "Vendor renegotiation approval"'
 
     def test_recent_update_excluded(self) -> None:
         """A run touched in the last quiet-hours window is still moving."""
@@ -220,6 +224,35 @@ class TestStaleCommitmentCandidates:
         assert len(out) == 1
         assert out[0].source == "commitment"
         assert out[0].person_id == pid
+        # Home reads a plain line for the chase, not its instruction.
+        assert out[0].title == 'Chase a reply on "Please confirm Q3 close"'
+
+    def test_a_chase_names_the_follow_up_by_its_title(self) -> None:
+        now = _now()
+        pid = _make_person()
+        episodic.insert_scheduled_action(
+            run_at=now.isoformat(),
+            channel="slack_dm",
+            channel_ref="U_BOB",
+            intent_text="Ask Bob (1) whether the Q3 close is done and (2) the numbers",
+            title="Ask Bob about the Q3 close",
+            assigned_to_person_id=pid,
+            awaiting_response_since=now - timedelta(days=4),
+        )
+        [cand] = nudge_engine._select_stale_commitment_candidates(now, stale_days=3, cooldown_hours=48)
+        assert cand.title == 'Chase a reply on "Ask Bob about the Q3 close"'
+
+    def test_a_chase_of_a_long_untitled_row_keeps_its_quotes(self) -> None:
+        now = _now()
+        pid = _make_person()
+        episodic.insert_scheduled_action(
+            run_at=now.isoformat(), channel="slack_dm", channel_ref="U_BOB",
+            intent_text="Check whether Alex Cohen replied to the Nov 25 message on the launch email: (1) can m " * 2,
+            assigned_to_person_id=pid, awaiting_response_since=now - timedelta(days=4),
+        )
+        [cand] = nudge_engine._select_stale_commitment_candidates(now, stale_days=3, cooldown_hours=48)
+        assert cand.title.startswith('Chase a reply on "Check whether') and cand.title.endswith('…"')
+        assert len(cand.title) <= episodic.SCHEDULED_TITLE_MAX
 
     def test_recent_awaiting_excluded(self) -> None:
         now = _now()
@@ -271,133 +304,6 @@ class TestStaleCommitmentCandidates:
         assert out[0].person_id is None
         assert out[0].fallback_channel == "telegram"
         assert out[0].fallback_channel_ref == "123"
-
-
-# ---------------------------------------------------------------------------
-# Idle initiatives
-# ---------------------------------------------------------------------------
-
-class TestIdleInitiativeCandidates:
-    def test_idle_initiative_is_candidate(self) -> None:
-        dept_store.seed_default_departments()
-        pid = _make_person()
-        dept_store.update_department("finance", head_person_id=pid)
-        dept_registry.invalidate()
-
-        now = _now()
-        episodic.store_initiative(
-            title="Refinance Series B notes", status="active",
-            summary="Long-running treasury project", department="finance",
-            db_path=episodic.DB_PATH,
-        )
-        # Pin updated_at older than the idle window
-        with sqlite3.connect(str(episodic.DB_PATH)) as conn:
-            old = (now - timedelta(days=20)).isoformat()
-            conn.execute("UPDATE initiatives SET updated_at = ?", (old,))
-            conn.commit()
-
-        out = nudge_engine._select_idle_initiative_candidates(
-            now, idle_days=7, cooldown_days=7,
-        )
-        assert len(out) == 1
-        assert out[0].source == "initiative"
-        assert out[0].person_id == pid
-        assert out[0].department == "finance"
-
-    def test_recent_initiative_excluded(self) -> None:
-        now = _now()
-        episodic.store_initiative(
-            title="Recent work", status="active", department="finance",
-            db_path=episodic.DB_PATH,
-        )
-        out = nudge_engine._select_idle_initiative_candidates(
-            now, idle_days=7, cooldown_days=7,
-        )
-        assert out == []
-
-    def test_non_active_status_excluded(self) -> None:
-        """Initiatives in paused/cancelled/planned status are NOT chased —
-        nudging them with "what's the status?" misreads the user's intent
-        (they paused it deliberately).
-        """
-        dept_store.seed_default_departments()
-        pid = _make_person()
-        dept_store.update_department("finance", head_person_id=pid)
-        dept_registry.invalidate()
-        now = _now()
-        episodic.store_initiative(
-            title="On hold", status="paused", department="finance",
-            db_path=episodic.DB_PATH,
-        )
-        with sqlite3.connect(str(episodic.DB_PATH)) as conn:
-            conn.execute(
-                "UPDATE initiatives SET updated_at = ?",
-                ((now - timedelta(days=20)).isoformat(),),
-            )
-            conn.commit()
-        out = nudge_engine._select_idle_initiative_candidates(
-            now, idle_days=7, cooldown_days=7,
-        )
-        assert out == []
-
-    def test_skipped_when_dept_cadence_recent(self) -> None:
-        dept_store.seed_default_departments()
-        pid = _make_person()
-        dept_store.update_department("finance", head_person_id=pid)
-        dept_registry.invalidate()
-
-        now = _now()
-        episodic.store_initiative(
-            title="Project X", status="active", department="finance",
-            db_path=episodic.DB_PATH,
-        )
-        with sqlite3.connect(str(episodic.DB_PATH)) as conn:
-            conn.execute(
-                "UPDATE initiatives SET updated_at = ?",
-                ((now - timedelta(days=20)).isoformat(),),
-            )
-            # Seed a dept_cadence row that fired 2 days ago (within idle window
-            # of 7 days), in status 'done'.
-            conn.execute(
-                "INSERT INTO scheduled_actions "
-                "(created_at, run_at, channel, channel_ref, intent_text, "
-                "kind, department, status, attempts) "
-                "VALUES (?, ?, '__internal__', 'finance', 'check-in', "
-                "'dept_cadence', 'finance', 'done', 0)",
-                (
-                    (now - timedelta(days=2)).isoformat(),
-                    (now - timedelta(days=2)).isoformat(),
-                ),
-            )
-            conn.commit()
-
-        out = nudge_engine._select_idle_initiative_candidates(
-            now, idle_days=7, cooldown_days=7,
-        )
-        assert out == []
-
-    def test_unowned_initiative_skipped_with_warning(
-        self, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        """Initiative whose department has no head_person_id is skipped."""
-        dept_store.seed_default_departments()
-        # No head_person_id set on finance.
-        now = _now()
-        episodic.store_initiative(
-            title="Orphan", status="active", department="finance",
-            db_path=episodic.DB_PATH,
-        )
-        with sqlite3.connect(str(episodic.DB_PATH)) as conn:
-            conn.execute(
-                "UPDATE initiatives SET updated_at = ?",
-                ((now - timedelta(days=20)).isoformat(),),
-            )
-            conn.commit()
-
-        out = nudge_engine._select_idle_initiative_candidates(
-            now, idle_days=7, cooldown_days=7,
-        )
-        assert out == []
 
 
 # ---------------------------------------------------------------------------
@@ -511,6 +417,33 @@ class TestRouteCandidate:
         assert routed.channel == "slack_dm"
         assert routed.channel_ref == "U_OK"
         assert routed.deliver_at == now
+
+    def test_quiet_hours_defer_a_nudge_but_not_an_approval_nudge(self) -> None:
+        from openexecutive.people.notifications import (
+            NotificationSettings,
+            QuietHours,
+            save_notification_settings,
+        )
+
+        pid = _make_person(slack_user_id="U_Q", preferred="slack")
+        now = datetime(2026, 10, 14, 23, 0, tzinfo=UTC)
+        save_notification_settings(pid, NotificationSettings(
+            quiet_hours=QuietHours(enabled=True, start="22:00", end="07:00"), timezone="UTC",
+        ))
+        cand = nudge_engine.NudgeCandidate(
+            scope_key="x", intent_text="hi", source="commitment",
+            urgency_seconds=0, cooldown=timedelta(hours=1), person_id=pid,
+        )
+        routed = nudge_engine._route_candidate(cand, now, max_defer_days=3)
+        assert routed is not None
+        assert routed.deliver_at == datetime(2026, 10, 15, 7, 0, tzinfo=UTC)
+        assert routed.channel_ref == "U_Q"
+        urgent = nudge_engine.NudgeCandidate(
+            scope_key="y", intent_text="approve?", source="stalled",
+            urgency_seconds=0, cooldown=timedelta(hours=1), person_id=pid,
+        )
+        routed = nudge_engine._route_candidate(urgent, now, max_defer_days=3)
+        assert routed is not None and routed.deliver_at == now
 
     def test_archived_person_returns_none(self) -> None:
         pid = _make_person(preferred="slack")
