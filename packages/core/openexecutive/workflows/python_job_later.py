@@ -95,7 +95,9 @@ _listeners: list[Callable[[Posted], Awaitable[None]]] = []
 _tasks: set[asyncio.Task[Any]] = set()
 # Chats with a job running on its own now. A chat carries on with one at a
 # time: another job there runs inside its turn, as every job did before, so
-# a chat never has more than one job running past its turn.
+# a chat never has more than one job running past its turn. The claim stays
+# on the chat the job started in: after a move of its turn, the new chat may
+# carry on with one more until it ends.
 _carrying: set[str] = set()
 
 
@@ -315,6 +317,7 @@ async def _after(task: asyncio.Task[str], job: _Job, asker: dict[str, Any]) -> N
     except Exception:
         logger.exception("python job: couldn't post a long job's result in %s", job.session_id)
         # The plain words at least: the files are kept, so their links work.
+        job = await _where_now(job)
         text = await _post_plain(job, reply)
     if text is None:
         # Nothing reached the chat: the row stays with the result, so the
@@ -428,7 +431,18 @@ async def _where_now(job: _Job) -> _Job:
     except Exception:
         logger.warning("python job: couldn't read where a long job posts", exc_info=True)
         return job
-    return job if chat is None or chat == job.session_id else replace(job, session_id=chat)
+    if chat is None or chat == job.session_id:
+        return job
+    # The files it made were kept under the chat it ran in; the move copied
+    # that chat's files before they existed. The turn that posts the result
+    # (and any next step it takes, "then email it") finds them by name.
+    from openexecutive.orchestrator import conversation_files
+
+    try:
+        await asyncio.to_thread(conversation_files.copy, job.session_id, chat)
+    except Exception:
+        logger.warning("python job: couldn't copy a moved job's files", exc_info=True)
+    return replace(job, session_id=chat)
 
 
 async def _post(job: _Job, asker: dict[str, Any], reply: str) -> str:

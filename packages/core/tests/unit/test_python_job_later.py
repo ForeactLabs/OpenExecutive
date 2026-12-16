@@ -1093,6 +1093,10 @@ def test_a_finished_job_posts_in_the_chat_its_turn_moved_to(db: Path, monkeypatc
     async def listener(p: Any) -> None:
         heard.append(p.session_id)
 
+    from openexecutive.orchestrator import conversation_files
+
+    copied: list[tuple[str, str]] = []
+    monkeypatch.setattr(conversation_files, "copy", lambda a, b: copied.append((a, b)) or [])
     monkeypatch.setattr(chat_route, "_acquire_session_turn", acquire)
     monkeypatch.setattr(python_job_later, "_post", fake_post)
     monkeypatch.setattr(python_job_later, "_listeners", [listener])
@@ -1108,6 +1112,8 @@ def test_a_finished_job_posts_in_the_chat_its_turn_moved_to(db: Path, monkeypatc
     asyncio.run(go())
     assert locked == ["chat-1", "chat-2"]
     assert posted_in == ["chat-2"] and heard == ["chat-2"]
+    # The files it made under the old chat go along, for the next step.
+    assert copied == [("chat-1", "chat-2")]
 
 
 def test_an_approved_job_is_the_turn_that_held_its_card(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:

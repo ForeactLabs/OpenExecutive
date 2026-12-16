@@ -2689,8 +2689,9 @@ memory:
     started_at), and an open run_python_job card made after the cut has its
     held chat (python_job.HELD_CHAT_KEY, in its input or a step, never a
     job's own inputs) re-pointed. The live task reads its row's chat under
-    that chat's turn lock before posting (_carry_on), so nothing is refused
-    and the result lands where the request now is. The card's idempotency
+    that chat's turn lock before posting (_carry_on), copying the chat's kept
+    files there (the job's own were kept after the move copied them), so
+    nothing is refused and the result lands where the request now is. The card's idempotency
     key keeps the old chat. A job whose row can't be written never goes
     unnoted: an approved one doesn't start, and one in a turn ends in that
     turn.
