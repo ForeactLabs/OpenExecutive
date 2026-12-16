@@ -2699,7 +2699,11 @@ memory:
     key hashes its input), checked before the title call and again under the
     turn lock. python_job_later.posts_into reads both in one statement (one
     snapshot: Approve writes the running row before it closes the card), and
-    a read that fails refuses the move too.
+    a read that fails refuses the move too. A row whose post failed (stuck)
+    still counts, since recover() posts it into that chat at the next start;
+    only the server-written _chat counts (the card's input or a step, never a
+    job's own inputs). A job whose row can't be written never goes unnoted:
+    an approved one doesn't start, and one in a turn ends in that turn.
   chat_alongside: |
     Parallel work, the person's choice. Sending a message while the
     Executive is still working in a chat asks Add to this (POST /chat/add,

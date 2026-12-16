@@ -182,6 +182,14 @@ async def wait_or_carry_on(work: Coroutine[Any, Any, str], *, label: str) -> str
         _carrying.discard(chat)
         recorded.add_done_callback(lambda _: _start(asyncio.to_thread(_forget, job.job_id)))
         raise
+    except Exception:
+        # Not noted, so it can't carry on unseen: it ends in this turn,
+        # which holds the chat meanwhile.
+        logger.warning("python job: couldn't note a long job; finishing it in the turn", exc_info=True)
+        try:
+            return await task
+        finally:
+            _carrying.discard(chat)
     _tasks.add(task)
     task.add_done_callback(lambda t: _start(_after(t, job, asker)))
     return json.dumps({
@@ -563,15 +571,14 @@ def _conn(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
 
 
 def _record(job: _Job) -> None:
-    try:
-        with _conn() as conn:
-            conn.execute(
-                "INSERT INTO python_jobs_running (job_id, session_id, person_id, label, started_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (job.job_id, job.session_id, job.person_id, job.label, job.started_at or datetime.now(UTC).isoformat()),
-            )
-    except Exception:
-        logger.warning("python job: couldn't note a long job", exc_info=True)
+    """Note a long job. Raises when it can't: an unnoted job would hold its
+    chat with nothing saying so, and a move would strand its result."""
+    with _conn() as conn:
+        conn.execute(
+            "INSERT INTO python_jobs_running (job_id, session_id, person_id, label, started_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (job.job_id, job.session_id, job.person_id, job.label, job.started_at or datetime.now(UTC).isoformat()),
+        )
 
 
 def _ended(job_id: str, reply: str) -> None:
@@ -634,15 +641,16 @@ HELD = "held"
 
 def posts_into(session_id: str, db_path: Path | None = None) -> str | None:
     """Whether a job will still post into this chat: ``RUNNING`` (carried on
-    in the background, its result not posted yet), ``HELD`` (its card still
-    open), or None.
+    in the background, its result not posted yet, including one whose post
+    failed and waits for the next start, ``recover``), ``HELD`` (its card
+    still open), or None.
 
     A held job's card keeps the chat it posts into (``python_job.HELD_CHAT_KEY``
-    in the held input), searched anywhere in the payload since a card can hold
-    several steps. Only a job's own card counts: only its ``_chat`` is the
-    server's (another tool's input keeps whatever the model wrote). Approved
-    but not yet running counts too (``executing``): its running row is written
-    only once its files are gathered.
+    in the held input, or in one of its ``steps``). Only where the server
+    writes it counts: a job's own card, at the top of its input or a step
+    (another tool's input, or a job's ``inputs``, keep whatever the model
+    wrote). Approved but not yet running counts too (``executing``): its
+    running row is written only once its files are gathered.
 
     One statement, so one snapshot: Approve writes the running row before it
     closes the card, so a job between the two is never missed. Raises when it
@@ -653,11 +661,12 @@ def posts_into(session_id: str, db_path: Path | None = None) -> str | None:
 
     with _conn(db_path) as conn:
         row = conn.execute(
-            "SELECT EXISTS (SELECT 1 FROM python_jobs_running WHERE session_id = ? AND stuck = 0), "
+            "SELECT EXISTS (SELECT 1 FROM python_jobs_running WHERE session_id = ?), "
             "EXISTS (SELECT 1 FROM decision_instances AS d, json_tree(d.proposed_payload_json) AS t "
             f"WHERE d.status IN ({', '.join('?' for _ in OPEN_STATUSES)}) "  # noqa: S608
             "AND json_extract(d.proposed_payload_json, '$.tool') = ? "
-            "AND t.key = ? AND t.value = ?)",
+            "AND t.key = ? AND t.value = ? "
+            "AND (t.path = '$.input' OR (t.path LIKE '$.steps[%]' AND t.path NOT LIKE '$.steps[%].%')))",
             (session_id, *OPEN_STATUSES, TOOL_NAME, HELD_CHAT_KEY, session_id),
         ).fetchone()
     return RUNNING if row[0] else HELD if row[1] else None

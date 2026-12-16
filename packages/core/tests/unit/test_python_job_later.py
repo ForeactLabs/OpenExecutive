@@ -1023,6 +1023,42 @@ def test_an_approved_job_not_yet_running_counts_and_only_job_cards(db: Path) -> 
     # Then its running row, before the card closes: running wins.
     python_job_later._record(python_job_later._Job("j6", "chat-6", 7, "report", 0.0))
     assert python_job_later.posts_into("chat-6", db_path=db) == python_job_later.RUNNING
+    # A job's own `inputs` are the model's: a `_chat` there says nothing.
+    card({"tool": python_job.TOOL_NAME, "input": {"code": "x", "inputs": {key: "chat-8"}}}, "proposed")
+    card({"tool": python_job.TOOL_NAME, "steps": [{"code": "x", "inputs": {key: "chat-8"}}]}, "proposed")
+    assert python_job_later.posts_into("chat-8", db_path=db) is None
+
+
+def test_a_job_whose_post_failed_still_holds_its_chat(db: Path) -> None:
+    # recover() posts it at the next start, into the chat it was asked in.
+    python_job_later._record(python_job_later._Job("j9", "chat-9", 7, "report", 0.0))
+    python_job_later._stuck("j9")
+    assert python_job_later.posts_into("chat-9", db_path=db) == python_job_later.RUNNING
+
+
+def test_a_long_job_that_cant_be_noted_ends_in_the_turn(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Unnoted, nothing would say it still posts into the chat: it finishes
+    # in the turn instead, which holds the chat meanwhile.
+    def broken(*_a: Any, **_k: Any) -> Any:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(python_job_later, "_conn", broken)
+    monkeypatch.setattr(python_job_later, "WAIT_IN_TURN_S", 0.01)
+
+    async def work() -> str:
+        await asyncio.sleep(0.05)
+        return '{"result": "4"}'
+
+    async def go() -> str:
+        token = current_session.set(Session(session_id="chat-10"))
+        try:
+            python_job_later._carrying.add("chat-10")
+            return await python_job_later.wait_or_carry_on(work(), label="x")
+        finally:
+            current_session.reset(token)
+
+    assert json.loads(asyncio.run(go())) == {"result": "4"}
+    assert "chat-10" not in python_job_later._carrying
 
 
 def test_a_chat_whose_jobs_cant_be_read_is_not_moved(
