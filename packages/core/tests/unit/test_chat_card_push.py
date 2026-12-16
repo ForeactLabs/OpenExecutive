@@ -190,7 +190,8 @@ def test_a_take_the_lead_card_is_done_as_it_stands(owner: int, monkeypatch: pyte
         "What I'll do\nMessage: hi"
     )
     assert asyncio.run(channel_cards.resolve(card, get_person(owner), approve=True)) == "Approved."
-    assert done == [({**payload, "tapped_by": owner}, True)]
+    # The card's time goes along: a job it starts belongs to the turn that held it.
+    assert done == [({**payload, "tapped_by": owner, "held_at": get_decision_instance(card).created_at}, True)]
     assert get_decision_instance(card).status == decision_ledger.STATUS_APPROVED_UNCHANGED
 
 

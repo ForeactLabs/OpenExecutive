@@ -2682,6 +2682,18 @@ memory:
     turns, knowledge-gap and repeat asks) follows them (Drive-read memory
     is copied), and a member shared on one side only sees the
     background, not the other chat's id or title.
+    A Python job the moved turns asked for goes with them
+    (python_job_later.move_with, in the move's transaction): its
+    python_jobs_running row when asked after the cut (asked_at, an approved
+    job's card created_at passed by the approve route as held_at; else
+    started_at), and an open run_python_job card made after the cut has its
+    held chat (python_job.HELD_CHAT_KEY, in its input or a step, never a
+    job's own inputs) re-pointed. The live task reads its row's chat under
+    that chat's turn lock before posting (_carry_on), so nothing is refused
+    and the result lands where the request now is. The card's idempotency
+    key keeps the old chat. A job whose row can't be written never goes
+    unnoted: an approved one doesn't start, and one in a turn ends in that
+    turn.
     A move from an earlier point carries an earlier move's note along;
     Undo brings back the notes of moves made out of the chat it removes. The new chat keeps up to three lines of background
     from the earlier messages; the Executive reads it before the first
@@ -2689,21 +2701,6 @@ memory:
     (Session.carried_background), in the user turn, never a cached block.
     Undo puts the rows back while the new chat holds only what moved. Web
     chats only, like Try again, and the owner's alone, like rename.
-    No move while a Python job will post into the chat: one carrying on in
-    the background keeps the chat id in its python_jobs_running row and live
-    task, and an open run_python_job card (proposed, or executing: approved
-    but not yet running) keeps it in its held input
-    (python_job.HELD_CHAT_KEY), so a move would leave the result in the old
-    chat without the moved request. The route answers 409 instead of
-    rewriting those (the live job is immutable and the card's idempotency
-    key hashes its input), checked before the title call and again under the
-    turn lock. python_job_later.posts_into reads both in one statement (one
-    snapshot: Approve writes the running row before it closes the card), and
-    a read that fails refuses the move too. A row whose post failed (stuck)
-    still counts, since recover() posts it into that chat at the next start;
-    only the server-written _chat counts (the card's input or a step, never a
-    job's own inputs). A job whose row can't be written never goes unnoted:
-    an approved one doesn't start, and one in a turn ends in that turn.
   chat_alongside: |
     Parallel work, the person's choice. Sending a message while the
     Executive is still working in a chat asks Add to this (POST /chat/add,

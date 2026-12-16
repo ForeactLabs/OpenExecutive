@@ -1288,32 +1288,6 @@ def _fallback_title(messages: list[dict[str, Any]]) -> str:
     return (title[:1].upper() + title[1:]) if title else "New chat"
 
 
-_JOB_STILL_RUNNING = "A job is still running in this chat. Move it once it has posted its result."
-_JOB_WAITING = "A job in this chat is waiting on Approve or about to start. Move the chat once it's decided or has posted its result."
-_JOB_UNKNOWN = "Couldn't check this chat's jobs just now. Try again in a moment."
-
-
-async def _python_job_in(session_id: str) -> str | None:
-    """Why the chat can't move yet, for a Python job that posts into it
-    (``workflows/python_job_later.py``), or None. A job carried on in the
-    background, and one whose card is still open, keep this chat's id (its
-    row and live task, or its card's held input), so after a move it would
-    post into the old chat, without the moved request it is answering. When
-    that can't be read, it can't move either."""
-    from openexecutive.workflows import python_job_later
-
-    try:
-        job = await asyncio.to_thread(python_job_later.posts_into, session_id)
-    except Exception:
-        logger.warning("move: couldn't read this chat's python jobs", exc_info=True)
-        return _JOB_UNKNOWN
-    if job == python_job_later.RUNNING:
-        return _JOB_STILL_RUNNING
-    if job == python_job_later.HELD:
-        return _JOB_WAITING
-    return None
-
-
 @router.post("/sessions/{session_id:session}/move", response_model=MoveResponse)
 async def move_to_new_chat(session_id: str, body: MoveRequest, request: Request) -> MoveResponse:
     """Move a turn and everything after it into a new chat of its own, with
@@ -1322,9 +1296,8 @@ async def move_to_new_chat(session_id: str, body: MoveRequest, request: Request)
 
     Web chats only, like Try again: a Slack, Telegram or Discord
     conversation also lives in that app. 409 while a turn is answering here,
-    while a Python job will post into it (running in the background, or
-    waiting on Approve), or when the reply isn't the chat's or is its first
-    (the move would take the whole chat)."""
+    or when the reply isn't the chat's or is its first (the move would take
+    the whole chat)."""
     owner = _require_owner(request, session_id)
     if _is_channel_namespaced(session_id):
         raise HTTPException(status_code=409, detail="Only a chat started here can be moved.")
@@ -1343,8 +1316,6 @@ async def move_to_new_chat(session_id: str, body: MoveRequest, request: Request)
     if chat_route.turn_running(session_id):
         # Checked again under the lock; this only spares the model call.
         raise HTTPException(status_code=409, detail="The Executive is still answering in this chat.")
-    if (job := await _python_job_in(session_id)) is not None:
-        raise HTTPException(status_code=409, detail=job)
     prompt = (
         f"EARLIER:\n{_branch_lines(earlier[-_BRANCH_MAX_EARLIER:])}\n\n"
         f"MOVED:\n{_branch_lines(moving[:_BRANCH_MAX_EARLIER])}"
@@ -1372,8 +1343,6 @@ async def move_to_new_chat(session_id: str, body: MoveRequest, request: Request)
         now_held = await asyncio.to_thread(load_messages, session_id)
         if not now_held or now_held[-1].get("id") != messages[-1].get("id"):
             raise HTTPException(status_code=409, detail="This chat has moved on. Reload it and try again.")
-        if (job := await _python_job_in(session_id)) is not None:
-            raise HTTPException(status_code=409, detail=job)
         moved = await asyncio.to_thread(
             chat_branch.move_turns, session_id, body.from_reply_id, new_id, title, summary, owner
         )

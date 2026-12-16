@@ -1097,10 +1097,12 @@ def test_an_approved_job_runs_in_its_chat_as_the_asker(
     started: list[dict[str, Any]] = []
     sessions: list[Any] = []
 
-    async def start(work: Any, *, session_id: str, person_id: int, label: str, private: dict[str, Any]) -> str:
+    async def start(
+        work: Any, *, session_id: str, person_id: int, label: str, private: dict[str, Any], asked_at: str | None,
+    ) -> str:
         started.append({
             "session_id": session_id, "person_id": person_id, "label": label, "private": private,
-            "reply": await work,
+            "asked_at": asked_at, "reply": await work,
         })
         return json.dumps({"running": True})
 
@@ -1114,7 +1116,7 @@ def test_an_approved_job_runs_in_its_chat_as_the_asker(
     held = {"code": "2+2", "sites": ["api.example.com"], "_chat": "chat-9", "save_as": "keep_me", "label": "pull"}
 
     async def tapped(tool_input: dict[str, Any], asker: int | None) -> str:
-        token = take_the_lead._CARRIED.set((asker, False, None))
+        token = take_the_lead._CARRIED.set((asker, False, None, "2026-12-03T09:00:00+00:00"))
         outer = current_session.set(Session(unattended=True))
         try:
             return await python_job.handle_run_python_job(tool_input)
@@ -1125,6 +1127,8 @@ def test_an_approved_job_runs_in_its_chat_as_the_asker(
     assert json.loads(asyncio.run(tapped(held, 7))) == {"running": True}
     [one] = started
     assert (one["session_id"], one["person_id"], one["label"]) == ("chat-9", 7, "pull")
+    # The card's time, so a move of the turn that held it takes the job along.
+    assert one["asked_at"] == "2026-12-03T09:00:00+00:00"
     assert one["private"] == {"documents_viewer": None, "private_to": None, "private_to_principal": False}
     reply = json.loads(one["reply"])
     assert reply["result"] == "2+2" and "saved" not in reply and "save_error" not in reply

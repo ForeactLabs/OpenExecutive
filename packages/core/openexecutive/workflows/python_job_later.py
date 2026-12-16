@@ -38,7 +38,7 @@ import sqlite3
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -70,7 +70,11 @@ CREATE TABLE IF NOT EXISTS python_jobs_running (
     result TEXT,
     -- 1 when nothing could be posted: the row waits for the next start, and
     -- the chat no longer lists the job.
-    stuck INTEGER NOT NULL DEFAULT 0
+    stuck INTEGER NOT NULL DEFAULT 0,
+    -- When the turn that asked for it ran, for an approved job (its card's
+    -- time; NULL: started_at): a move takes the job along with that turn
+    -- (``move_with``).
+    asked_at TEXT
 )
 """
 
@@ -183,8 +187,8 @@ async def wait_or_carry_on(work: Coroutine[Any, Any, str], *, label: str) -> str
         recorded.add_done_callback(lambda _: _start(asyncio.to_thread(_forget, job.job_id)))
         raise
     except Exception:
-        # Not noted, so it can't carry on unseen: it ends in this turn,
-        # which holds the chat meanwhile.
+        # Not noted, so a move couldn't take it along (``move_with``): it
+        # ends in this turn, which holds the chat meanwhile.
         logger.warning("python job: couldn't note a long job; finishing it in the turn", exc_info=True)
         try:
             return await task
@@ -205,18 +209,20 @@ async def wait_or_carry_on(work: Coroutine[Any, Any, str], *, label: str) -> str
 
 async def start_approved(
     work: Coroutine[Any, Any, str], *, session_id: str, person_id: int, label: str,
-    private: dict[str, Any] | None = None,
+    private: dict[str, Any] | None = None, asked_at: str | None = None,
 ) -> str:
     """Run ``work``, a job someone approved on a card, on its own, and post
     its result in ``session_id`` as ``person_id``, the person who asked
     (``_after``), once it ends, with what privacy hid from the turn that
     held it (``private``: ``private_to``, ``private_to_principal``,
-    ``documents_viewer``). It claims no chat (``_carrying``): a job the chat
-    runs on its own keeps its claim. What the tap is told."""
+    ``documents_viewer``). ``asked_at``: when its card was made, so a move
+    of that turn takes the job along (``move_with``). It claims no chat
+    (``_carrying``): a job the chat runs on its own keeps its claim. What
+    the tap is told."""
     began, began_at = time.monotonic(), datetime.now(UTC).isoformat()
     job = _Job(
         job_id=uuid.uuid4().hex, session_id=session_id, person_id=person_id, label=label,
-        started=began, started_at=began_at, claimed=False,
+        started=began, started_at=began_at, claimed=False, asked_at=asked_at or "",
     )
     asker: dict[str, Any] = {name: None for name in _KEPT}
     asker.update({k: v for k, v in (private or {}).items() if k in _KEPT})
@@ -259,6 +265,9 @@ class _Job:
     started_at: str = ""
     # Whether it holds its chat's claim (``claim``), let go when it ends.
     claimed: bool = True
+    # When the turn that asked for it ran, if not when it began: an approved
+    # job's card time (``move_with``).
+    asked_at: str = ""
 
 
 # What the follow-up turn keeps of the asking turn, read while that turn is
@@ -299,9 +308,10 @@ async def _after(task: asyncio.Task[str], job: _Job, asker: dict[str, Any]) -> N
     else:
         reply = task.result()
     await asyncio.to_thread(_ended, job.job_id, reply)
+    job = await _where_now(job)
     text: str | None
     try:
-        text = await _carry_on(job, asker, reply)
+        job, text = await _carry_on(job, asker, reply)
     except Exception:
         logger.exception("python job: couldn't post a long job's result in %s", job.session_id)
         # The plain words at least: the files are kept, so their links work.
@@ -384,20 +394,41 @@ def _prompt(job: _Job, reply: str, minutes: int) -> str:
     )
 
 
-async def _carry_on(job: _Job, asker: dict[str, Any], reply: str) -> str:
-    """One unattended turn in the job's chat, as the person who asked: what
-    it posted, or "" when the chat is gone or nothing was posted."""
+async def _carry_on(job: _Job, asker: dict[str, Any], reply: str) -> tuple[_Job, str]:
+    """One unattended turn in the job's chat, as the person who asked: the
+    job as posted (in the chat its turn is in now) and what it posted, or ""
+    when the chat is gone or nothing was posted."""
     from openexecutive.api.routes.chat import _acquire_session_turn, _release_session_turn
     from openexecutive.config import get_settings
 
     settings = get_settings()
-    lock = await _acquire_session_turn(
-        job.session_id, settings.chat_stream_timeout_s + settings.committee_extra_timeout_s
-    )
+    while True:
+        lock = await _acquire_session_turn(
+            job.session_id, settings.chat_stream_timeout_s + settings.committee_extra_timeout_s
+        )
+        # A move holds the chat's turn lock while it writes, so where the
+        # row is now holds until this lock goes.
+        now = await _where_now(job)
+        if now.session_id == job.session_id:
+            break
+        _release_session_turn(job.session_id, lock)
+        job = now
     try:
-        return await _post(job, asker, reply)
+        return job, await _post(job, asker, reply)
     finally:
         _release_session_turn(job.session_id, lock)
+
+
+async def _where_now(job: _Job) -> _Job:
+    """``job`` in the chat its row is in now: a move takes a job along with
+    the turn that asked for it (``move_with``). Unchanged when it has no row
+    or the row can't be read."""
+    try:
+        chat = await asyncio.to_thread(_chat_of, job.job_id)
+    except Exception:
+        logger.warning("python job: couldn't read where a long job posts", exc_info=True)
+        return job
+    return job if chat is None or chat == job.session_id else replace(job, session_id=chat)
 
 
 async def _post(job: _Job, asker: dict[str, Any], reply: str) -> str:
@@ -561,23 +592,38 @@ def _plain(job: _Job, reply: str) -> str:
 # -- Jobs cut off by a restart ------------------------------------------------ #
 
 
+def _ensure_schema(conn: sqlite3.Connection) -> None:
+    conn.execute(_SCHEMA)
+    if "asked_at" not in {r[1] for r in conn.execute("PRAGMA table_info(python_jobs_running)")}:
+        try:
+            conn.execute("ALTER TABLE python_jobs_running ADD COLUMN asked_at TEXT")
+        except sqlite3.OperationalError as exc:
+            # Another process (API, scheduler, a bot) added it first.
+            if "duplicate column" not in str(exc).lower():
+                raise
+
+
 @contextlib.contextmanager
 def _conn(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
     from openexecutive.memory import episodic
 
     with episodic._get_conn(db_path or episodic.DB_PATH) as conn:
-        conn.execute(_SCHEMA)
+        _ensure_schema(conn)
         yield conn
 
 
 def _record(job: _Job) -> None:
-    """Note a long job. Raises when it can't: an unnoted job would hold its
-    chat with nothing saying so, and a move would strand its result."""
+    """Note a long job. Raises when it can't: a move of the turn that asked
+    for an unnoted job couldn't take it along (``move_with``), and its
+    result would go to a chat without the request."""
     with _conn() as conn:
         conn.execute(
-            "INSERT INTO python_jobs_running (job_id, session_id, person_id, label, started_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (job.job_id, job.session_id, job.person_id, job.label, job.started_at or datetime.now(UTC).isoformat()),
+            "INSERT INTO python_jobs_running (job_id, session_id, person_id, label, started_at, asked_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                job.job_id, job.session_id, job.person_id, job.label,
+                job.started_at or datetime.now(UTC).isoformat(), job.asked_at or None,
+            ),
         )
 
 
@@ -635,41 +681,61 @@ def running(session_id: str, db_path: Path | None = None) -> list[dict[str, Any]
     return [{"label": label, "started_at": started} for label, started in rows]
 
 
-RUNNING = "running"
-HELD = "held"
+def move_with(conn: sqlite3.Connection, from_id: str, to_id: str, since: str | None) -> None:
+    """A chat's turns moved from ``from_id`` to ``to_id`` (``memory.chat_branch``),
+    in the move's own transaction: the jobs those turns asked for post there
+    now. ``since`` is when the turns that stay behind ended (an ISO time;
+    None: every turn moved, as on Undo).
 
-
-def posts_into(session_id: str, db_path: Path | None = None) -> str | None:
-    """Whether a job will still post into this chat: ``RUNNING`` (carried on
-    in the background, its result not posted yet, including one whose post
-    failed and waits for the next start, ``recover``), ``HELD`` (its card
-    still open), or None.
-
-    A held job's card keeps the chat it posts into (``python_job.HELD_CHAT_KEY``
-    in the held input, or in one of its ``steps``). Only where the server
-    writes it counts: a job's own card, at the top of its input or a step
-    (another tool's input, or a job's ``inputs``, keep whatever the model
-    wrote). Approved but not yet running counts too (``executing``): its
-    running row is written only once its files are gathered.
-
-    One statement, so one snapshot: Approve writes the running row before it
-    closes the card, so a job between the two is never missed. Raises when it
-    can't be read, so a caller about to move the chat can refuse rather than
-    strand a result."""
+    A job carrying on, or approved and running, follows its row: one asked
+    after ``since`` (``asked_at``, the card's time for an approved job, else
+    when it began) is the moved turns', and ``_after`` reads where its row
+    is before it posts. A job's card still open follows its held chat
+    (``python_job.HELD_CHAT_KEY``, in its input or a step: only where the
+    server writes it), for a card made after ``since``. A turn that stays
+    behind keeps its jobs."""
     from openexecutive.memory.decision_ledger import OPEN_STATUSES
     from openexecutive.workflows.python_job import HELD_CHAT_KEY, TOOL_NAME
 
-    with _conn(db_path) as conn:
-        row = conn.execute(
-            "SELECT EXISTS (SELECT 1 FROM python_jobs_running WHERE session_id = ?), "
-            "EXISTS (SELECT 1 FROM decision_instances AS d, json_tree(d.proposed_payload_json) AS t "
-            f"WHERE d.status IN ({', '.join('?' for _ in OPEN_STATUSES)}) "  # noqa: S608
-            "AND json_extract(d.proposed_payload_json, '$.tool') = ? "
-            "AND t.key = ? AND t.value = ? "
-            "AND (t.path = '$.input' OR (t.path LIKE '$.steps[%]' AND t.path NOT LIKE '$.steps[%].%')))",
-            (session_id, *OPEN_STATUSES, TOOL_NAME, HELD_CHAT_KEY, session_id),
-        ).fetchone()
-    return RUNNING if row[0] else HELD if row[1] else None
+    _ensure_schema(conn)
+    conn.execute(
+        "UPDATE python_jobs_running SET session_id = ? "
+        "WHERE session_id = ? AND (? IS NULL OR COALESCE(asked_at, started_at) > ?)",
+        (to_id, from_id, since, since),
+    )
+    present = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'decision_instances'"
+    ).fetchone()
+    if present is None:
+        return
+    cards = conn.execute(
+        f"SELECT id, proposed_payload_json FROM decision_instances "  # noqa: S608 - placeholders only
+        f"WHERE status IN ({', '.join('?' for _ in OPEN_STATUSES)}) AND (? IS NULL OR created_at > ?) "
+        "AND json_valid(proposed_payload_json) AND json_extract(proposed_payload_json, '$.tool') = ?",
+        (*OPEN_STATUSES, since, since, TOOL_NAME),
+    ).fetchall()
+    for card_id, raw in cards:
+        payload = json.loads(raw)
+        if not isinstance(payload, dict):
+            continue
+        held = [payload.get("input"), *(payload.get("steps") or [])]
+        moved = False
+        for step in held:
+            if isinstance(step, dict) and step.get(HELD_CHAT_KEY) == from_id:
+                step[HELD_CHAT_KEY] = to_id
+                moved = True
+        if moved:
+            conn.execute(
+                "UPDATE decision_instances SET proposed_payload_json = ? WHERE id = ?",
+                (json.dumps(payload), card_id),
+            )
+
+
+def _chat_of(job_id: str) -> str | None:
+    """The chat a job's row says it posts into now, or None (no row)."""
+    with _conn() as conn:
+        row = conn.execute("SELECT session_id FROM python_jobs_running WHERE job_id = ?", (job_id,)).fetchone()
+    return str(row[0]) if row is not None else None
 
 
 def recover(db_path: Path | None = None) -> int:
