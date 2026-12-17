@@ -106,13 +106,17 @@ def pending_count(person_id: int, *, db_path: Path | None = None) -> int:
 
 def add(
     person_id: int, text: str, due_at: datetime, *, now: datetime, session_id: str | None = None,
-    db_path: Path | None = None,
+    replace_alike: bool = False, db_path: Path | None = None,
 ) -> int:
     """Store a reminder for ``person_id``; returns its id. ``text`` must
     already be ``clean_text``'s and ``due_at`` timezone-aware. ``session_id``:
-    the app chat it was set in, where it is posted when due."""
+    the app chat it was set in, where it is posted when due. With
+    ``replace_alike``, reminders like it (``_cancel_alike``) are cancelled in
+    the same transaction, so a failed add never loses them."""
     conn = _connect(db_path)
     try:
+        if replace_alike:
+            _cancel_alike(conn, person_id, text, due_at, now=now)
         cur = conn.execute(
             f"INSERT INTO {REMINDERS_TABLE} (person_id, text, due_at, created_at, session_id) "  # noqa: S608
             "VALUES (?, ?, ?, ?, ?)",
@@ -154,33 +158,28 @@ def alike(a: str, b: str) -> bool:
     return len(wa & wb) / min(len(wa), len(wb)) >= _ALIKE_SHARE
 
 
-def replace_alike(
-    person_id: int, text: str, due_at: datetime, *, now: datetime, db_path: Path | None = None,
-) -> int:
+def _cancel_alike(conn: sqlite3.Connection, person_id: int, text: str, due_at: datetime, *, now: datetime) -> int:
     """Cancel ``person_id``'s reminders still to send that say what ``text``
     says (``alike``) and are due within ``ALIKE_WITHIN`` of ``due_at``: the
-    one about to be set stands for them. Returns how many went."""
-    conn = _connect(db_path)
-    try:
-        rows = conn.execute(
-            f"SELECT id, text, due_at FROM {REMINDERS_TABLE} "  # noqa: S608 — constant table name
-            "WHERE person_id = ? AND claimed_at IS NULL AND cancelled_at IS NULL",
-            (person_id,),
-        ).fetchall()
-        gone = [
-            rid for rid, other, due in rows
-            if alike(text, other)
-            and abs(datetime.fromisoformat(due) - due_at.astimezone(UTC)) <= ALIKE_WITHIN
-        ]
-        for rid in gone:
-            conn.execute(
-                f"UPDATE {REMINDERS_TABLE} SET cancelled_at = ? WHERE id = ? AND claimed_at IS NULL",  # noqa: S608
-                (now.astimezone(UTC).isoformat(), rid),
-            )
-        conn.commit()
-        return len(gone)
-    finally:
-        conn.close()
+    one being set stands for them. Only reminders kept from their texts
+    (no app chat, ``session_id`` NULL); one set in a chat stays. Returns how
+    many went; the caller commits."""
+    rows = conn.execute(
+        f"SELECT id, text, due_at FROM {REMINDERS_TABLE} "  # noqa: S608 — constant table name
+        "WHERE person_id = ? AND claimed_at IS NULL AND cancelled_at IS NULL AND session_id IS NULL",
+        (person_id,),
+    ).fetchall()
+    gone = [
+        rid for rid, other, due in rows
+        if alike(text, other)
+        and abs(datetime.fromisoformat(due) - due_at.astimezone(UTC)) <= ALIKE_WITHIN
+    ]
+    for rid in gone:
+        conn.execute(
+            f"UPDATE {REMINDERS_TABLE} SET cancelled_at = ? WHERE id = ? AND claimed_at IS NULL",  # noqa: S608
+            (now.astimezone(UTC).isoformat(), rid),
+        )
+    return len(gone)
 
 
 def _due(now: datetime, db_path: Path | None) -> list[Reminder]:

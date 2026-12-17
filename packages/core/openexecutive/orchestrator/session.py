@@ -251,6 +251,10 @@ class Session:
     # is on People. The reply back into it follows the company's level
     # (``levels.known_texter_reply``); the rest of the turn stays off the team.
     texts_reply_to: str = ""
+    # Plain reminders this turn kept for the person whose texts it answers
+    # (``levels.plain_reminder``); past ``REMINDERS_PER_TURN`` a follow-up is
+    # a step like any other.
+    plain_reminders: int = 0
     # How many steps this turn put on an Approve card (``note_step_held``).
     steps_held: int = 0
     # The thread of the inbound email this turn answers: its cards are about

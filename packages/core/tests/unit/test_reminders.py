@@ -367,3 +367,30 @@ def test_only_a_turn_on_texts_keeps_plain_reminders(roster: SimpleNamespace) -> 
         assert levels.plain_reminder("schedule_followup", {"run_at": _soon(1), "title": "x y z"}) is None
     with set_session(None):
         assert levels.plain_reminder("schedule_followup", {"run_at": _soon(1), "title": "x y z"}) is None
+
+
+def test_past_remind_mes_bounds_a_follow_up_is_a_step_like_any_other(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator import levels
+    from openexecutive.orchestrator.reminder_tools import REMINDERS_PER_TURN
+
+    step = {"run_at": _soon(1), "title": "Bring the ladder"}
+    session = _texts_turn(roster.principal)
+    session.plain_reminders = REMINDERS_PER_TURN
+    with set_session(session):
+        assert levels.plain_reminder("schedule_followup", step) is None
+    with set_session(_texts_turn(roster.principal)):
+        monkeypatch.setattr(reminders, "pending_count", lambda _p: reminders.MAX_PENDING)
+        assert levels.plain_reminder("schedule_followup", step) is None
+        monkeypatch.undo()
+        monkeypatch.setattr("openexecutive.scheduler.runner.delivery_order", lambda _p, **_k: [])
+        assert levels.plain_reminder("schedule_followup", step) is None
+
+
+def test_a_reminder_set_in_their_own_chat_is_never_replaced(roster: SimpleNamespace) -> None:
+    pid = roster.principal
+    reminders.add(pid, "Call Miller's about the dumpster", datetime.now(UTC) + timedelta(days=1),
+                  now=datetime.now(UTC), session_id="their-chat")
+    _follow_up(_texts_turn(pid), {"run_at": _soon(1), "title": "Call Miller's back about the dumpster"})
+    assert len(_pending(pid)) == 2

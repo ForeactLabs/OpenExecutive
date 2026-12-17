@@ -960,7 +960,9 @@ def plain_reminder(tool_name: str, tool_input: Any) -> tuple[int, str, datetime]
     goes to them alone when it is due and runs nothing. That reaches no one
     else and starts no later work, so it never waits for their OK, whoever
     the texts are from. A follow-up that would run (for anyone else, that
-    repeats, for a department) is a step like any other. Fails closed."""
+    repeats, for a department), or one past ``remind_me``'s bounds (its
+    per-turn and waiting counts, a person it can't reach on their own), is
+    a step like any other. Fails closed."""
     try:
         from openexecutive.delegation import reminders
         from openexecutive.memory.workspace_settings import company_time
@@ -985,6 +987,18 @@ def plain_reminder(tool_name: str, tool_input: Any) -> tuple[int, str, datetime]
         when = company_time(tool_input.get("run_at"))
         now = datetime.now(UTC)
         if not text or text == "[link]" or when is None or not now < when <= now + reminders.HORIZON:
+            return None
+        # remind_me's own bounds: past them, or with no way to reach the
+        # person on their own, it is a follow-up like any other step.
+        from openexecutive.orchestrator.reminder_tools import REMINDERS_PER_TURN
+        from openexecutive.people.store import get_person
+        from openexecutive.scheduler.runner import delivery_order, email_ready
+
+        if getattr(session, "plain_reminders", 0) >= REMINDERS_PER_TURN:
+            return None
+        if reminders.pending_count(person_id) >= reminders.MAX_PENDING:
+            return None
+        if not delivery_order(get_person(person_id), email_ready=email_ready()):
             return None
         return person_id, text, when
     except Exception:

@@ -937,11 +937,17 @@ async def _plain_reminder(person_id: int, text: str, when: datetime) -> str:
 
     now = datetime.now(UTC)
     try:
-        replaced = await asyncio.to_thread(reminders.replace_alike, person_id, text, when, now=now)
-        reminder_id = await asyncio.to_thread(reminders.add, person_id, text, when, now=now)
+        before = await asyncio.to_thread(reminders.pending_count, person_id)
+        reminder_id = await asyncio.to_thread(
+            reminders.add, person_id, text, when, now=now, replace_alike=True,
+        )
+        replaced = max(0, before + 1 - await asyncio.to_thread(reminders.pending_count, person_id))
     except Exception:
         logger.warning("schedule_followup: couldn't keep a reminder", exc_info=True)
         return json.dumps({"error": "Couldn't save the reminder just now."})
+    session = current_session.get()
+    if session is not None:
+        session.plain_reminders = getattr(session, "plain_reminders", 0) + 1
     log_event(
         "delegation_reminder_set", f"Set a reminder for person {person_id}",
         actor="executive",
