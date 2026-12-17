@@ -951,7 +951,9 @@ def only_to_owner(tool_name: str, tool_input: Any) -> bool:
 _FOLLOWUP_MORE = ("repeat", "until", "assigned_to_person_id", "department", "required_scope")
 
 
-def plain_reminder(tool_name: str, tool_input: Any) -> tuple[int, str, datetime] | None:
+def plain_reminder(
+    tool_name: str, tool_input: Any, *, already: int = 0,
+) -> tuple[int, str, datetime] | None:
     """A follow-up that a turn on someone's own texts (``Session.answers_a_text``)
     sets for that person alone, once, as (person id, text, when); else None.
 
@@ -962,7 +964,9 @@ def plain_reminder(tool_name: str, tool_input: Any) -> tuple[int, str, datetime]
     the texts are from. A follow-up that would run (for anyone else, that
     repeats, for a department), or one past ``remind_me``'s bounds (its
     per-turn and waiting counts, a person it can't reach on their own), is
-    a step like any other. Fails closed."""
+    a step like any other. ``already``: how many earlier steps of the same
+    round were taken as plain reminders, so a round and its handlers agree.
+    Fails closed."""
     try:
         from openexecutive.delegation import reminders
         from openexecutive.memory.workspace_settings import company_time
@@ -994,9 +998,9 @@ def plain_reminder(tool_name: str, tool_input: Any) -> tuple[int, str, datetime]
         from openexecutive.people.store import get_person
         from openexecutive.scheduler.runner import delivery_order, email_ready
 
-        if getattr(session, "plain_reminders", 0) >= REMINDERS_PER_TURN:
+        if getattr(session, "plain_reminders", 0) + already >= REMINDERS_PER_TURN:
             return None
-        if reminders.pending_count(person_id) >= reminders.MAX_PENDING:
+        if reminders.pending_count(person_id) + already >= reminders.MAX_PENDING:
             return None
         if not delivery_order(get_person(person_id), email_ready=email_ready()):
             return None

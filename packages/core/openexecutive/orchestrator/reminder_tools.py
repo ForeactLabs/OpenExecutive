@@ -107,7 +107,9 @@ async def handle_remind_me(tool_input: dict[str, Any]) -> str:
     if chat_id is None and not reachable:
         return _error("I have no way to reach them on their own (no DM or email set up), so I can't remind them.")
     pinned = writer.pinned
-    if getattr(pinned, "reminders", 0) >= REMINDERS_PER_TURN:
+    # One count for the turn: reminders kept from a texts turn's follow-ups
+    # (levels.plain_reminder) count too.
+    if max(getattr(pinned, "reminders", 0), getattr(turn, "plain_reminders", 0)) >= REMINDERS_PER_TURN:
         return _error(f"That's {REMINDERS_PER_TURN} reminders this turn. Ask them before setting more.")
     try:
         if reminders.pending_count(writer.person.id) >= reminders.MAX_PENDING:
@@ -122,6 +124,8 @@ async def handle_remind_me(tool_input: dict[str, Any]) -> str:
         pinned.reminders -= 1
         logger.warning("remind_me: couldn't store the reminder", exc_info=True)
         return _error("Couldn't save the reminder just now. Try again in a moment.")
+    if turn is not None and hasattr(turn, "plain_reminders"):
+        turn.plain_reminders += 1
     log_event(
         "delegation_reminder_set", f"Set a reminder for person {writer.person.id}",
         actor="executive",

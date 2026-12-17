@@ -422,3 +422,50 @@ def test_a_reminders_table_from_before_gets_the_source_column(tmp_path: Path) ->
     cols = {row[1] for row in conn.execute(f"PRAGMA table_info({schema.REMINDERS_TABLE})")}
     conn.close()
     assert {"session_id", "source"} <= cols
+
+
+@pytest.mark.parametrize(("a", "b"), [
+    ("Call Wright's about the dumpster", "Call Wright's back about the dumpster"),
+    ("Call Dana", "Call Dana back"),
+    ("Send Dana the signed lease", "Send the signed lease to Dana today"),
+])
+def test_reminders_saying_the_same_thing_are_alike(a: str, b: str) -> None:
+    assert reminders.alike(a, b)
+
+
+@pytest.mark.parametrize(("a", "b"), [
+    ("Call Dana", "Send Dana the signed lease"),
+    ("Call Dana back", "Pay Dana for the tiles"),
+    ("Pay Leo for the deck", "Ask Leo when the deck stain arrives at the yard"),
+])
+def test_different_tasks_about_the_same_person_are_not_alike(a: str, b: str) -> None:
+    assert not reminders.alike(a, b)
+
+
+def test_a_different_task_about_the_same_person_is_kept(roster: SimpleNamespace) -> None:
+    pid = roster.principal
+    _follow_up(_texts_turn(pid), {"run_at": _soon(1), "title": "Call Dana"})
+    _follow_up(_texts_turn(pid), {"run_at": _soon(2), "title": "Send Dana the signed lease"})
+    assert len(_pending(pid)) == 2
+
+
+def test_a_round_counts_its_earlier_plain_reminders(roster: SimpleNamespace) -> None:
+    # The round decides each step with the ones before it counted, so its
+    # handlers, which count as they go, agree with it.
+    from openexecutive.orchestrator import levels
+    from openexecutive.orchestrator.reminder_tools import REMINDERS_PER_TURN
+
+    step = {"run_at": _soon(1), "title": "Call Miller's about the dumpster"}
+    with set_session(_texts_turn(roster.principal)):
+        assert levels.plain_reminder("schedule_followup", step, already=REMINDERS_PER_TURN - 1) is not None
+        assert levels.plain_reminder("schedule_followup", step, already=REMINDERS_PER_TURN) is None
+
+
+def test_remind_me_and_text_reminders_share_one_count(roster: SimpleNamespace) -> None:
+    from openexecutive.orchestrator import levels
+    from openexecutive.orchestrator.reminder_tools import REMINDERS_PER_TURN
+
+    turn = _texts_turn(roster.principal)
+    turn.plain_reminders = REMINDERS_PER_TURN
+    with set_session(turn):
+        assert levels.plain_reminder("schedule_followup", {"run_at": _soon(1), "title": "Call Miller's"}) is None

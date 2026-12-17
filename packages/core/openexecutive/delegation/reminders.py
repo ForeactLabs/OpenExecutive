@@ -154,12 +154,16 @@ def _words(text: str) -> set[str]:
 
 
 def alike(a: str, b: str) -> bool:
-    """Whether two reminders say the same thing: most of the shorter one's
-    words are in the other."""
+    """Whether two reminders say the same thing: the same words, or at
+    least two shared that make up most of both. Sharing only a name
+    ("Call Dana", "Send Dana the signed lease") is two tasks, not one."""
     wa, wb = _words(a), _words(b)
     if not wa or not wb:
         return False
-    return len(wa & wb) / min(len(wa), len(wb)) >= _ALIKE_SHARE
+    if wa == wb:
+        return True
+    shared = len(wa & wb)
+    return shared >= 2 and shared / max(len(wa), len(wb)) >= _ALIKE_SHARE
 
 
 def _cancel_alike(
