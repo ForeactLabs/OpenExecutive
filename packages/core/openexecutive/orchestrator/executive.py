@@ -3474,6 +3474,9 @@ class Executive:
                 # (outside_content._flag).
                 if levels.decide(reason, mode=step_modes.get(tu["id"])) == levels.CARD
                 and not levels.only_to_owner(tu["name"], tu["input"])
+                # A reminder a turn on someone's texts sets for them alone is
+                # stored as plain text and runs nothing (levels.plain_reminder).
+                and levels.plain_reminder(tu["name"], tu["input"]) is None
                 # A follow-up run's message to the person who set it is
                 # kept for the runner's one send (setter_message).
                 and not setter_message.keeps(current_session.get(), tu["name"], tu["input"])
@@ -4194,6 +4197,7 @@ class Executive:
                         script_reason is not None
                         and levels.decide(script_reason) == levels.CARD
                         and not levels.only_to_owner(probe_name, probe_input)
+                        and levels.plain_reminder(probe_name, probe_input) is None
                         and not setter_message.keeps(current_session.get(), probe_name, probe_input)
                     ):
                         if isinstance(arguments, dict) and levels.carriable(tool, mcp=not own):

@@ -126,6 +126,63 @@ def add(
         conn.close()
 
 
+# Two reminders are "alike" when their words mostly overlap and they are
+# due within this long of each other ("Call Wright's about the dumpster" at
+# 8:30 and "Call Wright's back about the dumpster" at 9:00).
+ALIKE_WITHIN = timedelta(hours=12)
+_ALIKE_SHARE = 0.6
+_WORD = re.compile(r"[\w']+")
+
+
+_COMMON = frozenset({
+    "the", "and", "for", "about", "with", "from", "this", "that", "today", "tomorrow", "back",
+    "call", "text", "email", "pay", "follow", "up", "remind", "get", "once", "it's", "its",
+    "your", "you", "them", "their", "his", "her", "our", "are", "was", "has", "have",
+})
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in (w.lower() for w in _WORD.findall(text or "")) if len(w) > 2 and w not in _COMMON}
+
+
+def alike(a: str, b: str) -> bool:
+    """Whether two reminders say the same thing: most of the shorter one's
+    words are in the other."""
+    wa, wb = _words(a), _words(b)
+    if not wa or not wb:
+        return False
+    return len(wa & wb) / min(len(wa), len(wb)) >= _ALIKE_SHARE
+
+
+def replace_alike(
+    person_id: int, text: str, due_at: datetime, *, now: datetime, db_path: Path | None = None,
+) -> int:
+    """Cancel ``person_id``'s reminders still to send that say what ``text``
+    says (``alike``) and are due within ``ALIKE_WITHIN`` of ``due_at``: the
+    one about to be set stands for them. Returns how many went."""
+    conn = _connect(db_path)
+    try:
+        rows = conn.execute(
+            f"SELECT id, text, due_at FROM {REMINDERS_TABLE} "  # noqa: S608 — constant table name
+            "WHERE person_id = ? AND claimed_at IS NULL AND cancelled_at IS NULL",
+            (person_id,),
+        ).fetchall()
+        gone = [
+            rid for rid, other, due in rows
+            if alike(text, other)
+            and abs(datetime.fromisoformat(due) - due_at.astimezone(UTC)) <= ALIKE_WITHIN
+        ]
+        for rid in gone:
+            conn.execute(
+                f"UPDATE {REMINDERS_TABLE} SET cancelled_at = ? WHERE id = ? AND claimed_at IS NULL",  # noqa: S608
+                (now.astimezone(UTC).isoformat(), rid),
+            )
+        conn.commit()
+        return len(gone)
+    finally:
+        conn.close()
+
+
 def _due(now: datetime, db_path: Path | None) -> list[Reminder]:
     conn = _connect(db_path)
     try:

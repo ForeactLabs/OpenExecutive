@@ -448,3 +448,45 @@ def test_bulk_age_cutoff_uses_last_seen_anchor(db: Path) -> None:
     coalesce_alert(source="stock", dedup_key="watch:y", severity="low", body="again", db_path=db)
     cutoff = (datetime.now(UTC) - timedelta(days=7)).isoformat()
     assert bulk_set_status("dismissed", before=cutoff, db_path=db) == [idle]
+
+
+def _held_followup(db: Path, run_at: str, *, steps: bool = False) -> int:
+    from openexecutive.memory import decision_ledger, episodic
+
+    episodic.initialize_db(db)
+    step = {"run_at": run_at, "channel": "chat", "channel_ref": "", "title": "Call the yard"}
+    payload: dict = {"tool": "schedule_followup", "input": step, "mcp": False}
+    if steps:
+        payload["steps"] = [step, step]
+    instance = decision_ledger.create_decision_instance(
+        decision_class="department_action", department="executive", originating_session_id=None,
+        proposed_payload=payload, idempotency_key=None, gate_mode="propose",
+        approver_person_id=1, confidence=None, db_path=db,
+    )
+    return _insert(
+        db, source="decision_scheduling", external_id=decision_ledger.decision_alert_external_id(instance),
+        headline=f"Follow up {run_at}", topic_tags=[decision_ledger.decision_instance_tag(instance)],
+    )
+
+
+def test_a_waiting_follow_up_whose_time_passed_is_tidied_away(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import openexecutive.audit as audit_pkg
+
+    monkeypatch.setattr(audit_pkg, "log_event", lambda *a, **k: None)
+    monkeypatch.setattr(lifecycle, "step_lapsed", lambda *a, **k: None)
+    now = datetime(2026, 12, 17, 15, 0, tzinfo=UTC)
+    past = _held_followup(db, "2026-12-17T08:30+00:00")
+    later = _held_followup(db, "2026-12-18T09:00+00:00")
+    several = _held_followup(db, "2026-12-16T09:00+00:00", steps=True)
+
+    assert lifecycle.expire_stale_alerts(now=now, db_path=db) == 1
+    gone = get_alert(past, db_path=db)
+    assert gone is not None and gone.status == "expired"
+    assert get_alert(later, db_path=db).status == "unread"  # type: ignore[union-attr]
+    # A card for several steps is left for its reader.
+    assert get_alert(several, db_path=db).status == "unread"  # type: ignore[union-attr]
+    with sqlite3.connect(str(db)) as conn:
+        statuses = [r[0] for r in conn.execute("SELECT status FROM decision_instances ORDER BY id")]
+    assert statuses == ["auto_no_response", "proposed", "proposed"]

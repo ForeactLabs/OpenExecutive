@@ -543,16 +543,6 @@ export default function Briefing({ onContinue, onOpenChat, onAttach, showHeader 
   const watched = watchingRow(monitoringProposals);
   const showWeeklyReview = Boolean(solo && weeklyReview);
   const forYouHasRows = Boolean(forYouWaiting || actOn.length > 0 || watched || showWeeklyReview);
-  // Home's headline, in the Executive's words: what needs you. What it did
-  // and is following up on is said once, under What I'm doing. While For you
-  // lists something to act on (an overdue task, a change on a watch), it
-  // never says All clear; waiting on a teammate or the weekly review don't.
-  const headline = homeHeadline(
-    needsYouCount,
-    0,
-    0,
-    teamOffTrack(departments, today?.people ?? []) || actOn.length > 0 || Boolean(watched),
-  );
   // "Already on my own", from Ideas' list, shown under What I'm doing.
   const [ownWork, setOwnWork] = useState<string[]>([]);
   const watchingItems = today?.watching ?? [];
@@ -750,6 +740,19 @@ export default function Briefing({ onContinue, onOpenChat, onAttach, showHeader 
     (item) => item.at,
     new Date(),
     (item) => Boolean(item.keep),
+  );
+  // Home's headline, in the Executive's words: what needs you, the same
+  // number the list shows now, with what is folded under Older said apart.
+  // What it did and is following up on is said once, under What I'm doing.
+  // While For you lists something to act on (an overdue task, a change on a
+  // watch), it never says All clear; waiting on a teammate or the weekly
+  // review don't.
+  const headline = homeHeadline(
+    currentQueue.length,
+    0,
+    0,
+    teamOffTrack(departments, today?.people ?? []) || actOn.length > 0 || Boolean(watched),
+    olderQueue.length,
   );
   // The first card stays full; texts and emails after it stack by kind. The
   // first few entries show (a stack counts as one), the rest behind a toggle.
@@ -954,7 +957,7 @@ export default function Briefing({ onContinue, onOpenChat, onAttach, showHeader 
                   <Icon name="user" size="w-5 h-5" className="flex-shrink-0 text-fg" />
                   <h2 className="text-lg font-semibold text-fg">
                     For you
-                    {needsYouCount > 0 && <span className="ml-1.5 font-normal text-fg-muted">({needsYouCount})</span>}
+                    {currentQueue.length > 0 && <span className="ml-1.5 font-normal text-fg-muted">({currentQueue.length})</span>}
                   </h2>
                   {replies.cards.length > 0 && <InfoTip align="left">{REPLIES_WAITING_TIP}</InfoTip>}
                   {inviteCards.cards.length > 0 && <InfoTip align="left">{INVITE_CARDS_TIP}</InfoTip>}

@@ -51,6 +51,7 @@ import re
 import unicodedata
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, TypeVar
 
 logger = logging.getLogger(__name__)
@@ -943,6 +944,52 @@ def only_to_owner(tool_name: str, tool_input: Any) -> bool:
     except Exception:
         logger.debug("levels: couldn't tell whether a step only reaches the owner", exc_info=True)
         return False
+
+
+# A follow-up that asks for more than one reminder at one time: it repeats,
+# is someone else's, or belongs to a department.
+_FOLLOWUP_MORE = ("repeat", "until", "assigned_to_person_id", "department", "required_scope")
+
+
+def plain_reminder(tool_name: str, tool_input: Any) -> tuple[int, str, datetime] | None:
+    """A follow-up that a turn on someone's own texts (``Session.answers_a_text``)
+    sets for that person alone, once, as (person id, text, when); else None.
+
+    Such a follow-up is not stored to run: it becomes a plain reminder
+    (``delegation.reminders``), its title kept as fixed, cleaned text that
+    goes to them alone when it is due and runs nothing. That reaches no one
+    else and starts no later work, so it never waits for their OK, whoever
+    the texts are from. A follow-up that would run (for anyone else, that
+    repeats, for a department) is a step like any other. Fails closed."""
+    try:
+        from openexecutive.delegation import reminders
+        from openexecutive.memory.workspace_settings import company_time
+        from openexecutive.orchestrator.schedule_tools import current_session
+        from openexecutive.people.store import find_person_by_channel_ref
+
+        if tool_name != "schedule_followup" or not isinstance(tool_input, dict):
+            return None
+        session = current_session.get()
+        person_id = getattr(session, "caller_person_id", None)
+        if getattr(session, "answers_a_text", False) is not True or not isinstance(person_id, int):
+            return None
+        if any(tool_input.get(key) not in (None, "", False) for key in _FOLLOWUP_MORE):
+            return None
+        channel = str(tool_input.get("channel") or "chat")
+        ref = str(tool_input.get("channel_ref") or "")
+        if channel != "chat" or ref:
+            target = find_person_by_channel_ref(channel, ref)
+            if target is None or target.id != person_id:
+                return None
+        text = reminders.clean_text(str(tool_input.get("title") or tool_input.get("intent") or ""))
+        when = company_time(tool_input.get("run_at"))
+        now = datetime.now(UTC)
+        if not text or text == "[link]" or when is None or not now < when <= now + reminders.HORIZON:
+            return None
+        return person_id, text, when
+    except Exception:
+        logger.debug("levels: couldn't tell whether a follow-up is a plain reminder", exc_info=True)
+        return None
 
 
 # Steps whose result is only for the turn that asked: it reads the answer

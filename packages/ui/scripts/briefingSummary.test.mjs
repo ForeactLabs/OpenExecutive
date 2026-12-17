@@ -239,3 +239,17 @@ test("For you's quiet rows: waiting, each count to act on, then what changed on 
 test("For you has no quiet rows when nothing waits, is due or changed", () => {
   assert.deepEqual(forYouRows({ waiting: null, actOn: [], watched: null }), []);
 });
+
+test("the headline counts what Needs you shows now and says the older ones apart", () => {
+  assert.deepEqual(homeHeadline(23, 0, 0, false, 8), {
+    lead: "23 things need you.",
+    rest: "8 older ones are under Older.",
+    clear: false,
+  });
+  assert.deepEqual(homeHeadline(0, 0, 0, false, 1), {
+    lead: "Nothing new needs you.",
+    rest: "1 older one is under Older.",
+    clear: false,
+  });
+  assert.equal(homeHeadline(2, 0, 0).rest, "");
+});
