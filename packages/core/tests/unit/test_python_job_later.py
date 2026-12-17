@@ -998,9 +998,9 @@ def test_a_move_takes_the_jobs_its_turns_asked_for(db: Path) -> None:
     def card(payload: dict[str, Any], *, status: str = "proposed", at: str = after) -> int:
         with episodic._get_conn(db) as conn:
             return int(conn.execute(
-                "INSERT INTO decision_instances (decision_class, created_at, proposed_payload_json, status) "
-                "VALUES ('department_action', ?, ?, ?)",
-                (at, json.dumps(payload), status),
+                "INSERT INTO decision_instances (decision_class, created_at, proposed_payload_json, status, "
+                "idempotency_key) VALUES ('department_action', ?, ?, ?, ?)",
+                (at, json.dumps(payload), status, f"key-{len(json.dumps(payload))}-{at}-{status}"),
             ).lastrowid or 0)
 
     job = python_job.TOOL_NAME
@@ -1034,6 +1034,13 @@ def test_a_move_takes_the_jobs_its_turns_asked_for(db: Path) -> None:
     assert json.loads(held["approved"])["input"][key] == "chat-2"
     for name in ("earlier", "decided", "other_tool", "model_inputs"):
         assert "chat-2" not in held[name], name
+    # A moved card's key (made from its old chat) is freed; the rest keep theirs.
+    with episodic._get_conn(db) as conn:
+        keyed = {
+            name: conn.execute("SELECT idempotency_key FROM decision_instances WHERE id = ?", (cid,)).fetchone()[0]
+            for name, cid in cards.items()
+        }
+    assert {n for n, k in keyed.items() if k is None} == {"input", "step", "approved"}
 
     # Undo takes back everything the new chat holds.
     with episodic._get_conn(db) as conn:

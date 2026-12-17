@@ -314,7 +314,10 @@ async def _after(task: asyncio.Task[str], job: _Job, asker: dict[str, Any]) -> N
     else:
         reply = task.result()
     await asyncio.to_thread(_ended, job.job_id, reply)
-    job = await _where_now(replace(job, made=_made(reply)))
+    # Where it posts is read under its chat's turn lock (``_in_its_chat``),
+    # starting from the chat it ran in: a move still finishing there (its
+    # files follow after the messages) holds that lock until it is done.
+    job = replace(job, made=_made(reply))
     text: str | None
     try:
         job, text = await _carry_on(job, asker, reply)
@@ -796,8 +799,11 @@ def move_with(conn: sqlite3.Connection, from_id: str, to_id: str, since: str | N
                 step[HELD_CHAT_KEY] = to_id
                 moved = True
         if moved:
+            # Its key was made from the held input, old chat included: kept,
+            # asking the same again in the old chat would find this card,
+            # and its result would post here. Freed, that asks anew.
             conn.execute(
-                "UPDATE decision_instances SET proposed_payload_json = ? WHERE id = ?",
+                "UPDATE decision_instances SET proposed_payload_json = ?, idempotency_key = NULL WHERE id = ?",
                 (json.dumps(payload), card_id),
             )
 

@@ -2695,8 +2695,9 @@ memory:
     chat kept since stays there), so nothing is refused and the result lands
     where the request now is. An approved job's row takes the chat its card
     holds in the same write (_record, card id passed as held_card), so a move
-    between the tap and the start takes it too. The card's idempotency
-    key keeps the old chat. A job whose row can't be written never goes
+    between the tap and the start takes it too. A moved card's idempotency
+    key (made from its held input, old chat included) is cleared, so the
+    same ask in the old chat makes a new card. A job whose row can't be written never goes
     unnoted: an approved one doesn't start, and one in a turn ends in that
     turn.
     A move from an earlier point carries an earlier move's note along;
