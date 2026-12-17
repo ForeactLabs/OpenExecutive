@@ -936,16 +936,20 @@ async def _plain_reminder(person_id: int, text: str, when: datetime) -> str:
     from openexecutive.delegation import reminders
 
     now = datetime.now(UTC)
+    # Counted before the first await: a round's handlers run together, so
+    # each one checks the turn's count with the others' already in it.
+    session = current_session.get()
+    if session is not None:
+        session.plain_reminders = getattr(session, "plain_reminders", 0) + 1
     try:
         reminder_id, replaced = await asyncio.to_thread(
             reminders.add_in_place_of_alike, person_id, text, when, now=now, source=reminders.TEXTS_SOURCE,
         )
     except Exception:
+        if session is not None:
+            session.plain_reminders -= 1
         logger.warning("schedule_followup: couldn't keep a reminder", exc_info=True)
         return json.dumps({"error": "Couldn't save the reminder just now."})
-    session = current_session.get()
-    if session is not None:
-        session.plain_reminders = getattr(session, "plain_reminders", 0) + 1
     log_event(
         "delegation_reminder_set", f"Set a reminder for person {person_id}",
         actor="executive",
