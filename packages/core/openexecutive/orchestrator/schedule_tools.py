@@ -939,7 +939,7 @@ async def _plain_reminder(person_id: int, text: str, when: datetime) -> str:
     try:
         before = await asyncio.to_thread(reminders.pending_count, person_id)
         reminder_id = await asyncio.to_thread(
-            reminders.add, person_id, text, when, now=now, replace_alike=True,
+            reminders.add, person_id, text, when, now=now, replace_alike=True, source=reminders.TEXTS_SOURCE,
         )
         replaced = max(0, before + 1 - await asyncio.to_thread(reminders.pending_count, person_id))
     except Exception:

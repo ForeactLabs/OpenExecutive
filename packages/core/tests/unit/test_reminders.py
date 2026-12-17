@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -394,3 +395,30 @@ def test_a_reminder_set_in_their_own_chat_is_never_replaced(roster: SimpleNamesp
                   now=datetime.now(UTC), session_id="their-chat")
     _follow_up(_texts_turn(pid), {"run_at": _soon(1), "title": "Call Miller's back about the dumpster"})
     assert len(_pending(pid)) == 2
+
+
+def test_a_reminder_set_on_slack_is_never_replaced(roster: SimpleNamespace) -> None:
+    # remind_me off the app chat (Slack, a DM, email) keeps no session_id
+    # either; only a reminder kept from their texts may be replaced.
+    pid = roster.principal
+    reminders.add(pid, "Call Miller's about the dumpster", datetime.now(UTC) + timedelta(days=1),
+                  now=datetime.now(UTC))
+    _follow_up(_texts_turn(pid), {"run_at": _soon(1), "title": "Call Miller's back about the dumpster"})
+    assert len(_pending(pid)) == 2
+
+
+def test_a_reminders_table_from_before_gets_the_source_column(tmp_path: Path) -> None:
+    import sqlite3
+
+    from openexecutive.delegation import schema
+
+    conn = sqlite3.connect(tmp_path / "old.db")
+    conn.execute(
+        f"CREATE TABLE {schema.REMINDERS_TABLE} (id INTEGER PRIMARY KEY AUTOINCREMENT, person_id INTEGER NOT NULL,"
+        " text TEXT NOT NULL, due_at TEXT NOT NULL, created_at TEXT NOT NULL, claimed_at TEXT, sent_at TEXT,"
+        " cancelled_at TEXT)"
+    )
+    schema.ensure_schema(conn)
+    cols = {row[1] for row in conn.execute(f"PRAGMA table_info({schema.REMINDERS_TABLE})")}
+    conn.close()
+    assert {"session_id", "source"} <= cols
