@@ -469,3 +469,23 @@ def test_remind_me_and_text_reminders_share_one_count(roster: SimpleNamespace) -
     turn.plain_reminders = REMINDERS_PER_TURN
     with set_session(turn):
         assert levels.plain_reminder("schedule_followup", {"run_at": _soon(1), "title": "Call Miller's"}) is None
+
+
+def test_handlers_run_together_stay_within_the_turns_count(roster: SimpleNamespace) -> None:
+    # A round's handlers run together (asyncio.gather): each counts its
+    # reminder before it awaits the store, so the turn's count holds.
+    from openexecutive.orchestrator.reminder_tools import REMINDERS_PER_TURN
+    from openexecutive.orchestrator.schedule_tools import handle_schedule_followup
+
+    pid = roster.principal
+    turn = _texts_turn(pid)
+
+    async def go() -> list[str]:
+        with set_session(turn):
+            return await asyncio.gather(*(
+                handle_schedule_followup({"run_at": _soon(1 + n), "title": f"Call supplier number {n} about order {n}"})
+                for n in range(REMINDERS_PER_TURN + 2)
+            ))
+
+    kept = [r for r in (json.loads(x) for x in asyncio.run(go())) if r.get("status") == "reminder_set"]
+    assert len(kept) == REMINDERS_PER_TURN and len(_pending(pid)) == REMINDERS_PER_TURN
