@@ -961,7 +961,7 @@ def test_an_approved_job_posts_in_its_chat_as_the_asker_with_its_privacy(
 
 
 def test_an_approved_job_that_cant_be_recorded_never_starts(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken(job: Any) -> None:
+    def broken(job: Any, card: Any = None) -> None:
         raise RuntimeError("database is locked")
 
     monkeypatch.setattr(python_job_later, "_record", broken)
@@ -1139,6 +1139,76 @@ def test_an_approved_job_is_the_turn_that_held_its_card(db: Path, monkeypatch: p
     asyncio.run(go())
     with episodic._get_conn(db) as conn:
         assert conn.execute("SELECT asked_at FROM python_jobs_running").fetchone()[0] == "2026-12-03T09:00:00+00:00"
+
+
+def test_a_job_approved_as_its_turn_moved_goes_where_its_card_went(db: Path) -> None:
+    # A move between the tap and the row found no row, but rewrote the card:
+    # the row goes where the card holds it now. The job itself keeps the
+    # chat it ran in, so _after brings its files along (_where_now).
+    from openexecutive.memory import episodic
+
+    key = python_job.HELD_CHAT_KEY
+    with episodic._get_conn(db) as conn:
+        card = int(conn.execute(
+            "INSERT INTO decision_instances (decision_class, created_at, proposed_payload_json, status) "
+            "VALUES ('department_action', '2026-12-03T11:00:00+00:00', ?, 'executing')",
+            (json.dumps({"tool": python_job.TOOL_NAME, "steps": [{"code": "a"}, {"code": "b", key: "chat-2"}]}),),
+        ).lastrowid or 0)
+    python_job_later._record(python_job_later._Job("moved", "chat-1", 7, "a", 0.0), card)
+    python_job_later._record(python_job_later._Job("no-card", "chat-1", 7, "b", 0.0), card + 1)
+    python_job_later._record(python_job_later._Job("plain", "chat-1", 7, "c", 0.0))
+    with episodic._get_conn(db) as conn:
+        jobs = dict(conn.execute("SELECT job_id, session_id FROM python_jobs_running").fetchall())
+    assert jobs == {"moved": "chat-2", "no-card": "chat-1", "plain": "chat-1"}
+
+
+def test_the_plain_fallback_posts_where_the_job_is_under_its_lock(
+    db: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The turn failed after a move landed: the plain words go to the chat
+    # the row is in now, holding that chat's turn lock as they are saved.
+    from openexecutive.api.routes import chat as chat_route
+    from openexecutive.memory import episodic
+    from openexecutive.orchestrator import conversation_files
+
+    job = python_job_later._Job("j", "chat-1", 7, "report", 0.0, claimed=False)
+    python_job_later._record(job)
+    locked: list[str] = []
+    real_acquire = chat_route._acquire_session_turn
+
+    async def acquire(session_id: str, timeout_s: float) -> Any:
+        locked.append(session_id)
+        return await real_acquire(session_id, timeout_s)
+
+    async def failing_post(j: Any, asker: Any, reply: str) -> str:
+        with episodic._get_conn(db) as conn:
+            python_job_later.move_with(conn, "chat-1", "chat-2", None)
+        raise RuntimeError("the model is down")
+
+    plain_in: list[tuple[str, bool]] = []
+
+    async def plain(j: Any, reply: str) -> str:
+        plain_in.append((j.session_id, chat_route._session_turn_locks[j.session_id].locked()))
+        python_job_later._forget(j.job_id)
+        return "posted"
+
+    monkeypatch.setattr(conversation_files, "copy", lambda a, b: [])
+    monkeypatch.setattr(chat_route, "_acquire_session_turn", acquire)
+    monkeypatch.setattr(python_job_later, "_post", failing_post)
+    monkeypatch.setattr(python_job_later, "_post_plain", plain)
+    monkeypatch.setattr(python_job_later, "_listeners", [])
+
+    async def go() -> None:
+        async def work() -> str:
+            return "{}"
+
+        task = asyncio.create_task(work())
+        await task
+        await python_job_later._after(task, job, {})
+
+    asyncio.run(go())
+    assert plain_in == [("chat-2", True)]
+    assert locked == ["chat-1", "chat-1", "chat-2"]
 
 
 def test_a_long_job_that_cant_be_noted_ends_in_the_turn(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -4273,10 +4273,10 @@ def asker_of(tool: str, payload: dict[str, Any]) -> int | None:
 # The held step being carried out right now: who asked for it, whether the
 # turn that held it was private to the principal, the sender whose mail
 # that turn answered when they are not in People, and when its card was
-# made. A step that records whose it is (a note for review) reads these,
-# since a tap runs with nobody speaking. They say nothing about whether a
-# step runs.
-_CARRIED: ContextVar[tuple[int | None, bool, str | None, str | None] | None] = ContextVar(
+# made and its id. A step that records whose it is (a note for review)
+# reads these, since a tap runs with nobody speaking. They say nothing
+# about whether a step runs.
+_CARRIED: ContextVar[tuple[int | None, bool, str | None, str | None, int | None] | None] = ContextVar(
     "take_the_lead_carried", default=None,
 )
 
@@ -4306,6 +4306,13 @@ def carried_held_at() -> str | None:
     that held it), as the approve route passes it (``held_at``); else None."""
     carried = _CARRIED.get()
     return carried[3] if carried is not None else None
+
+
+def carried_card() -> int | None:
+    """While a held step is carried out, its card's id, as the approve route
+    passes it (``held_card``); else None."""
+    carried = _CARRIED.get()
+    return carried[4] if carried is not None else None
 
 
 def as_held(tool: str, tool_input: dict[str, Any]) -> dict[str, Any]:
@@ -4406,9 +4413,11 @@ async def carry_out(
     ))
     off_team = payload.get("off_team_from")
     held_at = payload.get("held_at")
+    card = payload.get("held_card")
     carried = _CARRIED.set((
         asker, payload.get("private_turn") is True, off_team if isinstance(off_team, str) else None,
         held_at if isinstance(held_at, str) else None,
+        card if isinstance(card, int) and not isinstance(card, bool) else None,
     ))
     try:
         with (

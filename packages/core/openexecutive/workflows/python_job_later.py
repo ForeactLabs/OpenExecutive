@@ -41,9 +41,10 @@ from collections.abc import Awaitable, Callable, Coroutine, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 logger = logging.getLogger(__name__)
+_T = TypeVar("_T")
 
 # How long a chat turn waits on a job before it carries on without it.
 WAIT_IN_TURN_S = 60.0
@@ -211,16 +212,17 @@ async def wait_or_carry_on(work: Coroutine[Any, Any, str], *, label: str) -> str
 
 async def start_approved(
     work: Coroutine[Any, Any, str], *, session_id: str, person_id: int, label: str,
-    private: dict[str, Any] | None = None, asked_at: str | None = None,
+    private: dict[str, Any] | None = None, asked_at: str | None = None, card: int | None = None,
 ) -> str:
     """Run ``work``, a job someone approved on a card, on its own, and post
     its result in ``session_id`` as ``person_id``, the person who asked
     (``_after``), once it ends, with what privacy hid from the turn that
     held it (``private``: ``private_to``, ``private_to_principal``,
     ``documents_viewer``). ``asked_at``: when its card was made, so a move
-    of that turn takes the job along (``move_with``). It claims no chat
-    (``_carrying``): a job the chat runs on its own keeps its claim. What
-    the tap is told."""
+    of that turn takes the job along (``move_with``), and ``card`` that
+    card's id, so a move made since the tap does too (``_record``). It
+    claims no chat (``_carrying``): a job the chat runs on its own keeps
+    its claim. What the tap is told."""
     began, began_at = time.monotonic(), datetime.now(UTC).isoformat()
     job = _Job(
         job_id=uuid.uuid4().hex, session_id=session_id, person_id=person_id, label=label,
@@ -231,7 +233,7 @@ async def start_approved(
     asker["caller_person_id"] = person_id
     asker["company_profile"] = await asyncio.to_thread(_profile)
     try:
-        await asyncio.to_thread(_record, job)
+        await asyncio.to_thread(_record, job, card)
     except BaseException:
         work.close()
         raise
@@ -317,8 +319,7 @@ async def _after(task: asyncio.Task[str], job: _Job, asker: dict[str, Any]) -> N
     except Exception:
         logger.exception("python job: couldn't post a long job's result in %s", job.session_id)
         # The plain words at least: the files are kept, so their links work.
-        job = await _where_now(job)
-        text = await _post_plain(job, reply)
+        job, text = await _in_its_chat(job, lambda now: _post_plain(now, reply))
     if text is None:
         # Nothing reached the chat: the row stays with the result, so the
         # next start posts it (``recover``), and the chat stops listing it.
@@ -401,6 +402,12 @@ async def _carry_on(job: _Job, asker: dict[str, Any], reply: str) -> tuple[_Job,
     """One unattended turn in the job's chat, as the person who asked: the
     job as posted (in the chat its turn is in now) and what it posted, or ""
     when the chat is gone or nothing was posted."""
+    return await _in_its_chat(job, lambda now: _post(now, asker, reply))
+
+
+async def _in_its_chat(job: _Job, post: Callable[[_Job], Awaitable[_T]]) -> tuple[_Job, _T]:
+    """``post`` the job in the chat its row is in, holding that chat's turn
+    lock: the job as posted and what ``post`` returned."""
     from openexecutive.api.routes.chat import _acquire_session_turn, _release_session_turn
     from openexecutive.config import get_settings
 
@@ -417,7 +424,7 @@ async def _carry_on(job: _Job, asker: dict[str, Any], reply: str) -> tuple[_Job,
         _release_session_turn(job.session_id, lock)
         job = now
     try:
-        return job, await _post(job, asker, reply)
+        return job, await post(job)
     finally:
         _release_session_turn(job.session_id, lock)
 
@@ -626,19 +633,52 @@ def _conn(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
         yield conn
 
 
-def _record(job: _Job) -> None:
+def _record(job: _Job, card: int | None = None) -> None:
     """Note a long job. Raises when it can't: a move of the turn that asked
     for an unnoted job couldn't take it along (``move_with``), and its
-    result would go to a chat without the request."""
+    result would go to a chat without the request.
+
+    ``card``: the card an approved job waited on. A move after the tap and
+    before this row found no row to take along but rewrote the card, so the
+    row goes in the chat the card holds now, read in the same write as the
+    row: a move is one write too, before or after this one. ``_after``
+    brings its files from the chat it ran in (``_where_now``)."""
     with _conn() as conn:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        chat = _held_chat(conn, card) if card is not None else None
         conn.execute(
             "INSERT INTO python_jobs_running (job_id, session_id, person_id, label, started_at, asked_at) "
             "VALUES (?, ?, ?, ?, ?, ?)",
             (
-                job.job_id, job.session_id, job.person_id, job.label,
+                job.job_id, chat or job.session_id, job.person_id, job.label,
                 job.started_at or datetime.now(UTC).isoformat(), job.asked_at or None,
             ),
         )
+
+
+def _held_chat(conn: sqlite3.Connection, card: int) -> str | None:
+    """The chat card ``card`` holds its job for now (``python_job.HELD_CHAT_KEY``,
+    which ``move_with`` rewrites), or None. A card's steps were held in one
+    turn, so they hold one chat."""
+    from openexecutive.workflows.python_job import HELD_CHAT_KEY
+
+    present = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'decision_instances'"
+    ).fetchone()
+    if present is None:
+        return None
+    row = conn.execute("SELECT proposed_payload_json FROM decision_instances WHERE id = ?", (card,)).fetchone()
+    try:
+        payload = json.loads(row[0]) if row is not None and row[0] else None
+    except ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    for step in [payload.get("input"), *(payload.get("steps") or [])]:
+        if isinstance(step, dict) and isinstance(chat := step.get(HELD_CHAT_KEY), str) and chat:
+            return chat
+    return None
 
 
 def _ended(job_id: str, reply: str) -> None:

@@ -812,7 +812,8 @@ async def _run_lead(
         changed = before
     try:
         result = await take_the_lead.carry_out(
-            {**payload, "tapped_by": resolver, "held_at": instance.created_at}, by_principal=by_principal,
+            {**payload, "tapped_by": resolver, "held_at": instance.created_at,
+             "held_card": instance.id}, by_principal=by_principal,
             own_card=(own := _own_card(instance, resolver, by_principal=by_principal)), own_ask=own,
         )
     except Exception as exc:
@@ -1140,7 +1141,8 @@ async def _run_department_action(
     edited = edited or bool(payload.get(EDITED_ON_TAP))
     try:
         result = await take_the_lead.carry_out(
-            {**payload, "tapped_by": resolver, "held_at": instance.created_at}, by_principal=by_principal,
+            {**payload, "tapped_by": resolver, "held_at": instance.created_at,
+             "held_card": instance.id}, by_principal=by_principal,
             own_card=(own := _own_card(instance, resolver, by_principal=by_principal)), own_ask=own,
         )
     except Exception as exc:
