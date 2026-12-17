@@ -937,11 +937,9 @@ async def _plain_reminder(person_id: int, text: str, when: datetime) -> str:
 
     now = datetime.now(UTC)
     try:
-        before = await asyncio.to_thread(reminders.pending_count, person_id)
-        reminder_id = await asyncio.to_thread(
-            reminders.add, person_id, text, when, now=now, replace_alike=True, source=reminders.TEXTS_SOURCE,
+        reminder_id, replaced = await asyncio.to_thread(
+            reminders.add_in_place_of_alike, person_id, text, when, now=now, source=reminders.TEXTS_SOURCE,
         )
-        replaced = max(0, before + 1 - await asyncio.to_thread(reminders.pending_count, person_id))
     except Exception:
         logger.warning("schedule_followup: couldn't keep a reminder", exc_info=True)
         return json.dumps({"error": "Couldn't save the reminder just now."})

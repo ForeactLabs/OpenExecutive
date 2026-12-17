@@ -480,6 +480,11 @@ def test_a_waiting_follow_up_whose_time_passed_is_tidied_away(
     past = _held_followup(db, "2026-12-17T08:30+00:00")
     later = _held_followup(db, "2026-12-18T09:00+00:00")
     several = _held_followup(db, "2026-12-16T09:00+00:00", steps=True)
+    undone = _held_followup(db, "2026-12-17T08:00+00:00")
+    with sqlite3.connect(str(db)) as conn:
+        conn.execute("UPDATE alerts SET last_seen_at = ?", ("2026-12-15T12:00:00+00:00",))
+        # Brought back with Undo after its time passed: it stays.
+        conn.execute("UPDATE alerts SET last_seen_at = ? WHERE id = ?", ("2026-12-17T14:55:00+00:00", undone))
 
     assert lifecycle.expire_stale_alerts(now=now, db_path=db) == 1
     gone = get_alert(past, db_path=db)
@@ -487,6 +492,7 @@ def test_a_waiting_follow_up_whose_time_passed_is_tidied_away(
     assert get_alert(later, db_path=db).status == "unread"  # type: ignore[union-attr]
     # A card for several steps is left for its reader.
     assert get_alert(several, db_path=db).status == "unread"  # type: ignore[union-attr]
+    assert get_alert(undone, db_path=db).status == "unread"  # type: ignore[union-attr]
     with sqlite3.connect(str(db)) as conn:
         statuses = [r[0] for r in conn.execute("SELECT status FROM decision_instances ORDER BY id")]
-    assert statuses == ["auto_no_response", "proposed", "proposed"]
+    assert statuses == ["auto_no_response", "proposed", "proposed", "proposed"]

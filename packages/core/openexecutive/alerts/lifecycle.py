@@ -291,7 +291,8 @@ def _time_passed(alert: Alert, now: datetime, db_path: Path | None) -> bool:
     """Whether ``alert`` is a waiting follow-up whose time is already gone:
     a card for one ``schedule_followup`` step whose ``run_at`` passed. A yes
     then could only set something up for a moment that is over, so the card
-    is tidied away like one past its TTL, with Undo. Never raises."""
+    is tidied away like one past its TTL, with Undo; one brought back after
+    its time passed stays. Never raises."""
     if alert.source != _DECISION_SOURCE:
         return False
     try:
@@ -311,7 +312,12 @@ def _time_passed(alert: Alert, now: datetime, db_path: Path | None) -> bool:
             return False
         step = payload.get("input")
         when = company_time(step.get("run_at")) if isinstance(step, dict) else None
-        return when is not None and when < now
+        if when is None or when >= now:
+            return False
+        # Brought back (Undo stamps last_seen_at) or seen again after its
+        # time passed: the reader wants it, so it stays until they answer.
+        seen = company_time(alert.last_seen_at) if alert.last_seen_at else None
+        return seen is None or seen <= when
     except Exception:
         logger.debug("lifecycle: couldn't read a follow-up's time for card %s", alert.id, exc_info=True)
         return False

@@ -531,10 +531,6 @@ export default function Briefing({ onContinue, onOpenChat, onAttach, showHeader 
     }, DONE_POLL_MS);
     return () => clearInterval(timer);
   }, [working, refreshToday]);
-  const needsYouCount =
-    rightNowRows.length + mineProposals.length + replies.cards.length + inviteCards.cards.length +
-    actionCards.cards.length + elsewhere.length;
-
   // For you's quiet rows: whose OK the team's cards wait on, the counts to
   // act on (the server's `to_act_on`: overdue tasks, goals at risk or never
   // checked, people to follow up) and what changed on the watches.
@@ -805,7 +801,7 @@ export default function Briefing({ onContinue, onOpenChat, onAttach, showHeader 
   // In the first week, with nothing waiting, the line under the greeting
   // points at the first-week card; otherwise the headline says how the day
   // stands.
-  const startLine = needsYouCount === 0 && firstWeekCard ? "Your first week. Start below." : null;
+  const startLine = currentQueue.length === 0 && firstWeekCard ? "Your first week. Start below." : null;
   const showHeadline = Boolean(today) && !startLine;
   const hello = showHeader ? greeting(firstName) : "Today";
 
@@ -821,7 +817,7 @@ export default function Briefing({ onContinue, onOpenChat, onAttach, showHeader 
                 <>
                   {headline.clear ? (
                     <span className={TONE_TEXT.emerald}>{headline.lead}</span>
-                  ) : needsYouCount === 0 ? (
+                  ) : currentQueue.length === 0 ? (
                     <span>{headline.lead}</span>
                   ) : (
                     <button
@@ -1109,7 +1105,7 @@ export default function Briefing({ onContinue, onOpenChat, onAttach, showHeader 
                 onOwn={setOwnWork}
               />
 
-              {showHeadline && needsYouCount === 0 && onContinue && <HandMeSomething onPick={onContinue} />}
+              {showHeadline && currentQueue.length === 0 && onContinue && <HandMeSomething onPick={onContinue} />}
 
               <SidePanel
                 open={openPanel === "team"}

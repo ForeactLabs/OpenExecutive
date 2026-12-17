@@ -106,19 +106,31 @@ def pending_count(person_id: int, *, db_path: Path | None = None) -> int:
 
 def add(
     person_id: int, text: str, due_at: datetime, *, now: datetime, session_id: str | None = None,
-    replace_alike: bool = False, source: str = "", db_path: Path | None = None,
+    db_path: Path | None = None,
 ) -> int:
     """Store a reminder for ``person_id``; returns its id. ``text`` must
     already be ``clean_text``'s and ``due_at`` timezone-aware. ``session_id``:
-    the app chat it was set in, where it is posted when due. ``source``:
-    ``TEXTS_SOURCE`` when kept from a turn answering their texts. With
-    ``replace_alike``, reminders like it from the same source
-    (``_cancel_alike``) are cancelled in the same transaction, so a failed
-    add never loses them."""
+    the app chat it was set in, where it is posted when due."""
+    return _add(person_id, text, due_at, now=now, session_id=session_id, source="", db_path=db_path)[0]
+
+
+def add_in_place_of_alike(
+    person_id: int, text: str, due_at: datetime, *, now: datetime, source: str, db_path: Path | None = None,
+) -> tuple[int, int]:
+    """Store a reminder from ``source`` (``TEXTS_SOURCE``) as ``add`` does,
+    cancelling the ones like it from the same source (``_cancel_alike``) in
+    the same transaction, so a failed add never loses them. Returns its id
+    and how many it replaced."""
+    return _add(person_id, text, due_at, now=now, session_id=None, source=source, db_path=db_path, replace=True)
+
+
+def _add(
+    person_id: int, text: str, due_at: datetime, *, now: datetime, session_id: str | None, source: str,
+    db_path: Path | None, replace: bool = False,
+) -> tuple[int, int]:
     conn = _connect(db_path)
     try:
-        if replace_alike:
-            _cancel_alike(conn, person_id, text, due_at, now=now, source=source)
+        replaced = _cancel_alike(conn, person_id, text, due_at, now=now, source=source) if replace else 0
         cur = conn.execute(
             f"INSERT INTO {REMINDERS_TABLE} (person_id, text, due_at, created_at, session_id, source) "  # noqa: S608
             "VALUES (?, ?, ?, ?, ?, ?)",
@@ -127,7 +139,7 @@ def add(
              session_id or None, source),
         )
         conn.commit()
-        return int(cur.lastrowid or 0)
+        return int(cur.lastrowid or 0), replaced
     finally:
         conn.close()
 
