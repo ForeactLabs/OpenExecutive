@@ -110,22 +110,28 @@ export type ChipTone = "rose" | "amber" | "neutral";
  *  part Home colors (and, when something needs you, the link to Needs you).
  *  `clear` says nothing needs you and nothing is off track: with a goal at
  *  risk or someone waiting on an answer (`offTrack`), it says only that
- *  nothing needs you, never "All clear". */
+ *  nothing needs you, never "All clear". `needsYou` is what Needs you shows
+ *  now, the same number as its list; cards folded under Older (`older`) are
+ *  said apart, so the headline never counts more than the list shows. */
 export function homeHeadline(
   needsYou: number,
   done: number,
   watching: number,
   offTrack: boolean = false,
+  older: number = 0,
 ): { lead: string; rest: string; clear: boolean } {
   const none = needsYou <= 0;
-  const clear = none && !offTrack;
+  const clear = none && !offTrack && older <= 0;
   const lead = clear
     ? "All clear."
     : none
-      ? "Nothing waiting on your OK."
+      ? older > 0
+        ? "Nothing new needs you."
+        : "Nothing waiting on your OK."
       : needsYou === 1
         ? "One thing needs you."
         : `${needsYou} things need you.`;
+  const folded = older > 0 ? `${older} older ${plural(older, "one is", "ones are")} under Older.` : "";
   const did =
     done > 0 && watching > 0
       ? `I handled ${done} since yesterday and I'm watching ${watching} for you.`
@@ -134,7 +140,7 @@ export function homeHeadline(
         : watching > 0
           ? `I'm watching ${watching} ${plural(watching, "thing", "things")} for you.`
           : "";
-  return { lead, rest: [clear ? "You're all caught up." : "", did].filter(Boolean).join(" "), clear };
+  return { lead, rest: [clear ? "You're all caught up." : "", folded, did].filter(Boolean).join(" "), clear };
 }
 
 /** Whether something is off track that isn't an item in Needs you: a

@@ -927,9 +927,48 @@ def _is_principal_recipient(
     return own_ref == channel_ref.strip()
 
 
+async def _plain_reminder(person_id: int, text: str, when: datetime) -> str:
+    """A follow-up kept as a plain reminder for the person a turn on their
+    texts works for (``levels.plain_reminder``): fixed text to them alone,
+    nothing runs. One like it already waiting for them around then is
+    replaced, so the same thing said in several texts is one reminder."""
+    from openexecutive.audit import log_event
+    from openexecutive.delegation import reminders
+
+    now = datetime.now(UTC)
+    try:
+        reminder_id, replaced = await asyncio.to_thread(
+            reminders.add_in_place_of_alike, person_id, text, when, now=now, source=reminders.TEXTS_SOURCE,
+        )
+    except Exception:
+        logger.warning("schedule_followup: couldn't keep a reminder", exc_info=True)
+        return json.dumps({"error": "Couldn't save the reminder just now."})
+    session = current_session.get()
+    if session is not None:
+        session.plain_reminders = getattr(session, "plain_reminders", 0) + 1
+    log_event(
+        "delegation_reminder_set", f"Set a reminder for person {person_id}",
+        actor="executive",
+        details={"person_id": person_id, "reminder_id": reminder_id, "due_at": when.isoformat(), "replaced": replaced},
+        private=True, private_to_person=person_id,
+    )
+    return json.dumps({
+        "status": "reminder_set",
+        "text": text,
+        "when": when.isoformat(),
+        "note": "Kept as a reminder that goes to them alone at that time, as this text"
+                + (f"; it replaced {replaced} like it already set." if replaced else "."),
+    })
+
+
 async def handle_schedule_followup(tool_input: dict[str, Any]) -> str:
     from openexecutive.delegation.lockdown import outside_reach_refusal
+    from openexecutive.orchestrator import levels
 
+    # A turn on someone's texts reminding them of something: a plain
+    # reminder to them alone, safe after any read (it runs nothing).
+    if (plain := levels.plain_reminder("schedule_followup", tool_input)) is not None:
+        return await _plain_reminder(*plain)
     if (refused := outside_reach_refusal('schedule_followup')) is not None:
         return refused
 
