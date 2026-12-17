@@ -1095,15 +1095,17 @@ def test_a_finished_job_posts_in_the_chat_its_turn_moved_to(db: Path, monkeypatc
 
     from openexecutive.orchestrator import conversation_files
 
-    copied: list[tuple[str, str]] = []
-    monkeypatch.setattr(conversation_files, "copy", lambda a, b: copied.append((a, b)) or [])
+    copied: list[tuple[str, str, list[str] | None]] = []
+    monkeypatch.setattr(conversation_files, "copy", lambda a, b, only=None: copied.append((a, b, only)) or [])
     monkeypatch.setattr(chat_route, "_acquire_session_turn", acquire)
     monkeypatch.setattr(python_job_later, "_post", fake_post)
     monkeypatch.setattr(python_job_later, "_listeners", [listener])
 
     async def go() -> None:
         async def work() -> str:
-            return "{}"
+            return json.dumps({"files": [
+                {"name": "out.csv", "handle": "file:out.csv"}, {"name": "huge.bin", "link": "/x"},
+            ]})
 
         task = asyncio.create_task(work())
         await task
@@ -1112,8 +1114,9 @@ def test_a_finished_job_posts_in_the_chat_its_turn_moved_to(db: Path, monkeypatc
     asyncio.run(go())
     assert locked == ["chat-1", "chat-2"]
     assert posted_in == ["chat-2"] and heard == ["chat-2"]
-    # The files it made under the old chat go along, for the next step.
-    assert copied == [("chat-1", "chat-2")]
+    # The files it kept under the old chat go along, for the next step,
+    # and only those (one too big to keep has no handle, so isn't there).
+    assert copied == [("chat-1", "chat-2", ["out.csv"])]
 
 
 def test_an_approved_job_is_the_turn_that_held_its_card(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1192,7 +1195,7 @@ def test_the_plain_fallback_posts_where_the_job_is_under_its_lock(
         python_job_later._forget(j.job_id)
         return "posted"
 
-    monkeypatch.setattr(conversation_files, "copy", lambda a, b: [])
+    monkeypatch.setattr(conversation_files, "copy", lambda a, b, only=None: [])
     monkeypatch.setattr(chat_route, "_acquire_session_turn", acquire)
     monkeypatch.setattr(python_job_later, "_post", failing_post)
     monkeypatch.setattr(python_job_later, "_post_plain", plain)

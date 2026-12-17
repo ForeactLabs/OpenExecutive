@@ -272,6 +272,8 @@ class _Job:
     # When the turn that asked for it ran, if not when it began: an approved
     # job's card time (``move_with``).
     asked_at: str = ""
+    # The files it kept in its chat, once it ended (``_made``).
+    made: tuple[str, ...] = ()
 
 
 # What the follow-up turn keeps of the asking turn, read while that turn is
@@ -312,7 +314,7 @@ async def _after(task: asyncio.Task[str], job: _Job, asker: dict[str, Any]) -> N
     else:
         reply = task.result()
     await asyncio.to_thread(_ended, job.job_id, reply)
-    job = await _where_now(job)
+    job = await _where_now(replace(job, made=_made(reply)))
     text: str | None
     try:
         job, text = await _carry_on(job, asker, reply)
@@ -370,6 +372,19 @@ async def _saved(session_id: str, path: Path) -> None:
         logger.warning("python job: couldn't touch the chat after posting", exc_info=True)
     with contextlib.suppress(Exception):
         chat_live.publish(session_id, POSTED_EVENT)
+
+
+def _made(reply: str) -> tuple[str, ...]:
+    """The files a job's reply says it kept in its chat: those with a handle
+    (``python_job``'s file entries)."""
+    try:
+        body = json.loads(reply)
+    except ValueError:
+        return ()
+    files = body.get("files") if isinstance(body, dict) else None
+    return tuple(
+        f["name"] for f in files or [] if isinstance(f, dict) and f.get("handle") and isinstance(f.get("name"), str)
+    ) if isinstance(files, list) else ()
 
 
 def _ok(reply: str) -> bool:
@@ -443,12 +458,14 @@ async def _where_now(job: _Job) -> _Job:
     # The files it made were kept under the chat it ran in; the move copied
     # that chat's files before they existed. The turn that posts the result
     # (and any next step it takes, "then email it") finds them by name.
+    # Only its own: what the old chat kept since the move stays there.
     from openexecutive.orchestrator import conversation_files
 
-    try:
-        await asyncio.to_thread(conversation_files.copy, job.session_id, chat)
-    except Exception:
-        logger.warning("python job: couldn't copy a moved job's files", exc_info=True)
+    if job.made:
+        try:
+            await asyncio.to_thread(conversation_files.copy, job.session_id, chat, list(job.made))
+        except Exception:
+            logger.warning("python job: couldn't copy a moved job's files", exc_info=True)
     return replace(job, session_id=chat)
 
 
