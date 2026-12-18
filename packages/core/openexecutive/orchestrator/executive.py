@@ -3467,6 +3467,12 @@ class Executive:
                 if had is not None:
                     step_modes.pop(tu["id"], None)
                 noticed[tu["id"]] = (tu, levels.stronger(had[1] if had else None, why))
+            # Follow-ups kept as plain reminders this round, counted in
+            # order so each handler later agrees (levels.plain_reminder).
+            plain_ids: set[str] = set()
+            for tu, _reason in noticed.values():
+                if levels.plain_reminder(tu["name"], tu["input"], already=len(plain_ids)) is not None:
+                    plain_ids.add(tu["id"])
             held_uses = [
                 (tu, reason) for tu, reason in noticed.values()
                 # The level now, not the turn's first: a flagged read drops
@@ -3474,6 +3480,9 @@ class Executive:
                 # (outside_content._flag).
                 if levels.decide(reason, mode=step_modes.get(tu["id"])) == levels.CARD
                 and not levels.only_to_owner(tu["name"], tu["input"])
+                # A reminder a turn on someone's texts sets for them alone is
+                # stored as plain text and runs nothing (levels.plain_reminder).
+                and tu["id"] not in plain_ids
                 # A follow-up run's message to the person who set it is
                 # kept for the runner's one send (setter_message).
                 and not setter_message.keeps(current_session.get(), tu["name"], tu["input"])
@@ -4194,6 +4203,7 @@ class Executive:
                         script_reason is not None
                         and levels.decide(script_reason) == levels.CARD
                         and not levels.only_to_owner(probe_name, probe_input)
+                        and levels.plain_reminder(probe_name, probe_input) is None
                         and not setter_message.keeps(current_session.get(), probe_name, probe_input)
                     ):
                         if isinstance(arguments, dict) and levels.carriable(tool, mcp=not own):

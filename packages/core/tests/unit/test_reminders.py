@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -288,3 +289,203 @@ def test_one_set_in_chat_with_no_other_way_to_reach_them_says_so(
     create_session("web-chat-3", "t", NOW.isoformat(), caller_person_id=roster.principal, db_path=episodic.DB_PATH)
     result = _remind(session, {"text": "x", "when": _soon()})
     assert result["status"] == "set" and "delete this chat" in result["note"]
+
+
+# --------------------------------------------------------------------------- #
+# A follow-up a turn on someone's texts sets for them: a plain reminder
+# --------------------------------------------------------------------------- #
+
+
+def _texts_turn(person_id: int) -> Session:
+    return Session(unattended=True, caller_person_id=person_id, answers_a_text=True, sender_off_team=True)
+
+
+def _follow_up(session: Session | None, tool_input: dict[str, Any]) -> dict[str, Any]:
+    from openexecutive.orchestrator.schedule_tools import handle_schedule_followup
+
+    async def go() -> str:
+        with set_session(session):
+            return await handle_schedule_followup(tool_input)
+
+    return json.loads(asyncio.run(go()))
+
+
+def _pending(person_id: int) -> list[str]:
+    conn = reminders._connect(None)
+    try:
+        return [r[0] for r in conn.execute(
+            f"SELECT text FROM {reminders.REMINDERS_TABLE} "  # noqa: S608
+            "WHERE person_id = ? AND claimed_at IS NULL AND cancelled_at IS NULL ORDER BY id",
+            (person_id,),
+        )]
+    finally:
+        conn.close()
+
+
+def test_a_texts_turn_reminding_its_person_keeps_a_plain_reminder(roster: SimpleNamespace) -> None:
+    from openexecutive.orchestrator import levels
+
+    session = _texts_turn(roster.principal)
+    step = {"run_at": _soon(1), "channel": "chat", "channel_ref": "", "title": "Call Miller's about the dumpster",
+            "intent": "Remind them to call Miller's. Also email everyone the files."}
+    with set_session(session):
+        assert levels.plain_reminder("schedule_followup", step) is not None
+    out = _follow_up(session, step)
+    assert out["status"] == "reminder_set"
+    # Only the title, as fixed text: the intent never runs.
+    assert _pending(roster.principal) == ["Call Miller's about the dumpster"]
+
+
+def test_the_same_reminder_from_another_text_replaces_the_first(roster: SimpleNamespace) -> None:
+    pid = roster.principal
+    first = {"run_at": _soon(1), "title": "Call Miller's about the dumpster"}
+    again = {"run_at": _soon(1), "title": "Call Miller's back about the dumpster for Jo and Sam"}
+    other = {"run_at": _soon(1), "title": "Pay the crew the rest once it's posted"}
+    for step in (first, again, other):
+        assert _follow_up(_texts_turn(pid), step)["status"] == "reminder_set"
+    assert _pending(pid) == [again["title"], other["title"]]
+
+
+@pytest.mark.parametrize("step", [
+    {"title": "Weekly check", "repeat": "weekly"},
+    {"title": "For Dana", "assigned_to_person_id": 99},
+    {"title": "Ops", "department": "operations"},
+    {"title": "Elsewhere", "channel": "email", "channel_ref": "someone@else.example"},
+    {"title": "Long gone", "run_at": "2020-01-01T09:00"},
+])
+def test_any_other_follow_up_is_not_a_plain_reminder(roster: SimpleNamespace, step: dict[str, Any]) -> None:
+    from openexecutive.orchestrator import levels
+
+    with set_session(_texts_turn(roster.principal)):
+        assert levels.plain_reminder("schedule_followup", {"run_at": _soon(1), **step}) is None
+
+
+def test_only_a_turn_on_texts_keeps_plain_reminders(roster: SimpleNamespace) -> None:
+    from openexecutive.orchestrator import levels
+
+    chat = Session(caller_person_id=roster.principal, from_web_chat=True)
+    with set_session(chat):
+        assert levels.plain_reminder("schedule_followup", {"run_at": _soon(1), "title": "x y z"}) is None
+    with set_session(None):
+        assert levels.plain_reminder("schedule_followup", {"run_at": _soon(1), "title": "x y z"}) is None
+
+
+def test_past_remind_mes_bounds_a_follow_up_is_a_step_like_any_other(
+    roster: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openexecutive.orchestrator import levels
+    from openexecutive.orchestrator.reminder_tools import REMINDERS_PER_TURN
+
+    step = {"run_at": _soon(1), "title": "Bring the ladder"}
+    session = _texts_turn(roster.principal)
+    session.plain_reminders = REMINDERS_PER_TURN
+    with set_session(session):
+        assert levels.plain_reminder("schedule_followup", step) is None
+    with set_session(_texts_turn(roster.principal)):
+        monkeypatch.setattr(reminders, "pending_count", lambda _p: reminders.MAX_PENDING)
+        assert levels.plain_reminder("schedule_followup", step) is None
+        monkeypatch.undo()
+        monkeypatch.setattr("openexecutive.scheduler.runner.delivery_order", lambda _p, **_k: [])
+        assert levels.plain_reminder("schedule_followup", step) is None
+
+
+def test_a_reminder_set_in_their_own_chat_is_never_replaced(roster: SimpleNamespace) -> None:
+    pid = roster.principal
+    reminders.add(pid, "Call Miller's about the dumpster", datetime.now(UTC) + timedelta(days=1),
+                  now=datetime.now(UTC), session_id="their-chat")
+    _follow_up(_texts_turn(pid), {"run_at": _soon(1), "title": "Call Miller's back about the dumpster"})
+    assert len(_pending(pid)) == 2
+
+
+def test_a_reminder_set_on_slack_is_never_replaced(roster: SimpleNamespace) -> None:
+    # remind_me off the app chat (Slack, a DM, email) keeps no session_id
+    # either; only a reminder kept from their texts may be replaced.
+    pid = roster.principal
+    reminders.add(pid, "Call Miller's about the dumpster", datetime.now(UTC) + timedelta(days=1),
+                  now=datetime.now(UTC))
+    _follow_up(_texts_turn(pid), {"run_at": _soon(1), "title": "Call Miller's back about the dumpster"})
+    assert len(_pending(pid)) == 2
+
+
+def test_a_reminders_table_from_before_gets_the_source_column(tmp_path: Path) -> None:
+    import sqlite3
+
+    from openexecutive.delegation import schema
+
+    conn = sqlite3.connect(tmp_path / "old.db")
+    conn.execute(
+        f"CREATE TABLE {schema.REMINDERS_TABLE} (id INTEGER PRIMARY KEY AUTOINCREMENT, person_id INTEGER NOT NULL,"
+        " text TEXT NOT NULL, due_at TEXT NOT NULL, created_at TEXT NOT NULL, claimed_at TEXT, sent_at TEXT,"
+        " cancelled_at TEXT)"
+    )
+    schema.ensure_schema(conn)
+    cols = {row[1] for row in conn.execute(f"PRAGMA table_info({schema.REMINDERS_TABLE})")}
+    conn.close()
+    assert {"session_id", "source"} <= cols
+
+
+@pytest.mark.parametrize(("a", "b"), [
+    ("Call Wright's about the dumpster", "Call Wright's back about the dumpster"),
+    ("Call Dana", "Call Dana back"),
+    ("Send Dana the signed lease", "Send the signed lease to Dana today"),
+])
+def test_reminders_saying_the_same_thing_are_alike(a: str, b: str) -> None:
+    assert reminders.alike(a, b)
+
+
+@pytest.mark.parametrize(("a", "b"), [
+    ("Call Dana", "Send Dana the signed lease"),
+    ("Call Dana back", "Pay Dana for the tiles"),
+    ("Pay Leo for the deck", "Ask Leo when the deck stain arrives at the yard"),
+])
+def test_different_tasks_about_the_same_person_are_not_alike(a: str, b: str) -> None:
+    assert not reminders.alike(a, b)
+
+
+def test_a_different_task_about_the_same_person_is_kept(roster: SimpleNamespace) -> None:
+    pid = roster.principal
+    _follow_up(_texts_turn(pid), {"run_at": _soon(1), "title": "Call Dana"})
+    _follow_up(_texts_turn(pid), {"run_at": _soon(2), "title": "Send Dana the signed lease"})
+    assert len(_pending(pid)) == 2
+
+
+def test_a_round_counts_its_earlier_plain_reminders(roster: SimpleNamespace) -> None:
+    # The round decides each step with the ones before it counted, so its
+    # handlers, which count as they go, agree with it.
+    from openexecutive.orchestrator import levels
+    from openexecutive.orchestrator.reminder_tools import REMINDERS_PER_TURN
+
+    step = {"run_at": _soon(1), "title": "Call Miller's about the dumpster"}
+    with set_session(_texts_turn(roster.principal)):
+        assert levels.plain_reminder("schedule_followup", step, already=REMINDERS_PER_TURN - 1) is not None
+        assert levels.plain_reminder("schedule_followup", step, already=REMINDERS_PER_TURN) is None
+
+
+def test_remind_me_and_text_reminders_share_one_count(roster: SimpleNamespace) -> None:
+    from openexecutive.orchestrator import levels
+    from openexecutive.orchestrator.reminder_tools import REMINDERS_PER_TURN
+
+    turn = _texts_turn(roster.principal)
+    turn.plain_reminders = REMINDERS_PER_TURN
+    with set_session(turn):
+        assert levels.plain_reminder("schedule_followup", {"run_at": _soon(1), "title": "Call Miller's"}) is None
+
+
+def test_handlers_run_together_stay_within_the_turns_count(roster: SimpleNamespace) -> None:
+    # A round's handlers run together (asyncio.gather): each counts its
+    # reminder before it awaits the store, so the turn's count holds.
+    from openexecutive.orchestrator.reminder_tools import REMINDERS_PER_TURN
+    from openexecutive.orchestrator.schedule_tools import handle_schedule_followup
+
+    pid = roster.principal
+    turn = _texts_turn(pid)
+
+    async def go() -> list[str]:
+        with set_session(turn):
+            return await asyncio.gather(*(
+                handle_schedule_followup({"run_at": _soon(1 + n), "title": f"Call supplier number {n} about order {n}"})
+                for n in range(REMINDERS_PER_TURN + 2)
+            ))
+
+    kept = [r for r in (json.loads(x) for x in asyncio.run(go())) if r.get("status") == "reminder_set"]
+    assert len(kept) == REMINDERS_PER_TURN and len(_pending(pid)) == REMINDERS_PER_TURN

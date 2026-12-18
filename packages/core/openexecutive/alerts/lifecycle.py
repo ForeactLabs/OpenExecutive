@@ -284,6 +284,45 @@ def _age_reason(days: int) -> str:
     return f"No change in {days} days."
 
 
+_TIME_PASSED = "Its time has passed."
+
+
+def _time_passed(alert: Alert, now: datetime, db_path: Path | None) -> bool:
+    """Whether ``alert`` is a waiting follow-up whose time is already gone:
+    a card for one ``schedule_followup`` step whose ``run_at`` passed. A yes
+    then could only set something up for a moment that is over, so the card
+    is tidied away like one past its TTL, with Undo; one brought back after
+    its time passed stays. Never raises."""
+    if alert.source != _DECISION_SOURCE:
+        return False
+    try:
+        import json
+
+        from openexecutive.memory import decision_ledger
+        from openexecutive.memory.workspace_settings import company_time
+
+        instance_id = decision_ledger.instance_id_of(alert)
+        if instance_id is None:
+            return False
+        found = decision_ledger.get_decision_instance(instance_id, db_path=db_path)
+        if found is None or found.status != decision_ledger.STATUS_PROPOSED:
+            return False
+        payload = json.loads(found.proposed_payload_json or "{}")
+        if not isinstance(payload, dict) or payload.get("tool") != "schedule_followup" or payload.get("steps"):
+            return False
+        step = payload.get("input")
+        when = company_time(step.get("run_at")) if isinstance(step, dict) else None
+        if when is None or when >= now:
+            return False
+        # Brought back (Undo stamps last_seen_at) or seen again after its
+        # time passed: the reader wants it, so it stays until they answer.
+        seen = company_time(alert.last_seen_at) if alert.last_seen_at else None
+        return seen is None or seen <= when
+    except Exception:
+        logger.debug("lifecycle: couldn't read a follow-up's time for card %s", alert.id, exc_info=True)
+        return False
+
+
 def expire_stale_alerts(
     now: datetime | None = None,
     db_path: Path | None = None,
@@ -307,11 +346,15 @@ def expire_stale_alerts(
             if a.id is None:
                 continue
             days = ttl_days_for(a, monitoring_days=monitoring_days, action_days=action_days)
-            if days is None or not is_expired(
+            if days is not None and is_expired(
                 a, now, monitoring_days=monitoring_days, action_days=action_days
             ):
+                reason = _age_reason(days)
+            elif _time_passed(a, now, db_path):
+                reason = _TIME_PASSED
+            else:
                 continue
-            if settle(a, EXPIRED_STATUS, _age_reason(days), now=now, db_path=db_path):
+            if settle(a, EXPIRED_STATUS, reason, now=now, db_path=db_path):
                 expired_ids.append(a.id)
     except Exception:
         # Each card settled on its own: still audit the ones that did.
