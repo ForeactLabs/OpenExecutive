@@ -7,6 +7,7 @@ they're hardest to debug — so each shape is covered explicitly.
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from openexecutive.providers.translator import (
     StreamAccumulator,
@@ -457,6 +458,56 @@ def test_request_lifts_assistant_tool_use_blocks_to_tool_calls() -> None:
     tool_msg = next(m for m in body["messages"] if m["role"] == "tool")
     assert tool_msg["tool_call_id"] == "toolu_1"
     assert "Burn is $100k/mo" in tool_msg["content"]
+
+
+def _note_after_tool_results(extra_result_content: Any = "Burn is $100k/mo.") -> list[dict[str, Any]]:
+    """A round as the agent loop builds it: tool results, then a note."""
+    return [
+        {"role": "user", "content": "what's our burn?"},
+        {
+            "role": "assistant",
+            "content": [
+                {"type": "tool_use", "id": "toolu_1", "name": "consult_specialist", "input": {}},
+                {"type": "tool_use", "id": "toolu_2", "name": "consult_specialist", "input": {}},
+            ],
+        },
+        {
+            "role": "user",
+            "content": [
+                {"type": "tool_result", "tool_use_id": "toolu_1", "content": extra_result_content},
+                {"type": "tool_result", "tool_use_id": "toolu_2", "content": "Runway is 18 months."},
+                {"type": "text", "text": "You have run your steps; write up now."},
+            ],
+        },
+    ]
+
+
+def test_request_puts_tool_messages_before_a_note_in_the_same_turn() -> None:
+    """OpenAI-format APIs refuse an assistant message with tool_calls unless
+    its tool messages come right after it, so a note the agent loop adds
+    after the tool results follows them on the wire."""
+    body = to_openai_request("openai/gpt-5", {"messages": _note_after_tool_results()})
+    roles = [m["role"] for m in body["messages"]]
+    assert roles == ["user", "assistant", "tool", "tool", "user"]
+    assert [m["tool_call_id"] for m in body["messages"][2:4]] == ["toolu_1", "toolu_2"]
+    assert body["messages"][4]["content"] == "You have run your steps; write up now."
+
+
+def test_request_puts_a_tool_picture_after_the_tool_messages_and_before_a_note() -> None:
+    """A picture a tool returned rides in a user message after the tool
+    messages; the note still comes last."""
+    picture = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}}
+    body = to_openai_request(
+        "openai/gpt-5",
+        {"messages": _note_after_tool_results([{"type": "text", "text": "Screenshot."}, picture])},
+    )
+    roles = [m["role"] for m in body["messages"]]
+    assert roles == ["user", "assistant", "tool", "tool", "user", "user"]
+    assert body["messages"][4]["content"][-1] == {
+        "type": "image_url",
+        "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="},
+    }
+    assert body["messages"][5]["content"] == "You have run your steps; write up now."
 
 
 # --------------------------------------------------------------------------
@@ -1190,10 +1241,9 @@ def test_request_preserves_tool_result_cache_control_on_tool_message() -> None:
 
 
 def test_request_tool_result_marker_lands_after_every_tool_message() -> None:
-    """Ordering guard. A marker text block appended to the user message
-    would be emitted BEFORE the tool messages (they are appended last),
-    putting the breakpoint ahead of the very bytes it must cover. The
-    marked message must be the last one for the turn."""
+    """Ordering guard. The breakpoint rides on the newest tool message, after
+    every tool result it must cover; the turn's own text comes after it, as
+    in the Anthropic turn (apply_loop_cache_marker)."""
     body = to_openai_request(
         "anthropic/claude-opus-4.7",
         {
@@ -1228,7 +1278,8 @@ def test_request_tool_result_marker_lands_after_every_tool_message() -> None:
         )
     ]
     assert len(marked) == 1
-    assert marked[0] == len(msgs) - 1, "the breakpoint must be the last message"
+    assert msgs[marked[0]].get("tool_call_id") == "tu_b"
+    assert [m["role"] for m in msgs[marked[0] + 1:]] == ["user"]
     # And specifically after the unmarked sibling tool result.
     tu_a_index = next(
         i for i, m in enumerate(msgs) if m.get("tool_call_id") == "tu_a"
