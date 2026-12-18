@@ -1105,6 +1105,9 @@ def test_a_finished_job_posts_in_the_chat_its_turn_moved_to(db: Path, monkeypatc
     copied: list[tuple[str, str, list[str] | None]] = []
     monkeypatch.setattr(conversation_files, "copy", lambda a, b, only=None: copied.append((a, b, only)) or [])
     monkeypatch.setattr(chat_route, "_acquire_session_turn", acquire)
+    # Its own turn locks: one another test left behind is bound to its loop.
+    monkeypatch.setattr(chat_route, "_session_turn_locks", {})
+    monkeypatch.setattr(chat_route, "_session_turn_users", {})
     monkeypatch.setattr(python_job_later, "_post", fake_post)
     monkeypatch.setattr(python_job_later, "_listeners", [listener])
 
@@ -1204,6 +1207,9 @@ def test_the_plain_fallback_posts_where_the_job_is_under_its_lock(
 
     monkeypatch.setattr(conversation_files, "copy", lambda a, b, only=None: [])
     monkeypatch.setattr(chat_route, "_acquire_session_turn", acquire)
+    # Its own turn locks: one another test left behind is bound to its loop.
+    monkeypatch.setattr(chat_route, "_session_turn_locks", {})
+    monkeypatch.setattr(chat_route, "_session_turn_users", {})
     monkeypatch.setattr(python_job_later, "_post", failing_post)
     monkeypatch.setattr(python_job_later, "_post_plain", plain)
     monkeypatch.setattr(python_job_later, "_listeners", [])
