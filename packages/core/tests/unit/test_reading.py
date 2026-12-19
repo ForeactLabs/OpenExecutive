@@ -963,3 +963,100 @@ def test_a_page_step_that_fails_or_a_look_that_never_changes_still_repeats() -> 
     for _ in range(REPEAT_LIMIT):
         budget.came_back("send_mail", {"to": "a@example.com"}, '{"done": true}')
     assert budget.repeating
+
+
+def _flat(messages: list[dict[str, Any]]) -> tuple[list[str], int | None]:
+    """A request as the cache sees it: every block in order (without its
+    marker), and how many blocks the marker's cached prefix holds."""
+    blocks: list[str] = []
+    marked: int | None = None
+    for message in messages:
+        content = message["content"]
+        for block in content if isinstance(content, list) else [{"type": "text", "text": content}]:
+            blocks.append(json.dumps({**{k: v for k, v in block.items() if k != "cache_control"}, "role": message["role"]}, sort_keys=True))
+            if "cache_control" in block:
+                marked = len(blocks)
+    return blocks, marked
+
+
+def _driving_the_browser(passing_over: bool) -> list[int]:
+    """Rounds of look, type, look, type… as the loop runs them (an older look
+    and an older screenshot taken out, then the round's result, then the
+    marker), with how many blocks each request sends past the longest prefix
+    an earlier request cached."""
+    from openexecutive.orchestrator import tool_images
+    from openexecutive.orchestrator.reading import apply_loop_cache_marker
+
+    budget = TurnReadingBudget(ReadingLimits(per_read=50_000, per_turn=10_000_000))
+    messages: list[dict[str, Any]] = [{"role": "user", "content": "check how my app looks"}]
+    cached: list[list[str]] = []
+    uncached: list[int] = []
+    picture = {"media_type": "image/png", "data": "iVBORw0KGgo="}
+    for n in range(1, 13):
+        use_id = f"t{n}"
+        look = n % 2 == 1
+        name = "browser_look" if look else "browser_type"
+        messages.append({"role": "assistant", "content": [{"type": "tool_use", "id": use_id, "name": name, "input": {}}]})
+        text = budget.cap(name, {}, json.dumps({"url": "https://app.example", "text": f"page {n}"}) if look else "typed", use_id)
+        if look:
+            budget.drop_older_looks(messages, 1, [use_id])
+        tool_images.drop_older(messages)
+        content = tool_images.content(text, picture if look else None, sees=True)
+        messages.append({"role": "user", "content": [{"type": "tool_result", "tool_use_id": use_id, "content": content}]})
+        apply_loop_cache_marker(
+            messages, 1, budget.looks_held() | tool_images.holding(messages[1:]) if passing_over else ()
+        )
+        blocks, marked = _flat(messages)
+        hit = max((len(e) for e in cached if blocks[: len(e)] == e), default=0)
+        uncached.append(len(blocks) - hit)
+        if marked is not None:
+            cached.append(blocks[:marked])
+    return uncached
+
+
+def test_a_look_the_next_round_takes_out_is_never_where_the_cache_stops() -> None:
+    # A chat checking its own app in the browser: with the marker on each
+    # look, the look after it found no cached prefix past the first look and
+    # sent the whole turn again, more every round.
+    before = _driving_the_browser(passing_over=False)
+    assert before == sorted(before) and before[-1] > 2 * before[3]  # grows every round
+    after = _driving_the_browser(passing_over=True)
+    # Each request sends only the last two rounds or so past the cache,
+    # however long the turn runs.
+    assert max(after) <= 7 and max(after[4:]) <= 6, after
+
+
+def test_the_marker_passes_over_results_the_loop_will_change() -> None:
+    from openexecutive.orchestrator.reading import apply_loop_cache_marker
+
+    messages: list[dict[str, Any]] = [
+        _look_round("t1", "typed"),
+        {"role": "assistant", "content": [{"type": "text", "text": "x"}]},
+        _look_round("t2", "a page"),
+    ]
+    assert apply_loop_cache_marker(messages, 0, {"t2"})
+    assert messages[0]["content"][0]["cache_control"] == {"type": "ephemeral"}
+    assert "cache_control" not in messages[2]["content"][0]
+    # When there is nothing before them, the newest takes it as before.
+    assert apply_loop_cache_marker(messages, 0, {"t1", "t2"})
+    assert "cache_control" not in messages[0]["content"][0]
+    assert messages[2]["content"][0]["cache_control"] == {"type": "ephemeral"}
+
+
+def test_looks_held_and_pictures_held_name_what_a_later_round_takes_out() -> None:
+    from openexecutive.orchestrator import tool_images
+
+    budget = TurnReadingBudget(ReadingLimits(per_read=50_000, per_turn=1_000_000))
+    budget.cap("browser_look", {}, json.dumps({"url": "https://a.example", "text": "one"}), "t1")
+    budget.cap("read_file", {"path": "a"}, "a file", "t2")
+    assert budget.looks_held() == {"t1"}
+    picture = {"media_type": "image/png", "data": "iVBORw0KGgo="}
+    messages = [
+        {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": tool_images.content("one", picture, sees=True)},
+            {"type": "tool_result", "tool_use_id": "t2", "content": "a file"},
+        ]},
+    ]
+    assert tool_images.holding(messages) == {"t1"}
+    tool_images.drop_older(messages)
+    assert tool_images.holding(messages) == set()

@@ -4639,8 +4639,12 @@ class Executive:
             # Bounded to the messages this loop appended: current_messages
             # is a shallow copy, so anything at a lower index is still owned
             # by the caller and must not be mutated.
+            # Not on a screenshot or page look a later round takes out: the
+            # marker goes before them, so that round still reads the cache.
             if self._settings.enable_caching and apply_loop_cache_marker(
-                current_messages, caller_message_count
+                current_messages,
+                caller_message_count,
+                reading_budget.looks_held() | tool_images.holding(current_messages[caller_message_count:]),
             ):
                 _clear_turn_marker(turn_marked)
                 turn_marked = None
