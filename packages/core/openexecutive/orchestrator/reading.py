@@ -185,11 +185,14 @@ def apply_loop_cache_marker(
     level deep only, so a marker nested inside ``tool_result["content"]``
     would survive the gate and reach a provider that rejects the field.
 
-    ``passing_over`` names results (by ``tool_use_id``) the loop will
-    still change: a screenshot (``tool_images.drop_older`` takes it out the
-    next round) and a page look (``ReadingBudget.drop_older_looks`` takes it
-    out at the next look). The marker goes on the newest result before them
-    instead. A marker on one of them caches a prefix that is gone the next
+    ``passing_over`` names results (by ``tool_use_id``) the loop may still
+    change: the round's own screenshot (``tool_images.drop_older`` takes it
+    out the next round) and page look (``ReadingBudget.drop_older_looks``
+    takes it out at the next look at its site). The marker goes on the
+    newest result before them instead. Only the round's own: one from an
+    earlier round that is still there stays as it is from then on (its
+    picture is out, or no look at its site came), and passing over it too
+    would leave every look at another site uncached each round. A marker on one of them caches a prefix that is gone the next
     round, and the round after that finds no cached prefix with the change
     in it: each later look re-sent everything from the first look on at the
     full write price, and once that first look was too far back to be

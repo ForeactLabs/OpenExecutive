@@ -979,7 +979,7 @@ def _flat(messages: list[dict[str, Any]]) -> tuple[list[str], int | None]:
     return blocks, marked
 
 
-def _driving_the_browser(passing_over: bool) -> list[int]:
+def _driving_the_browser(passing_over: bool, many_sites: bool = False) -> list[int]:
     """Rounds of look, type, look, type… as the loop runs them (an older look
     and an older screenshot taken out, then the round's result, then the
     marker), with how many blocks each request sends past the longest prefix
@@ -997,14 +997,14 @@ def _driving_the_browser(passing_over: bool) -> list[int]:
         look = n % 2 == 1
         name = "browser_look" if look else "browser_type"
         messages.append({"role": "assistant", "content": [{"type": "tool_use", "id": use_id, "name": name, "input": {}}]})
-        text = budget.cap(name, {}, json.dumps({"url": "https://app.example", "text": f"page {n}"}) if look else "typed", use_id)
+        text = budget.cap(name, {}, json.dumps({"url": f"https://s{n}.example" if many_sites else "https://app.example", "text": f"page {n}"}) if look else "typed", use_id)
         if look:
             budget.drop_older_looks(messages, 1, [use_id])
         tool_images.drop_older(messages)
         content = tool_images.content(text, picture if look else None, sees=True)
         messages.append({"role": "user", "content": [{"type": "tool_result", "tool_use_id": use_id, "content": content}]})
         apply_loop_cache_marker(
-            messages, 1, budget.looks_held() | tool_images.holding(messages[1:]) if passing_over else ()
+            messages, 1, {use_id} & (budget.looks_held() | tool_images.holding(messages[-1:])) if passing_over else ()
         )
         blocks, marked = _flat(messages)
         hit = max((len(e) for e in cached if blocks[: len(e)] == e), default=0)
@@ -1024,6 +1024,14 @@ def test_a_look_the_next_round_takes_out_is_never_where_the_cache_stops() -> Non
     # Each request sends only the last two rounds or so past the cache,
     # however long the turn runs.
     assert max(after) <= 7 and max(after[4:]) <= 6, after
+
+
+def test_looks_at_other_sites_still_take_the_marker_once_their_round_is_over() -> None:
+    # Comparing shops: no look takes another out, so each is sent uncached
+    # only in its own round and read back from the cache after that.
+    after = _driving_the_browser(passing_over=True, many_sites=True)
+    assert after == _driving_the_browser(passing_over=False, many_sites=True)
+    assert max(after[2:]) <= 4, after
 
 
 def test_the_marker_passes_over_results_the_loop_will_change() -> None:
