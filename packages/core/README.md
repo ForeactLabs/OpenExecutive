@@ -84,7 +84,7 @@ Built-in MBA knowledge + Your company documents
 Synthesized executive response
 ```
 
-See [docs/architecture.md](docs/architecture.md) for the full design.
+See [docs/architecture.md](../../docs/architecture.md) for the full design.
 
 ## Adding a New Specialist Agent
 
@@ -106,7 +106,7 @@ make docker       # Build and run Docker stack
 
 ## Contributing
 
-See [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md). All PRs must include:
+See [.github/CONTRIBUTING.md](../../.github/CONTRIBUTING.md). All PRs must include:
 - Working implementation (no stubs)
 - Tests for new behavior
 - Eval scenarios for new agents or prompt changes
