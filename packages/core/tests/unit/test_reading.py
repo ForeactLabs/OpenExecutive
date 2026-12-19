@@ -986,6 +986,7 @@ def _driving_the_browser(passing_over: bool, many_sites: bool = False) -> list[i
     an earlier request cached."""
     from openexecutive.orchestrator import tool_images
     from openexecutive.orchestrator.reading import apply_loop_cache_marker
+    from openexecutive.orchestrator.reading import passing_over as passing_over_
 
     budget = TurnReadingBudget(ReadingLimits(per_read=50_000, per_turn=10_000_000))
     messages: list[dict[str, Any]] = [{"role": "user", "content": "check how my app looks"}]
@@ -1003,9 +1004,8 @@ def _driving_the_browser(passing_over: bool, many_sites: bool = False) -> list[i
         tool_images.drop_older(messages)
         content = tool_images.content(text, picture if look else None, sees=True)
         messages.append({"role": "user", "content": [{"type": "tool_result", "tool_use_id": use_id, "content": content}]})
-        apply_loop_cache_marker(
-            messages, 1, {use_id} & (budget.looks_held() | tool_images.holding(messages[-1:])) if passing_over else ()
-        )
+        tool_uses = [{"id": use_id, "name": name, "input": {}}]
+        apply_loop_cache_marker(messages, 1, passing_over_(tool_uses, budget, messages[-1]) if passing_over else ())
         blocks, marked = _flat(messages)
         hit = max((len(e) for e in cached if blocks[: len(e)] == e), default=0)
         uncached.append(len(blocks) - hit)

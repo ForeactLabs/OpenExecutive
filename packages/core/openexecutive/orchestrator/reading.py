@@ -234,6 +234,19 @@ def apply_loop_cache_marker(
     return bool(markable)
 
 
+def passing_over(
+    tool_uses: list[dict[str, Any]], budget: TurnReadingBudget, round_results: dict[str, Any]
+) -> set[str]:
+    """What ``apply_loop_cache_marker`` passes over after a round: that
+    round's own page looks (``budget.looks_held``) and screenshots
+    (``tool_images.holding`` on ``round_results``, the round's user message).
+    An earlier round's are left out: see ``passing_over`` there."""
+    from openexecutive.orchestrator import tool_images
+
+    this_round = {str(tu["id"]) for tu in tool_uses}
+    return this_round & (set(budget.looks_held()) | tool_images.holding([round_results]))
+
+
 # Ids and times in a result (a request id, a timestamp, a clock, time
 # elapsed or left) don't make it a different answer: they are left out of
 # call_key. Other numbers stay, so a status read whose progress moves

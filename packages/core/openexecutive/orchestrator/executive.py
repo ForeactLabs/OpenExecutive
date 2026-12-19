@@ -188,6 +188,7 @@ from openexecutive.orchestrator.reading import (
     TurnReadingBudget,
     apply_loop_cache_marker,
     last_written_block,
+    passing_over,
     says_something,
     with_turn_limits,
 )
@@ -4644,11 +4645,10 @@ class Executive:
             # still reads the cache. An older one still here stays as it is
             # (its picture is already out, or no look at its site came
             # since) and can take the marker.
-            this_round = {tu["id"] for tu in tool_uses}
             if self._settings.enable_caching and apply_loop_cache_marker(
                 current_messages,
                 caller_message_count,
-                this_round & (reading_budget.looks_held() | tool_images.holding(current_messages[-1:])),
+                passing_over(tool_uses, reading_budget, current_messages[-1]),
             ):
                 _clear_turn_marker(turn_marked)
                 turn_marked = None
