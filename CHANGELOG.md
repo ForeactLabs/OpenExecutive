@@ -9,6 +9,22 @@ From 0.3.0 on, entries are written by release-please from the titles of the
 merged pull requests (`feat` → Added, `fix` → Fixed). The open release PR holds
 the next entry; edit it there before merging if a line needs rewording.
 
+## [0.8.8](https://github.com/ForeactLabs/OpenExecutive/compare/v0.8.7...v0.8.8) (2026-12-19)
+
+
+### Fixed
+
+* **alerts:** count a texts reminder before its handler awaits ([#1287](https://github.com/ForeactLabs/OpenExecutive/issues/1287)) ([ca3382d](https://github.com/ForeactLabs/OpenExecutive/commit/ca3382d477ef567d27c69d13c2a5081d07e5c2a0))
+* **alerts:** keep Home's Needs you to what needs a person ([#1286](https://github.com/ForeactLabs/OpenExecutive/issues/1286)) ([86198e3](https://github.com/ForeactLabs/OpenExecutive/commit/86198e3c3705bdc27dd3d67e4a5b345112a15635))
+* **chat:** move a chat's Python job along with the turn that asked for it ([#1282](https://github.com/ForeactLabs/OpenExecutive/issues/1282)) ([3d1b74a](https://github.com/ForeactLabs/OpenExecutive/commit/3d1b74a8860fc9937a6cb65a2ac43c299e4e903b))
+* **chat:** release the turn lock when a page leaves during the reader lookup ([#1280](https://github.com/ForeactLabs/OpenExecutive/issues/1280)) ([624159f](https://github.com/ForeactLabs/OpenExecutive/commit/624159f5f5e9ba7fbe8e6a33986c593782ecedfe))
+* **chat:** stop telling a restarted turn's asker that nothing ran ([#1281](https://github.com/ForeactLabs/OpenExecutive/issues/1281)) ([561455e](https://github.com/ForeactLabs/OpenExecutive/commit/561455ef8dd8068a1fb92278eafaa6b4d7284d02))
+
+
+### Changed
+
+* **ui:** read each turn once when a Texts ask was answered with a question ([#1279](https://github.com/ForeactLabs/OpenExecutive/issues/1279)) ([b7f726f](https://github.com/ForeactLabs/OpenExecutive/commit/b7f726f77889c3c08872a8accd06db1974faf2d2))
+
 ## [0.8.7](https://github.com/ForeactLabs/OpenExecutive/compare/v0.8.6...v0.8.7) (2026-12-13)
 
 
