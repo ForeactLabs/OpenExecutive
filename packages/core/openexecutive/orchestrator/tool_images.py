@@ -99,5 +99,19 @@ def drop_older(messages: list[dict[str, Any]]) -> int | None:
     return first
 
 
+def holding(messages: list[dict[str, Any]]) -> set[str]:
+    """The tool_use ids of the tool results in ``messages`` that carry a
+    picture: ``drop_older`` takes each out the next round."""
+    return {
+        str(block.get("tool_use_id"))
+        for message in messages
+        if message.get("role") == "user" and isinstance(message.get("content"), list)
+        for block in message["content"]
+        if isinstance(block, dict) and block.get("type") == "tool_result"
+        and isinstance(block.get("content"), list)
+        and any(isinstance(b, dict) and b.get("type") == "image" for b in block["content"])
+    }
+
+
 def _reset_for_tests() -> None:
     _held.clear()

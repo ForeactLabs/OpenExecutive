@@ -15,7 +15,7 @@ import json
 import logging
 import re
 import zlib
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Collection
 from contextvars import ContextVar
 from typing import Any, TypeVar
 
@@ -156,7 +156,7 @@ def last_written_block(blocks: list[dict[str, Any]]) -> dict[str, Any] | None:
 
 
 def apply_loop_cache_marker(
-    messages: list[dict[str, Any]], start: int = 0
+    messages: list[dict[str, Any]], start: int = 0, passing_over: Collection[str] = ()
 ) -> bool:
     """Move a tool loop's cache breakpoint to the newest tool result, in
     place. The Executive's turn and every background pass (run_rounds)
@@ -184,6 +184,18 @@ def apply_loop_cache_marker(
     ``providers.feature_gate._strip_cache_control`` removes markers one
     level deep only, so a marker nested inside ``tool_result["content"]``
     would survive the gate and reach a provider that rejects the field.
+
+    ``passing_over`` names results (by ``tool_use_id``) the loop will
+    still change: a screenshot (``tool_images.drop_older`` takes it out the
+    next round) and a page look (``ReadingBudget.drop_older_looks`` takes it
+    out at the next look). The marker goes on the newest result before them
+    instead. A marker on one of them caches a prefix that is gone the next
+    round, and the round after that finds no cached prefix with the change
+    in it: each later look re-sent everything from the first look on at the
+    full write price, and once that first look was too far back to be
+    found, the whole prompt. Marked before them, the next round reads up
+    to the marker and writes only the few messages after it. When every
+    result is one of them, the newest takes the marker as before.
 
     ``start`` bounds the sweep to messages this loop appended. The
     Executive's ``current_messages`` is a SHALLOW copy, so the caller still owns the
@@ -214,7 +226,8 @@ def apply_loop_cache_marker(
             if is_user and body:
                 markable.append(block)
     if markable:
-        markable[-1]["cache_control"] = {"type": "ephemeral"}
+        kept = [b for b in markable if b.get("tool_use_id") not in passing_over]
+        (kept or markable)[-1]["cache_control"] = {"type": "ephemeral"}
     return bool(markable)
 
 
@@ -515,6 +528,11 @@ class TurnReadingBudget:
         # counted toward ``used``, its call's key (for its held parts), what
         # is kept when it is left out and its page's address (``_look_info``).
         self._looks: dict[str, tuple[int, str, str, str]] = {}
+
+    def looks_held(self) -> frozenset[str]:
+        """The tool_use ids of the looks still in the prompt: a later look
+        at the same site takes each out (``drop_older_looks``)."""
+        return frozenset(self._looks)
 
     def came_back(self, name: str, tool_input: Any, result: Any) -> int:
         """Note what one call returned; how many times it has now come back
