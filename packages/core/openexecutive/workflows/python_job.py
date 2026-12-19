@@ -1193,7 +1193,7 @@ async def _run_approved(tool_input: dict[str, Any], sites: list[str], chat: str,
 
     return await python_job_later.start_approved(
         work(), session_id=chat, person_id=person_id, label=python_job_later.label_of(asked.get("label")),
-        private=private,
+        private=private, asked_at=take_the_lead.carried_held_at(), card=take_the_lead.carried_card(),
     )
 
 

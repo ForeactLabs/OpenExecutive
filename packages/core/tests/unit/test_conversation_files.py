@@ -27,6 +27,14 @@ def _age(folder: Path, days: float) -> None:
     os.utime(folder, (then, then))
 
 
+def test_a_copy_of_named_files_takes_only_those(root: Path) -> None:
+    # A moved job brings its own files, not what its old chat kept since.
+    conversation_files.keep("c1", {"out.csv": b"1", "later.pdf": b"2"}, from_mail=True)
+    assert conversation_files.copy("c1", "c2", ["out.csv", "gone.txt"]) == ["out.csv"]
+    assert conversation_files.names("c2") == ["out.csv"]
+    assert conversation_files.from_mail("c2", "out.csv")
+
+
 def test_a_name_with_a_path_stays_inside_its_folder(root: Path) -> None:
     conversation_files.keep("c1", {"../../escape.pdf": b"x"})
     assert conversation_files.names("c1") == ["escape.pdf"]

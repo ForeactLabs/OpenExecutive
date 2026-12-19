@@ -2682,6 +2682,24 @@ memory:
     turns, knowledge-gap and repeat asks) follows them (Drive-read memory
     is copied), and a member shared on one side only sees the
     background, not the other chat's id or title.
+    A Python job the moved turns asked for goes with them
+    (python_job_later.move_with, in the move's transaction): its
+    python_jobs_running row when asked after the cut (asked_at, an approved
+    job's card created_at passed by the approve route as held_at; else
+    started_at), and an open run_python_job card made after the cut has its
+    held chat (python_job.HELD_CHAT_KEY, in its input or a step, never a
+    job's own inputs) re-pointed. The live task reads its row's chat under
+    that chat's turn lock before posting (_in_its_chat, the plain-words
+    fallback too), copying there only the files the job kept (_made: its
+    reply's files with a handle; the move copied the rest, and what the old
+    chat kept since stays there), so nothing is refused and the result lands
+    where the request now is. An approved job's row takes the chat its card
+    holds in the same write (_record, card id passed as held_card), so a move
+    between the tap and the start takes it too. A moved card's idempotency
+    key (made from its held input, old chat included) is cleared, so the
+    same ask in the old chat makes a new card. A job whose row can't be written never goes
+    unnoted: an approved one doesn't start, and one in a turn ends in that
+    turn.
     A move from an earlier point carries an earlier move's note along;
     Undo brings back the notes of moves made out of the chat it removes. The new chat keeps up to three lines of background
     from the earlier messages; the Executive reads it before the first

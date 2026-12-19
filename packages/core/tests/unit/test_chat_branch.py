@@ -186,6 +186,23 @@ def test_undo_puts_the_messages_back_until_the_new_chat_moves_on(people: dict[st
     assert len(session_store.load_messages("web-3")) == 5
 
 
+def test_a_python_job_goes_with_the_turn_that_asked_for_it(people: dict[str, int]) -> None:
+    # Its result then lands where the request now is; Undo brings it back.
+    from openexecutive.workflows import python_job_later
+
+    sid = _sentry_then_stripe(people["alex"])
+    job = python_job_later._Job
+    python_job_later._record(job("earlier", sid, people["alex"], "x", 0.0, started_at="2026-11-30T18:00:00+00:00"))
+    python_job_later._record(job("moved", sid, people["alex"], "y", 0.0))  # asked just now, in the last turn
+    moved = chat_branch.move_turns(sid, _reply_ids(sid)[1], "web-2", "Stripe", "", people["alex"])
+    assert moved is not None
+    assert python_job_later._chat_of("earlier") == sid
+    assert python_job_later._chat_of("moved") == "web-2"
+    assert [j["label"] for j in python_job_later.running("web-2")] == ["y"]
+    assert chat_branch.undo_move(moved["move_id"]) == sid
+    assert python_job_later._chat_of("moved") == sid
+
+
 def test_shares_follow_the_moved_messages(people: dict[str, int]) -> None:
     sid = _sentry_then_stripe(people["alex"])
     session_store.set_shares(sid, [people["sabin"]], people["alex"])

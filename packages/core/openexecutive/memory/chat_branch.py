@@ -104,6 +104,8 @@ def move_turns(
             "SELECT created_at FROM chat_messages WHERE id = ?", (since,)
         ).fetchone()
         _repoint_turn_rows(conn, session_id, new_session_id, str(cut["created_at"]))
+        # A Python job they asked for posts its result there too.
+        _move_jobs(conn, session_id, new_session_id, str(cut["created_at"]))
         _copy_drive_memory(conn, session_id, new_session_id)
         # An earlier move out of the part that moved now leaves its note
         # (and its Undo) in the new chat, under the reply it follows.
@@ -168,6 +170,7 @@ def undo_move(move_id: int, db_path: Path = DB_PATH) -> str | None:
             "UPDATE chat_messages SET session_id = ? WHERE session_id = ?", (from_id, to_id)
         )
         _repoint_turn_rows(conn, to_id, str(from_id), None)
+        _move_jobs(conn, to_id, str(from_id), None)
         # Notes of moves made out of the new chat come back with its messages.
         conn.execute(
             "UPDATE chat_moves SET from_session_id = ? WHERE from_session_id = ? AND undone_at IS NULL",
@@ -210,6 +213,12 @@ def _repoint_turn_rows(conn: Any, from_id: str, to_id: str, since: str | None) -
             f"WHERE {column} = ? AND (? IS NULL OR {written} > ?)",
             (to_id, from_id, since, since),
         )
+
+
+def _move_jobs(conn: Any, from_id: str, to_id: str, since: str | None) -> None:
+    from openexecutive.workflows import python_job_later
+
+    python_job_later.move_with(conn, from_id, to_id, since)
 
 
 _DRIVE_FILE_COLUMNS = (

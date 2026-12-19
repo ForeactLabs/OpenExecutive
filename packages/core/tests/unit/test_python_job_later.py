@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -587,8 +588,8 @@ def test_a_hiccup_after_the_reply_is_saved_doesnt_post_it_twice(
     _fake_turn(monkeypatch, answer)
     monkeypatch.setattr(session_store, "update_session_timestamp", locked)
 
-    async def carry_on(job: Any, asker: Any, reply: str) -> str:
-        return await python_job_later._post(job, asker, reply)
+    async def carry_on(job: Any, asker: Any, reply: str) -> tuple[Any, str]:
+        return job, await python_job_later._post(job, asker, reply)
 
     monkeypatch.setattr(python_job_later, "_carry_on", carry_on)
     monkeypatch.setattr(python_job_later, "_listeners", [])
@@ -960,7 +961,7 @@ def test_an_approved_job_posts_in_its_chat_as_the_asker_with_its_privacy(
 
 
 def test_an_approved_job_that_cant_be_recorded_never_starts(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken(job: Any) -> None:
+    def broken(job: Any, card: Any = None) -> None:
         raise RuntimeError("database is locked")
 
     monkeypatch.setattr(python_job_later, "_record", broken)
@@ -975,3 +976,277 @@ def test_an_approved_job_that_cant_be_recorded_never_starts(db: Path, monkeypatc
     with pytest.raises(RuntimeError):
         asyncio.run(python_job_later.start_approved(coro, session_id="chat-3", person_id=7, label="x"))
     assert ran == [] and coro.cr_frame is None  # closed, never run
+
+
+def test_a_move_takes_the_jobs_its_turns_asked_for(db: Path) -> None:
+    # Asked after the cut (the end of the last turn that stays): the moved
+    # turns' own. An approved job is the turn's that held its card, and an
+    # open card follows its held chat; nothing else changes.
+    from openexecutive.memory import episodic
+
+    cut = "2026-12-03T10:00:00+00:00"
+    before, after = "2026-12-03T09:00:00+00:00", "2026-12-03T11:00:00+00:00"
+    key = python_job.HELD_CHAT_KEY
+    record = python_job_later._record
+    record(python_job_later._Job("stays", "chat-1", 7, "a", 0.0, started_at=before))
+    record(python_job_later._Job("moves", "chat-1", 7, "b", 0.0, started_at=after))
+    record(python_job_later._Job("old-card", "chat-1", 7, "c", 0.0, started_at=after, asked_at=before))
+    record(python_job_later._Job("stuck", "chat-1", 7, "d", 0.0, started_at=after))
+    python_job_later._stuck("stuck")
+    record(python_job_later._Job("other", "chat-9", 7, "e", 0.0, started_at=after))
+
+    def card(payload: dict[str, Any], *, status: str = "proposed", at: str = after) -> int:
+        with episodic._get_conn(db) as conn:
+            return int(conn.execute(
+                "INSERT INTO decision_instances (decision_class, created_at, proposed_payload_json, status, "
+                "idempotency_key) VALUES ('department_action', ?, ?, ?, ?)",
+                (at, json.dumps(payload), status, f"key-{len(json.dumps(payload))}-{at}-{status}"),
+            ).lastrowid or 0)
+
+    job = python_job.TOOL_NAME
+    cards = {
+        "input": card({"tool": job, "input": {"code": "x", key: "chat-1"}}),
+        "step": card({"tool": job, "steps": [{"code": "a"}, {"code": "b", key: "chat-1"}]}),
+        "approved": card({"tool": job, "input": {"code": "x", key: "chat-1"}}, status="executing"),
+        "earlier": card({"tool": job, "input": {"code": "x", key: "chat-1"}}, at=before),
+        "decided": card({"tool": job, "input": {"code": "x", key: "chat-1"}}, status="rejected"),
+        "other_tool": card({"tool": "send_email", "input": {"to": "x", key: "chat-1"}}),
+        "model_inputs": card({"tool": job, "input": {"code": "x", "inputs": {key: "chat-1"}}}),
+    }
+
+    def chats() -> tuple[dict[str, str], dict[str, str]]:
+        with episodic._get_conn(db) as conn:
+            jobs = dict(conn.execute("SELECT job_id, session_id FROM python_jobs_running").fetchall())
+            held = {
+                name: conn.execute(
+                    "SELECT proposed_payload_json FROM decision_instances WHERE id = ?", (cid,)
+                ).fetchone()[0]
+                for name, cid in cards.items()
+            }
+        return jobs, held
+
+    with episodic._get_conn(db) as conn:
+        python_job_later.move_with(conn, "chat-1", "chat-2", cut)
+    jobs, held = chats()
+    assert jobs == {"stays": "chat-1", "moves": "chat-2", "old-card": "chat-1", "stuck": "chat-2", "other": "chat-9"}
+    assert json.loads(held["input"])["input"][key] == "chat-2"
+    assert json.loads(held["step"])["steps"] == [{"code": "a"}, {"code": "b", key: "chat-2"}]
+    assert json.loads(held["approved"])["input"][key] == "chat-2"
+    for name in ("earlier", "decided", "other_tool", "model_inputs"):
+        assert "chat-2" not in held[name], name
+    # A moved card's key (made from its old chat) is freed; the rest keep theirs.
+    with episodic._get_conn(db) as conn:
+        keyed = {
+            name: conn.execute("SELECT idempotency_key FROM decision_instances WHERE id = ?", (cid,)).fetchone()[0]
+            for name, cid in cards.items()
+        }
+    assert {n for n, k in keyed.items() if k is None} == {"input", "step", "approved"}
+
+    # Undo takes back everything the new chat holds.
+    with episodic._get_conn(db) as conn:
+        python_job_later.move_with(conn, "chat-2", "chat-1", None)
+    jobs, held = chats()
+    assert set(jobs.values()) == {"chat-1", "chat-9"}
+    assert not any("chat-2" in v for v in held.values())
+
+
+def test_a_move_writes_the_new_column_into_an_old_table(db: Path) -> None:
+    # A table made before asked_at existed gains it on first use.
+    from openexecutive.memory import episodic
+
+    with episodic._get_conn(db) as conn:
+        conn.execute(
+            "CREATE TABLE python_jobs_running (job_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, "
+            "person_id INTEGER, label TEXT NOT NULL, started_at TEXT NOT NULL, result TEXT, "
+            "stuck INTEGER NOT NULL DEFAULT 0)"
+        )
+        conn.execute(
+            "INSERT INTO python_jobs_running (job_id, session_id, label, started_at) "
+            "VALUES ('j', 'chat-1', 'x', '2026-12-03T11:00:00+00:00')"
+        )
+        python_job_later.move_with(conn, "chat-1", "chat-2", "2026-12-03T10:00:00+00:00")
+        assert conn.execute("SELECT session_id FROM python_jobs_running").fetchone()[0] == "chat-2"
+
+
+def test_a_finished_job_posts_in_the_chat_its_turn_moved_to(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The live task kept the old chat's id: it reads where its row is now,
+    # under that chat's turn lock, and posts there.
+    from openexecutive.api.routes import chat as chat_route
+
+    job = python_job_later._Job("j", "chat-1", 7, "report", 0.0, claimed=False)
+    python_job_later._record(job)
+    locked: list[str] = []
+    real_acquire = chat_route._acquire_session_turn
+
+    async def acquire(session_id: str, timeout_s: float) -> Any:
+        locked.append(session_id)
+        if session_id == "chat-1":
+            # The move lands while this waits for the old chat's lock.
+            from openexecutive.memory import episodic
+
+            with episodic._get_conn(db) as conn:
+                python_job_later.move_with(conn, "chat-1", "chat-2", None)
+        return await real_acquire(session_id, timeout_s)
+
+    posted_in: list[str] = []
+
+    async def fake_post(j: Any, asker: Any, reply: str) -> str:
+        posted_in.append(j.session_id)
+        python_job_later._forget(j.job_id)
+        return "done"
+
+    heard: list[str] = []
+
+    async def listener(p: Any) -> None:
+        heard.append(p.session_id)
+
+    from openexecutive.orchestrator import conversation_files
+
+    copied: list[tuple[str, str, list[str] | None]] = []
+    monkeypatch.setattr(conversation_files, "copy", lambda a, b, only=None: copied.append((a, b, only)) or [])
+    monkeypatch.setattr(chat_route, "_acquire_session_turn", acquire)
+    # Its own turn locks: one another test left behind is bound to its loop.
+    monkeypatch.setattr(chat_route, "_session_turn_locks", {})
+    monkeypatch.setattr(chat_route, "_session_turn_users", {})
+    monkeypatch.setattr(python_job_later, "_post", fake_post)
+    monkeypatch.setattr(python_job_later, "_listeners", [listener])
+
+    async def go() -> None:
+        async def work() -> str:
+            return json.dumps({"files": [
+                {"name": "out.csv", "handle": "file:out.csv"}, {"name": "huge.bin", "link": "/x"},
+            ]})
+
+        task = asyncio.create_task(work())
+        await task
+        await python_job_later._after(task, job, {})
+
+    asyncio.run(go())
+    assert locked == ["chat-1", "chat-2"]
+    assert posted_in == ["chat-2"] and heard == ["chat-2"]
+    # The files it kept under the old chat go along, for the next step,
+    # and only those (one too big to keep has no handle, so isn't there).
+    assert copied == [("chat-1", "chat-2", ["out.csv"])]
+
+
+def test_an_approved_job_is_the_turn_that_held_its_card(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The card's time reaches the row, so a later move of other turns
+    # leaves it be.
+    from openexecutive.memory import episodic
+
+    monkeypatch.setattr(python_job_later, "_profile", lambda: None)
+    gate = asyncio.Event()
+
+    async def go() -> None:
+        async def work() -> str:
+            await gate.wait()
+            return "{}"
+
+        monkeypatch.setattr(python_job_later, "_after", lambda *_a: asyncio.sleep(0))
+        await python_job_later.start_approved(
+            work(), session_id="chat-1", person_id=7, label="x", asked_at="2026-12-03T09:00:00+00:00"
+        )
+        gate.set()
+        await asyncio.sleep(0.01)
+
+    asyncio.run(go())
+    with episodic._get_conn(db) as conn:
+        assert conn.execute("SELECT asked_at FROM python_jobs_running").fetchone()[0] == "2026-12-03T09:00:00+00:00"
+
+
+def test_a_job_approved_as_its_turn_moved_goes_where_its_card_went(db: Path) -> None:
+    # A move between the tap and the row found no row, but rewrote the card:
+    # the row goes where the card holds it now. The job itself keeps the
+    # chat it ran in, so _after brings its files along (_where_now).
+    from openexecutive.memory import episodic
+
+    key = python_job.HELD_CHAT_KEY
+    with episodic._get_conn(db) as conn:
+        card = int(conn.execute(
+            "INSERT INTO decision_instances (decision_class, created_at, proposed_payload_json, status) "
+            "VALUES ('department_action', '2026-12-03T11:00:00+00:00', ?, 'executing')",
+            (json.dumps({"tool": python_job.TOOL_NAME, "steps": [{"code": "a"}, {"code": "b", key: "chat-2"}]}),),
+        ).lastrowid or 0)
+    python_job_later._record(python_job_later._Job("moved", "chat-1", 7, "a", 0.0), card)
+    python_job_later._record(python_job_later._Job("no-card", "chat-1", 7, "b", 0.0), card + 1)
+    python_job_later._record(python_job_later._Job("plain", "chat-1", 7, "c", 0.0))
+    with episodic._get_conn(db) as conn:
+        jobs = dict(conn.execute("SELECT job_id, session_id FROM python_jobs_running").fetchall())
+    assert jobs == {"moved": "chat-2", "no-card": "chat-1", "plain": "chat-1"}
+
+
+def test_the_plain_fallback_posts_where_the_job_is_under_its_lock(
+    db: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The turn failed after a move landed: the plain words go to the chat
+    # the row is in now, holding that chat's turn lock as they are saved.
+    from openexecutive.api.routes import chat as chat_route
+    from openexecutive.memory import episodic
+    from openexecutive.orchestrator import conversation_files
+
+    job = python_job_later._Job("j", "chat-1", 7, "report", 0.0, claimed=False)
+    python_job_later._record(job)
+    locked: list[str] = []
+    real_acquire = chat_route._acquire_session_turn
+
+    async def acquire(session_id: str, timeout_s: float) -> Any:
+        locked.append(session_id)
+        return await real_acquire(session_id, timeout_s)
+
+    async def failing_post(j: Any, asker: Any, reply: str) -> str:
+        with episodic._get_conn(db) as conn:
+            python_job_later.move_with(conn, "chat-1", "chat-2", None)
+        raise RuntimeError("the model is down")
+
+    plain_in: list[tuple[str, bool]] = []
+
+    async def plain(j: Any, reply: str) -> str:
+        plain_in.append((j.session_id, chat_route._session_turn_locks[j.session_id].locked()))
+        python_job_later._forget(j.job_id)
+        return "posted"
+
+    monkeypatch.setattr(conversation_files, "copy", lambda a, b, only=None: [])
+    monkeypatch.setattr(chat_route, "_acquire_session_turn", acquire)
+    # Its own turn locks: one another test left behind is bound to its loop.
+    monkeypatch.setattr(chat_route, "_session_turn_locks", {})
+    monkeypatch.setattr(chat_route, "_session_turn_users", {})
+    monkeypatch.setattr(python_job_later, "_post", failing_post)
+    monkeypatch.setattr(python_job_later, "_post_plain", plain)
+    monkeypatch.setattr(python_job_later, "_listeners", [])
+
+    async def go() -> None:
+        async def work() -> str:
+            return "{}"
+
+        task = asyncio.create_task(work())
+        await task
+        await python_job_later._after(task, job, {})
+
+    asyncio.run(go())
+    assert plain_in == [("chat-2", True)]
+    assert locked == ["chat-1", "chat-1", "chat-2"]
+
+
+def test_a_long_job_that_cant_be_noted_ends_in_the_turn(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Unnoted, nothing would say it still posts into the chat: it finishes
+    # in the turn instead, which holds the chat meanwhile.
+    def broken(*_a: Any, **_k: Any) -> Any:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(python_job_later, "_conn", broken)
+    monkeypatch.setattr(python_job_later, "WAIT_IN_TURN_S", 0.01)
+
+    async def work() -> str:
+        await asyncio.sleep(0.05)
+        return '{"result": "4"}'
+
+    async def go() -> str:
+        token = current_session.set(Session(session_id="chat-10"))
+        try:
+            python_job_later._carrying.add("chat-10")
+            return await python_job_later.wait_or_carry_on(work(), label="x")
+        finally:
+            current_session.reset(token)
+
+    assert json.loads(asyncio.run(go())) == {"result": "4"}
+    assert "chat-10" not in python_job_later._carrying
