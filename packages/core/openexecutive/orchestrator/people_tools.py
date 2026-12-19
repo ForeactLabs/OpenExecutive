@@ -1159,6 +1159,25 @@ async def handle_upsert_person(tool_input: dict[str, Any]) -> str:
                 "is_principal can only be changed via the authenticated /people API"
             )
 
+    if existing is None:
+        # Models (notably small local ones) call this without person_id and
+        # pile up copies of one person. A same-named row is created only when
+        # both sides have an email and they differ: two different people.
+        email = people_store.normalize_email(str(tool_input.get("email") or ""))
+        for p in people_store.list_people(include_contacts=True):
+            if p.full_name.strip().casefold() != full_name.casefold():
+                continue
+            known = {
+                people_store.normalize_email(a)
+                for a in [p.email, *p.email_aliases] if a
+            }
+            if not email or not known or email in known:
+                return _bad(
+                    f"{full_name!r} already exists as person_id={p.id}; pass that "
+                    "person_id to update it. If this is a different person, both "
+                    "need their own email address"
+                )
+
     # kind: explicit wins; an update that omits it keeps the row's kind (the
     # store preserves it); a new person defaults to team — or to contact when
     # the principal uses Open Executive just for themselves, where anyone they
