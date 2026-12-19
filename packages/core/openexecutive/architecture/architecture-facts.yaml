@@ -211,8 +211,8 @@ caching:
          the message being answered instead: executive._mark_turn_message,
          so the turn's context is written once and read back by later
          calls rather than sent uncached and then written; it comes off
-         when the loop marker lands). It passes over a screenshot or a
-         page look, which a later round takes out (tool_images.drop_older,
+         when the loop marker lands). It passes over the round's own
+         screenshot or page look, which a later round may take out (tool_images.drop_older,
          ReadingBudget.drop_older_looks), and marks the newest result before
          it, so the round that takes it out still reads the cache
     The history marker (executive._apply_history_cache_marker, applied by

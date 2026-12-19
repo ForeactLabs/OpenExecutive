@@ -185,11 +185,14 @@ def apply_loop_cache_marker(
     level deep only, so a marker nested inside ``tool_result["content"]``
     would survive the gate and reach a provider that rejects the field.
 
-    ``passing_over`` names results (by ``tool_use_id``) the loop will
-    still change: a screenshot (``tool_images.drop_older`` takes it out the
-    next round) and a page look (``ReadingBudget.drop_older_looks`` takes it
-    out at the next look). The marker goes on the newest result before them
-    instead. A marker on one of them caches a prefix that is gone the next
+    ``passing_over`` names results (by ``tool_use_id``) the loop may still
+    change: the round's own screenshot (``tool_images.drop_older`` takes it
+    out the next round) and page look (``ReadingBudget.drop_older_looks``
+    takes it out at the next look at its site). The marker goes on the
+    newest result before them instead. Only the round's own: one from an
+    earlier round that is still there stays as it is from then on (its
+    picture is out, or no look at its site came), and passing over it too
+    would leave every look at another site uncached each round. A marker on one of them caches a prefix that is gone the next
     round, and the round after that finds no cached prefix with the change
     in it: each later look re-sent everything from the first look on at the
     full write price, and once that first look was too far back to be
@@ -229,6 +232,19 @@ def apply_loop_cache_marker(
         kept = [b for b in markable if b.get("tool_use_id") not in passing_over]
         (kept or markable)[-1]["cache_control"] = {"type": "ephemeral"}
     return bool(markable)
+
+
+def passing_over(
+    tool_uses: list[dict[str, Any]], budget: TurnReadingBudget, round_results: dict[str, Any]
+) -> set[str]:
+    """What ``apply_loop_cache_marker`` passes over after a round: that
+    round's own page looks (``budget.looks_held``) and screenshots
+    (``tool_images.holding`` on ``round_results``, the round's user message).
+    An earlier round's are left out: see ``passing_over`` there."""
+    from openexecutive.orchestrator import tool_images
+
+    this_round = {str(tu["id"]) for tu in tool_uses}
+    return this_round & (set(budget.looks_held()) | tool_images.holding([round_results]))
 
 
 # Ids and times in a result (a request id, a timestamp, a clock, time
