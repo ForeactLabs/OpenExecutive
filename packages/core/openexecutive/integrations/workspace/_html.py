@@ -3,10 +3,10 @@
 Microsoft Graph returns ``body.content`` as HTML unless a ``Prefer`` header
 selects text, and the MCP tool cannot set that header. A real parser (never a
 regex): ``<script>``/``<style>``/``<head>`` content is dropped, block-level
-tags and ``<br>`` become line breaks, entities are decoded, and runs of
-whitespace collapse — the same stance as `monitoring.sources.vendor_status`'s
-``_BodyReader``. Lenient by construction: a parse that gives up keeps whatever
-text it already collected.
+tags and ``<br>`` become line breaks, table cells are kept apart, entities are
+decoded, and runs of whitespace collapse — the same stance as
+`monitoring.sources.vendor_status`'s ``_BodyReader``. Lenient by construction:
+a parse that gives up keeps whatever text it already collected.
 """
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ _BLOCK_TAGS = frozenset({
     "blockquote", "pre", "table", "ul", "ol", "hr", "section", "article",
     "header", "footer", "address",
 })
+_CELL_TAGS = frozenset({"td", "th"})
 _MULTI_BLANK = re.compile(r"\n{3,}")
 
 
@@ -36,6 +37,8 @@ class _TextExtractor(HTMLParser):
             self._skip_depth += 1
         elif tag in _BLOCK_TAGS:
             self._chunks.append("\n")
+        elif tag in _CELL_TAGS:  # a cell may leave out its closing tag
+            self._chunks.append(" ")
 
     def handle_endtag(self, tag: str) -> None:
         if tag in _SKIP_TAGS:

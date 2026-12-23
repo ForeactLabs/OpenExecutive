@@ -181,6 +181,17 @@ def test_html_only_mail_becomes_text() -> None:
     ("<p>One</p><p>Two</p>", ["One", "Two"]),
     ("<p>Hi Dana,</p><p>&nbsp;</p><p>Thanks.</p>", ["Hi Dana,", "", "Thanks."]),  # an editor's blank line
     ("Before<table><tr><td>Cell</td></tr></table>After", ["Before", "Cell", "After"]),
+    # Cells of a row stay apart, and a layout table's cells add no indent.
+    (
+        "<table><tr><th>Region</th><th>Q1</th></tr><tr><td>North</td><td>120</td><td>45</td></tr></table>",
+        ["Region Q1", "North 120 45"],
+    ),
+    ("<table><tr><td><div>Hi</div></td><td><div>there</div></td></tr></table>", ["Hi", "there"]),
+    ("<table><tr><td></td><td>North</td><td></td><td></td><td>120</td></tr></table>", ["North 120"]),
+    (
+        "<table><tr><td></td><td><table><tr><td>Hi</td></tr></table></td><td></td></tr><tr><td>there</td></tr></table>",
+        ["Hi", "there"],
+    ),
     ("Intro<ul><li>One</li><li>Two</li></ul>", ["Intro", "One", "Two"]),
     ("a<br/>b<BR >c", ["a", "b", "c"]),
     ("<picture>Not</picture> a <param>block", ["Not a block"]),
@@ -202,6 +213,7 @@ def test_html_becomes_the_lines_it_shows(markup: str, lines: list[str]) -> None:
     "<div" * 25_000,
     "<br" * 33_000,
     "<script" * 14_000,
+    "</td" * 25_000,
     "<script>" + "</script" + " " * 100_000,
     "&#" + "0" * 100_000 + "65;",
 ])
