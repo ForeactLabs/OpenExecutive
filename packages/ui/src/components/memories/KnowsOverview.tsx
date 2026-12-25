@@ -25,6 +25,7 @@ import {
 } from "@/lib/api";
 import type { HistoryNote } from "@/lib/history";
 import { countLabel, foldsAboutYou } from "@/lib/folds";
+import { isoDate } from "@/lib/isoDate";
 import { lessonUseLine } from "@/lib/lessonUse";
 import { useFolds } from "@/lib/useFolds";
 import { skillBadge, skillUseLine } from "@/lib/skillLines";
@@ -76,7 +77,7 @@ const TAG_STYLE: Record<Source, string> = {
 /** "Nov 9", or with the year when it isn't this one. */
 function shortDate(iso: string | null | undefined): string {
   if (!iso) return "";
-  const d = new Date(iso);
+  const d = isoDate(iso);
   if (Number.isNaN(d.getTime())) return formatDate(iso);
   const sameYear = d.getFullYear() === new Date().getFullYear();
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });

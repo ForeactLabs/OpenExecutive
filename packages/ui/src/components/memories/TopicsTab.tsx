@@ -21,6 +21,7 @@ import {
   type WorkedOutFigure,
 } from "@/lib/api";
 import type { HistoryNote } from "@/lib/history";
+import { isoDate } from "@/lib/isoDate";
 import { aboutPage } from "@/lib/topicRelated";
 
 import { AboutYouBlock } from "./KnowsOverview";
@@ -48,7 +49,7 @@ export const KIND_MARK: Record<TopicKind, string> = {
 
 /** "Dec 5", or with the year when it isn't this one. */
 export function topicDate(iso: string): string {
-  const d = new Date(iso);
+  const d = isoDate(iso);
   if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
   const sameYear = d.getFullYear() === new Date().getFullYear();
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
