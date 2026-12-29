@@ -155,7 +155,8 @@ def extract_text_from_docx(path: Path) -> str:
 
 def extract_text_from_xlsx(path: Path, max_chars: int = 200_000) -> str:
     """Flatten an .xlsx/.xlsm workbook to text — one ``## <sheet>`` heading per
-    NON-EMPTY worksheet, cells tab-joined and rows newline-joined. Only reads
+    NON-EMPTY worksheet, cells joined with `` | `` (empty ones kept in place,
+    so ``| |`` survives ``chunk_text``) and rows newline-joined. Only reads
     stored cell values (``data_only=True`` returns cached formula results, not
     formulae); legacy binary ``.xls`` is not supported by openpyxl.
 
@@ -182,7 +183,12 @@ def extract_text_from_xlsx(path: Path, max_chars: int = 200_000) -> str:
                 rows_left -= 1
                 if rows_left < 0:
                     return "\n".join(parts)
-                cells = [str(c) for c in row if c is not None]
+                # Empty cells keep their place so each figure stays under its
+                # column; whitespace inside a cell (a line break, a tab) is
+                # folded so it can't split the row. Blanks at the end go.
+                cells = ["" if c is None else " ".join(str(c).split()) for c in row]
+                while cells and not cells[-1]:
+                    cells.pop()
                 if not cells:
                     continue
                 if not heading_written:
@@ -192,7 +198,7 @@ def extract_text_from_xlsx(path: Path, max_chars: int = 200_000) -> str:
                     parts.append(heading)
                     total += len(heading) + 1
                     heading_written = True
-                line = "\t".join(cells)
+                line = " | ".join(cells)
                 parts.append(line)
                 total += len(line) + 1
                 if total >= max_chars:

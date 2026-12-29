@@ -33,14 +33,88 @@ def test_extract_text_from_xlsx(tmp_path: Path) -> None:
 
     text = extract_text_from_xlsx(path)
     assert "## Financials" in text
-    assert "Metric\tValue" in text
-    assert "ARR\t1200000" in text
+    assert "Metric | Value" in text
+    assert "ARR | 1200000" in text
     # Blank rows and blank sheets contribute nothing.
     assert "## Empty" not in text
     assert "\n\n" not in text
 
     # Routed through the dispatcher identically.
     assert extract_text_from_file(path) == text
+
+
+def _quarterly_workbook(tmp_path: Path) -> Path:
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Revenue"
+    ws.append(["Region", "Q1", "Q2", "Q3"])
+    ws.append(["APAC", None, 50, 60])
+    ws.append(["LATAM", None, None, 30])
+    ws.append([None, 10, 20, 30])  # no region
+    ws.append(["EMEA", 70, None, None])  # trailing blanks
+    path = tmp_path / "quarters.xlsx"
+    wb.save(str(path))
+    return path
+
+
+def test_blank_xlsx_cells_keep_the_columns_after_them_in_place(tmp_path: Path) -> None:
+    text = extract_text_from_xlsx(_quarterly_workbook(tmp_path))
+
+    assert text.splitlines() == [
+        "## Revenue",
+        "Region | Q1 | Q2 | Q3",
+        "APAC |  | 50 | 60",
+        "LATAM |  |  | 30",
+        " | 10 | 20 | 30",
+        "EMEA | 70",
+    ]
+
+
+def test_xlsx_columns_survive_chunking(tmp_path: Path) -> None:
+    from openpyxl import Workbook
+
+    from openexecutive.knowledge.loader import chunk_text
+
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Region", "Q1", "Q2", "Q3"])
+    ws.append(["APAC", None, 50, 60])
+    ws.append(["LATAM", None, None, 30])
+    ws.append([None, 10, 20, 30])
+    path = tmp_path / "chunked.xlsx"
+    wb.save(str(path))
+
+    chunks = chunk_text(extract_text_from_xlsx(path))
+    assert len(chunks) == 1
+    # chunk_text splits on whitespace, so rows run together; each row's
+    # separators must still be there.
+    assert chunks[0].count("|") == 4 * 3
+    assert "APAC | | 50 | 60" in chunks[0]
+    assert "LATAM | | | 30" in chunks[0]
+    assert "| 10 | 20 | 30" in chunks[0]
+
+
+def test_a_line_break_or_tab_in_an_xlsx_cell_stays_in_its_cell(tmp_path: Path) -> None:
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Region", "Notes", "Q1"])
+    ws.append(["APAC", "late\nsee  memo", 50])
+    ws.append(["LATAM", "a\tb\r\nc", 30])
+    ws.append(["   ", None, "\n"])  # whitespace only: a blank row
+    path = tmp_path / "notes.xlsx"
+    wb.save(str(path))
+
+    text = extract_text_from_xlsx(path)
+    assert "\t" not in text
+    assert text.splitlines()[1:] == [
+        "Region | Notes | Q1",
+        "APAC | late see memo | 50",
+        "LATAM | a b c | 30",
+    ]
 
 
 def test_extract_text_from_xlsx_respects_char_cap(tmp_path: Path) -> None:

@@ -143,7 +143,7 @@ def test_an_excel_upload_is_indexed_and_previewed(client: TestClient, name: str)
 
     preview = client.get(f"/documents/{name}")
     assert preview.status_code == 200, preview.text
-    assert "Marketing\t45000" in preview.json()["content"]
+    assert "Marketing | 45000" in preview.json()["content"]
 
 
 def test_a_csv_upload_is_indexed(client: TestClient) -> None:
