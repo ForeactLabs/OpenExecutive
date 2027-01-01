@@ -372,3 +372,11 @@ def test_html_to_text_blocks_entities_and_skips_script_style() -> None:
     assert html_to_text(html) == "Hi Bob,\n\nLine one\nLine two\n\na\n\nb\n\nBye & thanks"
     assert html_to_text("") == ""
     assert html_to_text("no tags") == "no tags"
+
+
+def test_html_to_text_keeps_table_cells_apart() -> None:
+    html = (
+        "<table><tr><th>Region</th><th>Q1</th></tr><tr><td>North</td><td>120</td><td>45</td></tr>"
+        "<tr><td>South<td>80<td>31</table>"
+    )
+    assert html_to_text(html).split("\n\n") == ["Region Q1", "North 120 45", "South 80 31"]

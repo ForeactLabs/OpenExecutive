@@ -615,11 +615,13 @@ _BLOCK_EDGE_RE = re.compile(
     r"(?i)<\s*(?:/\s*)?(?:address|article|aside|blockquote|center|dd|div|dl|dt|figcaption|figure|"
     r"footer|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|table|tr|ul)\b[^<>]*>"
 )
+_CELL_END_RE = re.compile(r"(?i)<\s*/\s*t[dh]\b[^<>]*>")
 _HIDDEN = {
     name: (re.compile(rf"(?i)<{name}\b"), re.compile(rf"(?i)</{name}\s*>")) for name in ("script", "style")
 }
 _DECIMAL_REF_RE = re.compile(r"&#(\d+)(;?)")
 _EDGE = "\x00"
+_CELL = "\x01"
 
 
 def _short_decimal_ref(match: re.Match[str]) -> str:
@@ -651,20 +653,26 @@ def html_to_text(markup: str) -> str:
     """Plain text from an HTML body or signature. A ``<br>`` (or a line break
     in the markup) always ends a line; a block's opening or closing tag ends
     one only when it has text, so ``</div><div>`` is a single break and
-    ``<div><br></div>`` a blank line."""
-    text = _drop_hidden(markup.replace(_EDGE, ""))
+    ``<div><br></div>`` a blank line. A table cell with text ends in a space."""
+    text = _drop_hidden(markup.replace(_EDGE, "").replace(_CELL, ""))
+    text = _CELL_END_RE.sub(_CELL, text)
     text = _BLOCK_EDGE_RE.sub(_EDGE, _BR_RE.sub("\n", text))
     text = html.unescape(_DECIMAL_REF_RE.sub(_short_decimal_ref, strip_tags(text)))
     out: list[str] = []
-    has_text = False
-    for piece in re.split(f"({_EDGE}|\n)", text):
+    has_text = cell_text = False
+    for piece in re.split(f"({_EDGE}|{_CELL}|\n)", text):
         if piece == "\n" or (piece == _EDGE and has_text):
             out.append("\n")
-            has_text = False
+            has_text = cell_text = False
+        elif piece == _CELL:
+            if cell_text:
+                out.append(" ")
+                cell_text = False
         elif piece != _EDGE:
             out.append(piece)
             # Only markup whitespace: a line of &nbsp; is a line the reader sees.
-            has_text = has_text or bool(piece.strip(" \t\r\n\f\v"))
+            if piece.strip(" \t\r\n\f\v"):
+                has_text = cell_text = True
     lines = [ln.rstrip() for ln in "".join(out).splitlines()]
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
