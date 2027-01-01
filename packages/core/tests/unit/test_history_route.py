@@ -3,7 +3,7 @@ forgets only their own notes; the company retention is the principal's."""
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +20,13 @@ from openexecutive.people import store as people_store
 OWNER = {"x-caller-email": "olivia@co.example"}
 TEAMMATE = {"x-caller-email": "ben@co.example"}
 WHEN = datetime(2026, 10, 1, 9, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _clock_after_when(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Read the notes as of the day after WHEN. On the real clock WHEN's notes
+    pass the 90-day keep and stop showing (these tests went red on 2026-12-30)."""
+    monkeypatch.setattr(h, "_now", lambda now: now or WHEN + timedelta(days=1))
 
 
 @pytest.fixture(autouse=True)
