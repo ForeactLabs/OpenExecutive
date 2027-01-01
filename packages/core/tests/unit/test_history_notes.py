@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterator
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +18,13 @@ from openexecutive.memory import history_notes as hn
 from openexecutive.people import store as people_store
 
 WHEN = datetime(2026, 10, 1, 9, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _clock_after_when(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Read the notes as of the day after WHEN. On the real clock WHEN's notes
+    pass the 90-day keep and stop showing (these tests went red on 2026-12-30)."""
+    monkeypatch.setattr(h, "_now", lambda now: now or WHEN + timedelta(days=1))
 BODY = (
     "Hi Dana,\n\nThanks for the call. I'll send the Q4 price list on Friday, and yes, "
     "we can do 12% off for a two-year term.\n\nBest,\nOlivia\n\n"
