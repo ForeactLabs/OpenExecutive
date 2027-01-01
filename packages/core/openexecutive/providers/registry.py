@@ -776,6 +776,19 @@ def _reset_for_tests() -> None:
     _vertex_provider = None
 
 
+def _openrouter_context_tokens(model: str, settings: Any) -> int | None:
+    """What OpenRouter's catalog says ``model`` holds, when OpenRouter serves
+    it. The same model on the company's own Azure or a vendor's own key may
+    hold something else, and Claude's window comes from its version."""
+    if (
+        model.startswith(_OPENROUTER_CLAUDE_PREFIX)
+        or azure.deployment_for(model, settings) is not None
+        or vendors.vendor_for(model, settings) is not None
+    ):
+        return None
+    return openrouter_catalog.context_length(model)
+
+
 def reading_limits_for(model: str = "") -> ReadingLimits:
     """How much a turn on ``model`` may read (feature_gate.reading_limits).
 
@@ -792,6 +805,7 @@ def reading_limits_for(model: str = "") -> ReadingLimits:
             model,
             local_models=local_models,
             local_context_tokens=int(getattr(settings, "local_context_tokens", 0) or 0),
+            catalog_tokens=_openrouter_context_tokens(model, settings),
         )
     )
 

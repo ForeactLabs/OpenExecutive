@@ -75,6 +75,9 @@ _loaded_file_input: frozenset[str] = frozenset()
 # Ids whose catalog entry lists "image" in ``architecture.input_modalities``:
 # the model can see a picture (the browser's screenshots, browser.tools).
 _loaded_image_input: frozenset[str] = frozenset()
+# ``context_length`` by id: how many tokens each model in the catalog holds
+# (``registry.reading_limits_for``).
+_loaded_context_lengths: dict[str, int] = {}
 # Every id in the last fetched catalog (unfiltered), so ``accepts_files`` can
 # tell "known, no file input" from "not in the catalog".
 _known_ids: frozenset[str] = frozenset()
@@ -120,6 +123,13 @@ def accepts_images(model_id: str) -> bool | None:
     return False if model_id in _known_ids else None
 
 
+def context_length(model_id: str) -> int | None:
+    """How many tokens the loaded catalog says ``model_id`` holds. ``None``
+    when no catalog is loaded, the slug isn't in it or its entry has no
+    usable number."""
+    return _loaded_context_lengths.get(model_id)
+
+
 def file_input_ids(entries: Iterable[Mapping[str, Any]], modality: str = "file") -> frozenset[str]:
     """Ids of catalog entries whose ``input_modalities`` list contains
     ``modality`` ("file" by default)."""
@@ -131,6 +141,18 @@ def file_input_ids(entries: Iterable[Mapping[str, Any]], modality: str = "file")
         if isinstance(model_id, str) and isinstance(inputs, list) and modality in inputs:
             out.add(model_id)
     return frozenset(out)
+
+
+def context_lengths_by_id(entries: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+    """Each entry's ``context_length``, leaving out any that isn't a positive
+    whole number (OpenRouter's can be null)."""
+    out: dict[str, int] = {}
+    for entry in entries:
+        model_id = entry.get("id")
+        tokens = entry.get("context_length")
+        if isinstance(model_id, str) and isinstance(tokens, int) and not isinstance(tokens, bool) and tokens > 0:
+            out[model_id] = tokens
+    return out
 
 
 def reasoning_capable_ids(entries: Iterable[Mapping[str, Any]]) -> frozenset[str]:
@@ -276,7 +298,8 @@ async def refresh_openrouter_catalog(settings: Any) -> bool:
     Never raises: a failure logs a warning and leaves the previous cache
     (or the never-loaded state → registry fallback) untouched.
     """
-    global _loaded_models, _loaded_reasoning, _loaded_file_input, _loaded_image_input, _known_ids, _loaded_at
+    global _loaded_models, _loaded_reasoning, _loaded_file_input, _loaded_image_input
+    global _loaded_context_lengths, _known_ids, _loaded_at
     try:
         entries = await fetch_catalog(
             base_url=settings.openrouter_base_url,
@@ -300,6 +323,7 @@ async def refresh_openrouter_catalog(settings: Any) -> bool:
     _loaded_reasoning = reasoning_capable_ids(entries) & frozenset(models)
     _loaded_file_input = file_input_ids(entries)
     _loaded_image_input = file_input_ids(entries, "image")
+    _loaded_context_lengths = context_lengths_by_id(entries)
     _known_ids = frozenset(
         e["id"] for e in entries if isinstance(e, Mapping) and isinstance(e.get("id"), str)
     )
@@ -336,10 +360,12 @@ async def run_catalog_refresher(settings: Any) -> None:
 
 
 def _reset_for_tests() -> None:
-    global _loaded_models, _loaded_reasoning, _loaded_file_input, _loaded_image_input, _known_ids, _loaded_at
+    global _loaded_models, _loaded_reasoning, _loaded_file_input, _loaded_image_input
+    global _loaded_context_lengths, _known_ids, _loaded_at
     _loaded_models = None
     _loaded_reasoning = frozenset()
     _loaded_file_input = frozenset()
     _loaded_image_input = frozenset()
+    _loaded_context_lengths = {}
     _known_ids = frozenset()
     _loaded_at = None

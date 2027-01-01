@@ -61,8 +61,9 @@ NON_CLAUDE_MAX_OUTPUT_TOKENS = 16_000
 # How much each model can hold (its context window, in tokens). Claude from
 # 4.7 on, and every Claude 5, holds 1,000,000; older Claude is taken at
 # 200,000 (4.6 serves 1M only where a deployment turns it on). Another
-# hosted model is taken at 128,000 (gpt-4o's window, and the smallest of the
-# hosted models offered); a self-hosted one holds LOCAL_CONTEXT_TOKENS.
+# model on OpenRouter holds what its catalog lists; one it doesn't list, or
+# on another hosted backend, is taken at 128,000 (gpt-4o's window). A
+# self-hosted one holds LOCAL_CONTEXT_TOKENS.
 CLAUDE_CONTEXT_TOKENS = 1_000_000
 OLDER_CLAUDE_CONTEXT_TOKENS = 200_000
 NON_CLAUDE_CONTEXT_TOKENS = 128_000
@@ -85,17 +86,21 @@ _CHARS_PER_TOKEN = 3
 MAX_TURN_READ_CHARS = 200_000
 
 
-def context_tokens(model: str, *, local_models: Any = (), local_context_tokens: int = 0) -> int:
+def context_tokens(
+    model: str, *, local_models: Any = (), local_context_tokens: int = 0, catalog_tokens: int | None = None
+) -> int:
     """How many tokens ``model`` can hold.
 
     ``local_models`` / ``local_context_tokens`` are the self-hosted models
     and what their server holds (LOCAL_MODELS, LOCAL_CONTEXT_TOKENS).
+    ``catalog_tokens`` is what OpenRouter's catalog lists for a non-Claude
+    model it serves, if anything.
     """
     if local_context_tokens and model in local_models:
         return local_context_tokens
     m = _CLAUDE_VERSION_RE.match(model.lower())
     if m is None:
-        return NON_CLAUDE_CONTEXT_TOKENS
+        return catalog_tokens or NON_CLAUDE_CONTEXT_TOKENS
     major, minor = int(m.group("major")), int(m.group("minor") or 0)
     if major >= 5 or (major == 4 and minor >= 7):
         return CLAUDE_CONTEXT_TOKENS
