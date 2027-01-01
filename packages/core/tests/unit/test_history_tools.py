@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,6 +35,13 @@ from ._agent_loop_fakes import FinalMsg, ScriptedProvider, TextBlock, ToolUseBlo
 OWNER = "olivia@co.example"
 TEAM = "ben@co.example"
 WHEN = datetime(2026, 10, 1, 9, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _clock_after_when(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Read the notes as of the day after WHEN. On the real clock WHEN's notes
+    pass the 90-day keep and stop showing (these tests went red on 2026-12-30)."""
+    monkeypatch.setattr(h, "_now", lambda now: now or WHEN + timedelta(days=1))
 
 
 @pytest.fixture(autouse=True)
