@@ -9,6 +9,15 @@ From 0.3.0 on, entries are written by release-please from the titles of the
 merged pull requests (`feat` → Added, `fix` → Fixed). The open release PR holds
 the next entry; edit it there before merging if a line needs rewording.
 
+## [0.8.9](https://github.com/ForeactLabs/OpenExecutive/compare/v0.8.8...v0.8.9) (2027-01-01)
+
+
+### Fixed
+
+* **orchestrator:** keep the loop's cache marker off screenshots and page looks ([#1289](https://github.com/ForeactLabs/OpenExecutive/issues/1289)) ([5e46125](https://github.com/ForeactLabs/OpenExecutive/commit/5e46125e8d12e03df1acb60e354f276de5e879eb))
+* **orchestrator:** pass over only the round's own look when placing the cache marker ([#1291](https://github.com/ForeactLabs/OpenExecutive/issues/1291)) ([f35f807](https://github.com/ForeactLabs/OpenExecutive/commit/f35f807942098dc1b0f663c5b2143e3c2b139811))
+* **ui:** show a figure's own day on Memory, not the day before ([#1301](https://github.com/ForeactLabs/OpenExecutive/issues/1301)) ([9e560d3](https://github.com/ForeactLabs/OpenExecutive/commit/9e560d3f9ed63d78e0931a2c0e9b5b345c63b476))
+
 ## [0.8.8](https://github.com/ForeactLabs/OpenExecutive/compare/v0.8.7...v0.8.8) (2026-12-19)
 
 
