@@ -86,15 +86,10 @@ Rate each dimension (1=poor, 3=acceptable, 5=excellent):
 Respond in JSON format:
 {{"persona_coherence": N, "domain_accuracy": N, "actionability": N, "topic_coverage": N, "specificity": N, "concision": N, "overall": N, "notes": "brief explanation"}}"""
 
-    from openexecutive.evals.judges import judge_message
+    from openexecutive.evals.judges import judge_message, read_verdict
 
     text = await judge_message(judge_prompt)
-    try:
-        start = text.find("{")
-        end = text.rfind("}") + 1
-        return json.loads(text[start:end])
-    except Exception:
-        return {"overall": 0, "notes": "Failed to parse judge response"}
+    return read_verdict(text)
 
 
 async def run_workflow_eval(scenario: dict, store) -> dict:
@@ -158,15 +153,10 @@ Rate each dimension 1-5 (1=poor, 3=acceptable, 5=excellent):
 Respond in JSON:
 {{"structure": N, "specificity": N, "actionability": N, "coherence": N, "completeness": N, "overall": N, "notes": "brief"}}"""
 
-    from openexecutive.evals.judges import judge_message
+    from openexecutive.evals.judges import judge_message, read_verdict
 
     text = await judge_message(judge_prompt)
-    try:
-        start = text.find("{")
-        end = text.rfind("}") + 1
-        return json.loads(text[start:end])
-    except Exception:
-        return {"overall": 0, "notes": "Failed to parse judge response"}
+    return read_verdict(text)
 
 
 async def run_triage_eval(scenario: dict) -> dict:

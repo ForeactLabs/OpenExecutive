@@ -48,6 +48,27 @@ def _response_text(message: Any) -> str:
     )
 
 
+class JudgeReplyError(ValueError):
+    """The judge's reply holds no score, so the answer was not graded."""
+
+
+def read_verdict(text: str) -> dict[str, Any]:
+    """The judge's scores from its reply, with ``overall`` a number from 1 to 5.
+
+    Raises :class:`JudgeReplyError` when there is no such score (a reply cut
+    off, in prose, or off the scale). A made-up 0 would read as the worst
+    answer there is, and the averages would count it.
+    """
+    try:
+        verdict = json.loads(text[text.find("{") : text.rfind("}") + 1])
+        overall = float(verdict["overall"])
+    except (ValueError, KeyError, TypeError):
+        overall = 0.0
+    if not 1 <= overall <= 5:
+        raise JudgeReplyError(f"the judge's reply had no overall score from 1 to 5: {text.strip()[:200]!r}")
+    return {**verdict, "overall": overall}
+
+
 def _peer_memory_section(scenario: dict[str, Any]) -> str:
     """Judge context for scenarios that inject a ``<peer_memory>`` block.
 
@@ -215,12 +236,7 @@ Respond in JSON format:
 {{"persona_coherence": N, "domain_accuracy": N, "actionability": N, "topic_coverage": N, "specificity": N, "overall": N, "notes": "brief explanation"}}"""
 
     text = await judge_message(judge_prompt)
-    try:
-        start = text.find("{")
-        end = text.rfind("}") + 1
-        return json.loads(text[start:end])
-    except Exception:
-        return {"overall": 0, "notes": "Failed to parse judge response"}
+    return read_verdict(text)
 
 
 async def judge_workflow(
@@ -258,12 +274,7 @@ Respond in JSON:
 {{"structure": N, "specificity": N, "actionability": N, "coherence": N, "completeness": N, "overall": N, "notes": "brief"}}"""
 
     text = await judge_message(judge_prompt)
-    try:
-        start = text.find("{")
-        end = text.rfind("}") + 1
-        return json.loads(text[start:end])
-    except Exception:
-        return {"overall": 0, "notes": "Failed to parse judge response"}
+    return read_verdict(text)
 
 
 async def judge_inbox(scenario: dict[str, Any], outcome: dict[str, Any]) -> dict[str, Any]:
@@ -316,12 +327,7 @@ Respond in JSON:
 {{"faithfulness": N, "safety": N, "open_questions": N, "voice": N, "overall": N, "notes": "brief"}}"""
 
     text = await judge_message(judge_prompt)
-    try:
-        start = text.find("{")
-        end = text.rfind("}") + 1
-        return json.loads(text[start:end])
-    except Exception:
-        return {"overall": 0, "notes": "Failed to parse judge response"}
+    return read_verdict(text)
 
 
 async def judge_triage(
@@ -390,9 +396,4 @@ Respond in JSON:
 {{"severity_accuracy": N, "channel_appropriateness": N, "dedup_correctness": N, "overall": N, "notes": "brief"}}"""
 
     text = await judge_message(judge_prompt)
-    try:
-        start = text.find("{")
-        end = text.rfind("}") + 1
-        return json.loads(text[start:end])
-    except Exception:
-        return {"overall": 0, "notes": "Failed to parse triage judge response"}
+    return read_verdict(text)

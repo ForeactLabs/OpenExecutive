@@ -58,7 +58,7 @@ async def judge_triage(
     scenario: dict[str, Any],
     decision: dict[str, Any],
 ) -> dict[str, Any]:
-    from openexecutive.evals.judges import judge_message
+    from openexecutive.evals.judges import judge_message, read_verdict
 
     judge_prompt = f"""You are an evaluator for a Triage agent that decides whether incoming
 events (emails, Slack messages, documents) should fire proactive alerts to a
@@ -93,9 +93,4 @@ Respond in JSON:
 """
 
     text = await judge_message(judge_prompt)
-    try:
-        start = text.find("{")
-        end = text.rfind("}") + 1
-        return json.loads(text[start:end])
-    except Exception:
-        return {"overall": 0, "notes": "Failed to parse triage judge response"}
+    return read_verdict(text)
