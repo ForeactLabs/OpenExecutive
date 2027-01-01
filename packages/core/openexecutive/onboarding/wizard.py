@@ -255,7 +255,7 @@ def build_profile_from_answers(answers: dict[str, Any]) -> dict[str, Any]:
         # linear: without it every digit inside a long "1,1,1,…" run is a
         # candidate start and the search goes quadratic on hostile input.
         arr_match = re.search(
-            r"\$?(?<![\d,])(\d[\d,]*)\s*(?:[Mm]{1,2}|[Mm]illion)\b", text
+            r"\$?(?<![\d,])(?<!\d\.)(\d[\d,]*(?:\.\d+)?)\s*(?:[Mm]{1,2}|[Mm]illion)\b", text
         )
         if arr_match:
             val = arr_match.group(1).replace(",", "")
@@ -264,7 +264,7 @@ def build_profile_from_answers(answers: dict[str, Any]) -> dict[str, Any]:
             # the field costs one profile value; raising costs the run.
             # The answer text itself stays out of the log line.
             try:
-                profile["annual_revenue_arr"] = float(val) * 1_000_000
+                profile["annual_revenue_arr"] = round(float(val) * 1_000_000, 2)
             except ValueError:
                 logger.warning("onboarding: could not parse ARR from the business-model answer")
 
@@ -322,18 +322,18 @@ def build_profile_from_answers(answers: dict[str, Any]) -> dict[str, Any]:
         # adjacent `\s*` with an optional token between them let a long
         # whitespace run be split quadratically many ways.
         burn_match = re.search(
-            r"\$?(?<![\d,])(\d[\d,]*)\s*(?:[Kk]\s*)?(?:monthly|/month|per month|burn)", text
+            r"\$?(?<![\d,])(?<!\d\.)(\d[\d,]*(?:\.\d+)?)\s*(?:[Kk]\s*)?(?:monthly|/month|per month|burn)", text
         )
         # Same lookbehind as the other two: without it every digit of a
         # long run is a candidate start and the search is quadratic.
-        runway_match = re.search(r"(?<!\d)(\d+)\s*month", text)
+        runway_match = re.search(r"(?<!\d)(?<!\d\.)(\d+(?:\.\d+)?)\s*month", text)
 
         fin: dict[str, Any] = {}
         if burn_match:
             val = burn_match.group(1).replace(",", "")
             multiplier = 1000 if "k" in text[burn_match.start():burn_match.end()].lower() else 1
             try:
-                fin["burn_rate_monthly"] = float(val) * multiplier
+                fin["burn_rate_monthly"] = round(float(val) * multiplier, 2)
             except ValueError:
                 # Financials are promised "stored locally only" — keep the
                 # answer text out of the log stream.

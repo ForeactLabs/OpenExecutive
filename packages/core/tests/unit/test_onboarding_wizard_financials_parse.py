@@ -51,3 +51,27 @@ def test_burn_rate_still_parses(text: str, expected: float) -> None:
     profile = build_profile_from_answers({"financials": text})
 
     assert profile["financials"]["burn_rate_monthly"] == expected
+
+
+@pytest.mark.parametrize(
+    ("answer", "parsed", "expected"),
+    [
+        ("$2.5M ARR", "annual_revenue_arr", 2_500_000.0),
+        ("about 2.3 million", "annual_revenue_arr", 2_300_000.0),
+        ("$1.5k monthly", "burn_rate_monthly", 1_500.0),
+        ("$2,500.50 per month", "burn_rate_monthly", 2_500.5),
+        ("7.5 months of runway", "runway_months", 7.5),
+    ],
+)
+def test_decimals_are_kept(answer: str, parsed: str, expected: float) -> None:
+    """The digits before the point used to be dropped, so $2.5M read as $5M."""
+    profile = build_profile_from_answers({"business_model": answer, "financials": answer})
+
+    assert {**profile, **profile["financials"]}[parsed] == expected
+
+
+def test_long_dotted_run_is_linear_time() -> None:
+    text = "1." * 100_000
+    profile = build_profile_from_answers({"business_model": text, "financials": text})
+
+    assert profile["financials"] == {}
