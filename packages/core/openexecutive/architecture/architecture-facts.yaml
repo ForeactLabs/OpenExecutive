@@ -351,7 +351,9 @@ caching:
     may fill 40% of the model's window at 3 characters a token, capped at
     MAX_TURN_READ_CHARS (200,000; the owner's cost limit, 11-18)
     (ReadingLimits.per_turn: 200,000 for a 1M-token Claude or Haiku 4.5, a
-    share of LOCAL_CONTEXT_TOKENS for a small self-hosted model), and one
+    share of LOCAL_CONTEXT_TOKENS for a small self-hosted model; a
+    non-Claude model on OpenRouter goes by the context_length in its live
+    catalog, any other hosted one by 128,000 tokens), and one
     part of one read is half that (per_read). So an ordinary
     long document fits whole. orchestrator/reading.py holds it for the
     Executive's loop, a workflow action step and the background passes alike

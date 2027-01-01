@@ -15,6 +15,8 @@ Pins:
    backend.
 5. The OpenRouter provider hands catalog Claude slugs the Claude feature
    spec and everything else the non-Claude default.
+6. ``registry.reading_limits_for`` takes the window from ``context_length``
+   for a non-Claude model OpenRouter serves, and the default otherwise.
 """
 from __future__ import annotations
 
@@ -266,8 +268,10 @@ async def test_refresh_failure_keeps_previous_state(handler: Any) -> None:
     assert openrouter_models() == OPENROUTER_MODELS
     # Previously loaded → the old catalog survives a failed refresh.
     catalog._loaded_models = ["openai/gpt-6"]
+    catalog._loaded_context_lengths = {"openai/gpt-6": 1_050_000}
     assert await catalog.refresh_openrouter_catalog(_catalog_settings()) is False
     assert catalog.loaded_models() == ["openai/gpt-6"]
+    assert catalog.context_length("openai/gpt-6") == 1_050_000
 
 
 @pytest.mark.usefixtures("restore_httpx")
@@ -317,6 +321,67 @@ async def test_refresher_loop_is_a_noop_when_interval_is_zero() -> None:
     # Returns immediately rather than sleeping forever / fetching.
     await catalog.run_catalog_refresher(_catalog_settings(openrouter_catalog_refresh_s=0))
     assert catalog.loaded_models() is None
+
+
+# --------------------------------------------------------------------------
+# registry.reading_limits_for — the window a catalog entry lists
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.usefixtures("restore_httpx")
+@pytest.mark.parametrize(
+    ("listed", "window"),
+    [
+        (1_050_000, 1_050_000),
+        (40_960, 40_960),
+        # No usable number → the default for a hosted model.
+        (None, 128_000),
+        (0, 128_000),
+        (-1, 128_000),
+        (True, 128_000),
+        ("1050000", 128_000),
+    ],
+)
+async def test_a_turn_holds_what_the_catalog_lists(
+    listed: Any, window: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "openexecutive.providers.registry.get_settings",
+        lambda: _registry_settings(enabled=True),
+    )
+    # Not in the dropdown's allowlist: an env setting can still name it.
+    entry = {**_entry("qwen/qwen-x"), "context_length": listed}
+    _mock_transport(lambda _r: httpx.Response(200, json={"data": [entry]}))
+
+    assert registry_mod.reading_limits_for("qwen/qwen-x").window_tokens == 128_000  # not loaded yet
+    assert await catalog.refresh_openrouter_catalog(_catalog_settings()) is True
+    assert registry_mod.reading_limits_for("qwen/qwen-x").window_tokens == window
+    assert registry_mod.reading_limits_for("qwen/not-listed").window_tokens == 128_000
+
+
+def test_only_models_openrouter_serves_go_by_its_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Claude's window comes from its version and a self-hosted model's from
+    LOCAL_CONTEXT_TOKENS. The same model on the company's own Azure or a
+    vendor's own key may not hold what OpenRouter lists."""
+    settings = _registry_settings(enabled=True)
+    settings.local_models_enabled = True
+    settings.local_models = ["qwen/qwen-x"]
+    settings.local_context_tokens = 32_768
+    settings.azure_ai_deployments = {"openai/gpt-6": "gpt6-prod"}
+    settings.gemini_api_key = "key"
+    monkeypatch.setattr("openexecutive.providers.registry.get_settings", lambda: settings)
+
+    windows = {
+        "openai/gpt-5": 500_000,
+        "openai/gpt-6": 128_000,
+        "google/gemini-x": 128_000,
+        "qwen/qwen-x": 32_768,
+        "claude-opus-5-5": 1_000_000,
+        "anthropic/claude-haiku-4.5": 200_000,
+        "anthropic/claude-3.7-sonnet": 128_000,
+    }
+    catalog._loaded_context_lengths = dict.fromkeys(windows, 500_000)
+    assert {m: registry_mod.reading_limits_for(m).window_tokens for m in windows} == windows
 
 
 # --------------------------------------------------------------------------
