@@ -62,7 +62,6 @@ export default function MermaidDiagram({ definition, id }: Props) {
             rankSpacing: 80,
             curve: 'basis',
             useMaxWidth: true,
-            htmlLabels: true,
           },
           sequence: {
             actorMargin: 70,

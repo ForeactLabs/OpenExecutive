@@ -25,6 +25,13 @@ from openexecutive.people import registry as people_registry
 from openexecutive.people import store as people_store
 
 WHEN = datetime(2026, 11, 28, 18, 55, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _clock_after_when(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Read the notes as of the day after WHEN. On the real clock WHEN's notes
+    pass the 90-day keep and stop showing (from 2027-02-26)."""
+    monkeypatch.setattr(h, "_now", lambda now: now or WHEN + timedelta(days=1))
 JR_ERRAND = (
     "Call JR and tell him to have a great time with Reece, and ask whether to expect him home for dinner."
 )
