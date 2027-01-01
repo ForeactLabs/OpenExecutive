@@ -145,6 +145,36 @@ def test_reasoning_effort_sent_on_stream() -> None:
     assert stream._body["reasoning_effort"] == "low"  # type: ignore[attr-defined]
 
 
+_LOOKUP_TOOL = [{"name": "lookup", "description": "Look it up", "input_schema": {"type": "object", "properties": {}}}]
+
+
+@pytest.mark.parametrize(
+    ("tool_choice", "sent"),
+    [
+        ({"type": "any"}, "required"),
+        ({"type": "auto"}, "auto"),
+        ({"type": "tool", "name": "lookup"}, {"type": "function", "function": {"name": "lookup"}}),
+    ],
+)
+def test_local_server_gets_openai_tool_choice_wording(tool_choice: dict[str, Any], sent: Any) -> None:
+    """OpenAI and vLLM accept none, auto, required or a named function, and
+    refuse Anthropic's "any" (the onboarding interview and the workflow
+    designer send it)."""
+    captured = _run_create(_local_provider(), tools=_LOOKUP_TOOL, tool_choice=tool_choice)
+    assert captured["json"]["tool_choice"] == sent
+
+
+def test_local_server_gets_required_on_stream() -> None:
+    stream = _local_provider().messages_stream(
+        model="llama3.3",
+        max_tokens=8,
+        messages=[{"role": "user", "content": "hi"}],
+        tools=_LOOKUP_TOOL,
+        tool_choice={"type": "any"},
+    )
+    assert stream._body["tool_choice"] == "required"  # type: ignore[attr-defined]
+
+
 def test_reasoning_effort_logged_once_per_slug(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

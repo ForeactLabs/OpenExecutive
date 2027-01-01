@@ -197,7 +197,12 @@ class OpenAICompatibleProvider:
         ``reasoning_effort`` is sent unconditionally when configured. Local
         slugs never carry a per-call ``reasoning`` object (their spec has
         ``supports_thinking=False``), so there is nothing for it to clash
-        with."""
+        with.
+
+        ``any`` is Anthropic/OpenRouter wording; the OpenAI API and servers
+        that follow it (vLLM) take "required"."""
+        if body.get("tool_choice") == "any":
+            body["tool_choice"] = "required"
         if self._reasoning_effort:
             body["reasoning_effort"] = self._reasoning_effort
             _announce_effort(slug, self._reasoning_effort)
