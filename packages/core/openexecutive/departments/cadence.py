@@ -196,13 +196,14 @@ def is_valid_cadence_spec(spec: str) -> bool:
 
 
 def _has_pending_cadence(slug: str, conn: object) -> bool:  # type: ignore[type-arg]
-    """Return True if a pending or running dept_cadence row exists for slug."""
+    """Return True if a pending or running recurring dept_cadence row exists for slug."""
     import sqlite3 as _sqlite3
     assert isinstance(conn, _sqlite3.Connection)
     row = conn.execute(
         "SELECT 1 FROM scheduled_actions "
         "WHERE kind = 'dept_cadence' AND department = ? "
-        "  AND status IN ('pending', 'running') LIMIT 1",
+        "  AND status IN ('pending', 'running') "
+        "  AND COALESCE(scope_key, '') NOT LIKE 'rerun:%' LIMIT 1",
         (slug,),
     ).fetchone()
     return row is not None
@@ -511,7 +512,8 @@ def retime_pending(db_path: Path | None = None) -> int:
             return 0
         rows = conn.execute(
             "SELECT id, department FROM scheduled_actions "
-            "WHERE kind = 'dept_cadence' AND status = 'pending'"
+            "WHERE kind = 'dept_cadence' AND status = 'pending' "
+            "  AND COALESCE(scope_key, '') NOT LIKE 'rerun:%'"
         ).fetchall()
         for row in rows:
             spec = specs.get(row["department"] or "", "")

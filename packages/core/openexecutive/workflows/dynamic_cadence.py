@@ -100,12 +100,17 @@ def schedule_dynamic_workflow_cadence(
         return None
 
 
-def cancel_cadence_rows(name: str, db_path: Path | None = None) -> int:
+def cancel_cadence_rows(
+    name: str, db_path: Path | None = None, *, include_reruns: bool = True
+) -> int:
     """Cancel pending dynamic_workflow rows for ``name``. Returns count cancelled.
 
+    Pass ``include_reruns=False`` to leave queued one-off ``Run again`` rows
+    untouched (e.g. when re-timing recurring cadences after a time zone change).
     Idempotent; safe to call when no rows or no table exist.
     """
     from openexecutive.memory.episodic import _get_conn, _resolve_db_path
+    from openexecutive.workflows.failure_alerts import RERUN_SCOPE_PREFIX
 
     resolved = _resolve_db_path(db_path)
     if not resolved.exists():
@@ -117,11 +122,19 @@ def cancel_cadence_rows(name: str, db_path: Path | None = None) -> int:
         ).fetchone()
         if table is None:
             return 0
-        cur = conn.execute(
-            "UPDATE scheduled_actions SET status = 'cancelled' "
-            "WHERE kind = 'dynamic_workflow' AND status = 'pending' AND channel_ref = ?",
-            (name,),
-        )
+        if include_reruns:
+            cur = conn.execute(
+                "UPDATE scheduled_actions SET status = 'cancelled' "
+                "WHERE kind = 'dynamic_workflow' AND status = 'pending' AND channel_ref = ?",
+                (name,),
+            )
+        else:
+            cur = conn.execute(
+                "UPDATE scheduled_actions SET status = 'cancelled' "
+                "WHERE kind = 'dynamic_workflow' AND status = 'pending' AND channel_ref = ? "
+                "AND (scope_key IS NULL OR scope_key NOT LIKE ?)",
+                (name, f"{RERUN_SCOPE_PREFIX}%"),
+            )
         cancelled = cur.rowcount
     if cancelled:
         logger.info("dynamic_cadence: cancelled %d row(s) for %r", cancelled, name)
@@ -174,10 +187,12 @@ def seed_workflow_cadences(db_path: Path | None = None) -> int:
 def retime_pending(db_path: Path | None = None) -> int:
     """After the company's time zone changes: each workflow with a run
     already scheduled gets it again at its time in the new zone. One that
-    is off or has nothing scheduled is left alone. Returns the count
-    scheduled again. Never raises."""
+    is off or has nothing scheduled is left alone, and queued one-off
+    ``Run again`` rows stay due now. Returns the count scheduled again.
+    Never raises."""
     from openexecutive.memory.episodic import _get_conn, _resolve_db_path
     from openexecutive.workflows.dynamic_store import get_definition
+    from openexecutive.workflows.failure_alerts import RERUN_SCOPE_PREFIX
 
     moved = 0
     try:
@@ -188,7 +203,9 @@ def retime_pending(db_path: Path | None = None) -> int:
             names = [
                 str(row[0]) for row in conn.execute(
                     "SELECT DISTINCT channel_ref FROM scheduled_actions "
-                    "WHERE kind = 'dynamic_workflow' AND status = 'pending'"
+                    "WHERE kind = 'dynamic_workflow' AND status = 'pending' "
+                    "AND (scope_key IS NULL OR scope_key NOT LIKE ?)",
+                    (f"{RERUN_SCOPE_PREFIX}%",),
                 ).fetchall()
             ]
     except Exception:
@@ -196,10 +213,10 @@ def retime_pending(db_path: Path | None = None) -> int:
         return 0
     for name in names:
         try:
-            defn = get_definition(name)
+            defn = get_definition(name, db_path=db_path)
             if defn is None or not defn.is_active or not defn.cadence:
                 continue
-            cancel_cadence_rows(name, db_path)
+            cancel_cadence_rows(name, db_path, include_reruns=False)
             if schedule_dynamic_workflow_cadence(defn, db_path=db_path) is not None:
                 moved += 1
         except Exception:

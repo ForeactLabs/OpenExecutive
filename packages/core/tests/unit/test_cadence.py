@@ -258,6 +258,31 @@ class TestBootstrapCadences:
         ]
         assert len(finance_cadences) == 0
 
+    def test_bootstrap_ignores_one_off_rerun_rows(self, tmp_path: Path) -> None:
+        """A queued Run again never chains, so bootstrap still schedules the recurring check-in."""
+        db = tmp_path / "test.db"
+        dept_store.seed_default_departments(db_path=db)
+        dept_registry.invalidate()
+        episodic.insert_scheduled_action(
+            run_at=datetime.now(UTC).isoformat(),
+            channel="__internal__",
+            channel_ref="finance",
+            intent_text="Run again: Finance check-in",
+            department="finance",
+            kind="dept_cadence",
+            scope_key="rerun:run-1",
+            db_path=db,
+        )
+
+        assert bootstrap_cadences(db_path=db) == 8
+        finance_rows = [
+            a for a in episodic.list_scheduled_actions(status="pending", db_path=db)
+            if a.kind == "dept_cadence" and a.department == "finance"
+        ]
+        assert len(finance_rows) == 2
+        assert {a.scope_key for a in finance_rows} == {None, "rerun:run-1"}
+        assert bootstrap_cadences(db_path=db) == 0
+
 
 # --------------------------------------------------------------------------- #
 # enqueue_next
