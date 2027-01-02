@@ -367,3 +367,117 @@ def test_check_ins_move_with_the_zone_all_or_nothing(monkeypatch: pytest.MonkeyP
     after = pending()
     assert list(after) == [sales.config.slug]  # Ops: cancelled
     assert after[sales.config.slug].endswith(("14:00:00+00:00", "13:00:00+00:00"))  # 9 AM New York
+
+
+def test_retiming_workflows_honors_db_path_and_leaves_queued_reruns_alone(tmp_path: Path) -> None:
+    from openexecutive.workflows import dynamic_cadence, dynamic_store
+    from openexecutive.workflows.dynamic_models import DynamicWorkflowDef
+
+    db = tmp_path / "custom.db"
+    episodic.initialize_db(db)
+    dynamic_store.initialize_dynamic_workflows_db(db)
+    wf = DynamicWorkflowDef.model_construct(
+        name="custom_wf",
+        title="Custom WF",
+        cadence="daily@09:00",
+        cadence_person_id=1,
+        is_active=True,
+    )
+    dynamic_store.upsert_definition(wf, db_path=db)
+
+    # One scheduled cadence run and one queued due-now Run again for the same workflow,
+    # plus a workflow that only has a queued Run again.
+    episodic.insert_scheduled_action(
+        run_at="2026-11-16T09:00:00+00:00",
+        channel="__internal__",
+        channel_ref="custom_wf",
+        intent_text="scheduled",
+        kind="dynamic_workflow",
+        db_path=db,
+    )
+    rerun_at = "2026-11-16T08:00:00+00:00"
+    episodic.insert_scheduled_action(
+        run_at=rerun_at,
+        channel="__internal__",
+        channel_ref="custom_wf",
+        intent_text="rerun",
+        kind="dynamic_workflow",
+        scope_key="rerun:run-1",
+        db_path=db,
+    )
+    only_rerun_wf = DynamicWorkflowDef.model_construct(
+        name="rerun_only_wf",
+        title="Rerun Only",
+        cadence="daily@09:00",
+        cadence_person_id=1,
+        is_active=True,
+    )
+    dynamic_store.upsert_definition(only_rerun_wf, db_path=db)
+    episodic.insert_scheduled_action(
+        run_at=rerun_at,
+        channel="__internal__",
+        channel_ref="rerun_only_wf",
+        intent_text="rerun",
+        kind="dynamic_workflow",
+        scope_key="rerun:run-2",
+        db_path=db,
+    )
+
+    _set_zone("America/New_York")
+    assert dynamic_cadence.retime_pending(db) == 1
+    with episodic._get_conn(db) as conn:
+        rows = conn.execute(
+            "SELECT channel_ref, scope_key, run_at FROM scheduled_actions "
+            "WHERE kind = 'dynamic_workflow' AND status = 'pending' ORDER BY channel_ref, scope_key"
+        ).fetchall()
+    by_key = {(r[0], r[1]): r[2] for r in rows}
+    assert by_key[("custom_wf", "rerun:run-1")] == rerun_at
+    assert by_key[("rerun_only_wf", "rerun:run-2")] == rerun_at
+    assert ("rerun_only_wf", None) not in by_key
+    assert by_key[("custom_wf", None)].endswith(("14:00:00+00:00", "13:00:00+00:00"))
+
+
+def test_retiming_check_ins_leaves_queued_reruns_alone(tmp_path: Path) -> None:
+    from openexecutive.departments import cadence
+    from openexecutive.departments import store as dept_store
+
+    db = tmp_path / "episodic.db"
+    dept_store.initialize_db(db)
+    sales = dept_store.create_department("Sales", db_path=db)
+    dept_store.update_department(sales.config.slug, cadences={"check_in": "weekly@mon@09:00"}, db_path=db)
+    ops = dept_store.create_department("Ops", db_path=db)
+    dept_store.update_department(ops.config.slug, cadences={"check_in": ""}, db_path=db)
+
+    rerun_at = "2026-11-16T08:00:00+00:00"
+    episodic.insert_scheduled_action(
+        run_at="2026-11-16T09:00:00+00:00",
+        channel="__internal__",
+        channel_ref=sales.config.slug,
+        intent_text="scheduled",
+        department=sales.config.slug,
+        kind="dept_cadence",
+        db_path=db,
+    )
+    for slug in (sales.config.slug, ops.config.slug):
+        episodic.insert_scheduled_action(
+            run_at=rerun_at,
+            channel="__internal__",
+            channel_ref=slug,
+            intent_text="rerun",
+            department=slug,
+            kind="dept_cadence",
+            scope_key=f"rerun:{slug}-1",
+            db_path=db,
+        )
+
+    _set_zone("America/New_York")
+    assert cadence.retime_pending(db) == 1
+    with episodic._get_conn(db) as conn:
+        rows = conn.execute(
+            "SELECT department, scope_key, run_at FROM scheduled_actions "
+            "WHERE kind = 'dept_cadence' AND status = 'pending'"
+        ).fetchall()
+    by_key = {(r[0], r[1]): r[2] for r in rows}
+    assert by_key[(sales.config.slug, f"rerun:{sales.config.slug}-1")] == rerun_at
+    assert by_key[(ops.config.slug, f"rerun:{ops.config.slug}-1")] == rerun_at
+    assert by_key[(sales.config.slug, None)].endswith(("14:00:00+00:00", "13:00:00+00:00"))
